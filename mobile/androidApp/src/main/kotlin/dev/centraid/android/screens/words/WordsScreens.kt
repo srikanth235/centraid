@@ -395,9 +395,27 @@ internal fun WordsEntryScreen(
             // RestoreUnfinished): the verb tonal, another backup device outlined under it, the way out
             // as a link, as the boards draw it.
             if (answering) {
+                // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301): Cancel
+                // is the easy key, tonal and first; Replace anyway is the outlined red one under it.
+                if (state.primary_destructive && state.secondary_label.isNotEmpty()) {
+                    WordsTonalButton(state.secondary_label, testTag = "words-enter-leave") {
+                        onEvent(WordsEnterEvent(secondary = WordsSecondary()))
+                    }
+                }
                 if (state.primary_label.isNotEmpty()) {
-                    WordsTonalButton(state.primary_label, testTag = "words-enter-primary", enabled = state.primary_enabled) {
-                        onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                    if (state.primary_destructive) {
+                        InkButton(
+                            label = state.primary_label,
+                            destructive = true,
+                            testTag = "words-enter-primary",
+                            enabled = state.primary_enabled,
+                        ) {
+                            onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                        }
+                    } else {
+                        WordsTonalButton(state.primary_label, testTag = "words-enter-primary", enabled = state.primary_enabled) {
+                            onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                        }
                     }
                 }
                 if (state.another_label.isNotEmpty()) {
@@ -405,7 +423,7 @@ internal fun WordsEntryScreen(
                         onEvent(WordsEnterEvent(another = WordsAnother()))
                     }
                 }
-                if (state.secondary_label.isNotEmpty()) {
+                if (state.secondary_label.isNotEmpty() && !state.primary_destructive) {
                     WordsLink(state.secondary_label, testTag = "words-enter-leave", ink = Surface.ink) {
                         onEvent(WordsEnterEvent(secondary = WordsSecondary()))
                     }

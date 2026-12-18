@@ -683,6 +683,54 @@ fn the_old_phone_after_a_move_changes_nothing_at_the_gateway() {
     assert_eq!(gateway.held(&vault_id()), held, "no object moved");
 }
 
+/// **A PHONE THAT HEARD THE VAULT MOVED WRITES NOTHING, BY ANY DOOR** (#1301): a member's command,
+/// a followed store's pass and a camera roll's ingest are refused or stop quietly, while the phone
+/// that has not heard yet still writes. Restore and the ledger keep working.
+#[test]
+fn a_phone_that_heard_the_vault_moved_refuses_every_write_and_a_follow_stops_quietly() {
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old = phone(old_dir.path());
+    pair(&old, &gateway);
+    drain(&old, at_home());
+    let new_dir = tempfile::tempdir().expect("a directory");
+    let new = reopen(&PathBuf::from(
+        &restore(new_dir.path(), &gateway).vaults[0].path,
+    ));
+    drain(&new, at_home());
+
+    note(&old, "Before", "this phone has not heard yet");
+    let refused = try_drain(&old, at_home()).expect_err("a moved phone's pass");
+    assert_eq!(refused.code(), wire::ErrorCode::VaultMoved);
+    assert!(status(&old).frozen);
+
+    let written = old.command(
+        "note.create",
+        &json!({ "title": "After", "body": "x", "format": "plain" }),
+        "note:after",
+    );
+    assert_eq!(
+        written.expect_err("a frozen phone writes nothing").code(),
+        wire::ErrorCode::VaultMoved
+    );
+    let followed = try_ask(
+        &old,
+        wire::request::Kind::Follow(wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            ..Default::default()
+        }),
+    )
+    .expect("a follow on a frozen phone stops quietly");
+    let wire::response::Kind::Follow(followed) = followed else {
+        panic!("a follow answer");
+    };
+    assert!(
+        !followed.declined && followed.sentence.is_empty(),
+        "{followed:?}"
+    );
+    assert!(status(&old).frozen);
+}
+
 /// The vault restored from `gateway` onto a new phone in `dir`, which then
 /// took a photograph and wrote a note and backed both up: everything the old
 /// phone's copy does not hold. Answers the new phone and the photograph's
@@ -766,8 +814,8 @@ fn a_superseded_phone_that_pairs_again_is_refused() {
     let refused = try_pair(&old, &gateway).expect_err("a frozen phone takes nothing back");
     assert_eq!(refused.code(), wire::ErrorCode::VaultMoved, "{refused}");
     assert!(
-        refused.sentence().contains("24 words"),
-        "the way back is a restore: {}",
+        refused.sentence().contains("use this phone instead"),
+        "the way back is Backup's restore: {}",
         refused.sentence()
     );
     assert_eq!(gateway.writer(&vault_id()), writer, "nothing was claimed");
@@ -1536,11 +1584,14 @@ fn a_claim_that_landed_is_never_forgotten_when_adopting_fails() {
         runtime.handle(),
         &mut |_| {},
         &mut |_| {
-            // THE CLAIM LANDED; the ledger's place is taken by a directory, so adopting fails.
+            // THE CLAIM LANDED; the restored ledger's place is taken by a directory, so adopting fails.
             let file = laid_down(new_dir.path()).expect("the checked file is laid down");
-            let ledger = centraid_vault::backup::state::DeviceState::path_for(
-                &file.with_file_name("vault.db"),
-            );
+            let ledger = centraid_vault::backup::state::DeviceState::path_for(&file);
+            for suffix in ["", "-wal", "-shm"] {
+                let mut part = ledger.clone().into_os_string();
+                part.push(suffix);
+                let _ = std::fs::remove_file(PathBuf::from(part));
+            }
             std::fs::create_dir_all(&ledger).expect("a directory where the ledger goes");
             broken = Some(ledger);
         },
@@ -1667,6 +1718,64 @@ fn restore_opens_before_thumbnails_and_retries_interrupted_thumbnails() {
     }
 }
 
+/// **RESTORED PREVIEWS TELL THE SCREENS** (#1301): previews that land after a restore queue a
+/// `photo` change naming their photographs, so the Home tile redraws; a pass that lands nothing
+/// queues none.
+#[test]
+fn previews_landing_after_a_restore_queue_a_photo_change() {
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old = phone(old_dir.path());
+    pair(&old, &gateway);
+    let photo = bytes_of("a video whose original is excluded", 40_000);
+    let staged = stage(&old, owned("video/mp4", &photo), &photo);
+    let thumb = bytes_of("its restored preview", 4_000);
+    let asset = add_asset(&old, &staged, "video");
+    stage(&old, thumb_of(&staged, &thumb), &thumb);
+    drain(&old, at_home());
+
+    let new_dir = tempfile::tempdir().expect("a directory");
+    let path = PathBuf::from(&restore(new_dir.path(), &gateway).vaults[0].path);
+    let phone = reopen(&path);
+    let photo_changes = |phone: &centraid_core::Handle| {
+        let mut named = Vec::new();
+        while let Some(event) = phone
+            .next_event(std::time::Duration::ZERO)
+            .expect("the event queue reads")
+        {
+            if let Some(wire::event::Kind::Change(change)) = event.kind
+                && change.table == "photo"
+            {
+                for key in change.pk_set {
+                    for value in key.values {
+                        if let Some(wire::value::Kind::Text(id)) = value.kind {
+                            named.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        named
+    };
+    photo_changes(&phone);
+
+    gateway.cable().cut();
+    drain(&phone, at_home());
+    assert!(
+        photo_changes(&phone).is_empty(),
+        "nothing landed, nothing queued"
+    );
+
+    gateway.cable().mend();
+    let mut request = at_home();
+    request.exclude_videos = true;
+    drain(&phone, request);
+    assert!(
+        photo_changes(&phone).contains(&asset),
+        "the landed preview's photograph is named"
+    );
+}
+
 /// **EXCLUDED VIDEOS AND CONFIRMED-ABSENT ORIGINALS STILL CLEAR RESTORING** (12e).
 /// When the member excludes videos and another original is absent from every paired gateway,
 /// finishing the fetchable items clears the restoring marker rather than leaving "Restoring…"
@@ -1679,7 +1788,7 @@ fn excluded_videos_and_absent_originals_still_clear_restoring() {
     pair(&old, &gateway);
 
     let photo = bytes_of("fetchable photo", 50_000);
-    let photo_handle = stage(&old, owned("image/heic", &photo), &photo);
+    let photo_handle = stage(&old, owned("video/mp4", &photo), &photo);
     add_asset(&old, &photo_handle, "photo");
 
     let video = bytes_of("excluded video", 60_000);
@@ -2047,4 +2156,306 @@ fn accepting_a_changed_older_offer_returns_the_new_offer_without_claiming() {
     assert_eq!(took.vaults.len(), 1);
     assert!(mentions(&PathBuf::from(&took.vaults[0].path), "Oldest"));
     assert!(!mentions(&PathBuf::from(&took.vaults[0].path), "Middle"));
+}
+
+fn dir_bytes(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("lists") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            found.extend(dir_bytes(&path));
+        } else {
+            found.push((path.clone(), std::fs::read(&path).expect("reads")));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The phone's files as they stand: its vault and index byte for byte, its ledger by the
+/// gateway row it keeps (opening a ledger rewrites its pages and changes nothing it says), and
+/// not what a restore's staging left beside them (`vault.db.*`).
+fn assert_same_files(before: &[(PathBuf, Vec<u8>)], after: &[(PathBuf, Vec<u8>)], what: &str) {
+    let kept = |files: &[(PathBuf, Vec<u8>)]| -> Vec<(String, Vec<u8>)> {
+        files
+            .iter()
+            .filter(|(path, _)| {
+                !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("vault.db."))
+            })
+            .map(|(path, bytes)| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if name.contains("state.db") {
+                    let ledger = state(&path.with_file_name("vault.db"));
+                    let row = format!("{:?}", ledger.paired_gateway().expect("reads"));
+                    (name, row.into_bytes())
+                } else {
+                    (name, bytes.clone())
+                }
+            })
+            .collect()
+    };
+    let (was, now) = (kept(before), kept(after));
+    assert_eq!(
+        was.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        now.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        "{what}: the files differ"
+    );
+    for ((name, was), (_, now)) in was.iter().zip(&now) {
+        assert!(was == now, "{what}: {name} changed");
+    }
+}
+
+fn try_restore_replacing(
+    dir: &std::path::Path,
+    gateway: &Gateway,
+    replace: Vec<wire::UnsentConsent>,
+) -> centraid_core::Result<wire::RestoreResponse> {
+    try_ask(
+        &shelf(dir),
+        wire::request::Kind::Restore(wire::RestoreRequest {
+            phrase: WORDS.to_owned(),
+            payload: gateway.payload(),
+            confirm_unproven: true,
+            replace_unsent: replace,
+            ..wire::RestoreRequest::default()
+        }),
+    )
+    .map(|kind| {
+        let wire::response::Kind::Restore(restored) = kind else {
+            panic!("a restore answers as a restore");
+        };
+        keep_restored(&restored);
+        restored
+    })
+}
+
+fn consent_of(answer: &wire::RestoreResponse) -> wire::UnsentConsent {
+    answer.unsent_local[0].consent.clone().expect("a consent")
+}
+
+/// A phone `a_dir` holds, frozen because another phone restored after it, with `unsent` notes
+/// written after its last backup. Answers its vault file and the phone that took over.
+fn frozen_with_unsent(
+    gateway: &Gateway,
+    a_dir: &std::path::Path,
+    b_dir: &std::path::Path,
+    unsent: usize,
+) -> (PathBuf, centraid_core::Handle) {
+    let first_dir = tempfile::tempdir().expect("a directory");
+    let first = phone(first_dir.path());
+    pair(&first, gateway);
+    note(&first, "Before", "written before the move");
+    drain(&first, at_home());
+    let a_path = PathBuf::from(&restore(a_dir, gateway).vaults[0].path);
+    let a = reopen(&a_path);
+    for index in 0..unsent {
+        note(&a, &format!("Unsent {index}"), "never reached a backup");
+    }
+    let b = reopen(&PathBuf::from(&restore(b_dir, gateway).vaults[0].path));
+    let refused = try_drain(&a, quietly()).expect_err("superseded");
+    assert_eq!(refused.code(), wire::ErrorCode::VaultMoved, "{refused}");
+    assert!(status(&a).frozen);
+    drop(a);
+    (a_path, b)
+}
+
+fn titles(path: &std::path::Path) -> Vec<String> {
+    rows(path)
+        .get("entity")
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row.contains("Unsent"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// **A PHONE ANOTHER PHONE TOOK THE VAULT FROM ASKS BEFORE IT REPLACES ITS UNSENT CHANGES**
+/// (#1301). Nothing is claimed and nothing on the phone changes: not one byte of its vault, its
+/// ledger or its index.
+#[test]
+fn without_the_tap_a_frozen_phones_unsent_changes_are_asked_about_and_nothing_is_replaced() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let a_dir = tempfile::tempdir().expect("a directory");
+    let b_dir = tempfile::tempdir().expect("a directory");
+    let (a_path, _b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 2);
+    let before = dir_bytes(a_dir.path());
+    let epoch = gateway.writer(&vault_id()).0;
+
+    let answer = try_restore_replacing(a_dir.path(), &gateway, Vec::new()).expect("answers");
+    assert!(answer.vaults.is_empty(), "{answer:?}");
+    assert_eq!(answer.unsent_local.len(), 1, "{answer:?}");
+    assert_eq!(answer.unsent_local[0].items, Some(2), "{answer:?}");
+    assert_same_files(&before, &dir_bytes(a_dir.path()), "asking");
+    assert_eq!(gateway.writer(&vault_id()).0, epoch, "nothing was claimed");
+    assert_eq!(titles(&a_path).len(), 2);
+    assert!(status(&reopen(&a_path)).frozen, "it stays read-only");
+}
+
+/// **ONLY THE TAP REPLACES, AND THE OTHER PHONE IS FROZEN BY IT** (#1301).
+#[test]
+fn replacing_anyway_takes_the_vault_over_and_freezes_the_other_phone() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let a_dir = tempfile::tempdir().expect("a directory");
+    let b_dir = tempfile::tempdir().expect("a directory");
+    let (a_path, b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 1);
+    let asked = try_restore_replacing(a_dir.path(), &gateway, Vec::new()).expect("answers");
+    let consent = consent_of(&asked);
+
+    let done = try_restore_replacing(a_dir.path(), &gateway, vec![consent]).expect("restores");
+    assert_eq!(done.vaults.len(), 1, "{done:?}");
+    assert!(titles(&a_path).is_empty(), "the unsent change is gone");
+    let refused = try_drain(&b, quietly()).expect_err("the other phone moved");
+    assert_eq!(refused.code(), wire::ErrorCode::VaultMoved, "{refused}");
+    let taken = reopen(&a_path);
+    assert!(!status(&taken).frozen);
+    assert!(drain(&taken, at_home()).acked_at_ms.is_some());
+    for entry in std::fs::read_dir(a_path.parent().expect("a directory")).expect("lists") {
+        let name = entry.expect("an entry").file_name();
+        let name = name.to_string_lossy();
+        assert!(
+            !name.contains("replaced") && !name.ends_with(".swap"),
+            "{name} was left behind"
+        );
+    }
+}
+
+/// **THE PERMISSION IS FOR WHAT THE MEMBER WAS SHOWN** (#1301). A change made after the tap, or a
+/// backup other than the one shown, voids it: the restore asks again and replaces nothing.
+#[test]
+fn a_permission_for_what_was_shown_is_void_once_the_phone_or_the_backup_differs() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let a_dir = tempfile::tempdir().expect("a directory");
+    let b_dir = tempfile::tempdir().expect("a directory");
+    let (a_path, _b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 1);
+    let consent = consent_of(&try_restore_replacing(a_dir.path(), &gateway, Vec::new()).unwrap());
+
+    let mut other_backup = consent.clone();
+    other_backup.incoming_root[0] ^= 1;
+    let before = dir_bytes(a_dir.path());
+    let again = try_restore_replacing(a_dir.path(), &gateway, vec![other_backup]).expect("answers");
+    assert!(
+        again.vaults.is_empty() && again.unsent_local.len() == 1,
+        "{again:?}"
+    );
+    assert_same_files(&before, &dir_bytes(a_dir.path()), "another backup");
+
+    let a = reopen(&a_path);
+    a.with_vault(|vault| Ok(centraid_vault::testdoor::seed_backup_notes(vault, 1, 8)?))
+        .expect("a write that got in");
+    drop(a);
+    let before = dir_bytes(a_dir.path());
+    let again =
+        try_restore_replacing(a_dir.path(), &gateway, vec![consent.clone()]).expect("answers");
+    assert!(again.vaults.is_empty(), "{again:?}");
+    assert_eq!(again.unsent_local.len(), 1, "{again:?}");
+    assert!(
+        again.unsent_local[0]
+            .consent
+            .as_ref()
+            .expect("consent")
+            .local_writes
+            > consent.local_writes
+    );
+    assert_same_files(&before, &dir_bytes(a_dir.path()), "a changed phone");
+}
+
+/// **A PHONE THAT WAS NOT TOLD IT MOVED CANNOT BE REPLACED BY A PERMISSION** (#1301): every other
+/// restore still keeps the copy and refuses, whatever the request carries.
+#[test]
+fn a_permission_is_ignored_by_a_phone_nothing_took_the_vault_from() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let first_dir = tempfile::tempdir().expect("a directory");
+    let first = phone(first_dir.path());
+    pair(&first, &gateway);
+    note(&first, "Before", "written before");
+    drain(&first, at_home());
+    let here = tempfile::tempdir().expect("a directory");
+    let restored = restore(here.path(), &gateway);
+    let held = PathBuf::from(&restored.vaults[0].path);
+    let phone_now = reopen(&held);
+    note(&phone_now, "Unsent", "written since the last backup");
+    drop(phone_now);
+    let before = dir_bytes(here.path());
+    let forged = wire::UnsentConsent {
+        index: 0,
+        vault_id: restored.vaults[0].vault_id.clone(),
+        incoming_root: vec![0; 32],
+        local_writes: 1,
+    };
+    let again = try_restore_replacing(here.path(), &gateway, vec![forged]).expect("answers");
+    assert!(
+        again.vaults.is_empty() && again.unsent_local.is_empty(),
+        "{again:?}"
+    );
+    assert_eq!(again.unclaimed.len(), 1, "{again:?}");
+    assert_same_files(
+        &before,
+        &dir_bytes(here.path()),
+        "a phone nothing took the vault from",
+    );
+}
+
+/// **A FAILURE AFTER THE TAP LEAVES THE OLD COPY, AND RESTORE AGAIN ASKS AND FINISHES** (#1301).
+/// The claim landed, so the other phone is frozen too; this phone keeps its data, read-only. A
+/// second restore does not inherit the permission.
+#[test]
+fn a_failure_after_the_tap_keeps_the_old_copy_and_restoring_again_asks_again() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let a_dir = tempfile::tempdir().expect("a directory");
+    let b_dir = tempfile::tempdir().expect("a directory");
+    let (a_path, _b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 1);
+    let consent = consent_of(&try_restore_replacing(a_dir.path(), &gateway, Vec::new()).unwrap());
+    let before = dir_bytes(a_dir.path());
+    let marker = a_dir.path().join("centraid-dev-restore-adopt-fail");
+    std::fs::write(&marker, b"").expect("the marker is written");
+
+    let failed = try_restore_replacing(a_dir.path(), &gateway, vec![consent]).expect("answers");
+    assert!(failed.vaults.is_empty(), "{failed:?}");
+    assert!(
+        failed.unclaimed.iter().any(|vault| vault.claimed),
+        "{failed:?}"
+    );
+    assert_eq!(gateway.writer(&vault_id()).0, 4, "the claim landed");
+    std::fs::remove_file(&marker).expect("the marker goes");
+    let mut after = dir_bytes(a_dir.path());
+    after.retain(|(path, _)| !path.ends_with("centraid-dev-restore-adopt-fail"));
+    assert_same_files(&before, &after, "after the failure");
+    assert!(status(&reopen(&a_path)).frozen, "read-only, as it was");
+    assert_eq!(titles(&a_path).len(), 1, "its data is intact");
+
+    let second = try_restore_replacing(a_dir.path(), &gateway, Vec::new()).expect("answers");
+    assert!(
+        second.vaults.is_empty() && second.unsent_local.len() == 1,
+        "{second:?}"
+    );
+    let consent = consent_of(&second);
+    let finished = try_restore_replacing(a_dir.path(), &gateway, vec![consent]).expect("restores");
+    assert_eq!(finished.vaults.len(), 1, "{finished:?}");
+}
+
+/// **A COUNT THE LEDGER CANNOT STAND BEHIND IS NOT SAID** (#1301): a ledger that lost which items
+/// changed answers with no number.
+#[test]
+fn a_ledger_that_cannot_itemize_the_changes_gives_no_number() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let a_dir = tempfile::tempdir().expect("a directory");
+    let b_dir = tempfile::tempdir().expect("a directory");
+    let (a_path, _b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 1);
+    state(&a_path)
+        .connection()
+        .execute("UPDATE sync_meta SET reconciled_writes_floor = 1000000", [])
+        .expect("the ledger lost track");
+    let answer = try_restore_replacing(a_dir.path(), &gateway, Vec::new()).expect("answers");
+    assert_eq!(answer.unsent_local.len(), 1, "{answer:?}");
+    assert_eq!(answer.unsent_local[0].items, None, "{answer:?}");
 }

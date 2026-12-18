@@ -133,6 +133,8 @@ struct Backup {
     /// The keychain move the member asked for and has not answered yet: `Some(on)` while the
     /// confirm is up (owner, 2026-11-30). Nothing moves until they press Move.
     key_move: Option<bool>,
+    /// The "Use this phone instead" confirm is up on a vault another phone took over (#1301).
+    use_phone: bool,
     /// Secret batches wait their turn: one in flight at a time, so an answer
     /// finds its job.
     in_flight: Option<(Job, Vec<wire::SecretOp>)>,
@@ -159,6 +161,7 @@ impl Backup {
             foreground: true,
             found: false,
             key_move: None,
+            use_phone: false,
             notice: Notice::None,
             in_flight: None,
             waiting: VecDeque::new(),
@@ -510,6 +513,32 @@ impl Backup {
             },
             Some(B::KeyMoveCancelled(_)) => {
                 self.key_move = None;
+                Vec::new()
+            }
+            Some(B::UsePhonePressed(_)) => {
+                self.use_phone = self.frozen();
+                Vec::new()
+            }
+            Some(B::UsePhoneCancelled(_)) => {
+                self.use_phone = false;
+                Vec::new()
+            }
+            // CONTINUE IS THE ORDINARY RESTORE (#1301): the same door Home's restore opens, with
+            // its owner check, key, pairing code and verification. No second takeover path.
+            Some(B::UsePhoneConfirmed(_)) => {
+                if !std::mem::take(&mut self.use_phone) || !self.frozen() {
+                    return Vec::new();
+                }
+                ctx.post(
+                    crate::shell::HOME,
+                    wire::ScreenEvent {
+                        kind: Some(E::Home(wire::HomeEvent {
+                            kind: Some(wire::home_event::Kind::Restore(
+                                wire::home_event::RestorePressed {},
+                            )),
+                        })),
+                    },
+                );
                 Vec::new()
             }
             Some(B::KeyPromptAnswered(_)) => {
@@ -1116,6 +1145,27 @@ impl Backup {
                         warning: String::new(),
                     }
                 }),
+            use_phone_label: if frozen {
+                backup_home::use_phone_label(locale)
+            } else {
+                String::new()
+            },
+            use_phone: self.use_phone.then(|| {
+                let device = self.destinations().first().map_or_else(
+                    || backup_home::use_phone_device(locale),
+                    |destination| destination.label.clone(),
+                );
+                wire::Confirm {
+                    title: backup_home::use_phone_title(locale),
+                    body: fill(
+                        &backup_home::use_phone_body(locale),
+                        &[("device", device.as_str())],
+                    ),
+                    confirm_label: backup_home::use_phone_continue(locale),
+                    destructive: false,
+                    warning: String::new(),
+                }
+            }),
             pair_again_label: if any_pair_again {
                 words::backup_card_pair_again(locale)
             } else {

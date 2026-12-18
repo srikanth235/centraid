@@ -12,6 +12,8 @@ The 24 words recover keys. Data also requires a reachable gateway holding a rest
 
 Verify before taking over. Offer a verified older copy explicitly if the newest cannot open. Preserve divergent history and unique edits, including on reconnection. Only a genuine transfer of writing authority freezes the previous phone. A failed adoption needs a visible recovery path.
 
+A superseded phone may take the vault back only by the ordinary restore, started from its read-only Backup page ("Use this phone instead"): never a second takeover path (#1301, 2026-12-18). Changes that never reached the backup stop the restore first, with their count (items with changes, else "Some changes"); only the member's "Replace anyway" tap allows replacing them, for that one restore, and the permission is never stored, never survives a relaunch and never carries to a retry. It is void if the phone's writes or the backup's head changed since it was shown. A keyed vault's directory is named from its identity, for a found and a restore alike, so a restore lands on the copy already here; a second directory would bypass the unsent check. Every restore sets the old copy (vault, ledger, index and their side files) aside under a durable journal, deletes it only after the new vault is open, and puts it back on any earlier failure or kill, at the next launch too.
+
 Open the vault as soon as records are restored, even if media is unreachable. Resume interrupted work. Fetch thumbnails, then originals newest first or on demand (2026-11-23, #1209). Consult the [phone implementation](../../../crates/core/src/phone) and [restore tests](../../../crates/core/tests/suite/restore_edges.rs).
 
 ## Keeping or removing originals

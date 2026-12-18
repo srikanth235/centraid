@@ -171,6 +171,8 @@ struct Page {
     /// Whether the platform took a background window.
     background: bool,
     timers: Vec<(String, bool)>,
+    /// What the page said to other screens.
+    posts: Vec<(String, wire::ScreenEvent)>,
     /// What the phone said about alerts, shared by every turn as the runtime shares it.
     alerts: crate::kit::permission::AlertBoard,
 }
@@ -202,6 +204,7 @@ impl Page {
             jobs: Vec::new(),
             background: true,
             timers: Vec::new(),
+            posts: Vec::new(),
             alerts: crate::kit::permission::AlertBoard::default(),
         }
     }
@@ -227,6 +230,7 @@ impl Page {
             }
         }
         self.jobs.extend(done.jobs.into_iter().map(|(tag, _)| tag));
+        self.posts.extend(done.posts);
         self.effects.extend(effects);
     }
 
@@ -2314,6 +2318,89 @@ fn recovery_has_a_summary_and_a_restore_row_and_a_moved_vault_has_no_restore() {
     })
     .data();
     assert_eq!(moved.restore_label, "");
+}
+
+/// **#1301, boards BackupMovedOn and BackupUsePhone.** A moved vault offers "Use this phone
+/// instead"; it asks first, Cancel changes nothing, and Continue opens the ordinary restore.
+#[test]
+fn a_moved_vault_offers_to_use_this_phone_and_continue_is_the_ordinary_restore() {
+    let moved = || wire::BackupStatusResponse {
+        frozen: true,
+        ..paired()
+    };
+    assert_eq!(Page::open(paired()).data().use_phone_label, "");
+
+    let say = |page: &mut Page, kind| page.say(kind);
+    let mut page = Page::open(moved());
+    let data = page.data();
+    assert_eq!(data.use_phone_label, "Use this phone instead");
+    assert!(
+        data.use_phone.is_none(),
+        "nothing is asked until it is pressed"
+    );
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhonePressed(wire::backup_home_event::UsePhonePressed {}),
+    );
+    let ask = page.data().use_phone.expect("it asks first");
+    assert_eq!(ask.title, "Use this phone instead?");
+    assert!(
+        ask.body.ends_with("Your other phone becomes read-only."),
+        "{}",
+        ask.body
+    );
+    assert_eq!(ask.confirm_label, "Continue");
+    assert!(page.posts.is_empty());
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhoneCancelled(
+            wire::backup_home_event::UsePhoneCancelled {},
+        ),
+    );
+    assert!(page.data().use_phone.is_none() && page.posts.is_empty());
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhoneConfirmed(
+            wire::backup_home_event::UsePhoneConfirmed {},
+        ),
+    );
+    assert!(
+        page.posts.is_empty(),
+        "a confirm nobody asked for does nothing"
+    );
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhonePressed(wire::backup_home_event::UsePhonePressed {}),
+    );
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhoneConfirmed(
+            wire::backup_home_event::UsePhoneConfirmed {},
+        ),
+    );
+    assert!(
+        page.posts.iter().any(|(screen, event)| screen == crate::shell::HOME
+            && matches!(
+                &event.kind,
+                Some(E::Home(home)) if matches!(home.kind, Some(wire::home_event::Kind::Restore(_)))
+            )),
+        "{:?}",
+        page.posts
+    );
+    assert!(page.data().use_phone.is_none());
+
+    let mut live = Page::open(paired());
+    live.say(wire::backup_home_event::Kind::UsePhonePressed(
+        wire::backup_home_event::UsePhonePressed {},
+    ));
+    assert!(
+        live.data().use_phone.is_none(),
+        "a vault still here never asks"
+    );
 }
 
 // ---------------------------------------------------------------------------

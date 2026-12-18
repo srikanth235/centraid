@@ -1,9 +1,11 @@
 package dev.centraid.android.screens.backup
 
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.centraid.android.kit.KitGeometry
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
+import dev.centraid.android.kit.LocalChoiceStack
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.KitPillButton
 import android.content.Context
@@ -371,6 +373,24 @@ private fun BackupPage(
             // the way back, the same pairing page as the row below.
             if (model.pair_again_label.isNotEmpty()) {
                 CardPill(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
+            }
+            // THE WAY BACK ON A VAULT ANOTHER PHONE TOOK (BackupMovedOn, #1301): an outlined verb that
+            // asks first. Cancel, a swipe away and Back are one answer.
+            if (model.use_phone_label.isNotEmpty()) {
+                CompositionLocalProvider(LocalChoiceStack provides true) {
+                    OutlineButton(
+                        label = model.use_phone_label,
+                        testTag = "backup-use-phone",
+                        onPress = { onEvent(UsePhone.pressed) },
+                    )
+                }
+            }
+            model.use_phone?.let { asked ->
+                ConfirmSheet(
+                    confirm = asked,
+                    onConfirm = { onEvent(UsePhone.confirmed) },
+                    onDismiss = { onEvent(UsePhone.declined) },
+                )
             }
         }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
@@ -920,4 +940,11 @@ private fun Apps(rows: List<BackupAppRow>) {
         }
         if (index < rows.size - 1) RowRule()
     }
+}
+
+/** What "Use this phone instead" sends (#1301): only Continue confirms; Cancel, a swipe away and Back decline. */
+internal object UsePhone {
+    val pressed: BackupHomeEvent get() = BackupHomeEvent(use_phone_pressed = BackupHomeEvent.UsePhonePressed())
+    val confirmed: BackupHomeEvent get() = BackupHomeEvent(use_phone_confirmed = BackupHomeEvent.UsePhoneConfirmed())
+    val declined: BackupHomeEvent get() = BackupHomeEvent(use_phone_cancelled = BackupHomeEvent.UsePhoneCancelled())
 }

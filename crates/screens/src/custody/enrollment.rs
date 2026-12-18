@@ -100,6 +100,9 @@ pub enum Restored {
     Offer(Vec<door::OfferAt>),
     /// The restore cannot prove it holds the newest backup: asked, nothing restored (#1191, E8).
     Unproven(Vec<door::UnprovenAt>),
+    /// This phone's copy holds changes no backup has and the restore would replace it: asked,
+    /// nothing restored or claimed (#1301).
+    Unsent(Vec<door::UnsentAt>),
     /// A vault's claim landed (the old phone is stopped) but keeping it on this phone failed:
     /// nothing was kept, and restoring again finishes it.
     Unfinished,
@@ -123,6 +126,7 @@ impl fmt::Debug for Restored {
             Self::DidNotCheck => f.write_str("DidNotCheck"),
             Self::Offer(offers) => write!(f, "Offer({})", offers.len()),
             Self::Unproven(newest) => write!(f, "Unproven({})", newest.len()),
+            Self::Unsent(local) => write!(f, "Unsent({})", local.len()),
             Self::CantOpen => f.write_str("CantOpen"),
             Self::NewerBuild => f.write_str("NewerBuild"),
             Self::Refused(why) => write!(f, "Refused({why:?})"),
@@ -612,6 +616,45 @@ impl Job {
         Self::restoring(words, payload, false, true)
     }
 
+    /// The member's "Replace anyway" for exactly what the stop showed: carried by this one job
+    /// only, so a retry is built without it and asks again.
+    pub fn with_unsent_permission(mut self, permission: Vec<wire::UnsentConsent>) -> Self {
+        match &mut self.0 {
+            Flow::Restore(job) => job.replace_unsent = permission,
+            Flow::Held(job) => job.replace_unsent = permission,
+            _ => {}
+        }
+        self
+    }
+
+    /// What a restore carries of the member's answers: older, unproven, their consents, and the
+    /// permission to replace unsent changes.
+    #[cfg(test)]
+    pub(super) fn answers(
+        &self,
+    ) -> (
+        bool,
+        bool,
+        Vec<wire::RestoreConsent>,
+        Vec<wire::UnsentConsent>,
+    ) {
+        match &self.0 {
+            Flow::Restore(job) => (
+                job.use_older,
+                job.confirm_unproven,
+                job.consents.clone(),
+                job.replace_unsent.clone(),
+            ),
+            Flow::Held(job) => (
+                job.use_older,
+                job.confirm_unproven,
+                job.consents.clone(),
+                job.replace_unsent.clone(),
+            ),
+            _ => panic!("not a restore"),
+        }
+    }
+
     pub fn with_consents(mut self, consents: Vec<wire::RestoreConsent>) -> Self {
         match &mut self.0 {
             Flow::Restore(job) => job.consents = consents,
@@ -629,6 +672,7 @@ impl Job {
     ) -> Self {
         Self(Flow::Restore(Box::new(RestoreJob {
             consents: Vec::new(),
+            replace_unsent: Vec::new(),
             use_older,
             confirm_unproven,
             words,
@@ -665,6 +709,7 @@ impl Job {
     fn holding(payload: &str, use_older: bool, confirm_unproven: bool) -> Self {
         Self(Flow::Held(Box::new(Held {
             consents: Vec::new(),
+            replace_unsent: Vec::new(),
             use_older,
             confirm_unproven,
             asking: None,
@@ -851,6 +896,7 @@ enum RestoreStage {
 
 struct RestoreJob {
     consents: Vec<wire::RestoreConsent>,
+    replace_unsent: Vec<wire::UnsentConsent>,
     /// The member took the older backup that was offered.
     use_older: bool,
     /// The member went ahead without proof of the newest.
@@ -899,6 +945,7 @@ impl RestoreJob {
                     request.use_older = self.use_older;
                     request.confirm_unproven = self.confirm_unproven;
                     request.consents = self.consents.clone();
+                    request.replace_unsent = self.replace_unsent.clone();
                     self.stage = RestoreStage::Asked;
                     return Step::Ask(Ask::Restore(request));
                 }
@@ -915,6 +962,9 @@ impl RestoreJob {
                     // A NEWEST IT CANNOT PROVE claims and restores nothing either.
                     if answer.vaults.is_empty() && !answer.unproven.is_empty() {
                         return done(Restored::Unproven(answer.unproven));
+                    }
+                    if answer.vaults.is_empty() && !answer.unsent.is_empty() {
+                        return done(Restored::Unsent(answer.unsent));
                     }
                     if answer.vaults.is_empty()
                         && answer.unclaimed.iter().any(|vault| vault.claimed)
@@ -1010,6 +1060,7 @@ enum HeldStage {
 
 struct Held {
     consents: Vec<wire::RestoreConsent>,
+    replace_unsent: Vec<wire::UnsentConsent>,
     use_older: bool,
     confirm_unproven: bool,
     /// An older backup offered, or a newest unproven: the member decides before anything lands.
@@ -1080,6 +1131,7 @@ impl Held {
                     request.use_older = self.use_older;
                     request.confirm_unproven = self.confirm_unproven;
                     request.consents = self.consents.clone();
+                    request.replace_unsent = self.replace_unsent.clone();
                     self.stage = HeldStage::Asked;
                     return Step::Ask(Ask::Restore(request));
                 }
@@ -1111,11 +1163,17 @@ impl Held {
                                 }
                             }
                         }
-                        Ok(answer) if !answer.offers.is_empty() || !answer.unproven.is_empty() => {
+                        Ok(answer)
+                            if !answer.offers.is_empty()
+                                || !answer.unproven.is_empty()
+                                || !answer.unsent.is_empty() =>
+                        {
                             if let Some((_, label)) = &self.targets[self.at].own {
                                 self.missing.push(label.clone());
                             }
-                            self.asking.get_or_insert(if answer.offers.is_empty() {
+                            self.asking.get_or_insert(if !answer.unsent.is_empty() {
+                                Restored::Unsent(answer.unsent)
+                            } else if answer.offers.is_empty() {
                                 Restored::Unproven(answer.unproven)
                             } else {
                                 Restored::Offer(answer.offers)

@@ -280,11 +280,26 @@ struct WordsEntryView: View {
                 // RestoreUnfinished): the verb tonal, another backup device outlined under it, and
                 // the way out as a link.
                 if answering {
-                    if !state.primaryLabel.isEmpty {
-                        WordsTonalButton(label: state.primaryLabel, identifier: "words-enter-primary") {
-                            send(Self.event { $0.primary = .init() })
+                    // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301):
+                    // Cancel is the easy key, tonal and first; Replace anyway is the outlined red
+                    // one under it.
+                    if state.primaryDestructive, !state.secondaryLabel.isEmpty {
+                        WordsTonalButton(label: state.secondaryLabel, identifier: "words-enter-leave") {
+                            send(Self.event { $0.secondary = .init() })
                         }
-                        .disabled(!state.primaryEnabled)
+                    }
+                    if !state.primaryLabel.isEmpty {
+                        if state.primaryDestructive {
+                            KitInkButton(label: state.primaryLabel, destructive: true, identifier: "words-enter-primary") {
+                                send(Self.event { $0.primary = .init() })
+                            }
+                            .disabled(!state.primaryEnabled)
+                        } else {
+                            WordsTonalButton(label: state.primaryLabel, identifier: "words-enter-primary") {
+                                send(Self.event { $0.primary = .init() })
+                            }
+                            .disabled(!state.primaryEnabled)
+                        }
                     }
                     if !state.anotherLabel.isEmpty {
                         KitOutlineButton(label: state.anotherLabel) {
@@ -294,7 +309,7 @@ struct WordsEntryView: View {
                         .background(Surface.card, in: KitPillShape())
                         .accessibilityIdentifier("words-another")
                     }
-                    if !state.secondaryLabel.isEmpty {
+                    if !state.secondaryLabel.isEmpty, !state.primaryDestructive {
                         KitLink(label: state.secondaryLabel, tint: Surface.ink, identifier: "words-enter-leave") {
                             send(Self.event { $0.secondary = .init() })
                         }

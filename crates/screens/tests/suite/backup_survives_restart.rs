@@ -22,13 +22,13 @@ use vault_support::*;
 use wire::pair_laptop_event::Kind as P;
 use wire::screen_event::Kind as E;
 
-struct Gateway {
+pub(crate) struct Gateway {
     runtime: tokio::runtime::Runtime,
     _dir: tempfile::TempDir,
     spawned: Spawned,
 }
 
-fn gateway() -> Gateway {
+pub(crate) fn gateway() -> Gateway {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -46,7 +46,7 @@ fn gateway() -> Gateway {
 }
 
 impl Gateway {
-    fn payload(&self) -> String {
+    pub(crate) fn payload(&self) -> String {
         let _ = &self.runtime;
         self.spawned.payload().to_json()
     }

@@ -59,6 +59,7 @@ mod vault_home;
 mod vault_restore_pairing;
 mod vault_restore_preparation;
 mod vault_shelf;
+mod vault_taken_back;
 mod words_enter;
 mod words_make;
 mod words_show;

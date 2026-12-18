@@ -22,6 +22,18 @@ pub struct Done {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
+impl Refused {
+    /// What a room says for `error`: the core's own words, except for a vault that moved to
+    /// another phone, whose error is written for a log.
+    #[must_use]
+    pub fn of(error: &centraid_core::CoreError) -> Self {
+        Self(match error {
+            centraid_core::CoreError::VaultMoved { .. } => error.sentence(),
+            other => other.to_string(),
+        })
+    }
+}
+
 /// A floating room date/time resolved using the open vault's time zone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRoomMoment {

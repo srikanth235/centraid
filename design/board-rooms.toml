@@ -943,6 +943,12 @@ reach = "manual: needs a system text-size setting, not a launch"
 [BackupMovedOn]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[BackupUsePhone]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreUnsent]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [BackupPaused]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 

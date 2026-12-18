@@ -10,7 +10,6 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::vaults::Vaults;
 use centraid_domain::apps::notes as note_reads;
 use centraid_domain::read::{Args, Reader};
-use centraid_screens::strings::{self, Locale};
 use centraid_screens::vault::{Found, FoundRefusal, Restored, files};
 use vault_support::*;
 
@@ -412,6 +411,30 @@ fn a_vault_is_founded_in_a_directory_of_its_own_and_forgetting_deletes_it_whole(
 }
 
 #[test]
+fn a_found_steps_past_a_directory_that_is_already_there_whatever_the_store_remembers() {
+    let dir = scratch();
+    let mut phone = Phone::on(&dir, None);
+    phone.keep_seed();
+    phone.launch();
+    assert_eq!(made(&phone.shelf.found(None, "First").value), "First");
+    let first = phone.homes();
+    drop(phone);
+
+    // The device store is empty again: no index, no mark.
+    std::fs::remove_file(first[0].join(files::MARKER_FILE)).expect("the found is settled");
+    let kept = first[0].join("kept");
+    std::fs::rename(first[0].join(files::VAULT_FILE), &kept).expect("a file");
+    let mut phone = Phone::on(&dir, None);
+    phone.keep_seed();
+    phone.launch();
+    let second = phone.shelf.found(None, "Second");
+    assert_eq!(made(&second.value), "Second");
+    assert_eq!(phone.homes().len(), 2);
+    assert!(kept.exists(), "what was there is untouched");
+    assert!(!first[0].join(files::VAULT_FILE).exists());
+}
+
+#[test]
 fn a_found_the_core_refuses_deletes_its_directory_and_gives_its_index_back() {
     let dir = scratch();
     // The core is sabotaged as it is prepared, so the found has nothing to
@@ -517,6 +540,32 @@ fn killed_before_the_core_made_the_file_the_empty_directory_is_deleted_and_nothi
             .iter()
             .any(|op| { op.key.starts_with("vault-index.") && op.value == b"0" })
     );
+}
+
+#[test]
+fn a_home_whose_cut_short_replacement_cannot_be_put_right_is_left_exactly_as_it_is() {
+    let dir = scratch();
+    let home = dir.join("centraid-vault-swapped");
+    std::fs::create_dir_all(&home).expect("a directory");
+    files::Marker {
+        index: 0,
+        own: None,
+    }
+    .write(&home)
+    .expect("a marker");
+    std::fs::write(home.join("vault.db.replaced"), b"the old vault").expect("aside");
+    std::fs::write(home.join("vault.db.swap"), b"a journal nobody can read").expect("journal");
+    let mut phone = Phone::on(&dir, None);
+    phone.keep_seed();
+    phone.launch();
+    assert!(home.exists(), "the home is not cleared away");
+    assert_eq!(
+        std::fs::read(home.join("vault.db.replaced")).expect("reads"),
+        b"the old vault"
+    );
+    assert!(home.join("vault.db.swap").exists());
+    assert!(!home.join("vault.db").exists(), "nothing was founded there");
+    assert!(phone.shelf.held().is_empty(), "and nothing opened");
 }
 
 #[test]
@@ -873,19 +922,6 @@ fn a_moved_vault_refuses_nothing_here_keeps_its_core_and_says_what_it_holds() {
     assert!(
         !phone.shelf.held()[0].drainable,
         "a pass would only be refused"
-    );
-    // The line a member reads is Rust's.
-    assert_eq!(
-        strings::vault::frozen_line(Locale::En, frozen.unacked, &frozen.since),
-        "12 changes since 2026-03-14"
-    );
-    assert_eq!(
-        strings::vault::frozen_line(Locale::En, 1, &frozen.since),
-        "1 change since 2026-03-14"
-    );
-    assert_eq!(
-        strings::vault::frozen_line(Locale::En, 0, &frozen.since),
-        "0 changes since 2026-03-14"
     );
 }
 

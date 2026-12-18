@@ -12,6 +12,28 @@ import SwiftUI
 // choice of whether the rule's sentences are open. The Android twin is `BackupScreens.kt`.
 
 /// THE BACKUP PAGE.
+/// What "Use this phone instead" sends (#1301). Dismissing the ask by Cancel, a swipe or Back is
+/// one answer, `declined`; nothing but Continue sends `confirmed`.
+enum BackupUsePhone {
+    static var pressed: Centraid_Core_V1_BackupHomeEvent {
+        var event = Centraid_Core_V1_BackupHomeEvent()
+        event.usePhonePressed = .init()
+        return event
+    }
+
+    static var confirmed: Centraid_Core_V1_BackupHomeEvent {
+        var event = Centraid_Core_V1_BackupHomeEvent()
+        event.usePhoneConfirmed = .init()
+        return event
+    }
+
+    static var declined: Centraid_Core_V1_BackupHomeEvent {
+        var event = Centraid_Core_V1_BackupHomeEvent()
+        event.usePhoneCancelled = .init()
+        return event
+    }
+}
+
 struct BackupHomeView: View {
     let state: Centraid_Core_V1_BackupHomeState
     @ObservedObject var shell: ShellModel
@@ -175,6 +197,22 @@ struct BackupHomeView: View {
                         onDismiss: { send(event { $0.keyMoveCancelled = .init() }) }
                     )
                 }
+                // USING THIS PHONE INSTEAD ASKS FIRST (BackupUsePhone, #1301): Cancel, a swipe away
+                // and Back are the same answer, and only Continue confirms.
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.hasUsePhone },
+                        set: { open in
+                            if !open { send(BackupUsePhone.declined) }
+                        }
+                    )
+                ) {
+                    ConfirmSheet(
+                        model.usePhone,
+                        onConfirm: { send(BackupUsePhone.confirmed) },
+                        onDismiss: { send(BackupUsePhone.declined) }
+                    )
+                }
         )
     }
 
@@ -327,6 +365,12 @@ struct BackupHomeView: View {
                 .buttonStyle(.plain)
                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
                 .accessibilityIdentifier(act.id)
+            }
+            // THE WAY BACK ON A VAULT ANOTHER PHONE TOOK (BackupMovedOn, #1301): an outlined verb.
+            if !model.usePhoneLabel.isEmpty {
+                KitOutlineButton(label: model.usePhoneLabel) { send(BackupUsePhone.pressed) }
+                    .environment(\.inChoiceStack, true)
+                    .accessibilityIdentifier("backup-use-phone")
             }
         }
         .padding(16)

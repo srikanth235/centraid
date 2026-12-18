@@ -505,6 +505,10 @@ impl Core {
             _ => None,
         };
         if !without_vault && let Some(shelf) = shelf_config.as_ref() {
+            recover_shelf(&shelf.dir);
+        }
+        Self::recover_replacement(&path)?;
+        if !without_vault && let Some(shelf) = shelf_config.as_ref() {
             refuse_a_damaged_shelf(&shelf.dir)?;
         }
         let founded = path.exists();
@@ -599,6 +603,17 @@ impl Core {
         handle.start_index_drain();
         handle.start_revision_tidy();
         Ok(handle)
+    }
+
+    /// Put right a replacement of the vault at `vault_file` that a crash cut short: the old copy
+    /// comes back, or the deletion of the old copy is finished. Runs before the file is opened.
+    ///
+    /// # Errors
+    /// A file that could not be moved or removed; calling again continues. A swap this process
+    /// is running is left alone. The caller must neither open, found nor clear away the vault
+    /// while this refuses.
+    pub fn recover_replacement(vault_file: &std::path::Path) -> Result<()> {
+        crate::phone::swap::recover_at_launch(vault_file)
     }
 
     /// Open (or create) the file and put the content store beside it.
@@ -1696,30 +1711,74 @@ impl HandleState {
         body(held.as_ref())
     }
 
+    /// The open core over `path`, woken if it rests. Found by its file: the shelf knows a vault by
+    /// its owner's person row, never by the identity a restore works under.
+    fn core_over(&self, path: &std::path::Path) -> Option<Handle> {
+        if self.path == path {
+            return Handle::of(self);
+        }
+        let vaults = self.vaults.get().filter(|_| path.exists())?;
+        let over = |core: &Handle| core.path() == path;
+        vaults.awake().into_iter().find(over).or_else(|| {
+            vaults
+                .held()
+                .iter()
+                .filter_map(|held| vaults.core_of(&held.vault_id))
+                .find(over)
+        })
+    }
+
+    /// Refuse, before anything is claimed, a vault this phone has open in a directory other than
+    /// `home`: the restore would lay a second copy beside it and never see its unsent changes.
+    ///
+    /// # Errors
+    /// [`CoreError::Invariant`] when it is.
+    pub(crate) fn refuse_a_vault_held_elsewhere(
+        &self,
+        keyring: &crate::phone::Keyring,
+        home: &std::path::Path,
+    ) -> Result<()> {
+        let Some(vaults) = self.vaults.get() else {
+            return Ok(());
+        };
+        let identity = keyring.vault_hex();
+        let elsewhere = vaults.awake().into_iter().any(|core| {
+            core.vault_hex().as_ref() == Some(&identity) && core.path().parent() != Some(home)
+        });
+        if elsewhere {
+            return Err(CoreError::Invariant {
+                context: "the vault this phone holds is not in its own directory".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn install_restored_file<T>(
         &self,
-        vault_id: &str,
         path: &std::path::Path,
         paired: &crate::phone::pair::GrantedToken,
         cancellation: Option<&Cancellation>,
         install: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        let target = self
-            .vaults
-            .get()
-            .and_then(|vaults| vaults.core_of(vault_id))
-            .or_else(|| (self.path == path).then(|| Handle::of(self)).flatten());
+        let target = self.core_over(path);
         let Some(target) = target else {
             if let Some(stop) = cancellation {
                 stop.check()?;
             }
-            return install();
+            let answer = install();
+            if answer.is_ok() {
+                if let Err(error) = crate::phone::swap::opened(path) {
+                    if let Err(recovery) = crate::phone::swap::recover(path) {
+                        tracing::error!(%recovery, "the replaced copy could not be put back; launch will");
+                    }
+                    return Err(error);
+                }
+                if let Err(error) = crate::phone::swap::settle(path) {
+                    tracing::error!(%error, "the replaced copy was not deleted; launch will");
+                }
+            }
+            return answer;
         };
-        if target.path != path {
-            return Err(CoreError::Invariant {
-                context: "the held vault's restore path changed".to_owned(),
-            });
-        }
         target.file_generation.fetch_add(1, Ordering::SeqCst);
         target.check_progress.ask_stop();
         target.staging.cancel_library_source(None);
@@ -1744,37 +1803,69 @@ impl HandleState {
             return Err(error.into());
         }
         let answer = install();
-        *slot = Some(Core::open_vault(
-            path,
-            true,
-            false,
-            target.stamp.as_ref(),
-            bytes.as_ref(),
-        )?);
-        let state = target.plane.state()?;
+        let open = || Core::open_vault(path, true, false, target.stamp.as_ref(), bytes.as_ref());
+        // The journal goes first: a file opened while it stands is undone by the next launch,
+        // with whatever the member wrote to it.
+        let reopen_old = || crate::phone::swap::recover(path).and_then(|()| open());
+        let refused = if answer.is_ok() {
+            open()
+                .and_then(|vault| match crate::phone::swap::opened(path) {
+                    Ok(()) => Ok(vault),
+                    Err(error) => {
+                        let _ = vault.close();
+                        Err(error)
+                    }
+                })
+                .map(|vault| *slot = Some(vault))
+                .err()
+        } else {
+            None
+        };
+        if slot.is_none() {
+            match reopen_old() {
+                Ok(vault) => *slot = Some(vault),
+                Err(recovery) => {
+                    tracing::error!(%recovery, "the replaced copy could not be put back; launch will");
+                    return match refused {
+                        Some(error) => Err(error),
+                        None => answer,
+                    };
+                }
+            }
+        }
+        if let Some(error) = refused {
+            return Err(error);
+        }
         let gateway_id = paired.gateway_id.hex();
-        if let Some(mut gateway) = state
-            .gateway(&gateway_id)
-            .map_err(crate::phone::plane_error)?
-            && gateway.epoch != paired.epoch
-        {
-            gateway.epoch = paired.epoch;
+        let bookkeeping = || -> Result<()> {
+            let state = target.plane.state()?;
+            if let Some(mut gateway) = state
+                .gateway(&gateway_id)
+                .map_err(crate::phone::plane_error)?
+                && gateway.epoch != paired.epoch
+            {
+                gateway.epoch = paired.epoch;
+                state
+                    .add_gateway(&gateway)
+                    .map_err(crate::phone::plane_error)?;
+            }
+            let now = slot.as_ref().map_or(0, |vault| {
+                u64::try_from(vault.clock().now_ms()).unwrap_or(0)
+            });
             state
-                .add_gateway(&gateway)
+                .set_reach(
+                    &gateway_id,
+                    centraid_vault::backup::state::Reach::Ok,
+                    None,
+                    now,
+                )
                 .map_err(crate::phone::plane_error)?;
+            Ok(())
+        };
+        if let Err(error) = bookkeeping() {
+            tracing::error!(%error, "the restored vault's gateway record was not updated");
         }
         let mut tokens = crate::phone::link::Tokens::new();
-        let now = slot.as_ref().map_or(0, |vault| {
-            u64::try_from(vault.clock().now_ms()).unwrap_or(0)
-        });
-        state
-            .set_reach(
-                &gateway_id,
-                centraid_vault::backup::state::Reach::Ok,
-                None,
-                now,
-            )
-            .map_err(crate::phone::plane_error)?;
         tokens.insert(gateway_id, paired.token);
         target.plane.restored(tokens);
         target
@@ -1795,6 +1886,11 @@ impl HandleState {
             .locker_epoch
             .store(next_locker_epoch(), Ordering::SeqCst);
         drop(slot);
+        if answer.is_ok()
+            && let Err(error) = crate::phone::swap::settle(path)
+        {
+            tracing::error!(%error, "the replaced copy was not deleted; launch will");
+        }
         answer
     }
 
@@ -1884,6 +1980,7 @@ impl HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return front.command_as(name, input, invoke_key, quiet);
         }
+        self.refuse_if_moved()?;
         let call = crate::api::Invocation {
             name: name.to_owned(),
             input: serde_json::to_vec(input).map_err(|error| CoreError::Invariant {
@@ -1901,6 +1998,26 @@ impl HandleState {
             self.fold_wal_if_oversized(vault);
             Ok(outcome)
         })
+    }
+
+    /// Whether another phone took this vault over and this phone has heard it (#1301): the one
+    /// check every member or background write goes through.
+    pub(crate) fn moved_here(&self) -> bool {
+        matches!(crate::act::moved_epoch(&self.plane), Ok(Some(_)))
+    }
+
+    /// The refusal a write gets once this phone knows the vault moved.
+    ///
+    /// # Errors
+    /// [`CoreError::VaultMoved`] once the ledger knows; the ledger's own refusal.
+    pub(crate) fn refuse_if_moved(&self) -> Result<()> {
+        match crate::act::moved_epoch(&self.plane)? {
+            Some(epoch) => Err(CoreError::VaultMoved {
+                current_epoch: epoch,
+                moved_at_ms: 0,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// THE DOOR A CHAT'S NATIVE SESSION READS AND WRITES THROUGH (#1088).
@@ -3695,6 +3812,9 @@ impl HandleState {
         version_token: &str,
     ) -> Result<()> {
         use serde_json::{Value, json};
+        if self.moved_here() {
+            return Ok(());
+        }
         let Some(candidate) = ledger
             .candidate_by_source_key(source_key)
             .map_err(crate::phone::plane_error)?
@@ -4299,6 +4419,26 @@ fn request_kind(request: &wire::Request) -> RequestKind {
 const MAX_SHELF_SCAN_DIRS: usize = 64;
 const MAX_SIBLING_SHELF_PROBES: usize = 4;
 
+/// One home that cannot be put right does not stop the others: it is left as it is, and the
+/// shelf's own survey skips it.
+fn recover_shelf(dir: &std::path::Path) {
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut homes: Vec<std::path::PathBuf> = listing
+        .flatten()
+        .take(MAX_SHELF_SCAN_DIRS)
+        .map(|entry| entry.path())
+        .filter(|home| home.is_dir())
+        .collect();
+    homes.sort();
+    for home in homes {
+        if let Err(error) = Core::recover_replacement(&home.join("vault.db")) {
+            tracing::error!(%error, home = %home.display(), "a cut-short replacement of a vault could not be put right; it is left as it is");
+        }
+    }
+}
+
 /// **A DAMAGED VAULT ON A SHELF WITH NONE THAT OPENS IS THE OPEN'S ANSWER** (#1214, S-1): the
 /// shelf skips a file that will not open, and a shelf with nothing on it is first run, which would
 /// found a new vault over the member's. So the door answers `Damaged`, the shell draws the damaged
@@ -4531,20 +4671,13 @@ mod tests {
         let restore = scratch.handle.clone();
         let path = restore.path().to_owned();
         let restore_thread = std::thread::spawn(move || {
-            restore.install_restored_file(
-                "held",
-                &path,
-                &paired,
-                Some(&restore_cancellation),
-                || {
-                    checked_tx.send(()).expect("final held-file check");
-                    install_rx.recv().expect("install permitted");
-                    std::fs::rename(&path, path.with_extension("previous.db"))
-                        .expect("old file aside");
-                    std::fs::rename(incoming, &path).expect("restored file installs");
-                    Ok(())
-                },
-            )
+            restore.install_restored_file(&path, &paired, Some(&restore_cancellation), || {
+                checked_tx.send(()).expect("final held-file check");
+                install_rx.recv().expect("install permitted");
+                std::fs::rename(&path, path.with_extension("previous.db")).expect("old file aside");
+                std::fs::rename(incoming, &path).expect("restored file installs");
+                Ok(())
+            })
         });
         checked_rx.recv().expect("restore owns the writer slot");
         let writer = scratch.handle.clone();
@@ -4604,6 +4737,262 @@ mod tests {
                 .expect("held gateway")
                 .epoch,
             2
+        );
+    }
+
+    fn token() -> crate::phone::pair::GrantedToken {
+        crate::phone::pair::GrantedToken {
+            token: centraid_gateway::rules::ids::Token::from_bytes([0x32; 32]),
+            epoch: 2,
+            gateway_id: centraid_gateway::rules::ids::GatewayId::from_bytes([0x52; 32]),
+        }
+    }
+
+    fn note_count(handle: &Handle) -> usize {
+        handle
+            .with_vault(|vault| {
+                Ok(vault.read(|connection| {
+                    Ok(centraid_vault::testdoor::note_titles(connection).len())
+                })?)
+            })
+            .expect("the handle holds an open vault")
+    }
+
+    #[test]
+    fn a_restored_file_that_will_not_open_brings_the_old_copy_back_and_leaves_the_handle_open() {
+        let scratch = Scratch::founded();
+        let path = scratch.handle.path().to_owned();
+        scratch
+            .handle
+            .with_vault(|vault| Ok(centraid_vault::testdoor::seed_backup_notes(vault, 1, 8)?))
+            .expect("an unsent note");
+        let notes = note_count(&scratch.handle);
+        assert!(notes > 0);
+        let _ = scratch.handle.plane.state().expect("a ledger exists");
+        scratch
+            .handle
+            .open_own_bytes(scratch.dir.join("vault.bytes"))
+            .expect("a byte store");
+        let photo = scratch
+            .handle
+            .bytes()
+            .expect("the store")
+            .store()
+            .put_bytes(b"bytes only the unsent change names")
+            .expect("stored")
+            .hash;
+
+        let answer = scratch
+            .handle
+            .install_restored_file(&path, &token(), None, || {
+                crate::phone::swap::begin(&path)?;
+                assert!(
+                    scratch
+                        .handle
+                        .bytes()
+                        .expect("the store")
+                        .store()
+                        .is_complete(photo)
+                        .expect("reads"),
+                    "the bytes stay while the old copy is set aside"
+                );
+                std::fs::write(&path, b"not a database").expect("a file that will not open");
+                crate::phone::swap::placed(&path)?;
+                Ok(())
+            });
+
+        assert!(
+            answer.is_err(),
+            "a restored file that will not open is refused"
+        );
+        assert_eq!(
+            note_count(&scratch.handle),
+            notes,
+            "the old copy is open again"
+        );
+        assert!(
+            scratch
+                .handle
+                .bytes()
+                .expect("the store")
+                .store()
+                .is_complete(photo)
+                .expect("reads"),
+            "the bytes of the unsent change are still there"
+        );
+        assert!(
+            scratch.handle.plane.state_path().exists(),
+            "its ledger came back"
+        );
+        let mut left: Vec<String> = std::fs::read_dir(&scratch.dir)
+            .expect("lists")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.contains("replaced") || name.contains("swap"))
+            .collect();
+        left.sort();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn the_old_copy_is_deleted_only_once_the_restored_one_is_open() {
+        let scratch = Scratch::founded();
+        let path = scratch.handle.path().to_owned();
+        let incoming = scratch.dir.join("incoming.db");
+        let vault = Vault::create(&incoming).expect("restored file");
+        vault.found("Restored", "Owner").expect("restored vault");
+        vault.finish().expect("pristine restored file");
+        let aside = path.with_file_name("vault.db.replaced");
+
+        let answer = scratch
+            .handle
+            .install_restored_file(&path, &token(), None, || {
+                crate::phone::swap::begin(&path)?;
+                std::fs::rename(&incoming, &path).expect("restored file installs");
+                crate::phone::swap::placed(&path)?;
+                assert!(
+                    aside.exists(),
+                    "the old copy still exists while the new one installs"
+                );
+                Ok(())
+            });
+
+        answer.expect("installs");
+        assert!(
+            !aside.exists(),
+            "the old copy goes once the new one is open"
+        );
+        assert!(!path.with_file_name("vault.db.swap").exists());
+        let _ = note_count(&scratch.handle);
+    }
+
+    #[test]
+    fn a_failed_restore_that_cannot_be_undone_opens_nothing_until_launch() {
+        let scratch = Scratch::founded();
+        let path = scratch.handle.path().to_owned();
+        let incoming = scratch.dir.join("incoming.db");
+        let vault = Vault::create(&incoming).expect("restored file");
+        vault.found("Restored", "Owner").expect("restored vault");
+        vault.finish().expect("pristine restored file");
+        let journal = path.with_file_name("vault.db.swap");
+
+        let answer: Result<()> =
+            scratch
+                .handle
+                .install_restored_file(&path, &token(), None, || {
+                    crate::phone::swap::begin(&path)?;
+                    std::fs::rename(&incoming, &path).expect("restored file installs");
+                    std::fs::write(&journal, b"unreadable").expect("a journal nobody can read");
+                    Err(CoreError::Invariant {
+                        context: "the restore failed".to_owned(),
+                    })
+                });
+
+        assert!(answer.is_err());
+        assert!(
+            scratch.handle.with_vault(|_| Ok(())).is_err(),
+            "a copy the next launch replaces takes no writes"
+        );
+        assert!(path.with_file_name("vault.db.replaced").exists());
+        assert!(journal.exists(), "launch still has the swap to put right");
+    }
+
+    #[test]
+    fn a_launch_after_a_kill_between_the_set_aside_and_the_install_finds_the_old_vault() {
+        let scratch = Scratch::founded();
+        let path = scratch.handle.path().to_owned();
+        scratch
+            .handle
+            .with_vault(|vault| Ok(centraid_vault::testdoor::seed_backup_notes(vault, 1, 8)?))
+            .expect("an unsent note");
+        let notes = note_count(&scratch.handle);
+        let _ = scratch.handle.plane.state().expect("a ledger exists");
+        scratch.handle.close();
+        crate::phone::swap::begin(&path).expect("set aside, then the process died");
+        crate::phone::swap::forget_running(&path);
+        assert!(!path.exists(), "no vault stands where it was");
+
+        let relaunched = Core::open(CoreConfig::new(&path).opening_existing()).expect("opens");
+        assert_eq!(note_count(&relaunched), notes, "the old vault is back");
+    }
+
+    #[test]
+    fn a_recovery_that_fails_leaves_every_file_and_founds_nothing() {
+        let dir = centraid_ontology::scratch::scratch_dir().join("recovery-fails");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let path = dir.join("vault.db");
+        std::fs::write(dir.join("vault.db.replaced"), b"the old vault").expect("aside");
+        std::fs::write(dir.join("vault.db.swap"), b"a journal nobody can read").expect("journal");
+        let before: Vec<_> = std::fs::read_dir(&dir)
+            .expect("lists")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect();
+
+        assert!(
+            Core::open(CoreConfig::new(&path)).is_err(),
+            "it refuses to open"
+        );
+        assert!(!path.exists(), "and founds nothing");
+        let mut after: Vec<_> = std::fs::read_dir(&dir)
+            .expect("lists")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect();
+        let mut before = before;
+        before.sort();
+        after.sort();
+        assert_eq!(before, after);
+        assert_eq!(
+            std::fs::read(dir.join("vault.db.replaced")).expect("reads"),
+            b"the old vault"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovery_runs_on_the_shelf_before_a_vault_there_is_judged_damaged() {
+        let dir = centraid_ontology::scratch::scratch_dir().join("recover-before-judging");
+        std::fs::create_dir_all(dir.join("01-home")).expect("a home");
+        let path = dir.join("01-home").join("vault.db");
+        let old = centraid_vault::Vault::create(&path).expect("creates");
+        old.found("Old", "Owner").expect("founds");
+        old.finish().expect("finishes");
+        crate::phone::swap::begin(&path).expect("set aside");
+        std::fs::write(&path, vec![0xa5; 32 * 1024]).expect("a new vault that will not open");
+        crate::phone::swap::placed(&path).expect("placed");
+        crate::phone::swap::forget_running(&path);
+        let _ = std::fs::remove_file(dir.join("shelf.foreground"));
+
+        recover_shelf(&dir);
+        refuse_a_damaged_shelf(&dir).expect("the old vault is back and is whole");
+        assert!(centraid_vault::Vault::open(&path).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_finished_restore_is_not_failed_by_a_deletion_left_for_launch() {
+        let scratch = Scratch::founded();
+        let path = scratch.handle.path().to_owned();
+        let incoming = scratch.dir.join("incoming.db");
+        let vault = Vault::create(&incoming).expect("restored file");
+        vault.found("Restored", "Owner").expect("restored vault");
+        vault.finish().expect("pristine restored file");
+
+        let answer = scratch
+            .handle
+            .install_restored_file(&path, &token(), None, || {
+                crate::phone::swap::begin(&path)?;
+                std::fs::rename(&incoming, &path).expect("restored file installs");
+                crate::phone::swap::placed(&path)?;
+                let aside = path.with_file_name("vault.db.replaced");
+                std::fs::remove_file(&aside).expect("the old copy");
+                std::fs::create_dir(&aside)
+                    .expect("a directory where the old copy was: it cannot be removed as a file");
+                Ok(())
+            });
+
+        answer.expect("the restore still succeeded");
+        assert!(
+            path.with_file_name("vault.db.swap").exists(),
+            "launch finishes the deletion"
         );
     }
 

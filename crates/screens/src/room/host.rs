@@ -294,7 +294,7 @@ fn latest_revision(
     ctx: &dyn RoomCtx,
     entity_id: &str,
 ) -> std::result::Result<Option<i64>, Refused> {
-    let reader = ctx.reader().map_err(|error| Refused(error.to_string()))?;
+    let reader = ctx.reader().map_err(|error| Refused::of(&error))?;
     let answer = reader
         .run(
             &centraid_domain::apps::entity::REVISION_HEAD,
@@ -347,7 +347,7 @@ impl CtxDoor<'_> {
                     .reason
                     .unwrap_or_else(|| words::act_refused(Locale::En)),
             )),
-            Err(error) => Err(Refused(error.to_string())),
+            Err(error) => Err(Refused::of(&error)),
         }
     }
 
@@ -441,19 +441,19 @@ impl Door for CtxDoor<'_> {
     fn stage_export(&self, bytes: &[u8]) -> std::result::Result<String, Refused> {
         self.ctx
             .stage_room_file(bytes)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn stage_archive(&self) -> std::result::Result<String, Refused> {
         self.ctx
             .stage_room_archive()
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn held_bytes(&self, hash: &str, max_bytes: u64) -> std::result::Result<Vec<u8>, Refused> {
         self.ctx
             .held_bytes(hash, max_bytes)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn remove_export(&self, path: &str) {
@@ -467,31 +467,29 @@ impl Door for CtxDoor<'_> {
     fn locker_shared_password_items(&self) -> std::result::Result<Vec<String>, Refused> {
         self.ctx
             .locker_shared_password_items()
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_unlock(&self) -> std::result::Result<(u32, Option<String>), Refused> {
         self.ctx
             .locker_unlock()
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_unlock_failed(&self) -> std::result::Result<u32, Refused> {
         self.ctx
             .locker_unlock_failed()
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_failed_unlocks(&self) -> std::result::Result<(u32, Option<String>), Refused> {
         self.ctx
             .locker_failed_unlocks()
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_lock(&self) -> std::result::Result<(), Refused> {
-        self.ctx
-            .locker_lock()
-            .map_err(|error| Refused(error.to_string()))
+        self.ctx.locker_lock().map_err(|error| Refused::of(&error))
     }
 
     fn locker_reveal_field(
@@ -501,7 +499,7 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<zeroize::Zeroizing<String>, Refused> {
         self.ctx
             .locker_reveal_field(item_id, field_id)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_otp_code(
@@ -511,7 +509,7 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<centraid_core::rooms::LockerCode, Refused> {
         self.ctx
             .locker_otp_code(item_id, field_id)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_reveal_earlier_field(
@@ -522,7 +520,7 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<zeroize::Zeroizing<String>, Refused> {
         self.ctx
             .locker_reveal_earlier_field(item_id, seq, field_id)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_earlier_preview(
@@ -559,7 +557,7 @@ impl Door for CtxDoor<'_> {
                     })
                     .collect(),
             })
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_seal_field(
@@ -569,7 +567,7 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<(String, String), Refused> {
         self.ctx
             .locker_seal_field(field_id, plaintext)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn undo_assist_receipt(&self, input: &serde_json::Value) -> std::result::Result<(), Refused> {
@@ -1038,9 +1036,7 @@ impl Door for CtxDoor<'_> {
     }
 
     fn call(&self, request: &wire::Request) -> std::result::Result<wire::Response, Refused> {
-        self.ctx
-            .call(request)
-            .map_err(|error| Refused(error.to_string()))
+        self.ctx.call(request).map_err(|error| Refused::of(&error))
     }
 
     fn device_get(&self, key: &str) -> Option<String> {
@@ -1053,7 +1049,7 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<Vec<centraid_search::Target>, Refused> {
         self.ctx
             .search(request)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn search_invalidate(&self) {
@@ -1085,7 +1081,7 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<centraid_search::Answer, Refused> {
         self.ctx
             .search_page(request)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn search_correction(
@@ -1096,25 +1092,23 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<Option<String>, Refused> {
         self.ctx
             .search_correction(kinds, query, thin)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn device_put(&self, key: &str, value: &str) -> std::result::Result<(), Refused> {
         self.ctx
             .device_core_write(key, Some(value))
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn device_delete(&self, key: &str) -> std::result::Result<(), Refused> {
         self.ctx
             .device_core_write(key, None)
-            .map_err(|error| Refused(error.to_string()))
+            .map_err(|error| Refused::of(&error))
     }
 
     fn reader(&self) -> std::result::Result<centraid_domain::read::Reader, Refused> {
-        self.ctx
-            .reader()
-            .map_err(|error| Refused(error.to_string()))
+        self.ctx.reader().map_err(|error| Refused::of(&error))
     }
 
     fn vault_id(&self) -> String {

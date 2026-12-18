@@ -873,6 +873,17 @@ impl crate::handle::HandleState {
                 .find(|store| store.key() == system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
+        if self.moved_here()
+            && matches!(
+                verb,
+                wire::FollowVerb::Enrol
+                    | wire::FollowVerb::Trigger
+                    | wire::FollowVerb::Pass
+                    | wire::FollowVerb::Stop
+            )
+        {
+            return Ok(wire::FollowResponse::default());
+        }
         let _camera = (request.system == "camera_roll"
             && matches!(
                 verb,

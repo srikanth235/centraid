@@ -28,6 +28,11 @@ catalog! {
     plain key_move_on_body = ("Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.", "Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.");
     plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
     plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
+    plain use_phone_label = ("Use this phone instead", "Use this phone instead");
+    plain use_phone_title = ("Use this phone instead?", "Use this phone instead?");
+    plain use_phone_body = ("This phone restores the latest backup from {device}. Your other phone becomes read-only.", "This phone restores the latest backup from {device}. Your other phone becomes read-only.");
+    plain use_phone_device = ("your backup device", "your backup device");
+    plain use_phone_continue = ("Continue", "Continue");
     plain key_move_label = ("Move", "Move");
     plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
     plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");

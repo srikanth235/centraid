@@ -226,6 +226,7 @@ fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire:
             older_offers: Vec::new(),
             tokens: Vec::new(),
             unproven_newest: Vec::new(),
+            unsent_local: Vec::new(),
         })),
     };
     wire::OffThreadDone {
@@ -260,6 +261,7 @@ fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
             }],
             tokens: Vec::new(),
             unproven_newest: Vec::new(),
+            unsent_local: Vec::new(),
         })),
     };
     wire::OffThreadDone {
@@ -668,6 +670,141 @@ fn a_restore_that_cannot_prove_the_newest_asks_before_it_claims() {
 
     phone.send_enter(K::Primary(wire::WordsPrimary {}));
     assert_eq!(phone.enter().phase, Phase::Working as i32);
+}
+
+fn restore_unsent(items: Option<u64>) -> wire::OffThreadDone {
+    let response = wire::Response {
+        kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            unsent_local: vec![wire::UnsentLocal {
+                index: 0,
+                vault_id: "ab".repeat(32),
+                items,
+                taken_at_ms: 1_794_346_800_000,
+                consent: Some(wire::UnsentConsent {
+                    index: 0,
+                    vault_id: "ab".repeat(32),
+                    incoming_root: vec![1; 32],
+                    local_writes: 7,
+                }),
+            }],
+            ..wire::RestoreResponse::default()
+        })),
+    };
+    wire::OffThreadDone {
+        tag: "restore".to_owned(),
+        bytes: wire::VaultCalled {
+            response: response.encode_to_vec(),
+            error: None,
+        }
+        .encode_to_vec(),
+    }
+}
+
+/// **#1301, board RestoreUnsent.** A restore that would replace changes no backup holds stops
+/// with their true count, or "Some changes" when the core could not count; Replace anyway is the
+/// only way on, and Cancel changes nothing.
+#[test]
+fn a_restore_that_would_replace_unsent_changes_stops_and_says_how_many() {
+    let mut phone = filled(routes::restore(), Some(CODE));
+    primary(&mut phone);
+    deliver(&mut phone, restore_unsent(Some(3)));
+    let state = phone.enter();
+    assert_eq!(state.phase, Phase::Offer as i32);
+    assert_eq!(state.title, "Changes here aren’t backed up");
+    assert_eq!(
+        state.body,
+        "3 items on this phone have changes that never reached your backup device. If you replace this phone’s copy, those changes are gone for good."
+    );
+    assert_eq!(state.primary_label, "Replace anyway");
+    assert!(state.primary_destructive && state.primary_enabled);
+    assert_eq!(state.secondary_label, "Cancel");
+    assert!(state.another_label.is_empty());
+    assert_eq!(state.offer_rows.len(), 1);
+    assert_eq!(state.offer_rows[0].title, "Your backup device");
+    assert!(
+        state.offer_rows[0]
+            .detail
+            .ends_with("doesn’t include them."),
+        "{}",
+        state.offer_rows[0].detail
+    );
+    assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
+
+    let mut one = filled(routes::restore(), Some(CODE));
+    primary(&mut one);
+    deliver(&mut one, restore_unsent(Some(1)));
+    assert!(
+        one.enter()
+            .body
+            .starts_with("1 item on this phone has changes")
+    );
+
+    let mut unknown = filled(routes::restore(), Some(CODE));
+    primary(&mut unknown);
+    deliver(&mut unknown, restore_unsent(None));
+    let body = unknown.enter().body.clone();
+    assert!(
+        body.starts_with("Some changes on this phone never reached"),
+        "{body}"
+    );
+    assert!(!body.chars().any(|c| c.is_ascii_digit()), "{body}");
+
+    // CANCEL CHANGES NOTHING: the screen closes, nothing was stored or claimed.
+    phone.send_enter(K::Secondary(wire::WordsSecondary {}));
+    assert!(phone.enter().finished);
+    assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
+    assert!(phone.keeper.log().is_empty());
+}
+
+/// **#1301.** Replace anyway starts the restore; a failure after the claim says so truthfully and
+/// Restore again starts from the words, with no permission held over.
+#[test]
+fn replace_anyway_restores_and_a_failure_afterwards_never_keeps_the_permission() {
+    let mut phone = filled(routes::restore(), Some(CODE));
+    primary(&mut phone);
+    deliver(&mut phone, restore_unsent(Some(3)));
+    phone.send_enter(K::Primary(wire::WordsPrimary {}));
+    assert_eq!(phone.enter().phase, Phase::Working as i32);
+
+    let unfinished = {
+        let response = wire::Response {
+            kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+                unclaimed: vec![wire::UnclaimedVault {
+                    index: 0,
+                    vault_id: "ab".repeat(32),
+                    reason: String::new(),
+                    claimed: true,
+                }],
+                ..wire::RestoreResponse::default()
+            })),
+        };
+        wire::OffThreadDone {
+            tag: "restore".to_owned(),
+            bytes: wire::VaultCalled {
+                response: response.encode_to_vec(),
+                error: None,
+            }
+            .encode_to_vec(),
+        }
+    };
+    deliver(&mut phone, unfinished);
+    let state = phone.enter();
+    assert_eq!(state.phase, Phase::Stopped as i32);
+    assert_eq!(
+        state.body,
+        "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish."
+    );
+    assert!(!state.primary_destructive);
+
+    phone.send_enter(K::Another(wire::WordsAnother {}));
+    assert_eq!(phone.enter().phase, Phase::Entering as i32);
+    code(&mut phone, CODE);
+    primary(&mut phone);
+    assert_eq!(phone.enter().phase, Phase::Working as i32);
+    deliver(&mut phone, restore_unsent(Some(3)));
+    let state = phone.enter();
+    assert_eq!(state.phase, Phase::Offer as i32, "a retry is asked again");
+    assert_eq!(state.primary_label, "Replace anyway");
 }
 
 #[test]
