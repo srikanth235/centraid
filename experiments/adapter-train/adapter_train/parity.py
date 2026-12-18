@@ -115,6 +115,8 @@ def make_prompts(records: list[dict], n: int) -> list[dict]:
             if r.get("image_path") or r.get("image_png"):
                 if r.get("image_path"):
                     entry["image_path"] = r["image_path"]
+                if "max_len" in r:
+                    entry["max_len"] = r["max_len"]
                 entry["modality"] = "multimodal"
                 if r.get("image_png"):
                     entry["image_png"] = r["image_png"]

@@ -21,17 +21,19 @@ from adapter_train import config as cfg  # noqa: E402
 from adapter_train import llama_pin  # noqa: E402
 
 
-def build_plan(config_path: Path, out_dir: Path) -> dict:
+def build_plan(config_path: Path, out_dir: Path) -> dict[str, object]:
     job = cfg.loads(config_path.read_text(encoding="utf-8"))
     out_resolved = out_dir.resolve()
     config_resolved = config_path.resolve()
-    adapter_out = out_resolved / "outputs" / "adapter"
+    if "://" in job.outputs:
+        raise cfg.ConfigError("Colab export needs a local or mounted outputs directory")
+    adapter_out = Path(job.outputs) / "adapter"
     gguf_out = out_resolved / "outputs" / "centraid-adapter.gguf"
 
     install_steps = [
-        "pip install --quiet --upgrade pip",
-        "pip install --quiet -r experiments/adapter-train/requirements-ci.txt",
-        "pip install --quiet flash-linear-attention causal-conv1d",
+        "python3 -m pip install --quiet -r experiments/adapter-train/requirements.txt",
+        "python3 -m pip install --quiet flash-linear-attention causal-conv1d",
+        """python3 -c 'import sys, torch; torch.cuda.is_available() or sys.exit("Colab requires CUDA-enabled PyTorch and a GPU")'""",
     ]
 
     train_cmd = [
@@ -98,12 +100,12 @@ def build_plan(config_path: Path, out_dir: Path) -> dict:
     }
 
 
-def write_plan(plan: dict, out_dir: Path) -> tuple[Path, Path]:
+def write_plan(plan: dict[str, object], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     plan_path = out_dir / "colab_plan.json"
     script_path = out_dir / "run_colab.sh"
     plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    script_path.write_text(plan["script"], encoding="utf-8")
+    script_path.write_text(str(plan["script"]), encoding="utf-8")
     script_path.chmod(0o755)
     return plan_path, script_path
 

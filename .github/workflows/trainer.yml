@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - "experiments/adapter-train/**"
+      - "scripts/publish_dataset.py"
       - ".github/workflows/trainer.yml"
   workflow_dispatch:
 
@@ -37,3 +38,5 @@ jobs:
           HF_HUB_OFFLINE: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: python experiments/adapter-train/run_tests.py
+      - name: Ensure tests leave tracked files unchanged
+        run: git diff --exit-code HEAD --

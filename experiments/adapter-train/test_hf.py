@@ -2,12 +2,16 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
+import types
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
+
+import blake3
 
 from adapter_train import config, hf
 from test_config import job
@@ -15,12 +19,22 @@ from test_config import job
 REF = "hf://datasets/srikanth235/centraid-assist-data@v0.2"
 
 
-def layout(root: Path, manifest=None):
-    root.mkdir(parents=True, exist_ok=True)
-    for name in ("train", "val", "test"):
-        (root / ("%s.jsonl.zst" % name)).write_bytes(("rows of %s\n" % name).encode())
-    (root / "manifest.json").write_text(json.dumps(manifest or {"repo": "train", "version": "v0.2", "file_blake3": {}}), encoding="utf-8")
-    return root
+def write_manifest(root: Path, repo: str = "train") -> dict:
+    splits = {"train": 1, "val": 1} if repo == "train" else {"test": 1}
+    names = ["train", "val", "val.inputs"] if repo == "train" else ["test", "test.inputs"]
+    hashes = {}
+    for name in names:
+        path = root / f"{name}.jsonl.zst"
+        if not path.exists():
+            path.write_bytes(f"rows of {name}\n".encode())
+        hashes[path.name] = blake3.blake3(path.read_bytes()).hexdigest()
+    manifest = {
+        "repo": repo, "version": "v0.2", "git_commit": "c" * 40,
+        "protocol_hash": "a" * 64, "catalog_hash": "b" * 64, "master_seed": 42,
+        "split_counts": splits, "slice_counts": {"S1": len(splits)}, "file_blake3": hashes,
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest
 
 
 class SecretTokenTest(unittest.TestCase):
@@ -56,7 +70,10 @@ class HfTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hf-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.repo = layout(self.tmp / "repo")
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.manifest = write_manifest(self.repo)
+        (self.repo / "test.jsonl.zst").write_bytes(b"synthetic test")
 
     def asked(self, **kw):
         asked = []
@@ -74,7 +91,7 @@ class HfTest(unittest.TestCase):
         self.assertEqual(hf.parse("hf://datasets/o/r@" + "a" * 40)[1], "a" * 40)
 
     def test_a_moving_branch_or_a_malformed_reference_is_refused(self):
-        for bad in ("hf://datasets/o/r@main", "hf://datasets/o/r@master", "hf://datasets/o/r", "hf://models/o/r@v1", "https://huggingface.co/x",
+        for bad in ("hf://datasets/o/r@refs/heads/master", "hf://datasets/o/r@refs/heads/feature", "hf://datasets/o/r@main", "hf://datasets/o/r@master", "hf://datasets/o/r", "hf://models/o/r@v1", "https://huggingface.co/x",
                     "hf://datasets/o/r@", "hf://datasets/o@v1", ""):
             with self.assertRaises(config.ConfigError, msg=bad):
                 hf.parse(bad)
@@ -86,6 +103,30 @@ class HfTest(unittest.TestCase):
         self.assertEqual(got["paths"]["train"].read_bytes(), b"rows of train\n")
         self.assertEqual(set(hf.FILES), {"train", "val"})
         self.assertFalse((self.tmp / "dest" / "test.jsonl.zst").exists())
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_resolves_the_tag_once_and_fetches_every_file_by_commit(self):
+        tag = types.SimpleNamespace(name="v0.2", target_commit="b" * 40)
+        with mock.patch("huggingface_hub.HfApi") as api, mock.patch.object(hf, "https_fetch", side_effect=hf.local_fetch(self.repo)) as fetch:
+            refs = api.return_value.list_repo_refs.return_value
+            refs.tags = [tag]
+            got = hf.fetch_version(REF, self.tmp / "dest")
+            self.assertEqual(got["source"]["commit"], tag.target_commit)
+            self.assertEqual([call.args[1] for call in fetch.call_args_list], [tag.target_commit] * 3)
+            refs.tags = []
+            with self.assertRaisesRegex(config.ConfigError, "not a dataset tag"):
+                hf.fetch_version(REF, self.tmp / "dest")
+
+    def test_fails_closed_on_unverified_or_incomplete_data(self):
+        with mock.patch.dict(sys.modules, {"blake3": None}), self.assertRaisesRegex(config.ConfigError, "requires blake3"):
+            self.asked()
+        (self.repo / "train.jsonl.zst").write_bytes(b"changed")
+        with self.assertRaisesRegex(config.ConfigError, "BLAKE3 mismatch"):
+            self.asked()
+        del self.manifest["file_blake3"]["train.jsonl.zst"]
+        (self.repo / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        with self.assertRaisesRegex(config.ConfigError, "file_blake3"):
+            self.asked()
 
     def test_without_val_only_train_is_asked_for(self):
         got, asked = self.asked(with_val=False)
@@ -104,7 +145,7 @@ class HfTest(unittest.TestCase):
         (self.repo / "manifest.json").write_text("{nope", encoding="utf-8")
         with self.assertRaisesRegex(config.ConfigError, "not JSON"):
             hf.fetch_version(REF, self.tmp / "d1", fetch=hf.local_fetch(self.repo))
-        (self.repo / "manifest.json").write_text("{}", encoding="utf-8")
+        write_manifest(self.repo)
         (self.repo / "val.jsonl.zst").unlink()
         with self.assertRaises(OSError):
             hf.fetch_version(REF, self.tmp / "d2", fetch=hf.local_fetch(self.repo))

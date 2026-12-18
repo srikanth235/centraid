@@ -1,6 +1,6 @@
 """Datagen records as the trainer reads them (M6 of #1171): the rendered token ids and per-token loss weights, taken as they are.
 
-A data version (crates/datagen, M4) holds `train.jsonl.zst`, `val.jsonl.zst`, `test.jsonl.zst` and `noise.jsonl.zst`. Each line is an
+Each training or validation record is an
 assist-eval session (`id, world, today, me, tags, turns[...]`) plus
 
     "render": {"input_ids": [int, ...], "weights": [float, ...], "text": str}      # len(input_ids) == len(weights)
@@ -24,7 +24,7 @@ import gzip
 import io
 import json
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 IGNORE = -100  # a position with weight 0 carries this label
@@ -98,7 +98,9 @@ def encode(rec: dict) -> dict:
     return result
 
 
-def load(path: str | Path, max_len: int, limit: int = 0) -> tuple[list[dict], dict]:
+def load(
+    path: str | Path, max_len: int, limit: int = 0, *, image_length: Callable[[dict], int] | None = None,
+) -> tuple[list[dict], dict[str, int | float]]:
     """The encoded records of `path` and their counts {read, kept, dropped_too_long, tokens, label_tokens, weight_mass}.
 
     A record longer than `max_len` tokens is dropped and counted, never cut: a truncated session would train on a call without its
@@ -115,11 +117,16 @@ def load(path: str | Path, max_len: int, limit: int = 0) -> tuple[list[dict], di
             if not image.is_relative_to(root) or not image.is_file():
                 raise RecordError(f"{enc['id']}: missing image in the pinned dataset")
             enc["image_path"] = str(image)
-        if len(enc["input_ids"]) > max_len:
+        length = len(enc["input_ids"])
+        if enc.get("image_png") or enc.get("image_path"):
+            enc["max_len"] = max_len
+            if length <= max_len and image_length is not None:
+                length = image_length(enc)
+        if length > max_len:
             stats["dropped_too_long"] += 1
             continue
         kept.append(enc)
-        stats["tokens"] += len(enc["input_ids"])
+        stats["tokens"] += length
         stats["label_tokens"] += sum(1 for y in enc["labels"][1:] if y != IGNORE)
         stats["weight_mass"] += sum(enc["weights"][1:])
     stats["kept"] = len(kept)
