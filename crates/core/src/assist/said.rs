@@ -138,6 +138,7 @@ impl Said {
         let day = local.get(..10)?;
         let said = self.day_label(day)?;
         Some(match local.get(11..16) {
+            Some("00:00") => said,
             Some(time) => words::said_at(&said, time),
             None => said,
         })

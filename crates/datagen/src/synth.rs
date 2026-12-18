@@ -346,6 +346,14 @@ pub(crate) fn generate_raw_examples(
     build_guides(pool, schema, n_guides, &mut raw);
     build_vision(pool, n_vision, &mut rng, &mut raw);
     build_schema_mutations(pool, n_s11, &mut raw);
+    let n_r6 = if smoke {
+        8usize
+    } else if matches!(split, Split::Train) {
+        1200usize
+    } else {
+        120usize
+    };
+    build_round6_contrastives(pool, n_r6, &mut raw);
 
     let mut out = Vec::with_capacity(raw.len());
     let mut seen_utterances = BTreeSet::new();
@@ -4061,5 +4069,187 @@ fn sample_topic(pool: &SplitPool, kind: &str, salt: usize) -> String {
         "document" => pick(pool.docs, salt).to_owned(),
         "note" => pick(pool.notes, salt).to_owned(),
         _ => pick(pool.tags, salt).to_owned(),
+    }
+}
+
+fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
+    const WEEKDAYS: &[&str] = &[
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    const HOLIDAYS: &[(&str, &str)] = &[
+        ("new year's day", "new years day"),
+        ("new year's eve", "new years eve"),
+        ("christmas day", "christmas"),
+        ("christmas", "christmas"),
+    ];
+    const PERIODS: &[(&str, &str)] = &[
+        ("this month", "this month"),
+        ("last month", "last month"),
+        ("this week", "this week"),
+        ("this year", "this year"),
+    ];
+    const METRICS: &[(&str, &str)] = &[
+        ("walk more", "steps"),
+        ("sleep longer", "sleep_min"),
+        ("have a lower resting heart rate", "resting_hr_bpm"),
+        ("exercise more", "exercise_min"),
+    ];
+
+    for i in 0..count {
+        let event = pick(pool.events, i);
+        let cat1 = pick(pool.categories, i);
+        let cat2 = pick(pool.categories, i + 3);
+        let person = pick(pool.people_a, i);
+        let wd1 = WEEKDAYS[i % WEEKDAYS.len()];
+        let wd2 = WEEKDAYS[(i + 1) % WEEKDAYS.len()];
+        let (hol_phrase, hol_norm) = HOLIDAYS[i % HOLIDAYS.len()];
+        let (per_phrase, per_norm) = PERIODS[i % PERIODS.len()];
+        let (m_phrase, m_col) = METRICS[i % METRICS.len()];
+
+        let ex = match i % 8 {
+            0 => {
+                // Question-vs-write contrast: asking what time an event starts must SELECT, not propose
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("what time does my {event} start on {wd1}"),
+                    format!(
+                        "{SELECT_KW} * FROM events WHERE about({}) AND during({})",
+                        sq(event),
+                        sq(wd1)
+                    ),
+                );
+                r.hints
+                    .push(hit(&format!("r6-ev-{i}"), "event", event, false));
+                r
+            }
+            1 => {
+                // Parenthesized OR comparison with flow + period distributed across both items
+                let sep = if i % 16 < 8 { "versus" } else { "or" };
+                let lead = if sep == "versus" {
+                    "how much did i spend on"
+                } else {
+                    "compare my spending on"
+                };
+                let c2 = if cat2.eq_ignore_ascii_case(cat1) {
+                    pick(pool.categories, i + 5)
+                } else {
+                    cat2
+                };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{lead} {cat1} {sep} {c2} {per_phrase}"),
+                    format!(
+                        "{SELECT_KW} sum(amount) FROM transactions WHERE flow = 'spending' AND (about({}) OR about({})) AND during({})",
+                        sq(cat1),
+                        sq(c2),
+                        sq(per_norm)
+                    ),
+                )
+            }
+            2 => {
+                // Exact holiday weekday resolution (distinguishing day vs eve)
+                let ask = split_phrase(
+                    pool,
+                    &["what weekday does", "which weekday is"],
+                    &["what day of the week is", "which day of the week is"],
+                    &["tell me the weekday for", "on what weekday is"],
+                    i,
+                );
+                let tail = if ask.contains("does") { " fall on" } else { "" };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{ask} {hol_phrase}{tail}"),
+                    format!("{SELECT_KW} weekday({})", sq(hol_norm)),
+                )
+            }
+            3 => {
+                // "when is my next <event>" uses ORDER BY start ASC LIMIT 1, never ref('next')
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("when is my next {event}"),
+                    format!(
+                        "{SELECT_KW} * FROM events WHERE about({}) AND start >= at('now') ORDER BY start ASC LIMIT 1",
+                        sq(event)
+                    ),
+                );
+                r.hints
+                    .push(hit(&format!("r6-nx-{i}"), "event", event, false));
+                r
+            }
+            4 => {
+                // Past-tense daily_figures comparison uses explicit last <weekday>
+                let ask = split_phrase(
+                    pool,
+                    &["did i", "check if i"],
+                    &["compare whether i", "was it higher when i"],
+                    &["on which day did i", "tell me if i"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{ask} {m_phrase} on {wd1} or {wd2}"),
+                    format!(
+                        "{SELECT_KW} day, value FROM daily_figures WHERE metric = '{m_col}' AND (during({}) OR during({}))",
+                        sq(&format!("last {wd1}")),
+                        sq(&format!("last {wd2}"))
+                    ),
+                )
+            }
+            5 => {
+                // Unsupported ratio-of-aggregates percentage question stays out of percent(a, b)
+                RawSample::simple(
+                    Slice::S1,
+                    format!("what share of my spending {per_phrase} went to {cat1}"),
+                    format!(
+                        "{SELECT_KW} sum(amount) FROM transactions WHERE flow = 'spending' AND about({}) AND during({})",
+                        sq(cat1),
+                        sq(per_norm)
+                    ),
+                )
+            }
+            6 => {
+                // Date-difference questions stay on CHAT() rather than bogus daily_figures queries
+                let ask = split_phrase(
+                    pool,
+                    &["how many days left until", "how many days remain until"],
+                    &["how many days away is", "count the days until"],
+                    &["how long until", "how many days till"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S4,
+                    format!("{ask} {hol_phrase}"),
+                    "CHAT()".to_owned(),
+                )
+            }
+            _ => {
+                // Distractor-resistant task.add title: keep spoken action instead of existing note title
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("remind me on {wd1} at 6pm to call {person}"),
+                    format!(
+                        "do(task.add(title={}, due=at({})))",
+                        sq(&format!("Call {person}")),
+                        sq(&format!("{wd1} 18:00"))
+                    ),
+                );
+                r.hints
+                    .push(hit(&format!("r6-p-{i}"), "person", person, true));
+                r.hints.push(hit(
+                    &format!("r6-n-{i}"),
+                    "note",
+                    &format!("Call with {person}"),
+                    false,
+                ));
+                r
+            }
+        };
+        out.push(ex);
     }
 }

@@ -499,7 +499,10 @@ impl TurnEngine {
                     && p < LOW_MARGIN_READ_PROB
                 {
                     guard_status = Some("low_margin_read".to_owned());
-                    if let Some(Statement::Select(SelectStmt::Table(alt_sel))) = alternate_stmt
+                    let implausible_date_diff =
+                        table_sel.table == "daily_figures" && is_date_diff_question(user_text);
+                    if !implausible_date_diff
+                        && let Some(Statement::Select(SelectStmt::Table(alt_sel))) = alternate_stmt
                         && alt_sel.table == table_sel.table
                     {
                         self.run_table_select(
@@ -1914,6 +1917,18 @@ fn compile_table_select(
         }
     }
 
+    if table.kind_id == "transaction"
+        && agg.is_some()
+        && !base_filters.contains_key("posted")
+        && user_asks_all_time(user_text)
+    {
+        base_filters.insert(
+            "posted".to_owned(),
+            SlotValue::Text("1970-01-01..2099-12-31".to_owned()),
+        );
+        header_parts.push("All time".to_owned());
+    }
+
     CompiledSelect::Single(
         QueryCall {
             kind: table.kind_id.clone(),
@@ -2861,6 +2876,24 @@ fn is_past_tense_question(text: &str) -> bool {
         || words.contains(" were my ")
         || words.contains(" how much did ")
         || words.contains(" how many did ")
+}
+
+fn is_date_diff_question(text: &str) -> bool {
+    let words = normalize_spaced_words(text);
+    words.contains(" days until ")
+        || words.contains(" how many days until ")
+        || words.contains(" how many days till ")
+        || words.contains(" days left until ")
+        || words.contains(" days to christmas ")
+}
+
+fn user_asks_all_time(text: &str) -> bool {
+    let words = normalize_spaced_words(text);
+    words.contains(" in total ")
+        || words.contains(" all time ")
+        || words.contains(" overall ")
+        || words.contains(" so far ")
+        || words.contains(" ever ")
 }
 
 fn user_mentions_explicit_date(text: &str) -> bool {
