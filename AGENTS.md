@@ -23,7 +23,6 @@ Before writing or reviewing code, apply [Stack](.agents/skills/stack/SKILL.md) a
 | How do I prove it and ship it? | [Land](.agents/skills/land/SKILL.md) explains what counts as verification and release evidence. |
 | How does the on-device assistant work? | [Assistant](.agents/skills/assistant/SKILL.md) covers Chat, consent, training and evaluation. |
 | How do backup and the gateway work? | [Backup](.agents/skills/backup/SKILL.md) covers custody, transfer, recovery and the evidence behind status claims. |
-| How do I direct other sessions? | [Orchestrate](.agents/skills/orchestrate/SKILL.md) applies only to the directing session. |
 
 Keep a skill rule only when it changes a decision a developer could plausibly get wrong after reading the code. Record the decision once with its rationale and source. Track temporary defects separately with a way to verify the fix. Apply relevant guidance without turning it into a checklist for every edit. Link to the implementation for fields, defaults, commands and procedures. Verify claims about current behaviour against code and tests. Preserve owner decisions and mark unbuilt intent (target). Review [selection and behaviour](scripts/skill-evals/README.md) and [implementation evidence](scripts/skill-evals/review.md).
 
