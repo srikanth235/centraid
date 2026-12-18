@@ -202,7 +202,7 @@ internal fun ChartCanvas(
         val namedSeries = chart.series.mapIndexedNotNull { idx, s ->
             if (s.label.isNotEmpty()) idx to s.label else null
         }
-        if (namedSeries.size > 1) {
+        if (namedSeries.size > 1 && !chart.compact) {
             HoldGridText {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -229,7 +229,7 @@ internal fun ChartCanvas(
         val hasYTicks = chart.y_ticks.isNotEmpty()
         val yAxisWidth = if (hasYTicks) 48.dp else 0.dp
         val yAxisGap = if (hasYTicks) 6.dp else 0.dp
-        val plotHeight = 196.dp
+        val plotHeight = if (chart.compact) 96.dp else 196.dp
         val xAxisHeight = if (chart.x_ticks.isNotEmpty()) 22.dp else 0.dp
 
         val emitScrub: (String) -> Unit = { pointId ->

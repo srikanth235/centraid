@@ -221,10 +221,11 @@ private struct RoomInitialsMark: View {
     }
 
     var body: some View {
-        let hue = KitHue.role(initials.hueKey).map { Theme.color($0, scheme) }
+        let solid = initials.hueKey == "state.amber"
+        let hue = solid ? nil : KitHue.role(initials.hueKey).map { Theme.color($0, scheme) }
             ?? KitHue.color(initials.hueKey, scheme: scheme)
-        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
-        let letter: Color = KitHue.appId(initials.hueKey).map { AppAccent($0).text } ?? (hue == nil ? Surface.body : Surface.ink)
+        let ground: Color = solid ? StateColor.amber.fill : hue.map { $0.opacity(0.16) } ?? Surface.fill
+        let letter: Color = solid ? .white : KitHue.appId(initials.hueKey).map { AppAccent($0).text } ?? (hue == nil ? Surface.body : Surface.ink)
         Group {
             if initials.round {
                 Circle().fill(ground)
@@ -739,6 +740,15 @@ struct RoomSectionBlock: View {
                 Text(section.countLabel)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
+                if section.hasTrailing, !section.trailing.label.isEmpty {
+                    KitLink(
+                        label: section.trailing.label,
+                        dense: true,
+                        identifier: section.trailing.selectorID,
+                        action: { callbacks.tap(section.trailing.selectorID) }
+                    )
+                    .disabled(!section.trailing.enabled)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.top, 12)
@@ -1923,9 +1933,22 @@ struct RoomFigureBlock: View {
     }
 
     var body: some View {
+        let headline = figure.compact && !figure.label.isEmpty && figure.value.isEmpty && figure.valueParts.isEmpty
         let stack = VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
-                if !figure.label.isEmpty {
+                if headline {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(figure.label)
+                            .kitType(.key)
+                            .foregroundStyle(Surface.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !figure.trailing.isEmpty {
+                            Text(figure.trailing)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                        }
+                    }
+                } else if !figure.label.isEmpty {
                     Text(figure.label)
                         .kitType(figure.bare ? .group : .meta)
                         .foregroundStyle(Surface.meta)
@@ -1949,7 +1972,7 @@ struct RoomFigureBlock: View {
                 RoomFigurePlanBar(planBP: figure.planBp, paceBP: figure.hasPaceBp ? figure.paceBp : nil)
                     .padding(.top, 6)
             }
-            if !figure.caption.isEmpty || !figure.trailing.isEmpty {
+            if !figure.caption.isEmpty || (!figure.trailing.isEmpty && !headline) {
                 let layout = largestText
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
@@ -1959,7 +1982,7 @@ struct RoomFigureBlock: View {
                         .foregroundStyle(Surface.meta)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if !figure.trailing.isEmpty {
+                    if !figure.trailing.isEmpty, !headline {
                         Text(figure.trailing)
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)

@@ -193,7 +193,7 @@ catalog! {
     plain cashflow_title = ("Cash flow", "Cash flow");
     plain cashflow_net_caption = ("Net · {amount}", "Net · {amount}");
     plain cashflow_empty = ("No cash flow in this period.", "No cash flow in this period.");
-    plain cashflow_chart_summary = ("In and Out · last 6 months", "In and Out · last 6 months");
+    plain cashflow_chart_summary = ("Inflow and outflow · last 6 months", "Inflow and outflow · last 6 months");
 
     plain csv_title = ("Import statement", "Import statement");
     plain csv_choose_file = ("Choose statement file", "Choose statement file");
@@ -292,7 +292,7 @@ catalog! {
     plain account_checkpoints_heading = ("Checkpoints", "Checkpoints");
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
-    plain field_account_number = ("Account number (optional)", "Account number (optional)");
+    plain field_account_number = ("Account number · optional", "Account number · optional");
     plain field_currency = ("Currency", "Currency");
     plain type_checking = ("Checking", "Checking");
     plain type_savings = ("Savings", "Savings");
@@ -380,6 +380,7 @@ catalog! {
     plain category_merge_carry_off = ("Off", "Off");
     plain category_merge_carry_on = ("On", "On");
     plain category_merge_unresolved = ("Resolve every month to continue", "Resolve every month to continue");
+    plain category_merge_unresolved_note = ("No budgets change until every month is resolved.", "No budgets change until every month is resolved.");
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 
     plain transfers_title = ("Transfers", "Transfers");

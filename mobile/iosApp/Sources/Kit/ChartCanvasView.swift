@@ -401,7 +401,7 @@ struct ChartCanvasView: View {
             if !layout.hasData {
                 emptyView
             } else {
-                if layout.legendItems.count > 1 {
+                if layout.legendItems.count > 1, !chart.compact {
                     legendRow
                 }
                 if let active = activeEntry {
@@ -513,7 +513,7 @@ struct ChartCanvasView: View {
 
     private func chartBody(activeEntry: ChartPointEntry?) -> some View {
         let hasYTicks = !chart.yTicks.isEmpty
-        let plotHeight: CGFloat = 196
+        let plotHeight: CGFloat = chart.compact ? 96 : 196
         let verticalPadding: CGFloat = 8
         let gutter = ruleGutter
 
