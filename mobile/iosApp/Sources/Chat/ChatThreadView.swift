@@ -295,8 +295,8 @@ struct RoomChatThreadBlock: View {
                 streaming: composer.streaming,
                 plus: ChatPlusItem.items(
                     attachSelectorID: composer.attachSelectorID,
-                    voiceAvailable: !composer.voiceLabel.isEmpty && draft.isEmpty && !composer.streaming
-                        && composer.attachments.isEmpty && !pending && composer.enabled
+                    voiceAvailable: ChatDictation.canRecognise && !composer.voiceLabel.isEmpty && draft.isEmpty
+                        && !composer.streaming && composer.attachments.isEmpty && !pending && composer.enabled
                 ),
                 dictation: dictation,
                 onSend: { onTap(composer.sendSelectorID) },
@@ -308,7 +308,10 @@ struct RoomChatThreadBlock: View {
                     voiceFailed = false
                     listen()
                 },
-                onDictate: { dictation.start(onText: { _ in }) },
+                onDictate: ChatDictation.canRecognise ? {
+                    voiceFailed = false
+                    dictation.start(onText: { _ in }, onFailure: { voiceFailed = true })
+                } : nil,
                 onCancelDictation: { dictation.stop() },
                 onAcceptDictation: {
                     let said = dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines)

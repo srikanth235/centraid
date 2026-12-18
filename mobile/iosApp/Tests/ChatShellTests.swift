@@ -227,4 +227,13 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(ChatThreadScroll.lastQuestionKey(messages), "q2")
         XCTAssertNil(ChatThreadScroll.lastQuestionKey([messages[1]]))
     }
+
+    @MainActor
+    func testADictationThatCannotStartReportsTheFailure() async {
+        let dictation = ChatDictation(authorize: { false })
+        let failed = expectation(description: "the failure is reported")
+        dictation.start(onText: { _ in }, onFailure: { failed.fulfill() })
+        await fulfillment(of: [failed], timeout: 2)
+        XCTAssertFalse(dictation.listening)
+    }
 }
