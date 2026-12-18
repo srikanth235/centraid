@@ -1210,6 +1210,7 @@ internal fun RoomStatusLineSlot(
             line.sentence,
             KitType.Row,
             if (line.refused) StateColor.Red.text else Surface.ink,
+            Modifier.weight(1f, fill = false),
         )
         if (line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()) {
             UndoPill(line.action_label, { onTap(line.action_selector_id) }, line.action_selector_id)

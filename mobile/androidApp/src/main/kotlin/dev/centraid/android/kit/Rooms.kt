@@ -808,6 +808,7 @@ public fun StatusLine(
             line.sentence,
             KitType.Row,
             if (line.refused) StateColor.Red.text else Surface.ink,
+            Modifier.weight(1f, fill = false),
         )
         if (line.action_label.isNotEmpty() && onAct != null) {
             UndoPill(line.action_label, onAct, actTag)
@@ -833,6 +834,8 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
             label,
             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
             color = centraidColor("onAccent"),
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(Surface.ink)
