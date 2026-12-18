@@ -71,11 +71,37 @@ final class BoldTextLayoutTests: XCTestCase {
             var day = Centraid_Core_V1_RoomCalendarDay()
             day.day = String(format: "2026-11-%02d", dayNumber)
             day.label = labels[offset]
+            day.numberLabel = String(dayNumber)
             day.inScope = true
             return day
         }
         let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
         assertFits("Calendar week grid", view, sizes: [.large, .accessibility3])
+
+        grid.view = .month
+        grid.days[0].selected = true
+        grid.days[1].today = true
+        let month = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
+        assertFits("Calendar month cells", month, sizes: [.large, .accessibility3])
+    }
+
+    func testEditableProseWithAndWithoutInlineControlsUnderBoldText() {
+        var prose = Centraid_Core_V1_RoomProse()
+        prose.editSelectorID = "body/edit"
+        prose.text = "Milk"
+        let plain = RoomProseBlock(prose: prose, onTap: { _ in })
+        assertFits("Editable text", plain, sizes: [.large, .accessibility3])
+
+        var line = Centraid_Core_V1_RoomRichLine()
+        line.kind = .check
+        line.toggleSelectorID = "check/0"
+        line.a11YLabel = prose.text
+        var span = Centraid_Core_V1_RoomRichSpan()
+        span.text = prose.text
+        line.spans = [span]
+        prose.rich = [line]
+        let checklist = RoomProseBlock(prose: prose, onTap: { _ in })
+        assertFits("Editable checklist", checklist, sizes: [.large, .accessibility3])
     }
 
     func testCalendarYearMonthCardsHoldHeadingsAndDatesUnderBoldText() {

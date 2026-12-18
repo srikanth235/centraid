@@ -971,14 +971,13 @@ const MATCH_PHOTO: &str = "SELECT e.id
       )
     LIMIT 2";
 
-const MATCH_TOMBSTONE: &str = "SELECT s.id
-     FROM source_fingerprint sf INDEXED BY source_fingerprint_by_fp
-     JOIN source s ON s.id = sf.source_id
-    WHERE sf.fingerprint = ?1
-      AND s.origin_id = ?2
-      AND s.entity_id IS NULL
-      AND s.device_id IS NOT NULL
-      AND s.device_id IS NOT ?3
+const MATCH_TOMBSTONE: &str = "SELECT source_id
+     FROM source_fingerprint INDEXED BY source_fingerprint_by_fp
+    WHERE fingerprint = ?1 AND origin_id = ?2 AND device_id < ?3
+    UNION ALL
+    SELECT source_id
+     FROM source_fingerprint INDEXED BY source_fingerprint_by_fp
+    WHERE fingerprint = ?1 AND origin_id = ?2 AND device_id > ?3
     LIMIT 2";
 
 fn live_match_sql(map: &SystemMap) -> String {
@@ -1178,6 +1177,7 @@ fn unique_tombstone(
     device: Option<&str>,
 ) -> Result<Option<String>> {
     let mut matched = None;
+    let device = device.unwrap_or_default();
     let mut stmt = connection.prepare_cached(MATCH_TOMBSTONE)?;
     for fp in fps {
         let rows = stmt.query_map(
@@ -1877,7 +1877,14 @@ mod tests {
         check(crate::commands::photo::ALBUM_BY_NAME, "title=?")?;
         check(MATCH_PERSON, "title=?")?;
         check(MATCH_PHOTO, "taken_at=? AND width=? AND height=?")?;
-        check(MATCH_TOMBSTONE, "fingerprint=?")?;
+        check(
+            MATCH_TOMBSTONE,
+            "fingerprint=? AND origin_id=? AND device_id<?",
+        )?;
+        check(
+            MATCH_TOMBSTONE,
+            "fingerprint=? AND origin_id=? AND device_id>?",
+        )?;
         for map in super::super::SYSTEMS {
             if map.kind == Kind::Person {
                 continue;
@@ -1900,50 +1907,125 @@ mod tests {
         db.execute_batch(
             "INSERT INTO origin(id,system,ref,label,device_id,created_at)
              VALUES (zeroblob(16),'contacts','fixture','fixture','old',1);
-             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<1000)
              INSERT INTO source(id,origin_id,system,external_id,device_id,seen_at)
-             SELECT CAST(printf('%016d', x) AS BLOB),zeroblob(16),'contacts',x,'new',0 FROM n;
-             INSERT INTO source_fingerprint SELECT id,zeroblob(32) FROM source;",
+             VALUES (zeroblob(16),zeroblob(16),'contacts','first','old',0),
+                    (CAST('0000000000000001' AS BLOB),zeroblob(16),'contacts','second','new',0);
+             INSERT INTO source_fingerprint (source_id, fingerprint) SELECT id,zeroblob(32) FROM source;",
         )?;
         let find = |fps: &[[u8; 32]]| unique_tombstone(&db, fps, [0; 16], Some("new"));
-        assert_eq!(find(&[[0; 32]])?, None);
         db.execute(
-            "UPDATE source SET device_id='old' WHERE external_id='1000'",
-            [],
-        )?;
-        db.execute(
-            "INSERT INTO source_fingerprint SELECT id,?1 FROM source WHERE external_id='1000'",
+            "INSERT INTO source_fingerprint (source_id, fingerprint)
+             SELECT id,?1 FROM source WHERE external_id='first'",
             [[1_u8; 32]],
         )?;
         let one = find(&[[0; 32]])?;
         assert!(one.is_some());
         assert_eq!(find(&[[0; 32], [1; 32]])?, one);
         db.execute(
-            "UPDATE source SET device_id='old' WHERE external_id='1'",
+            "UPDATE source SET device_id='before' WHERE external_id='second'",
             [],
         )?;
         db.execute(
-            "INSERT INTO source_fingerprint SELECT id,?1 FROM source WHERE external_id='1'",
+            "INSERT INTO source_fingerprint (source_id, fingerprint)
+             SELECT id,?1 FROM source WHERE external_id='second'",
             [[2_u8; 32]],
         )?;
+        assert_eq!(find(&[[0; 32]])?, None);
         assert_eq!(find(&[[1; 32], [2; 32]])?, None);
-
-        let measure = || -> Result<i32> {
-            let mut stmt = db.prepare(MATCH_TOMBSTONE)?;
-            let mut rows = stmt.query(rusqlite::params![[0_u8; 32], [0_u8; 16], "new"])?;
-            assert!(rows.next()?.is_some());
-            assert!(rows.next()?.is_some());
-            assert!(rows.next()?.is_none());
-            drop(rows);
-            Ok(stmt.get_status(rusqlite::StatementStatus::VmStep))
-        };
         db.execute(
-            "UPDATE source SET device_id='old' WHERE id <= CAST('0000000000000010' AS BLOB)",
+            "UPDATE source SET device_id='new' WHERE external_id='first'",
             [],
         )?;
-        let few = measure()?;
-        db.execute("UPDATE source SET device_id='old'", [])?;
-        assert_eq!(measure()?, few);
+        assert_eq!(find(&[[1; 32]])?, None);
+        assert_eq!(find(&[[0; 32], [2; 32]])?, find(&[[2; 32]])?);
+        assert!(find(&[[0; 32]])?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn fingerprints_follow_the_source_through_purge_rebinding_and_deletion() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        db.execute_batch(crate::migrations::BASELINE_SQL)?;
+        db.execute_batch(
+            "INSERT INTO origin(id,system,ref,label,created_at)
+             VALUES (zeroblob(16),'contacts','first','fixture',1),
+                    (x'01010101010101010101010101010101','contacts','second','fixture',1);
+             INSERT INTO entity(id,kind,title,created_at,updated_at)
+             VALUES (zeroblob(16),'person','fixture',1,1);
+             INSERT INTO source(id,origin_id,system,external_id,device_id,seen_at,
+                                entity_id,entity_kind,stated_shape,stated)
+             VALUES (zeroblob(16),zeroblob(16),'contacts','fixture','old',0,
+                     zeroblob(16),'person',1,'{}');
+             INSERT INTO source_fingerprint (source_id, fingerprint)
+             VALUES (zeroblob(16),zeroblob(32));",
+        )?;
+        let find = |origin| unique_tombstone(&db, &[[0; 32]], origin, None);
+        assert_eq!(find([0; 16])?, None);
+        db.execute(
+            "UPDATE source SET entity_id=NULL,entity_kind=NULL,stated_shape=NULL,stated=NULL",
+            [],
+        )?;
+        let one = find([0; 16])?;
+        assert!(one.is_some());
+        assert!(
+            db.execute("UPDATE source_fingerprint SET device_id='wrong'", [])
+                .is_err()
+        );
+        db.execute("UPDATE source SET device_id=NULL", [])?;
+        assert_eq!(find([0; 16])?, None);
+        db.execute(
+            "UPDATE source SET device_id='old',origin_id=?1",
+            [[1_u8; 16]],
+        )?;
+        assert_eq!(find([0; 16])?, None);
+        assert_eq!(find([1; 16])?, one);
+        db.execute("DELETE FROM source", [])?;
+        assert_eq!(find([1; 16])?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn tombstone_work_is_bounded_for_sparse_and_dense_matches() -> Result<()> {
+        let measure = |size: i32| -> Result<[i32; 3]> {
+            let db = Connection::open_in_memory()?;
+            db.execute_batch(crate::migrations::BASELINE_SQL)?;
+            db.execute(
+                "INSERT INTO origin(id,system,ref,label,device_id,created_at)
+                 VALUES (zeroblob(16),'contacts','fixture','fixture','old',1)",
+                [],
+            )?;
+            db.execute(
+                "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<?1)
+                 INSERT INTO source(id,origin_id,system,external_id,device_id,seen_at)
+                 SELECT CAST(printf('%016d', x) AS BLOB),zeroblob(16),'contacts',x,'new',0 FROM n",
+                [size],
+            )?;
+            db.execute(
+                "INSERT INTO source_fingerprint (source_id, fingerprint)
+                 SELECT id,zeroblob(32) FROM source",
+                [],
+            )?;
+            let steps = |count: usize| -> Result<i32> {
+                let mut stmt = db.prepare(MATCH_TOMBSTONE)?;
+                let mut rows = stmt.query(rusqlite::params![[0_u8; 32], [0_u8; 16], "new"])?;
+                for _ in 0..count {
+                    assert!(rows.next()?.is_some());
+                }
+                assert!(rows.next()?.is_none());
+                drop(rows);
+                Ok(stmt.get_status(rusqlite::StatementStatus::VmStep))
+            };
+            let none = steps(0)?;
+            db.execute(
+                "UPDATE source SET device_id='old' WHERE external_id=?1",
+                [size],
+            )?;
+            let sparse = steps(1)?;
+            db.execute("UPDATE source SET device_id='old'", [])?;
+            Ok([none, sparse, steps(2)?])
+        };
+        assert_eq!(measure(10)?, measure(1000)?);
         Ok(())
     }
 }

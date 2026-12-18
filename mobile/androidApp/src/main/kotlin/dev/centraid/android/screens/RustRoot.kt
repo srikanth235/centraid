@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -171,8 +169,8 @@ internal class RustRoot {
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
         val grid = shown[tab]?.room?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
         return grid.library && grid.viewer == null
     }
@@ -181,8 +179,8 @@ internal class RustRoot {
     @Composable
     fun firstRoomDrawn(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
         val room = shown[tab]?.room ?: return false
         return room.loading == null
     }
@@ -190,8 +188,8 @@ internal class RustRoot {
     @Composable
     fun onStage(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
         return shown[tab]?.room?.kind == RoomKind.ROOM_KIND_STAGE
     }
 
@@ -199,9 +197,9 @@ internal class RustRoot {
     @Composable
     fun onChat(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
-        val under by roomClient.underSheets.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
+        val under by roomClient.underSheets.collectAsStateWithLifecycle()
         return (under[tab] ?: shown[tab])?.room?.kind == RoomKind.ROOM_KIND_CHAT
     }
 
@@ -214,8 +212,8 @@ internal class RustRoot {
             return
         }
         Globals()
-        val navigation by runtime.navigation.collectAsState()
-        val views by runtime.views.collectAsState()
+        val navigation by runtime.navigation.collectAsStateWithLifecycle()
+        val views by runtime.views.collectAsStateWithLifecycle()
         val tab = activeTab().let { selected -> if (navigation?.tabs.orEmpty().any { it.tab == selected }) selected else TAB }
         val entries = navigation?.tabs?.firstOrNull { it.tab == tab }?.entries.orEmpty()
         val top = entries.lastOrNull()
@@ -261,9 +259,9 @@ internal class RustRoot {
     @Composable
     private fun RoomHost(roomClient: RoomClient) {
         // Keep rendering room changes through ON_STOP so secure content is covered immediately.
-        val tabs by roomClient.tabs.collectAsState()
-        val active by roomClient.activeTab.collectAsState()
-        val unders by roomClient.underSheets.collectAsState()
+        val tabs by roomClient.tabs.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+        val active by roomClient.activeTab.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+        val unders by roomClient.underSheets.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
         val top = tabs[active]
         val under = unders[active]?.takeIf { top?.room?.kind.drawsOver() }
         val shown = under ?: top

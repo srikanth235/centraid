@@ -14,6 +14,10 @@ Centraid is for one person with years of data on one phone. They can work offlin
 3. Ask what the member could lose, what could leave the device and which claim could become false after failure. Prefer an existing mechanism and a result derived from real data. Every setting needs a consumer.
 4. Verify present behaviour in the [implementation](../change/SKILL.md). A gap cannot silently overturn a decision. Label unbuilt intent (target). Take unresolved trade-offs, reversals and new surfaces to the owner with options, costs and a recommendation. Record the decision with its source and exception here.
 
+## What gives a value meaning?
+
+Preserve the distinction between a printed day and an instant in a time zone. Verify amounts across currencies and decimal conventions. Follow record IDs through renames and duplicate titles.
+
 ## Find the relevant ruling
 
 - [Home and first use](rulings/home.md) and [the courtyard](rulings/courtyard.md)

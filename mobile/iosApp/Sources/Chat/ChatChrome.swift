@@ -74,12 +74,14 @@ struct ChatDrawerHost: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 if let shown = store.drawer {
-                    Color.black.opacity(0.32)
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .onTapGesture { store.dismissDrawer() }
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
+                    Button { store.dismissDrawer() } label: {
+                        Color.black.opacity(0.32)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
                     RoomView(shown: shown, store: store)
                         .id(shown.instance)
                         .frame(width: min(320, geometry.size.width * 0.85))
