@@ -10,7 +10,9 @@ For performance changes, compare the full operation with the simpler approach, i
 
 ## Comments
 
-Default to none. Prefer clearer names, types, tests or smaller functions. Keep a comment only for a reason the code cannot express, such as a safety invariant, a linked platform workaround or an owner decision someone might otherwise undo. Apply this to documentation comments too. Remove obsolete commentary where you edit. Avoid history, restating code, commented-out code and unsupported TODOs.
+**Do not write comments unless absolutely necessary.** This rule overrides general style advice in every language, including recommendations for API documentation and docstrings.
+
+Prefer clearer names, types, structure or tests. Before keeping a new comment, ask what a future maintainer would get wrong without it. If the code can express the answer, change the code and delete the comment. Otherwise state only the essential constraint or reason. Preserve required safety contracts, tool directives and licence notices. Remove obsolete commentary where you edit.
 
 ## Trust boundaries
 

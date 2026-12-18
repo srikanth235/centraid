@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Retain the request across host recreation. Only its own launcher can answer it. */
 internal class PendingUiAsk<I, O> {
     private val serial = Mutex()
     private val pending = MutableStateFlow<Request<I, O>?>(null)

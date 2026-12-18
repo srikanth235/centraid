@@ -31,7 +31,7 @@ When maintaining skills, ask what a developer could get wrong even after reading
 
 - **Centraid is pre-v0.** Change the [current baseline](.agents/skills/change/vault-model.md) directly. Keep one implementation. Avoid migrations, compatibility branches and alternate readers for unreleased formats. Preserve refusal and recovery checks for existing data.
 - **Docs describe current state.** When a change makes a doc wrong, fix the doc in the same change.
-- **Comments only when absolutely necessary.** Write none by default. One stays only for a why the code cannot show (an invariant, a security reason, a workaround, a ruling a reader would otherwise undo). See [comment conventions](.agents/skills/stack/conventions.md).
+- **Do not write comments unless absolutely necessary.** This includes tests, SQL, doc comments and docstrings. Apply the [comment rule](.agents/skills/stack/conventions.md#comments) before committing.
 - **Mark what is not built.** A path, command or behaviour that does not exist yet is written with "(target)", so a doc written ahead of its code stays honest. Remove the mark in the change that builds it.
 - **Delete code a decision makes irrelevant**, in the same change that replaces it. No dead branch, flag or test waits for a later cleanup.
 - **Product calls go to the owner.** When a choice is about what the product should be and the `product` skill does not settle it, ask rather than guess.

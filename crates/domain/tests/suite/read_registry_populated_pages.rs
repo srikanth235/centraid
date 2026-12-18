@@ -1046,7 +1046,6 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         "flag.set",
         json!({ "flag": "archived", "ids": &photo_rows[..hidden] }),
     );
-    // One attachment is also archived. It must be excluded exactly once.
     let fixture = Connection::open(world.vault.path()).expect("photo fixture");
     fixture
         .pragma_update(None, "foreign_keys", "ON")

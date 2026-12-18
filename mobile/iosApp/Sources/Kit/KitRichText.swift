@@ -9,7 +9,6 @@ struct KitEditProse: ViewModifier {
         if lines.contains(where: { line in
             line.kind == .check || line.spans.contains { !$0.selectorID.isEmpty }
         }) {
-            // A button label would swallow the independent checkbox and inline link actions.
             content
                 .contentShape(Rectangle())
                 .onTapGesture(perform: edit)

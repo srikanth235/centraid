@@ -335,7 +335,6 @@ pub struct StripPhoto {
     pub rank: Option<LibraryRank>,
 }
 
-// Use as an IN set. A photo can be attached, archived and trashed at once.
 macro_rules! hidden_photos {
     () => {
         "WITH hidden(id) AS NOT MATERIALIZED ( \

@@ -76,8 +76,6 @@ internal fun performOpenScreenEffect(
 internal fun <I, O> PendingUiAsk<I, O>.Host(contract: ActivityResultContract<I, O>) {
     val pending by current.collectAsStateWithLifecycle()
     val request = pending ?: return
-    // Reusing a launcher updates its callback even if Android still owes the previous result.
-    // Keep its saved registry key across rotation, but give each retry a fresh registration.
     key(request) {
         val launcher = rememberLauncherForActivityResult(contract, request::answer)
         LaunchedEffect(request) { request.launch { launcher.launch(it) } }

@@ -495,7 +495,6 @@ CREATE TABLE source_fingerprint (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, origin_id, device_id, source_id)
   WHERE device_id IS NOT NULL;
--- Purge records fingerprints before detaching the source. A later phone can rebind all its keys.
 CREATE TRIGGER fingerprint_from_source AFTER INSERT ON source_fingerprint
   BEGIN
     UPDATE source_fingerprint

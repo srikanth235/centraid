@@ -1177,7 +1177,6 @@ fn unique_tombstone(
     device: Option<&str>,
 ) -> Result<Option<String>> {
     let mut matched = None;
-    // Device IDs cannot be empty. A missing requester therefore includes every bound device.
     let device = device.unwrap_or_default();
     let mut stmt = connection.prepare_cached(MATCH_TOMBSTONE)?;
     for fp in fps {
