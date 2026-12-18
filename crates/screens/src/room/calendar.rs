@@ -2193,7 +2193,7 @@ impl RoomScreen for CalendarsPage {
                 .collect();
             let any_hidden = calendars.iter().any(|cal| hidden.contains(&cal.id));
             let (all_label, all_tag) = if any_hidden {
-                (words::calendars_show_all(EN), SHOW_ALL_TAG)
+                (shared::show_all(EN), SHOW_ALL_TAG)
             } else {
                 (words::calendars_hide_all(EN), HIDE_ALL_TAG)
             };

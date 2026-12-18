@@ -8,6 +8,7 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
+use super::door::Door;
 use super::screen::{Build, Event, Outcome};
 use super::selector::{Act, Handler};
 use crate::strings::{Locale, fill, shared};
@@ -27,8 +28,10 @@ pub struct Connected {
     pub around: Option<wire::RoomBlock>,
 }
 
-/// How many items "Around this" shows.
-const AROUND_SHOWN: usize = 8;
+const AROUND_SHOWN: usize = 3;
+const AROUND_PAGE: usize = 25;
+const AROUND_ALL: &str = "around:all";
+const AROUND_MORE: &str = "around:more";
 
 /// # Errors
 /// The sentence of the read that failed.
@@ -126,8 +129,7 @@ fn day_bounds(b: &Build<'_>, day: &str) -> Option<(i64, i64)> {
     Some((start(day)?, start(&next)?))
 }
 
-/// "Around this": what else is dated on the page's own day (the same day only), read-only: a tap
-/// opens the item and nothing links by itself. Capped by the read's own bound and by [`AROUND_SHOWN`].
+/// "Around this": the three items nearest in time to the page's own moment, read-only.
 fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String> {
     let page = Args::new().text("id", id);
     let Some(meta) = b
@@ -139,7 +141,6 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
     else {
         return Ok(None);
     };
-    // A Locker item is never suggested and has no suggestions: what it holds stays where it is.
     if meta.kind == "locker_item" {
         return Ok(None);
     }
@@ -149,20 +150,17 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
         .rows
         .into_iter()
         .next();
-    let local = |b: &Build<'_>, iso: &str| {
-        let wall = b.door.wall_time(iso).unwrap_or_else(|| iso.to_owned());
-        wall.get(..10).map(str::to_owned)
-    };
-    let day = match anchor {
+    let (stored, written_day) = match anchor {
         Some(entity_reads::AroundAnchor {
             text: Some(text), ..
-        }) => text.get(..10).map(str::to_owned),
+        }) => (text.clone(), text.get(..10).map(str::to_owned)),
         Some(entity_reads::AroundAnchor { ms: Some(ms), .. }) => {
-            local(b, &centraid_vault::clock::format_iso_ms(ms))
+            let iso = centraid_vault::clock::format_iso_ms(ms);
+            (iso.clone(), local_day(b, &iso))
         }
-        _ => local(b, &meta.created_at),
+        _ => (meta.created_at.clone(), local_day(b, &meta.created_at)),
     };
-    let Some(day) = day else {
+    let Some(day) = written_day else {
         return Ok(None);
     };
     let (Some((from, to)), Some(prev), Some(next)) = (
@@ -172,26 +170,41 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
     ) else {
         return Ok(None);
     };
-    let found = b
-        .run(
-            &entity_reads::AROUND_DAY,
-            &Args::new()
-                .text("id", id)
-                .day("prev", &prev)
-                .day("day", &day)
-                .day("next", &next)
-                .int("from_ms", from)
-                .int("to_ms", to),
-        )
-        .map_err(|refused| refused.0)?
-        .rows;
+    let day = Day {
+        prev,
+        day,
+        next,
+        from,
+        to,
+    };
+    let minutes = wall_minutes(b.door, &stored);
+    let moment = Moment {
+        minutes,
+        seek: seek_ms(&day, &stored, minutes),
+    };
+    let (found, more) = if b.ui.around_loaded == 0 {
+        let found = collapsed(b, id, &day, &moment)?.found;
+        let more = found.len() > AROUND_SHOWN;
+        let shown = if more {
+            closest(b.door, &found, moment.minutes)
+                .into_iter()
+                .map(|at| found[at].clone())
+                .collect()
+        } else {
+            found
+        };
+        (shown, more)
+    } else {
+        let loaded = b.ui.around_loaded;
+        let mut found = walk(b, id, &day, loaded + 1)?;
+        let more = found.len() > loaded;
+        found.truncate(loaded);
+        (found, more)
+    };
     let mut rows = Vec::new();
-    for candidate in found.into_iter().take(AROUND_SHOWN) {
+    for item in found {
         let Some(target) = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &candidate.id),
-            )
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &item.id))
             .map_err(|refused| refused.0)?
             .rows
             .into_iter()
@@ -210,7 +223,227 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
             .build(),
         );
     }
+    if more {
+        let (tag, label) = if b.ui.around_loaded == 0 {
+            (AROUND_ALL, shared::show_all(EN))
+        } else {
+            (AROUND_MORE, shared::show_more(EN))
+        };
+        rows.push(blocks::row(&mut b.sel, tag, &label, Handler::Tag(tag.to_owned())).build());
+    }
     Ok((!rows.is_empty()).then(|| blocks::mentioned_in(&shared::around_heading(EN), rows)))
+}
+
+struct Day {
+    prev: String,
+    day: String,
+    next: String,
+    from: i64,
+    to: i64,
+}
+
+struct Moment {
+    minutes: Option<i64>,
+    seek: i64,
+}
+
+struct Gathered {
+    found: Vec<entity_reads::SameDay>,
+    statements: usize,
+}
+
+/// Where to seek in the day: the page's own instant, or the day's start when it has no moment.
+fn seek_ms(day: &Day, stored: &str, minutes: Option<i64>) -> i64 {
+    let seek = match minutes {
+        Some(_) if stored.ends_with('Z') => {
+            centraid_vault::clock::parse_iso_ms(stored).unwrap_or(day.from)
+        }
+        Some(minutes) => day.from + minutes_into(day, minutes),
+        None => day.from,
+    };
+    seek.clamp(day.from, day.to - 1)
+}
+
+fn local_day(b: &Build<'_>, iso: &str) -> Option<String> {
+    let wall = b.door.wall_time(iso).unwrap_or_else(|| iso.to_owned());
+    wall.get(..10).map(str::to_owned)
+}
+
+fn minutes_into(day: &Day, minutes: i64) -> i64 {
+    let start = crate::kit::civil::epoch_day_of(&day.day).map_or(0, |days| days * 1440);
+    (minutes - start) * 60_000
+}
+
+/// The few items of each kind nearest the moment: a fixed number of statements, each returning at
+/// most a handful of rows, whatever the day holds. Four on each side of the moment always hold
+/// the three nearest.
+fn collapsed(b: &mut Build<'_>, id: &str, day: &Day, moment: &Moment) -> Result<Gathered, String> {
+    let base = Args::new().text("id", id);
+    let on_day = base.clone().day("day", &day.day);
+    let with_next = on_day.clone().day("next", &day.next);
+    let with_prev = base.clone().day("prev", &day.prev).day("day", &day.day);
+    let after = base.clone().int("at", moment.seek).int("to_ms", day.to);
+    let before = base.clone().int("from_ms", day.from).int("at", moment.seek);
+    let mut gathered = Gathered {
+        found: Vec::new(),
+        statements: 0,
+    };
+    macro_rules! once {
+        ($read:expr, $args:expr) => {{
+            gathered.statements += 1;
+            b.run(&$read, &$args).map_err(|refused| refused.0)?.rows
+        }};
+    }
+    macro_rules! seek {
+        ($before:expr, $after:expr) => {{
+            let mut near = once!($before, before);
+            near.reverse();
+            near.extend(once!($after, after));
+            near
+        }};
+    }
+    let rows = once!(entity_reads::AROUND_FIRST_TASK, on_day);
+    gathered.found.extend(rows);
+    let rows = once!(entity_reads::AROUND_EVENT, with_next);
+    gathered.found.extend(rows);
+    let rows = once!(entity_reads::AROUND_EVENT_FROM_PREV, with_prev);
+    gathered.found.extend(rows);
+    let rows = once!(entity_reads::AROUND_EVENT_LONG, with_prev);
+    gathered.found.extend(rows);
+    let rows = once!(entity_reads::AROUND_FIRST_TXN, on_day);
+    gathered.found.extend(rows);
+    let rows = seek!(
+        entity_reads::AROUND_BEFORE_PHOTO,
+        entity_reads::AROUND_AFTER_PHOTO
+    );
+    gathered.found.extend(rows);
+    let rows = seek!(
+        entity_reads::AROUND_BEFORE_WORKOUT,
+        entity_reads::AROUND_AFTER_WORKOUT
+    );
+    gathered.found.extend(rows);
+    let rows = seek!(
+        entity_reads::AROUND_BEFORE_TOUCH,
+        entity_reads::AROUND_AFTER_TOUCH
+    );
+    gathered.found.extend(rows);
+    let rows = seek!(
+        entity_reads::AROUND_BEFORE_NOTE,
+        entity_reads::AROUND_AFTER_NOTE
+    );
+    gathered.found.extend(rows);
+    let rows = seek!(
+        entity_reads::AROUND_BEFORE_DOCUMENT,
+        entity_reads::AROUND_AFTER_DOCUMENT
+    );
+    gathered.found.extend(rows);
+    Ok(gathered)
+}
+
+/// The first `want` items of the day in the section's order: kind by kind, each in its index's,
+/// reading only the pages it needs.
+fn walk(
+    b: &mut Build<'_>,
+    id: &str,
+    day: &Day,
+    want: usize,
+) -> Result<Vec<entity_reads::SameDay>, String> {
+    use super::screen::LastPage;
+    let base = Args::new().text("id", id);
+    let on_day = base.clone().day("day", &day.day);
+    let with_next = on_day.clone().day("next", &day.next);
+    let with_prev = base.clone().day("prev", &day.prev).day("day", &day.day);
+    let span = base.clone().int("from_ms", day.from).int("to_ms", day.to);
+    let mut found = Vec::new();
+    macro_rules! take {
+        ($read:expr, $args:expr) => {
+            if found.len() < want {
+                let rows = b
+                    .pages(&$read, &$args, want - found.len(), LastPage::Trim)
+                    .map_err(|refused| refused.0)?
+                    .rows;
+                found.extend(rows);
+            }
+        };
+    }
+    take!(entity_reads::AROUND_TASK, on_day);
+    take!(entity_reads::AROUND_EVENT, with_next);
+    take!(entity_reads::AROUND_EVENT_FROM_PREV, with_prev);
+    take!(entity_reads::AROUND_EVENT_LONG, with_prev);
+    take!(entity_reads::AROUND_TXN, with_next);
+    take!(entity_reads::AROUND_PHOTO, span);
+    take!(entity_reads::AROUND_WORKOUT, span);
+    take!(entity_reads::AROUND_TOUCH, span);
+    take!(entity_reads::AROUND_NOTE, span);
+    take!(entity_reads::AROUND_DOCUMENT, span);
+    Ok(found)
+}
+
+/// Minutes on the local clock for a stored moment: an instant is read in the vault's zone, a wall
+/// time as it is. A day alone has no moment.
+fn wall_minutes(door: &dyn Door, stored: &str) -> Option<i64> {
+    if stored.len() < 16 {
+        return None;
+    }
+    let instant = stored.ends_with('Z')
+        || stored
+            .get(19..)
+            .is_some_and(|tail| tail.contains(['+', '-']));
+    let wall = if instant {
+        door.wall_time(stored)?
+    } else {
+        stored.to_owned()
+    };
+    let days = crate::kit::civil::epoch_day_of(wall.get(..10)?)?;
+    let hours: i64 = wall.get(11..13)?.parse().ok()?;
+    let minutes: i64 = wall.get(14..16)?.parse().ok()?;
+    Some(days * 1440 + hours * 60 + minutes)
+}
+
+/// The indexes of the [`AROUND_SHOWN`] items nearest `at`, in the order they were found. An item
+/// that spans `at` is at distance zero; one with only a date ranks after any with a moment; ties
+/// keep the order found. With no moment to measure from, the first ones found.
+fn closest(door: &dyn Door, found: &[entity_reads::SameDay], at: Option<i64>) -> Vec<usize> {
+    let Some(at) = at else {
+        return (0..AROUND_SHOWN).collect();
+    };
+    let distance = |item: &entity_reads::SameDay| -> i64 {
+        let (start, end) = match (&item.at_text, item.at_ms) {
+            (Some(text), _) if item.timing.as_deref() != Some("all-day") => (
+                wall_minutes(door, text),
+                item.until_text
+                    .as_deref()
+                    .and_then(|until| wall_minutes(door, until)),
+            ),
+            (None, Some(ms)) => (
+                wall_minutes(door, &centraid_vault::clock::format_iso_ms(ms)),
+                None,
+            ),
+            _ => (None, None),
+        };
+        let Some(start) = start else {
+            return i64::MAX;
+        };
+        let end = end.unwrap_or(start).max(start);
+        if at < start {
+            start - at
+        } else {
+            (at - end).max(0)
+        }
+    };
+    let mut ranked: Vec<(i64, usize)> = found
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (distance(item), index))
+        .collect();
+    ranked.sort();
+    let mut chosen: Vec<usize> = ranked
+        .into_iter()
+        .take(AROUND_SHOWN)
+        .map(|(_, index)| index)
+        .collect();
+    chosen.sort_unstable();
+    chosen
 }
 
 pub(super) fn kind_word(kind: &str) -> String {
@@ -231,6 +464,10 @@ pub(super) fn kind_word(kind: &str) -> String {
 }
 
 pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outcome> {
+    if tag == AROUND_ALL || tag == AROUND_MORE {
+        e.ui.around_loaded += AROUND_PAGE;
+        return Some(Outcome::default());
+    }
     let act = if let Some(note) = tag.strip_prefix("mention:add:") {
         Act::new(
             "link.add_mention",
@@ -319,6 +556,107 @@ fn unlinked_mentions(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Reading(std::path::PathBuf);
+
+    impl Door for Reading {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!("a read does not act")
+        }
+
+        fn undo(&self) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!("a read does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn reader(&self) -> Result<centraid_domain::read::Reader, super::super::door::Refused> {
+            centraid_domain::read::Reader::open(&self.0)
+                .map_err(|error| super::super::door::Refused(error.to_string()))
+        }
+    }
+
+    #[test]
+    fn a_day_of_five_hundred_notes_costs_a_fixed_number_of_small_reads() {
+        use centraid_core::{Core, CoreConfig};
+        use centraid_vault::clock::{FixedClock, SeededIds};
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon art";
+        let day_start = centraid_vault::clock::parse_iso_ms("2026-11-26T00:00:00.000Z").unwrap();
+        let clock = Arc::new(FixedClock::at(day_start));
+        let seed = centraid_identity::RecoveryPhrase::parse(words)
+            .expect("phrase")
+            .seed();
+        let handle = Core::open(
+            CoreConfig::new(dir.path().join("vault.db"))
+                .for_fast_test()
+                .with_seed(seed, 0)
+                .with_clock(clock.clone(), Arc::new(SeededIds::new("around-bounds"))),
+        )
+        .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+            .expect("founded");
+        for index in 0..500 {
+            handle
+                .command(
+                    "note.create",
+                    &json!({ "title": format!("Note {index}"), "body": "a day of notes" }),
+                    &format!("note-{index}"),
+                )
+                .expect("note");
+            clock.advance_ms(2 * 60_000);
+        }
+        let here = handle
+            .command(
+                "event.propose",
+                &json!({ "title": "Here", "starts": "2026-11-26T10:00",
+                         "ends": "2026-11-26T10:30", "timing": "floating" }),
+                "here",
+            )
+            .expect("event")
+            .output["id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        let path = handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("path");
+        let door = Reading(path);
+        let mut ui = super::super::ui::Ui::default();
+        let mut build = Build::new(&mut ui, &door, 1);
+        let from = day_start;
+        let day = Day {
+            prev: "2026-11-25".to_owned(),
+            day: "2026-11-26".to_owned(),
+            next: "2026-11-27".to_owned(),
+            from,
+            to: from + 86_400_000,
+        };
+        let moment = Moment {
+            minutes: wall_minutes(&door, "2026-11-26T10:00"),
+            seek: from + 600 * 60_000,
+        };
+        let gathered = collapsed(&mut build, &here, &day, &moment).expect("gathered");
+        assert_eq!(
+            gathered.statements, 15,
+            "one statement per read, whatever the day holds"
+        );
+        assert_eq!(
+            gathered.found.len(),
+            8,
+            "four notes on each side of the moment"
+        );
+    }
 
     #[test]
     fn unlinked_mentions_search_only_text_sources_and_exclude_the_target() {

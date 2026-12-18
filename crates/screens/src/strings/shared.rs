@@ -275,6 +275,8 @@ catalog! {
     plain footer_unlinked = ("Unlinked mentions", "Unlinked mentions");
     plain link_it = ("Link it", "Link it");
     plain around_heading = ("Around this", "Around this");
+    plain show_all = ("Show all", "Show all");
+    plain show_more = ("Show more", "Show more");
     plain link_unavailable = ("This link could not be added.", "This link could not be added.");
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");

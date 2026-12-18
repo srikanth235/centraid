@@ -230,6 +230,8 @@ fn parameter_value(
             match name {
                 "from_day" => "2026-03-01",
                 "to_day" => "2026-06-30",
+                "prev" => "2026-06-14",
+                "next" => "2026-06-16",
                 _ => "2026-06-15",
             }
             .to_owned(),
@@ -245,6 +247,18 @@ fn parameter_value(
             "pending_only" | "uncategorized_only" | "offset_min" => 0,
             "from_iso" | "from" => {
                 centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
+            }
+            "at" if decl.name.starts_with("entity.around_before") => {
+                centraid_vault::clock::parse_iso_ms("2035-01-01T00:00:00.000Z").expect("at")
+            }
+            "at" if decl.name.starts_with("entity.around_after") => {
+                centraid_vault::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").expect("at")
+            }
+            "from_ms" => {
+                centraid_vault::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").expect("from_ms")
+            }
+            "to_ms" => {
+                centraid_vault::clock::parse_iso_ms("2035-01-01T00:00:00.000Z").expect("to_ms")
             }
             "to_iso" | "to" => {
                 centraid_vault::clock::parse_iso_ms("2027-01-01T00:00:00.000Z").expect("to_iso")
@@ -618,6 +632,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "title": "Audit spanning event", "starts": "2026-06-10",
                 "ends": "2026-06-18", "timing": "all-day" }),
     );
+    world.made(
+        "event.propose",
+        json!({ "title": "Audit overnight event", "starts": "2026-06-14T22:00",
+                "ends": "2026-06-15T02:00", "timing": "floating" }),
+    );
     world.ok(
         "event.edit_occurrence",
         json!({ "id": timed_event, "original_start": "2026-06-22T10:00",
@@ -920,6 +939,18 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "docs.in_folder",
                 "docs.starred",
                 "entity.in_home",
+                "entity.around_after_photo",
+                "entity.around_before_photo",
+                "entity.around_after_workout",
+                "entity.around_before_workout",
+                "entity.around_after_note",
+                "entity.around_before_note",
+                "entity.around_after_document",
+                "entity.around_before_document",
+                "entity.around_photo",
+                "entity.around_workout",
+                "entity.around_note",
+                "entity.around_document",
                 "entity.by_kind_recent",
                 "entity.titles_by_kind_page",
                 "health.workouts",

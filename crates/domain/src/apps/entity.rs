@@ -4,8 +4,8 @@
 use rusqlite::Row;
 
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int, param,
-    read,
+    DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int,
+    param, read,
 };
 
 use super::{Held, Item, Titled, id, instant, opt_blob_hash, opt_id, opt_instant};
@@ -524,60 +524,456 @@ pub const AROUND_ANCHOR: Read<AroundAnchor> = read(
     },
 );
 
-/// One item dated on the day: what it is, so the page can open it.
+/// One item dated on the day: what it is, so the page can open it, and when it is dated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SameDay {
     pub id: String,
+    /// An event's start as written; a day alone for an all-day event.
+    pub at_text: Option<String>,
+    /// An event's end as written.
+    pub until_text: Option<String>,
+    /// A photograph's, workout's, catch-up's, note's or document's instant, in milliseconds.
+    pub at_ms: Option<i64>,
+    /// An event's timing: `zoned`, `floating` or `all-day`.
+    pub timing: Option<String>,
 }
 
-/// What else is dated on one civil day (the same day only, owner 2026-12-03): events (one that
-/// runs past midnight counts on each day it touches), payments, photographs, workouts, catch-ups,
-/// notes, documents and tasks scheduled for it. Read-only and never stored: live items other than
-/// the page's own, not a Locker item and not already linked to it. `:from_ms`/`:to_ms` are the
-/// day's start and end in the vault's zone; `:prev`, `:day`, `:next` are three civil days.
-pub const AROUND_DAY: Read<SameDay> = read(
-    ReadDecl {
-        name: "entity.around_day",
-        shape: Shape::BoundedChild,
-        sql: "SELECT c.id AS id FROM ( \
-                SELECT * FROM (SELECT o.id AS id FROM task o INDEXED BY task_by_scheduled \
-                                WHERE o.scheduled_on = :day LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
-                                WHERE o.starts >= :day AND o.starts < :next LIMIT 12) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
-                                WHERE o.starts >= :prev AND o.starts < :day AND o.ends >= :day LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_long \
-                                WHERE o.long = 1 AND o.starts < :prev AND o.ends >= :day LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM txn o INDEXED BY txn_by_day \
-                                WHERE o.posted_on >= :day AND o.posted_on < :next LIMIT 12) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_effective \
-                                WHERE o.effective_at >= :from_ms AND o.effective_at < :to_ms LIMIT 12) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM activity o INDEXED BY activity_by_start \
-                                WHERE o.kind = 'workout' AND o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM activity o INDEXED BY activity_by_start \
-                                WHERE o.kind = 'touch' AND o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
-                                WHERE o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
-                                WHERE o.kind = 'document' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
-              ) c JOIN entity ce ON ce.id = c.id \
-              WHERE ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND c.id <> :id \
-                AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id AND l.rel = 'linked' AND l.to_id = c.id) \
-              LIMIT 61",
-        params: &[
-            param("id", ParamTy::Id),
-            param("prev", ParamTy::Day),
-            param("day", ParamTy::Day),
-            param("next", ParamTy::Day),
-            param("from_ms", ParamTy::Int),
-            param("to_ms", ParamTy::Int),
-        ],
-        reads: &["task", "event", "txn", "photo", "activity", "edge"],
-        across: &["entity"],
-        bound: 60,
-        cursor: &[],
-    },
-    |row| Ok(SameDay { id: id(row, "id")? }),
+impl SameDay {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            at_text: row.get("at_text")?,
+            until_text: row.get("until_text")?,
+            at_ms: row.get("at_ms")?,
+            timing: row.get("timing")?,
+        })
+    }
+}
+
+const AROUND_ID: Param = param("id", ParamTy::Id);
+const AROUND_DAY_PARAMS: &[Param] = &[AROUND_ID, param("day", ParamTy::Day)];
+const AROUND_DAY_NEXT: &[Param] = &[
+    AROUND_ID,
+    param("day", ParamTy::Day),
+    param("next", ParamTy::Day),
+];
+const AROUND_PREV_DAY: &[Param] = &[
+    AROUND_ID,
+    param("prev", ParamTy::Day),
+    param("day", ParamTy::Day),
+];
+const AROUND_SPAN: &[Param] = &[
+    AROUND_ID,
+    param("from_ms", ParamTy::Int),
+    param("to_ms", ParamTy::Int),
+];
+
+/// One kind's share of what else is dated on one civil day: live items other than the page's own,
+/// not a Locker item and not already linked to it, paged in the index's own order. Read-only and
+/// never stored.
+macro_rules! around {
+    ($name:literal, $from:literal, $filter:literal, $key:literal, $cols:literal, $params:expr, $cursor:expr, $reads:expr, $across:expr, $bound:expr, $cmp:literal, $dir:literal) => {
+        read(
+            ReadDecl {
+                name: $name,
+                shape: Shape::PagedList,
+                sql: concat!(
+                    "SELECT o.id AS id, ",
+                    $key,
+                    " AS k, ",
+                    $cols,
+                    " FROM ",
+                    $from,
+                    " JOIN entity ce ON ce.id = o.id WHERE ",
+                    $filter,
+                    " AND ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND o.id <> :id \
+                     AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id \
+                                     AND l.rel = 'linked' AND l.to_id = o.id) \
+                     AND (",
+                    $key,
+                    ", o.id) ",
+                    $cmp,
+                    " (:a, :b) ORDER BY ",
+                    $key,
+                    $dir,
+                    ", o.id",
+                    $dir,
+                    " LIMIT :n"
+                ),
+                params: $params,
+                reads: $reads,
+                across: $across,
+                bound: $bound,
+                cursor: $cursor,
+            },
+            SameDay::of,
+        )
+    };
+}
+
+const BY_TEXT: &[crate::read::Key] = &[asc("k", "a"), asc_id("id", "b")];
+const BY_MS: &[crate::read::Key] = &[asc_int("k", "a"), asc_id("id", "b")];
+const BY_MS_BACK: &[crate::read::Key] = &[desc_int("k", "a"), desc_id("id", "b")];
+const AROUND_AT_TO: &[Param] = &[
+    AROUND_ID,
+    param("at", ParamTy::Int),
+    param("to_ms", ParamTy::Int),
+];
+const AROUND_FROM_AT: &[Param] = &[
+    AROUND_ID,
+    param("from_ms", ParamTy::Int),
+    param("at", ParamTy::Int),
+];
+const NEAR_BOUND: usize = 4;
+
+/// The first four items of a kind that has only a date, on the day.
+macro_rules! around_first {
+    ($name:literal, $from:literal, $filter:literal, $key:literal, $params:expr, $reads:expr) => {
+        read(
+            ReadDecl {
+                name: $name,
+                shape: Shape::BoundedChild,
+                sql: concat!(
+                    "SELECT o.id AS id, NULL AS at_text, NULL AS until_text, NULL AS at_ms, \
+                     NULL AS timing FROM ",
+                    $from,
+                    " JOIN entity ce ON ce.id = o.id WHERE ",
+                    $filter,
+                    " AND ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND o.id <> :id \
+                     AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id \
+                                     AND l.rel = 'linked' AND l.to_id = o.id) ORDER BY ",
+                    $key,
+                    ", o.id LIMIT 5"
+                ),
+                params: $params,
+                reads: $reads,
+                across: &["entity"],
+                bound: 4,
+                cursor: &[],
+            },
+            SameDay::of,
+        )
+    };
+}
+
+pub const AROUND_FIRST_TASK: Read<SameDay> = around_first!(
+    "entity.around_first_task",
+    "task o INDEXED BY task_by_scheduled",
+    "o.scheduled_on = :day",
+    "o.scheduled_on",
+    AROUND_DAY_PARAMS,
+    &["task", "edge"]
+);
+
+pub const AROUND_FIRST_TXN: Read<SameDay> = around_first!(
+    "entity.around_first_txn",
+    "txn o INDEXED BY txn_by_day",
+    "o.posted_on = :day",
+    "o.posted_on",
+    AROUND_DAY_PARAMS,
+    &["txn", "edge"]
+);
+
+pub const AROUND_AFTER_PHOTO: Read<SameDay> = around!(
+    "entity.around_after_photo",
+    "photo o INDEXED BY photo_by_effective",
+    "o.effective_at >= :at AND o.effective_at < :to_ms",
+    "o.effective_at",
+    "NULL AS at_text, NULL AS until_text, o.effective_at AS at_ms, NULL AS timing",
+    AROUND_AT_TO,
+    BY_MS,
+    &["photo", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    ">",
+    ""
+);
+
+pub const AROUND_BEFORE_PHOTO: Read<SameDay> = around!(
+    "entity.around_before_photo",
+    "photo o INDEXED BY photo_by_effective",
+    "o.effective_at >= :from_ms AND o.effective_at < :at",
+    "o.effective_at",
+    "NULL AS at_text, NULL AS until_text, o.effective_at AS at_ms, NULL AS timing",
+    AROUND_FROM_AT,
+    BY_MS_BACK,
+    &["photo", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    "<",
+    " DESC"
+);
+
+pub const AROUND_AFTER_WORKOUT: Read<SameDay> = around!(
+    "entity.around_after_workout",
+    "activity o INDEXED BY activity_by_start",
+    "o.kind = 'workout' AND o.starts >= :at AND o.starts < :to_ms",
+    "o.starts",
+    "NULL AS at_text, NULL AS until_text, o.starts AS at_ms, NULL AS timing",
+    AROUND_AT_TO,
+    BY_MS,
+    &["activity", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    ">",
+    ""
+);
+
+pub const AROUND_BEFORE_WORKOUT: Read<SameDay> = around!(
+    "entity.around_before_workout",
+    "activity o INDEXED BY activity_by_start",
+    "o.kind = 'workout' AND o.starts >= :from_ms AND o.starts < :at",
+    "o.starts",
+    "NULL AS at_text, NULL AS until_text, o.starts AS at_ms, NULL AS timing",
+    AROUND_FROM_AT,
+    BY_MS_BACK,
+    &["activity", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    "<",
+    " DESC"
+);
+
+pub const AROUND_AFTER_TOUCH: Read<SameDay> = around!(
+    "entity.around_after_touch",
+    "activity o INDEXED BY activity_by_start",
+    "o.kind = 'touch' AND o.starts >= :at AND o.starts < :to_ms",
+    "o.starts",
+    "NULL AS at_text, NULL AS until_text, o.starts AS at_ms, NULL AS timing",
+    AROUND_AT_TO,
+    BY_MS,
+    &["activity", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    ">",
+    ""
+);
+
+pub const AROUND_BEFORE_TOUCH: Read<SameDay> = around!(
+    "entity.around_before_touch",
+    "activity o INDEXED BY activity_by_start",
+    "o.kind = 'touch' AND o.starts >= :from_ms AND o.starts < :at",
+    "o.starts",
+    "NULL AS at_text, NULL AS until_text, o.starts AS at_ms, NULL AS timing",
+    AROUND_FROM_AT,
+    BY_MS_BACK,
+    &["activity", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    "<",
+    " DESC"
+);
+
+pub const AROUND_AFTER_NOTE: Read<SameDay> = around!(
+    "entity.around_after_note",
+    "entity o INDEXED BY entity_by_created",
+    "o.kind = 'note' AND o.created_at >= :at AND o.created_at < :to_ms",
+    "o.created_at",
+    "NULL AS at_text, NULL AS until_text, o.created_at AS at_ms, NULL AS timing",
+    AROUND_AT_TO,
+    BY_MS,
+    &["entity", "edge"],
+    &[],
+    NEAR_BOUND,
+    ">",
+    ""
+);
+
+pub const AROUND_BEFORE_NOTE: Read<SameDay> = around!(
+    "entity.around_before_note",
+    "entity o INDEXED BY entity_by_created",
+    "o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :at",
+    "o.created_at",
+    "NULL AS at_text, NULL AS until_text, o.created_at AS at_ms, NULL AS timing",
+    AROUND_FROM_AT,
+    BY_MS_BACK,
+    &["entity", "edge"],
+    &[],
+    NEAR_BOUND,
+    "<",
+    " DESC"
+);
+
+pub const AROUND_AFTER_DOCUMENT: Read<SameDay> = around!(
+    "entity.around_after_document",
+    "entity o INDEXED BY entity_by_created",
+    "o.kind = 'document' AND o.created_at >= :at AND o.created_at < :to_ms",
+    "o.created_at",
+    "NULL AS at_text, NULL AS until_text, o.created_at AS at_ms, NULL AS timing",
+    AROUND_AT_TO,
+    BY_MS,
+    &["entity", "edge"],
+    &[],
+    NEAR_BOUND,
+    ">",
+    ""
+);
+
+pub const AROUND_BEFORE_DOCUMENT: Read<SameDay> = around!(
+    "entity.around_before_document",
+    "entity o INDEXED BY entity_by_created",
+    "o.kind = 'document' AND o.created_at >= :from_ms AND o.created_at < :at",
+    "o.created_at",
+    "NULL AS at_text, NULL AS until_text, o.created_at AS at_ms, NULL AS timing",
+    AROUND_FROM_AT,
+    BY_MS_BACK,
+    &["entity", "edge"],
+    &[],
+    NEAR_BOUND,
+    "<",
+    " DESC"
+);
+
+pub const AROUND_TASK: Read<SameDay> = around!(
+    "entity.around_task",
+    "task o INDEXED BY task_by_scheduled",
+    "o.scheduled_on = :day",
+    "o.scheduled_on",
+    "NULL AS at_text, NULL AS until_text, NULL AS at_ms, NULL AS timing",
+    AROUND_DAY_PARAMS,
+    BY_TEXT,
+    &["task", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_EVENT: Read<SameDay> = around!(
+    "entity.around_event",
+    "event o INDEXED BY event_by_start",
+    "o.starts >= :day AND o.starts < :next",
+    "o.starts",
+    "o.starts AS at_text, o.ends AS until_text, NULL AS at_ms, o.timing AS timing",
+    AROUND_DAY_NEXT,
+    BY_TEXT,
+    &["event", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+/// An event that began the day before and runs into this one.
+pub const AROUND_EVENT_FROM_PREV: Read<SameDay> = around!(
+    "entity.around_event_from_prev",
+    "event o INDEXED BY event_by_start",
+    "o.starts >= :prev AND o.starts < :day AND o.ends >= :day",
+    "o.starts",
+    "o.starts AS at_text, o.ends AS until_text, NULL AS at_ms, o.timing AS timing",
+    AROUND_PREV_DAY,
+    BY_TEXT,
+    &["event", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+/// An event that began before the day before and is still running.
+pub const AROUND_EVENT_LONG: Read<SameDay> = around!(
+    "entity.around_event_long",
+    "event o INDEXED BY event_long",
+    "o.long = 1 AND o.starts < :prev AND o.ends >= :day",
+    "o.starts",
+    "o.starts AS at_text, o.ends AS until_text, NULL AS at_ms, o.timing AS timing",
+    AROUND_PREV_DAY,
+    BY_TEXT,
+    &["event", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_TXN: Read<SameDay> = around!(
+    "entity.around_txn",
+    "txn o INDEXED BY txn_by_day",
+    "o.posted_on >= :day AND o.posted_on < :next",
+    "o.posted_on",
+    "NULL AS at_text, NULL AS until_text, NULL AS at_ms, NULL AS timing",
+    AROUND_DAY_NEXT,
+    BY_TEXT,
+    &["txn", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_PHOTO: Read<SameDay> = around!(
+    "entity.around_photo",
+    "photo o INDEXED BY photo_by_effective",
+    "o.effective_at >= :from_ms AND o.effective_at < :to_ms",
+    "o.effective_at",
+    "NULL AS at_text, NULL AS until_text, o.effective_at AS at_ms, NULL AS timing",
+    AROUND_SPAN,
+    BY_MS,
+    &["photo", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_WORKOUT: Read<SameDay> = around!(
+    "entity.around_workout",
+    "activity o INDEXED BY activity_by_start",
+    "o.kind = 'workout' AND o.starts >= :from_ms AND o.starts < :to_ms",
+    "o.starts",
+    "NULL AS at_text, NULL AS until_text, o.starts AS at_ms, NULL AS timing",
+    AROUND_SPAN,
+    BY_MS,
+    &["activity", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_TOUCH: Read<SameDay> = around!(
+    "entity.around_touch",
+    "activity o INDEXED BY activity_by_start",
+    "o.kind = 'touch' AND o.starts >= :from_ms AND o.starts < :to_ms",
+    "o.starts",
+    "NULL AS at_text, NULL AS until_text, o.starts AS at_ms, NULL AS timing",
+    AROUND_SPAN,
+    BY_MS,
+    &["activity", "edge"],
+    &["entity"],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_NOTE: Read<SameDay> = around!(
+    "entity.around_note",
+    "entity o INDEXED BY entity_by_created",
+    "o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :to_ms",
+    "o.created_at",
+    "NULL AS at_text, NULL AS until_text, o.created_at AS at_ms, NULL AS timing",
+    AROUND_SPAN,
+    BY_MS,
+    &["entity", "edge"],
+    &[],
+    DEFAULT_PAGE,
+    ">",
+    ""
+);
+
+pub const AROUND_DOCUMENT: Read<SameDay> = around!(
+    "entity.around_document",
+    "entity o INDEXED BY entity_by_created",
+    "o.kind = 'document' AND o.created_at >= :from_ms AND o.created_at < :to_ms",
+    "o.created_at",
+    "NULL AS at_text, NULL AS until_text, o.created_at AS at_ms, NULL AS timing",
+    AROUND_SPAN,
+    BY_MS,
+    &["entity", "edge"],
+    &[],
+    DEFAULT_PAGE,
+    ">",
+    ""
 );
 
 pub const MENTIONED_IN: Read<Titled> = read(
@@ -1090,7 +1486,28 @@ pub const READS: &[ReadDecl] = &[
     MENTIONED_IN.decl,
     NAMES_PLAINLY.decl,
     AROUND_ANCHOR.decl,
-    AROUND_DAY.decl,
+    AROUND_FIRST_TASK.decl,
+    AROUND_FIRST_TXN.decl,
+    AROUND_AFTER_PHOTO.decl,
+    AROUND_BEFORE_PHOTO.decl,
+    AROUND_AFTER_WORKOUT.decl,
+    AROUND_BEFORE_WORKOUT.decl,
+    AROUND_AFTER_TOUCH.decl,
+    AROUND_BEFORE_TOUCH.decl,
+    AROUND_AFTER_NOTE.decl,
+    AROUND_BEFORE_NOTE.decl,
+    AROUND_AFTER_DOCUMENT.decl,
+    AROUND_BEFORE_DOCUMENT.decl,
+    AROUND_TASK.decl,
+    AROUND_EVENT.decl,
+    AROUND_EVENT_FROM_PREV.decl,
+    AROUND_EVENT_LONG.decl,
+    AROUND_TXN.decl,
+    AROUND_PHOTO.decl,
+    AROUND_WORKOUT.decl,
+    AROUND_TOUCH.decl,
+    AROUND_NOTE.decl,
+    AROUND_DOCUMENT.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,

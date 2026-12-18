@@ -5,6 +5,7 @@ mod vault_support;
 #[path = "../words_support/mod.rs"]
 mod words_support;
 
+mod around_this;
 mod backup;
 mod backup_fake;
 mod backup_page;
