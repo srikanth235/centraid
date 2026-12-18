@@ -11,6 +11,21 @@ final class DocumentPreviewTests: XCTestCase {
         XCTAssertEqual(DocumentPreview.previewName("", mediaType: "application/pdf"), "Document.pdf")
     }
 
+    @MainActor
+    func testTextPreviewBoundsReadsAndLeavesMissingDocumentsEmpty() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let missing = await DocPreviewView.head(of: file.path)
+        XCTAssertNil(missing)
+        try Data(String(repeating: "a", count: 2048).utf8).write(to: file)
+        let bytes = await DocPreviewView.head(of: file.path)
+        XCTAssertEqual(bytes?.utf8.count, 1024)
+        let lines = (1...12).map { String($0) }
+        try Data(lines.joined(separator: "\n").utf8).write(to: file)
+        let text = await DocPreviewView.head(of: file.path)
+        XCTAssertEqual(text, lines.prefix(8).joined(separator: "\n"))
+    }
+
     func testAPDFsFirstPageIsDrawnAsItsFace() {
         let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
         let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in

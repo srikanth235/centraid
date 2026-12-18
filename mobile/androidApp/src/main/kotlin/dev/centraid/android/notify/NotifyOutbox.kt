@@ -3,6 +3,7 @@ package dev.centraid.android.notify
 import android.content.Context
 import android.content.SharedPreferences
 import centraid.core.v1.NotificationAnswered
+import dev.centraid.android.kit.effectAttempt
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,7 +22,6 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         val ownerVaultId: String = "",
     )
 
-    @Synchronized
     fun add(
         notificationId: String,
         verb: Int,
@@ -32,23 +32,22 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         atMs: Long = System.currentTimeMillis(),
         ownerVaultId: String = "",
         nowMs: Long = atMs,
-    ): Press? {
+    ): Press? = synchronized(recordLock) {
+        if (pressId.isBlank()) return null
         val press = Press(pressId, notificationId, verb, entityId, dateId, fieldId, atMs, ownerVaultId)
-        val existing = bounded(read(), nowMs).filterNot { it.pressId == pressId }
+        val existing = bounded(read() ?: return null, nowMs).filterNot { it.pressId == pressId }
         val next = bounded(existing + press, nowMs)
-        return if (next.any { it.pressId == pressId } && write(next)) press else null
+        if (next.any { it.pressId == pressId } && write(next)) press else null
     }
 
-    @Synchronized
-    fun remove(pressId: String, nowMs: Long = System.currentTimeMillis()) {
-        val stored = read()
+    fun remove(pressId: String, nowMs: Long = System.currentTimeMillis()): Unit = synchronized(recordLock) {
+        val stored = read() ?: return
         val next = bounded(stored.filterNot { it.pressId == pressId }, nowMs)
         if (next != stored) write(next)
     }
 
-    @Synchronized
-    fun acknowledge(answer: NotificationAnswered, nowMs: Long = System.currentTimeMillis()) {
-        val stored = read()
+    fun acknowledge(answer: NotificationAnswered, nowMs: Long = System.currentTimeMillis()): Unit = synchronized(recordLock) {
+        val stored = read() ?: return
         val press = stored.firstOrNull { it.pressId == answer.press_id } ?: return
         if (press.notificationId == answer.notification_id &&
             press.verb == answer.verb.value &&
@@ -59,21 +58,16 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         }
     }
 
-    @Synchronized
-    fun pending(nowMs: Long = System.currentTimeMillis()): List<Press> {
-        val stored = read()
+    fun pending(nowMs: Long = System.currentTimeMillis()): List<Press> = synchronized(recordLock) {
+        val stored = read() ?: return emptyList()
         val items = bounded(stored, nowMs)
         if (items != stored) write(items)
-        return items
+        items
     }
 
-    private fun read(): List<Press> {
-        val raw = prefs.getString(ITEMS, null) ?: return emptyList()
-        return decode(raw)
-    }
-
-    private fun write(items: List<Press>): Boolean =
+    private fun write(items: List<Press>): Boolean = effectAttempt {
         prefs.edit().putString(ITEMS, encode(items)).commit()
+    }.getOrDefault(false)
 
     private fun bounded(items: List<Press>, nowMs: Long): List<Press> {
         val fresh = items.filter { press ->
@@ -107,35 +101,40 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         )
         .toString()
 
-    private fun decode(raw: String): List<Press> = runCatching {
+    // A missing outbox is empty. An unreadable one must survive the next mutation intact.
+    private fun read(): List<Press>? = effectAttempt {
+        val raw = prefs.getString(ITEMS, null) ?: return emptyList()
         val root = JSONObject(raw)
-        if (root.optInt("v", 0) != VERSION) return emptyList()
-        val array = root.optJSONArray("items") ?: return emptyList()
-        (0 until array.length()).mapNotNull { index ->
-            val obj = array.optJSONObject(index) ?: return@mapNotNull null
-            val pressId = obj.string("press_id")
-            if (pressId.isEmpty() || !obj.has("verb")) return@mapNotNull null
-            val verb = runCatching { obj.getInt("verb") }.getOrNull() ?: return@mapNotNull null
+        if (root.get("v") != VERSION) return null
+        val array = root.getJSONArray("items")
+        List(array.length()) { index ->
+            val obj = array.getJSONObject(index)
+            val pressId = obj.get("press_id") as String
+            val atMs = when (val time = obj.get("at_ms")) {
+                is Long -> time
+                is Int -> time.toLong()
+                else -> return null
+            }
+            if (pressId.isBlank() || atMs <= 0L) return null
             Press(
                 pressId = pressId,
-                notificationId = obj.string("notification_id"),
-                verb = verb,
-                entityId = obj.string("entity_id"),
-                dateId = obj.string("date_id"),
-                fieldId = obj.string("field_id"),
-                atMs = obj.optLong("at_ms", 0L),
-                ownerVaultId = obj.getString("owner_vault_id"),
+                notificationId = obj.get("notification_id") as String,
+                verb = obj.get("verb") as Int,
+                entityId = obj.get("entity_id") as String,
+                dateId = obj.get("date_id") as String,
+                fieldId = obj.get("field_id") as String,
+                atMs = atMs,
+                ownerVaultId = obj.get("owner_vault_id") as String,
             )
         }
-    }.getOrDefault(emptyList())
-
-    private fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key, "")
+    }.getOrNull()
 
     internal companion object {
         const val VERSION: Int = 1
         const val MAX_PENDING: Int = 256
         const val RETENTION_MS: Long = 30L * 24L * 60L * 60L * 1000L
         const val ITEMS: String = "outbox"
+        private val recordLock = Any()
         private const val FILE: String = "centraid.notify.outbox"
     }
 }

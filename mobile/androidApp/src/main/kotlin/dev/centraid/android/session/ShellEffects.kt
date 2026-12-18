@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.provider.CalendarContract
@@ -57,6 +58,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 
@@ -91,7 +94,11 @@ internal class ShellEffects(
     private val context: Context = context.applicationContext
 
     @Volatile var ui: UiHost? = null
-    private val watches = ConcurrentHashMap<String, List<android.database.ContentObserver>>()
+    private val watchChanges = Mutex()
+    private val watches = PhoneWatches(
+        register = { uri, observer -> this.context.contentResolver.registerContentObserver(uri, true, observer) },
+        unregister = this.context.contentResolver::unregisterContentObserver,
+    )
     private val pendingWatchTriggers = ConcurrentHashMap.newKeySet<String>()
 
     /** The photo library changed since the last pass that checked it for deletions. */
@@ -106,7 +113,10 @@ internal class ShellEffects(
     private val queues = EffectRequestQueues(scope) { request -> run(request) }
     private val libraryCursors = LibraryCursors()
 
-    fun closeLibraryReaders() { libraryCursors.closeReaders() }
+    fun close() {
+        watches.close()
+        libraryCursors.closeReaders()
+    }
 
     fun start() {
         ShareCopyCache.sweep(context)
@@ -437,8 +447,8 @@ internal class ShellEffects(
         return ShellEffectResult(grant = ShellGrant(grant = grant))
     }
 
-    private suspend fun phoneWatch(system: String, on: Boolean, folderRefs: List<String>): ShellEffectResult {
-        watches.remove(system).orEmpty().forEach(context.contentResolver::unregisterContentObserver)
+    private suspend fun phoneWatch(system: String, on: Boolean, folderRefs: List<String>): ShellEffectResult = watchChanges.withLock {
+        watches.remove(system)
         if (on) {
             val uris = when (system) {
                 "contacts" -> listOf(android.provider.ContactsContract.Contacts.CONTENT_URI)
@@ -456,27 +466,19 @@ internal class ShellEffects(
                 else -> return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
             }
             if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
-            val observers = uris.map { uri ->
-                object : android.database.ContentObserver(null) {
-                    override fun onChange(selfChange: Boolean) {
-                        if (system == "camera_roll") rollChanged.incrementAndGet()
-                        if (!pendingWatchTriggers.add(system)) return
-                        scope.launch {
-                            try {
-                                triggerFollow(system)
-                            } finally {
-                                pendingWatchTriggers.remove(system)
-                            }
-                        }
+            val watching = watches.start(system, uris) {
+                if (system == "camera_roll") rollChanged.incrementAndGet()
+                if (pendingWatchTriggers.add(system)) scope.launch {
+                    try {
+                        triggerFollow(system)
+                    } finally {
+                        pendingWatchTriggers.remove(system)
                     }
                 }
             }
-            uris.zip(observers).forEach { (uri, observer) ->
-                context.contentResolver.registerContentObserver(uri, true, observer)
-            }
-            watches[system] = observers
+            if (!watching) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
         }
-        return ShellEffectResult(done = ShellDone())
+        ShellEffectResult(done = ShellDone())
     }
 
     private suspend fun releaseGrant(ref: String): ShellEffectResult {
@@ -746,6 +748,43 @@ internal fun performKeychain(
 internal fun grantAllowsSnapshot(system: String, grant: FollowGrant): Boolean =
     grant == FollowGrant.FOLLOW_GRANT_GRANTED ||
         ((system == "health" || system == "camera_roll") && grant == FollowGrant.FOLLOW_GRANT_LIMITED)
+
+/** One observer per store. Unregistering it releases all of that store's URI registrations. */
+internal class PhoneWatches(
+    private val register: (Uri, ContentObserver) -> Unit,
+    private val unregister: (ContentObserver) -> Unit,
+) {
+    private val active = ConcurrentHashMap<String, ContentObserver>()
+    private var closed = false
+
+    @Synchronized
+    fun remove(system: String) {
+        active.remove(system)?.let { effectAttempt { unregister(it) } }
+    }
+
+    @Synchronized
+    fun start(system: String, uris: List<Uri>, changed: () -> Unit): Boolean {
+        if (closed) return false
+        val observer = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) {
+                if (active[system] === this) changed()
+            }
+        }
+        return try {
+            uris.distinct().forEach { register(it, observer) }
+            active[system] = observer
+            true
+        } finally {
+            if (active[system] !== observer) effectAttempt { unregister(observer) }
+        }
+    }
+
+    @Synchronized
+    fun close() {
+        closed = true
+        active.keys.toList().forEach(::remove)
+    }
+}
 
 internal class EffectRequestQueues(
     private val scope: CoroutineScope,

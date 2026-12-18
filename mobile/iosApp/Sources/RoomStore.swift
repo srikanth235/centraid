@@ -1264,6 +1264,8 @@ final class RoomStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    private static let snapshots = BlockingIO("native-snapshots")
+
     private static func contactsSnapshot(
         askPermission: Bool,
         core: any ScreenCore
@@ -1284,16 +1286,13 @@ final class RoomStore: ObservableObject {
         }
         guard status == .authorized || limited else { return (followGrant(status), "") }
         guard !Task.isCancelled else { return (.unavailable, "") }
-        // Keep the Contacts objects and untyped JSON inside the worker. Only the encoded snapshot crosses back.
-        let work = Task.detached(priority: .utility) {
-            await Self.contactsRecordsJSON(core: core, complete: !limited)
-        }
-        guard let inputJSON = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() }),
+        guard let inputJSON = await Self.contactsRecordsJSON(core: core, complete: !limited, on: snapshots),
               !Task.isCancelled else { return (.unavailable, "") }
         return (limited ? .limited : .granted, inputJSON)
     }
 
-    private nonisolated static func contactsRecordsJSON(core: any ScreenCore, complete: Bool) async -> String? {
+    private static func contactsRecordsJSON(core: any ScreenCore, complete: Bool, on worker: isolated BlockingIO) async -> String? {
+        guard !Task.isCancelled else { return nil }
         let store = CNContactStore()
         let baseKeys: [CNKeyDescriptor] = [
             CNContactIdentifierKey as CNKeyDescriptor,
@@ -1422,13 +1421,14 @@ final class RoomStore: ObservableObject {
         }
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
         let timeZoneID = TimeZone.current.identifier
-        guard let inputJSON = await Task.detached(priority: .utility, operation: {
+        guard let inputJSON = await snapshots.run({
             Self.calendarRecordsJSON(daysBack: daysBack, daysOn: daysOn, timeZoneID: timeZoneID)
-        }).value else { return (.unavailable, "") }
+        }), !Task.isCancelled else { return (.unavailable, "") }
         return (.granted, inputJSON)
     }
 
     private nonisolated static func calendarRecordsJSON(daysBack: Int, daysOn: Int, timeZoneID: String) -> String? {
+        guard !Task.isCancelled else { return nil }
         let store = EKEventStore()
         let calendars = store.calendars(for: .event)
         let iso = ISO8601DateFormatter()
@@ -1479,6 +1479,7 @@ final class RoomStore: ObservableObject {
 
             var records: [[String: Any]] = []
             for event in oneOffs {
+                guard !Task.isCancelled else { return nil }
                 let externalID = event.eventIdentifier ?? event.calendarItemIdentifier
                 let fields = Self.calendarEventFields(
                     event,
@@ -1492,6 +1493,7 @@ final class RoomStore: ObservableObject {
             }
 
             for masterID in seriesOrder {
+                guard !Task.isCancelled else { return nil }
                 guard let occurrences = seriesBuckets[masterID], !occurrences.isEmpty else { continue }
                 let storedMaster = store.event(withIdentifier: masterID)
                 let master = storedMaster ?? occurrences.first(where: { !$0.isDetached }) ?? occurrences[0]
@@ -1507,6 +1509,7 @@ final class RoomStore: ObservableObject {
                 var seenKeys = Set<String>()
 
                 for occurrence in occurrences {
+                    guard !Task.isCancelled else { return nil }
                     let originalDate = occurrence.occurrenceDate ?? occurrence.startDate ?? master.startDate ?? from
                     let key = Self.seriesWallKey(
                         date: originalDate,
@@ -2899,8 +2902,12 @@ final class RoomStore: ObservableObject {
                 return
             }
             let asset = ChatAsset(download.transfer)
-            Task { [weak self] in
-                switch await ChatModelDownloader.shared.startAndWait(asset) {
+            let job = UUID()
+            coreEffectTasks[job] = Task { [weak self] in
+                defer { self?.coreEffectTasks[job] = nil }
+                let result = await ChatModelDownloader.shared.startAndWait(asset)
+                guard !Task.isCancelled else { return }
+                switch result {
                 case .kept:
                     self?.answer(effect, instance: instance, done: true)
                 case .failed:

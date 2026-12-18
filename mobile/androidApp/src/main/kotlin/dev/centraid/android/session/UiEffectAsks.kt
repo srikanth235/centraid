@@ -1,6 +1,9 @@
 package dev.centraid.android.session
 
 import android.net.Uri
+import dev.centraid.android.kit.DocumentPreviewDoor
+import dev.centraid.android.kit.ScanNextPageDoor
+import dev.centraid.android.screens.words.CodeScanDoor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +36,9 @@ internal class PendingUiAsk<T> {
 }
 
 internal class UiEffectAsks {
+    val codeScan = CodeScanDoor()
+    val preview = DocumentPreviewDoor()
+    val scanNextPage = ScanNextPageDoor()
     val permission = PendingUiAsk<Boolean>()
     val media = PendingUiAsk<Unit>()
     val file = PendingUiAsk<Uri?>()
@@ -42,5 +48,6 @@ internal class UiEffectAsks {
     val delete = PendingUiAsk<Int>()
     val folder = PendingUiAsk<Uri?>()
     val scan = PendingUiAsk<Boolean>()
+    var launchScanPage: ((Uri) -> Unit)? = null
     val health = PendingUiAsk<Set<String>>()
 }

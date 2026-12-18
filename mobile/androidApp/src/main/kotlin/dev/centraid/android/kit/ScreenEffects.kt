@@ -43,7 +43,6 @@ import centraid.core.v1.OwnerCheck
 import centraid.core.v1.OwnerChecked
 import dev.centraid.android.screens.mediaPermissions
 import dev.centraid.android.screens.performExportOriginals
-import dev.centraid.android.screens.words.CodeScanDoor
 import dev.centraid.android.session.AppSession
 import dev.centraid.android.session.Stage
 import dev.centraid.android.session.LibraryRoll
@@ -107,11 +106,11 @@ internal fun HostScreenEffects(
     }
     val saving = SaveSheet.ask
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { saving.answer(it) }
-    val scanDoor = remember { CodeScanDoor() }
+    val scanDoor = session.uiAsks.codeScan
     scanDoor.Host()
-    val previewDoor = remember { DocumentPreviewDoor() }
+    val previewDoor = session.uiAsks.preview
     previewDoor.Host()
-    val scanNextPageDoor = remember { ScanNextPageDoor() }
+    val scanNextPageDoor = session.uiAsks.scanNextPage
     scanNextPageDoor.Host()
 
     val host = remember(session) {
@@ -206,7 +205,7 @@ internal fun HostScreenEffects(
                         context,
                         session.core,
                         { launch -> takingScan.ask(launch) },
-                        scanCamera::launch,
+                        { uri -> session.uiAsks.launchScanPage?.invoke(uri) ?: takingScan.answer(false) },
                         scanNextPageDoor::ask,
                     )
                 }
@@ -277,10 +276,14 @@ internal fun HostScreenEffects(
         }
     }
     DisposableEffect(session, host) {
+        session.uiAsks.launchScanPage = { uri -> scanCamera.launch(uri) }
         session.effects.ui = host
         onDispose {
             host.screenshotShield.release()
-            if (session.effects.ui === host) session.effects.ui = null
+            if (session.effects.ui === host) {
+                session.effects.ui = null
+                session.uiAsks.launchScanPage = null
+            }
         }
     }
 }

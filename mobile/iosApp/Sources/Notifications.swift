@@ -518,7 +518,7 @@ enum Notifications {
         let urlOwner = deepLink.flatMap { ShellModel.ownerVaultID(from: $0) }
         let pressOwner = ownerVaultID.isEmpty ? (urlOwner ?? "") : ownerVaultID
         let ownerMatchesURL = urlOwner == nil || ownerVaultID.isEmpty || urlOwner == ownerVaultID
-        guard let press = NotificationOutbox.add(
+        guard let press = await NotificationOutbox.add(
             notificationID: id,
             verb: verb.rawValue,
             entityID: entityID,
@@ -559,7 +559,7 @@ enum Notifications {
             ownerVaultID: pressOwner
         )
         NotificationStartupTrace.mark(.answerReturned, succeeded: matched)
-        if matched { NotificationOutbox.remove(press.pressID) }
+        if matched { await NotificationOutbox.remove(press.pressID) }
     }
 
     @MainActor static func launch(core: any ScreenCore) async {
@@ -657,7 +657,7 @@ enum Notifications {
         for result in answer.results {
             switch result.outcome {
             case .applied, .already, .expired, .wrongVault:
-                NotificationOutbox.remove(result.id)
+                await NotificationOutbox.remove(result.id)
             case .refused, .unspecified, .UNRECOGNIZED:
                 break
             }
@@ -715,18 +715,19 @@ enum Notifications {
     }
 
     @MainActor static func drain(_ store: ScreenStore) async {
-        let pending = NotificationOutbox.pending()
+        guard let pending = await NotificationOutbox.pending() else { return }
         let protoPresses = pending.compactMap { $0.proto() }
         if !protoPresses.isEmpty {
             _ = await sendPresses(protoPresses, core: store.notifyCore)
         }
-        for press in NotificationOutbox.pending() {
+        guard let remaining = await NotificationOutbox.pending() else { return }
+        for press in remaining {
             guard let verb = Centraid_Core_V1_NotificationVerb(rawValue: press.verb) else {
-                NotificationOutbox.remove(press.pressID)
+                await NotificationOutbox.remove(press.pressID)
                 continue
             }
             if await store.answerNotification(id: press.notificationID, verb: verb, pressID: press.pressID) {
-                NotificationOutbox.remove(press.pressID)
+                await NotificationOutbox.remove(press.pressID)
             }
         }
     }

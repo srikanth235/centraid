@@ -202,6 +202,18 @@ jobs:
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
       - name: Build the x86_64 core the emulator loads
         run: mobile/scripts/android-core.sh x86_64
+      - name: Check the emulator APK contains the matching core and JNA
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          ./gradlew -Pcentraid.android=true -Pcentraid.android.debugAbi=x86_64 :androidApp:assembleDebug --no-daemon --stacktrace
+          contents="$(unzip -Z1 androidApp/build/outputs/apk/debug/androidApp-debug.apk)"
+          grep -Fxq 'lib/x86_64/libcentraid_core_ffi.so' <<< "$contents"
+          grep -Fxq 'lib/x86_64/libjnidispatch.so' <<< "$contents"
+          if grep '^lib/' <<< "$contents" | grep -v '^lib/x86_64/'; then
+            echo "::error::The emulator APK contains libraries for another ABI"
+            exit 1
+          fi
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -222,7 +234,7 @@ jobs:
           echo "::error::the emulator did not finish booting"; exit 1
       - name: Run every instrumented test
         working-directory: mobile
-        run: ./gradlew -Pcentraid.android=true :androidApp:connectedDebugAndroidTest --no-daemon --stacktrace
+        run: ./gradlew -Pcentraid.android=true -Pcentraid.android.debugAbi=x86_64 :androidApp:connectedDebugAndroidTest --no-daemon --stacktrace
       - name: Keep the emulator log
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

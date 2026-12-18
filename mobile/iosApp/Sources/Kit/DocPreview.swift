@@ -10,31 +10,59 @@ struct DocPreviewView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.roomDocumentFile) private var documentFile
-    @State private var picture: String?
-    @State private var lines: String?
+    private struct Source: Hashable {
+        let hash: String
+        let mediaType: String
+        let picturesOnly: Bool
+        let text: String
+    }
+
+    private enum Preview {
+        case picture(String)
+        case lines(String)
+    }
+
+    private static let files = BlockingIO("document-previews")
+    @State private var loaded: (source: Source, preview: Preview)?
 
     var body: some View {
+        let source = Source(hash: thumb.contentHash, mediaType: thumb.mediaType, picturesOnly: picturesOnly, text: thumb.text)
+        let current = loaded?.source == source ? loaded?.preview : nil
+        let preview = source.text.isEmpty ? current : Preview.lines(source.text)
         Group {
-            if let picture {
-                ContentImage(path: picture, fit: fitPicture)
+            if case let .picture(path) = preview {
+                ContentImage(path: path, fit: fitPicture)
                     .padding(fitPicture ? 10 : 0)
                     .background(fitPicture ? Surface.card : Color.clear)
-            } else if typeSize < Theme.reflowSize, !picturesOnly, let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
-                DocPreviewTextImage(text: lines, bottomInset: textBottomInset)
+            } else if typeSize < Theme.reflowSize, !picturesOnly, case let .lines(text) = preview {
+                DocPreviewTextImage(text: text, bottomInset: textBottomInset)
+            } else {
+                Color.clear.allowsHitTesting(false)
             }
         }
-        .task(id: thumb.contentHash) {
-            guard thumb.text.isEmpty, !thumb.contentHash.isEmpty, let documentFile else { return }
-            guard !picturesOnly || thumb.mediaType.hasPrefix("image/") else { return }
-            guard let path = await documentFile(thumb.contentHash), !Task.isCancelled else { return }
-            let type = thumb.mediaType
-            if type.hasPrefix("image/") || type == "application/pdf" {
-                picture = path
-            } else if type.hasPrefix("text/"), let handle = FileHandle(forReadingAtPath: path) {
-                defer { try? handle.close() }
-                let head = handle.readData(ofLength: 1024)
-                lines = String(decoding: head, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).prefix(8).joined(separator: "\n")
+        .id(source)
+        .task(id: source) {
+            guard !Task.isCancelled else { return }
+            loaded = nil
+            guard source.text.isEmpty, !source.hash.isEmpty, let documentFile else { return }
+            let image = source.mediaType.hasPrefix("image/")
+            guard image || !picturesOnly else { return }
+            guard let path = await documentFile(source.hash), !Task.isCancelled else { return }
+            if image || source.mediaType == "application/pdf" {
+                loaded = (source, .picture(path))
+            } else if source.mediaType.hasPrefix("text/"), let lines = await Self.head(of: path), !Task.isCancelled {
+                loaded = (source, .lines(lines))
             }
+        }
+    }
+
+    static func head(of path: String) async -> String? {
+        await files.run {
+            guard !Task.isCancelled, let handle = FileHandle(forReadingAtPath: path) else { return nil }
+            defer { try? handle.close() }
+            guard let head = try? handle.read(upToCount: 1024) else { return nil }
+            return String(decoding: head, as: UTF8.self)
+                .split(separator: "\n", omittingEmptySubsequences: false).prefix(8).joined(separator: "\n")
         }
     }
 }

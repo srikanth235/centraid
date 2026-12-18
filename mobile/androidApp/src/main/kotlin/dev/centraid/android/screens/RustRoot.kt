@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import centraid.core.v1.NavEvent
 import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
@@ -159,7 +160,7 @@ internal class RustRoot {
 
     @Composable
     fun dark(phoneDark: Boolean): Boolean {
-        return when (rooms?.appearance?.collectAsState()?.value) {
+        return when (rooms?.appearance?.collectAsStateWithLifecycle()?.value) {
             RoomClient.APPEARANCE_DARK -> true
             RoomClient.APPEARANCE_LIGHT -> false
             else -> phoneDark
@@ -259,6 +260,7 @@ internal class RustRoot {
 
     @Composable
     private fun RoomHost(roomClient: RoomClient) {
+        // Keep rendering room changes through ON_STOP so secure content is covered immediately.
         val tabs by roomClient.tabs.collectAsState()
         val active by roomClient.activeTab.collectAsState()
         val unders by roomClient.underSheets.collectAsState()
@@ -370,7 +372,7 @@ internal class RustRoot {
     private fun Globals() {
         val open = session ?: return
         HostScreenEffects(open, ::push)
-        val notices by open.rooms.notices.collectAsState()
+        val notices by open.rooms.notices.collectAsStateWithLifecycle()
         if (notices.isNotEmpty()) {
             AlertDialog(
                 onDismissRequest = open.rooms::dismissNotice,

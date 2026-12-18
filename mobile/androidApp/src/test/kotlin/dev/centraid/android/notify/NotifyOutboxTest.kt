@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationVerb
 import java.lang.reflect.Proxy
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -89,12 +92,45 @@ class NotifyOutboxTest {
     }
 
     @Test
-    fun malformedOrUnsupportedVersionReturnsEmpty() {
+    fun malformedOrUnsupportedRecordsCannotBeReplacedByANewPress() {
         val preferences = prefs("notify-malformed")
-        preferences.edit().putString(NotifyOutbox.ITEMS, """{"v":${NotifyOutbox.VERSION + 1},"items":[]}""").commit()
-        assertEquals(emptyList<NotifyOutbox.Press>(), NotifyOutbox(preferences).pending())
-        preferences.edit().putString(NotifyOutbox.ITEMS, "{").commit()
-        assertEquals(emptyList<NotifyOutbox.Press>(), NotifyOutbox(preferences).pending())
+        val store = NotifyOutbox(preferences)
+        for (raw in listOf(
+            """{"v":${NotifyOutbox.VERSION + 1},"items":[]}""",
+            """{"v":${NotifyOutbox.VERSION},"items":[{}]}""",
+            "{",
+        )) {
+            preferences.edit().putString(NotifyOutbox.ITEMS, raw).commit()
+            assertTrue(store.pending().isEmpty())
+            assertNull(store.add("task|a", 1, "new"))
+            assertEquals(raw, preferences.getString(NotifyOutbox.ITEMS, null))
+        }
+    }
+
+    @Test
+    fun independentReceiversPreserveNewPressesDuringAcknowledgement() {
+        val preferences = prefs("notify-concurrent")
+        val first = NotifyOutbox(preferences)
+        val second = NotifyOutbox(preferences)
+        val verb = NotificationVerb.NOTIFICATION_VERB_OPEN
+        first.add("task|a", verb.value, "old")
+        val start = CyclicBarrier(2)
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val adding = workers.submit {
+                start.await(5, TimeUnit.SECONDS)
+                checkNotNull(first.add("task|b", verb.value, "new"))
+            }
+            val retiring = workers.submit {
+                start.await(5, TimeUnit.SECONDS)
+                second.acknowledge(NotificationAnswered(notification_id = "task|a", verb = verb, press_id = "old"))
+            }
+            adding.get(10, TimeUnit.SECONDS)
+            retiring.get(10, TimeUnit.SECONDS)
+            assertEquals(listOf("new"), first.pending().map { it.pressId })
+        } finally {
+            workers.shutdownNow()
+        }
     }
 
     @Test

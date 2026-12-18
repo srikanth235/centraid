@@ -17,7 +17,7 @@ Run the commands below from the repository root. Commands in parentheses change 
 
 ## Building the Android app
 
-The [app configuration](androidApp/build.gradle.kts) targets SDK 36, supports API 24 and above, and packages **arm64-v8a**. Select an arm64 phone or emulator. The [Rust build script](scripts/android-core.sh) can also compile x86_64, but the APK’s ABI filter excludes it.
+The [app configuration](androidApp/build.gradle.kts) targets SDK 36 and supports API 24 and above. Release builds and the default debug build package **arm64-v8a** for an arm64 phone or emulator.
 
 Install the SDK command-line tools first and put `sdkmanager` on your path. With `ANDROID_HOME` set, build the shared library and debug APK.
 
@@ -30,9 +30,17 @@ mobile/scripts/android-core.sh arm64-v8a
 
 The script copies `libcentraid_core_ffi.so` into the app’s `jniLibs` directory. Look for the APK under `build/outputs/apk/debug/` in the [Android app](androidApp). If compilation succeeds but the app cannot load the library, check the packaged ABI and rebuild the core before reinstalling.
 
+For an **x86_64 emulator**, build the matching core and select that ABI for each debug Gradle command, including `:androidApp:installDebug` and `:androidApp:connectedDebugAndroidTest`.
+
+```sh
+rustup target add x86_64-linux-android
+mobile/scripts/android-core.sh x86_64
+(cd mobile && ./gradlew -Pcentraid.android=true -Pcentraid.android.debugAbi=x86_64 :androidApp:assembleDebug)
+```
+
 ## Android, end to end
 
-Connect a disposable arm64 device or start an arm64 emulator. Check the device list and install the build. With multiple devices, select the intended target for ADB and the [device flows](maestro/README.md).
+Connect a disposable device or start an emulator matching the debug build. Check the device list and install the build. With multiple devices, select the intended target for ADB and the [device flows](maestro/README.md).
 
 ```sh
 "$ANDROID_HOME/platform-tools/adb" devices

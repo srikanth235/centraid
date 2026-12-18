@@ -1,6 +1,7 @@
 package dev.centraid.android.screens.words
 
 import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.effectAttempt
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -26,7 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -52,7 +53,6 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -244,12 +244,17 @@ internal fun readSquare(context: Context, uri: Uri): String? {
  * the member answers.
  */
 internal class CodeScanDoor {
-    private class Ask(val photoLabel: String, val answer: CompletableDeferred<String?>)
+    private class Ask(val photoLabel: String) {
+        val answer = CompletableDeferred<String?>()
+        var launched = false
+        var scanning by mutableStateOf(false)
+        var picked by mutableStateOf<Uri?>(null)
+    }
 
     private var ask by mutableStateOf<Ask?>(null)
 
     suspend fun scan(photoLabel: String): String? {
-        val next = Ask(photoLabel, CompletableDeferred())
+        val next = Ask(photoLabel)
         ask?.answer?.complete(null)
         ask = next
         return try {
@@ -261,46 +266,45 @@ internal class CodeScanDoor {
 
     @Composable
     fun Host() {
-        val current = ask
+        val current = ask ?: return
+        key(current) { Scan(current) }
+    }
+
+    @Composable
+    private fun Scan(current: Ask) {
         val context = LocalContext.current
-        val scope = rememberCoroutineScope()
-        var scanning by remember { mutableStateOf(false) }
-        val finish: (String?) -> Unit = { code ->
-            scanning = false
-            ask?.answer?.complete(code)
-        }
         val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) scanning = true else finish(null)
+            if (granted) current.scanning = true else current.answer.complete(null)
         }
         val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri == null) {
-                finish(null)
-            } else {
-                scope.launch {
-                    val code = withContext(Dispatchers.Default) { runCatching { readSquare(context, uri) }.getOrNull() }
-                    finish(code.orEmpty())
+            if (uri == null) current.answer.complete(null) else current.picked = uri
+        }
+        val pickPhoto = { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        LaunchedEffect(current.picked) {
+            val uri = current.picked
+            if (uri != null) {
+                val code = withContext(Dispatchers.IO) { effectAttempt { readSquare(context, uri) }.getOrNull() }
+                current.answer.complete(code.orEmpty())
+            } else if (!current.launched) {
+                // A recreated host reconnects to an outstanding launcher without opening it twice.
+                current.launched = true
+                when {
+                    !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> pickPhoto()
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED ->
+                        current.scanning = true
+                    else -> grant.launch(Manifest.permission.CAMERA)
                 }
             }
         }
-        val pickPhoto = { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-        LaunchedEffect(current) {
-            if (current == null) return@LaunchedEffect
-            when {
-                !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> pickPhoto()
-                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED ->
-                    scanning = true
-                else -> grant.launch(Manifest.permission.CAMERA)
-            }
-        }
-        if (current != null && scanning) {
+        if (current.scanning) {
             PairScanner(
                 photoLabel = current.photoLabel,
-                onRead = { finish(it) },
+                onRead = { current.answer.complete(it) },
                 onPhoto = {
-                    scanning = false
+                    current.scanning = false
                     pickPhoto()
                 },
-                onCancel = { finish(null) },
+                onCancel = { current.answer.complete(null) },
             )
         }
     }
