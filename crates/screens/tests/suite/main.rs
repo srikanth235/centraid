@@ -1,8 +1,6 @@
 #![allow(dead_code)]
 
 #[path = "../vault_support/mod.rs"]
-mod locker_versions;
-mod room_launch_binding;
 mod vault_support;
 #[path = "../words_support/mod.rs"]
 mod words_support;
@@ -23,6 +21,7 @@ mod icon_keys;
 mod locale_tags;
 mod locker_journey;
 mod locker_lock_delay;
+mod locker_versions;
 mod money_amount_input;
 mod money_import_preview;
 mod notes_import;
@@ -31,6 +30,7 @@ mod one_byte_formatter;
 mod pairing;
 mod passes_platform;
 mod people_import;
+mod people_touch_kinds;
 mod permission_words;
 mod person_edit_form;
 mod person_links;
@@ -40,6 +40,7 @@ mod reminders_history;
 mod room_chat_live;
 mod room_event_places;
 mod room_follow;
+mod room_launch_binding;
 mod room_lists;
 mod room_sheet_foot;
 mod room_support;
