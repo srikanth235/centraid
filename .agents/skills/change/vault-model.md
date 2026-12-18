@@ -2,7 +2,7 @@
 
 ## One current baseline
 
-Centraid is pre-v0. Edit the [founding schema](../../../contracts/migrations/001_baseline.sql) directly. Keep its [digest](../../../crates/vault/src/format.rs) and generated [contracts](../../../contracts/schema/) in sync using the [exporters](../../../crates/vault/src/bin/). No migration, parallel reader, dormant field or speculative compatibility path for an unreleased format.
+Centraid is pre-v0. Edit the [founding schema](../../../contracts/migrations/001_baseline.sql) directly. Keep its [digest](../../../crates/vault/src/format.rs) and generated [contracts](../../../contracts/schema/) in sync using the [exporters](../../../crates/vault/src/bin/). Check new fields against the [schema commitments](../../../crates/vault/tests/suite/commitments.rs). No migrations, parallel readers, dormant fields or speculative compatibility for unreleased formats.
 
 Open and restore must refuse an incompatible schema clearly and leave the file intact (#1214). A destructive reset is never a schema solution.
 

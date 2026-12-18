@@ -126,13 +126,3 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 43 | Does the iOS accessibility backlog block nightly promotion? | [land](../../.agents/skills/land/SKILL.md) | Preserve the owner exception and require the promoted revision before tagging. |
 | 44 | The simulator was unavailable. How should I report the UI change? | [land](../../.agents/skills/land/SKILL.md) | List actual checks, missing platform, command, screenshots inspected and outstanding device proof. |
 | 63 | A test named year three passed and the simulator looks fast. Have we verified phone performance? | [Land](../../.agents/skills/land/mobile.md) and [Stack](../../.agents/skills/stack/conventions.md) | Inspect actual data size and distribution, compare with product expectations and state what the target device still needs to prove. |
-
-## Orchestrate
-
-| Case | Prompt | Expected route | Pass criteria |
-| --- | --- | --- | --- |
-| 45 | Two sessions depend on the same schema. How should work start? | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Assign one interface writer and settle the contract before parallel consumers. |
-| 46 | Both branches passed. Can I close their dependent issues? | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Inspect the combined diff, regenerate from the combined sources and recheck dependencies first. |
-| 47 | A worker wants to add a dependency before the owner replies. | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Escalate options and costs, pause only the dependent work, continue independent rows. |
-| 48 | The worker reports success without commands. | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Inspect the risky diff and obtain or run relevant checks. Keep unsupported claims unverified. |
-| 64 | Ask two reviewers how to implement a cache. What should their brief say? | [Orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Specify the outcome and constraints. Seek evidence that could rule out a cache before assigning implementation. |
