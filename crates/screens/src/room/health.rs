@@ -2431,12 +2431,13 @@ impl RoomScreen for WorkoutDetailRoom {
             .wall_time(&detail.starts)
             .unwrap_or_else(|| detail.starts.clone());
         let start_day = local_start.get(..10).unwrap_or(&local_start).to_owned();
-        let from = crate::kit::civil::clock(&local_start);
+        let from = b.door.clock_at(&local_start);
         let to = detail
             .ends
             .as_deref()
             .map(|ends| {
-                crate::kit::civil::clock(&b.door.wall_time(ends).unwrap_or_else(|| ends.to_owned()))
+                b.door
+                    .clock_at(&b.door.wall_time(ends).unwrap_or_else(|| ends.to_owned()))
             })
             .unwrap_or_default();
         let when = if to.is_empty() {

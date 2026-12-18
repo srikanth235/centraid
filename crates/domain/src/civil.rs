@@ -21,6 +21,30 @@ pub fn civil_minute(wall: WallTime) -> String {
     format!("{}T{:02}:{:02}", civil_day(wall), wall.hour, wall.minute)
 }
 
+/// `9:05 PM` for `21:05`, `12:00 AM` at midnight, `12:00 PM` at noon: `hhmm` worded on a 12-hour
+/// clock with the caller's markers. `None` when `hhmm` is not `HH:MM`. The one place a 24-hour
+/// time becomes a 12-hour one.
+#[must_use]
+pub fn twelve_hour(hhmm: &str, am: &str, pm: &str) -> Option<String> {
+    let bytes = hhmm.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return None;
+    }
+    let hour: u32 = hhmm.get(0..2)?.parse().ok()?;
+    let minute = hhmm.get(3..5)?;
+    if hour > 23 || !minute.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let shown = match hour % 12 {
+        0 => 12,
+        other => other,
+    };
+    Some(format!(
+        "{shown}:{minute} {}",
+        if hour < 12 { am } else { pm }
+    ))
+}
+
 /// The civil day an instant falls on in `zone`, `YYYY-MM-DD`.
 #[must_use]
 pub fn today(zone: &FireZone, now: &str) -> Option<String> {
@@ -87,6 +111,18 @@ pub const fn midnight(day: WallTime) -> WallTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_twelve_hour_time_counts_midnight_and_noon_as_twelve() {
+        let said = |hhmm: &str| twelve_hour(hhmm, "AM", "PM");
+        assert_eq!(said("00:00").as_deref(), Some("12:00 AM"));
+        assert_eq!(said("09:05").as_deref(), Some("9:05 AM"));
+        assert_eq!(said("12:30").as_deref(), Some("12:30 PM"));
+        assert_eq!(said("23:59").as_deref(), Some("11:59 PM"));
+        for not_a_time in ["", "9:05", "24:00", "09-05", "09:0x"] {
+            assert_eq!(said(not_a_time), None, "{not_a_time}");
+        }
+    }
 
     fn zone(name: &str) -> FireZone {
         FireZone::named(name).expect("a real zone")

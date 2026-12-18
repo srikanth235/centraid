@@ -13,7 +13,7 @@ use super::form;
 use super::reminders::QUICK;
 use super::screen::{Build, Event, Outcome};
 use super::selector::{Act, Handler};
-use crate::kit::civil::{self, HourCycle};
+use crate::kit::civil;
 use crate::strings::{Locale, fill, reminders as words, shared};
 
 const EN: Locale = Locale::En;
@@ -117,7 +117,7 @@ pub(super) fn preview(b: &mut Build<'_>, typed: Option<String>) -> Option<String
     if !staged.remind.is_empty() && !typed_date {
         parts.push(fill(
             &words::capture_remind_at(EN),
-            &[("time", &civil::time_for(EN, &staged.remind, HourCycle::H24))],
+            &[("time", &b.door.time_at(&staged.remind))],
         ));
     }
     if !staged.list.is_empty() {
@@ -176,13 +176,7 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
         "remind" => {
             let times = TIMES.map(|time| {
                 let on = staged.remind == time;
-                key(
-                    b,
-                    &format!("remind:{time}"),
-                    civil::time_for(EN, time, HourCycle::H24),
-                    "",
-                    on,
-                )
+                key(b, &format!("remind:{time}"), b.door.time_at(time), "", on)
             });
             out.push(blocks::action_pills(times.to_vec()));
         }

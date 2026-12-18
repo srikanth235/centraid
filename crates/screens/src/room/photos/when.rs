@@ -6,6 +6,7 @@ use centraid_domain::apps::photos as reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
+use super::super::door::Door;
 use super::super::form::{self, Explicit, Save};
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
@@ -47,11 +48,11 @@ fn instant_at_offset(wall: &str, offset_min: i64) -> Option<String> {
     Some(centraid_vault::clock::format_iso_ms(ms))
 }
 
-fn shown(wall: &str) -> String {
+fn shown(door: &dyn Door, wall: &str) -> String {
     if wall.len() < 16 {
         return wall.to_owned();
     }
-    format!("{} {}", stamp_date(short_day(wall)), civil::clock(wall))
+    format!("{} {}", stamp_date(short_day(wall)), door.clock_at(wall))
 }
 
 impl RoomScreen for AdjustWhen {
@@ -88,7 +89,7 @@ impl RoomScreen for AdjustWhen {
             &words::when_field(EN),
             wire::RoomMoment {
                 kind: wire::RoomMomentKind::DayTime as i32,
-                display: shown(&value),
+                display: shown(b.door, &value),
                 value: value.clone(),
                 ..wire::RoomMoment::default()
             },

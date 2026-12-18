@@ -57,13 +57,19 @@ impl centraid_core::device::widget::Words for English {
         "Tomorrow".to_owned()
     }
 
-    fn time(&self, hhmm: Option<&str>) -> String {
+    fn time(&self, hhmm: Option<&str>, _twelve: bool) -> String {
         hhmm.unwrap_or("All day").to_owned()
     }
 }
 
 impl Words for English {
-    fn alert(&self, notice: &Notice, _zone: &str, _fire_ms: i64) -> (String, String) {
+    fn alert(
+        &self,
+        notice: &Notice,
+        _zone: &str,
+        _fire_ms: i64,
+        _twelve: bool,
+    ) -> (String, String) {
         (notice.title.clone(), notice.at.clone().unwrap_or_default())
     }
 
@@ -1154,6 +1160,7 @@ fn the_desired_function_reads_the_same_set_as_the_scheduler() {
                             now_ms: NOW,
                             owner_vault_id: &owner_vault_id,
                             zone: "UTC",
+                            twelve: false,
                             cap: 64,
                             details: true,
                             words: &English,
@@ -1193,6 +1200,7 @@ fn refresh_widget_at(world: &World, now: i64, zone: &str) -> bool {
                         zone,
                         &owner_vault_id,
                         &English,
+                        false,
                     ))
                 })
                 .map_err(Into::into)
@@ -1652,6 +1660,7 @@ fn desired_batches_multiple_alerts_in_order() {
                             now_ms: NOW,
                             owner_vault_id: &owner,
                             zone: "UTC",
+                            twelve: false,
                             cap: 64,
                             details: true,
                             words: &English,

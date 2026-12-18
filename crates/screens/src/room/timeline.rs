@@ -15,7 +15,7 @@ use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
 use super::selector::{Act, Handler};
 use super::versions::read_versions;
-use crate::kit::civil::{self, HourCycle};
+use crate::kit::civil;
 use crate::kit::rich_text;
 use crate::kit::text_diff::{self, Op};
 use crate::strings::{Locale, docs as doc_words, fill, notes as words, shared};
@@ -180,7 +180,7 @@ fn clock(door: &dyn Door, instant: &str) -> String {
     let local = door
         .wall_time(instant)
         .unwrap_or_else(|| instant.to_owned());
-    civil::clock_for(EN, &local, HourCycle::H24)
+    door.clock_at(&local)
 }
 
 fn local_day(door: &dyn Door, instant: &str) -> String {
