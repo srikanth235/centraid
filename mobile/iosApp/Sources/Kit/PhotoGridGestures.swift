@@ -159,8 +159,8 @@ struct PhotoStrip: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
 
-    private let small: CGFloat = 40
-    private let large: CGFloat = 52
+    private let small: CGFloat = 48
+    private let large: CGFloat = 58
     private let gap: CGFloat = 4
 
     var body: some View {
@@ -228,7 +228,7 @@ struct PhotoStrip: View {
             .overlay {
                 if item.current {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Surface.ink, lineWidth: 2)
+                        .strokeBorder(AppAccent("photos").fill, lineWidth: 2.5)
                 }
             }
         }

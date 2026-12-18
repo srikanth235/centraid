@@ -86,6 +86,8 @@ import centraid.core.v1.RoomPhotoVerb
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomPhotoZoom
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.android.kit.kitTextStyle
 import centraid.core.v1.RoomPhotoZoomed
@@ -666,12 +668,17 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.original_coming) 36.dp else 6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(scrim)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.original_coming) 36.dp else 6.dp),
             ) {
-                KitText(tile.duration_label, KitType.Badge, Color.White)
+                Text(
+                    tile.duration_label,
+                    style = kitTextStyle(KitType.Badge).copy(
+                        fontWeight = FontWeight.SemiBold,
+                        shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), 6f),
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                )
             }
         }
 
@@ -680,13 +687,10 @@ private fun PhotoTileCell(
                 Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(scrim)
                     .testTag("${tile.selector_id}-starred"),
-                contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Star", tint = Color.White, size = 12.dp, solid = true)
+                CentraidIcon("Star", tint = Color.Black.copy(alpha = 0.4f), size = 14.dp, solid = true, modifier = Modifier.offset(y = 1.dp))
+                CentraidIcon("Star", tint = Color.White, size = 14.dp, solid = true)
             }
         }
 
@@ -720,14 +724,14 @@ private fun PhotoTileCell(
             }
         }
         if (selecting && !tile.selected && !tile.existing) {
-            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(24.dp).clip(CircleShape).border(1.5.dp, Color.White, CircleShape))
+            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp).clip(CircleShape).border(1.5.dp, Color.White, CircleShape))
         }
         if (tile.selected) {
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(6.dp)
-                    .size(24.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
                     .background(accent.fill)
                     .border(1.5.dp, Color.White, CircleShape)

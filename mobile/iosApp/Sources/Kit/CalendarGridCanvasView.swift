@@ -100,6 +100,17 @@ enum CalendarGridMath {
         }
     }
 
+    /// The now line's clock: "13:36" on a 24-hour phone, "1:36" on a 12-hour one (the hour marks carry AM and PM).
+    static func nowLabel(minute: UInt32, twelveHour: Bool) -> String {
+        let hour = Int(minute) / 60 % 24
+        let shown = twelveHour ? (hour % 12 == 0 ? 12 : hour % 12) : hour
+        return String(format: twelveHour ? "%d:%02d" : "%02d:%02d", shown, Int(minute) % 60)
+    }
+
+    static var phoneKeepsTwelveHour: Bool {
+        DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") ?? false
+    }
+
     static func snapMinute(_ rawMinute: CGFloat, step: UInt32 = 15) -> UInt32 {
         let clamped = min(max(rawMinute, 0), 1439)
         let s = max(step, 1)
@@ -577,15 +588,15 @@ struct CalendarGridCanvasView: View {
 
     private func allDayChip(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
         let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
+        let words = CanvasHue.text(for: item.hueKey, scheme: scheme, accent: accent)
         return Button { onTap(item.selectorID) } label: {
             HStack(alignment: .firstLineCenter, spacing: 5) {
                 itemLeadingMark(item: item, color: color, size: 14)
                     .frame(width: 14)
                 Text(item.title)
                     .kitType(.meta)
-                    .kitStrong()
                     .strikethrough(item.done)
-                    .foregroundStyle(item.done ? Surface.meta : Surface.ink)
+                    .foregroundStyle(item.done ? Surface.meta : words)
                     .fixedSize(horizontal: false, vertical: true)
                     .alignFirstLineCenter()
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -593,9 +604,9 @@ struct CalendarGridCanvasView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
                         item.tentative ? StateColor.amber.text : Color.clear,
                         style: StrokeStyle(lineWidth: 1, dash: [3, 2])
@@ -848,16 +859,38 @@ struct CalendarGridCanvasView: View {
 
                 if dayLayout.day.today, grid.nowMinute < 1440 {
                     let nowY = CalendarGridMath.minuteOffset(grid.nowMinute)
-                    HStack(spacing: 0) {
-                        Circle()
-                            .fill(accent.fill)
-                            .frame(width: 7, height: 7)
-                        Rectangle()
-                            .fill(accent.fill)
-                            .frame(height: 1.5)
+                    if compact {
+                        HStack(spacing: 0) {
+                            Circle()
+                                .fill(accent.fill)
+                                .frame(width: 7, height: 7)
+                            Rectangle()
+                                .fill(accent.fill)
+                                .frame(height: 1.5)
+                        }
+                        .offset(x: -3.5, y: nowY - 3.5)
+                        .accessibilityHidden(true)
+                    } else {
+                        ZStack(alignment: .topLeading) {
+                            Rectangle()
+                                .fill(accent.fill)
+                                .frame(width: colWidth, height: 2)
+                                .offset(y: nowY - 1)
+                            Text(CalendarGridMath.nowLabel(minute: grid.nowMinute, twelveHour: CalendarGridMath.phoneKeepsTwelveHour))
+                                .kitType(.badge)
+                                .kitHeld()
+                                .kitStrong()
+                                .monospacedDigit()
+                                .foregroundStyle(accent.onFill)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(accent.fill, in: Capsule())
+                                .alignmentGuide(.top) { $0[VerticalAlignment.center] }
+                                .offset(x: 6 - gutterWidth, y: nowY)
+                        }
+                        .accessibilityHidden(true)
                     }
-                    .offset(x: -3.5, y: nowY - 3.5)
-                    .accessibilityHidden(true)
                 }
 
                 ForEach(dayLayout.timedPlacements) { placement in
@@ -885,6 +918,7 @@ struct CalendarGridCanvasView: View {
             ? StateColor.amber.text
             : CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
         let borderColor = item.overdue ? StateColor.red.text : color
+        let words = CanvasHue.text(for: dashed && item.hueKey.isEmpty ? "amber" : item.hueKey, scheme: scheme, accent: accent)
 
         return Button { onTap(item.selectorID) } label: {
             HStack(alignment: .top, spacing: 4) {
@@ -903,14 +937,14 @@ struct CalendarGridCanvasView: View {
                             .kitHeld()
                             .kitStrong()
                             .strikethrough(item.done)
-                            .foregroundStyle(item.done ? Surface.meta : Surface.ink)
+                            .foregroundStyle(item.done ? Surface.meta : words)
                             .lineLimit(compact ? 2 : 3)
                             .alignFirstLineCenter()
                         if !compact && !item.timeLabel.isEmpty {
                             Text(item.detail.isEmpty ? item.timeLabel : "\(item.timeLabel) · \(item.detail)")
                                 .centraidType(KitType.badge.role)
                                 .kitHeld()
-                                .foregroundStyle(Surface.meta)
+                                .foregroundStyle(item.done ? Surface.meta : words.opacity(0.85))
                                 .lineLimit(1)
                         }
                     }
@@ -1055,7 +1089,7 @@ struct CalendarGridCanvasView: View {
             .kitType(.badge)
             .kitHeld()
             .strikethrough(item.done)
-            .foregroundStyle(item.done ? Surface.meta : Surface.ink)
+            .foregroundStyle(item.done ? Surface.meta : CanvasHue.text(for: item.hueKey, scheme: scheme, accent: accent))
             .lineLimit(1)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)

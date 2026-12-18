@@ -310,6 +310,51 @@ enum NoteMarkdownFormat {
     }
 }
 
+extension NSAttributedString.Key {
+    static let centraidChipFill = NSAttributedString.Key("centraid.chipFill")
+}
+
+/// Draws the rounded pill behind each run carrying `centraidChipFill`, as the boards draw a mention.
+final class NoteChipLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage else { return }
+        let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        storage.enumerateAttribute(.centraidChipFill, in: characters) { value, range, _ in
+            guard let fill = value as? UIColor else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard let container = textContainer(forGlyphAt: glyphs.location, effectiveRange: nil) else { return }
+            enumerateEnclosingRects(
+                forGlyphRange: glyphs,
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: container
+            ) { rect, _ in
+                let pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -4, dy: -1)
+                fill.setFill()
+                UIBezierPath(roundedRect: pill, cornerRadius: min(10, pill.height / 2)).fill()
+            }
+        }
+    }
+}
+
+struct NoteChipStyle: Equatable {
+    let kind: Centraid_Core_V1_RoomRichSpanKind
+    let hueKey: String
+
+    static func map(_ lines: [Centraid_Core_V1_RoomRichLine]) -> [String: NoteChipStyle] {
+        var styles: [String: NoteChipStyle] = [:]
+        for span in lines.flatMap(\.spans) {
+            switch span.kind {
+            case .link, .mention, .missing, .trashed:
+                styles[span.text] = NoteChipStyle(kind: span.kind, hueKey: span.hueKey)
+            default:
+                break
+            }
+        }
+        return styles
+    }
+}
+
 @MainActor
 struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var text: String
@@ -317,11 +362,18 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var isFocused: Bool
     let accessibilityID: String
     @Binding var caret: CGRect?
+    var chipStyles: [String: NoteChipStyle] = [:]
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let storage = NSTextStorage()
+        let layoutManager = NoteChipLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: .zero)
+        container.widthTracksTextView = true
+        layoutManager.addTextContainer(container)
+        let view = UITextView(frame: .zero, textContainer: container)
         view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.isScrollEnabled = false
@@ -375,10 +427,13 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         storage.setAttributes([:], range: whole)
         storage.addAttribute(.foregroundColor, value: ink, range: whole)
         if let font = view.font { storage.addAttribute(.font, value: font, range: whole) }
-        let mentionTint = AppAccent("people").tint.map { UIColor($0) }
         for range in plan.chips.map(clip) where range.length > 0 {
-            storage.addAttribute(.foregroundColor, value: mentionInk, range: range)
-            if let mentionTint { storage.addAttribute(.backgroundColor, value: mentionTint, range: range) }
+            let spoken = storage.string as NSString
+            var title = spoken.substring(with: range)
+            if title.hasPrefix("[["), title.hasSuffix("]]") { title = String(title.dropFirst(2).dropLast(2)) }
+            let pill = chipColors(for: chipStyles[title], default: mentionInk)
+            storage.addAttribute(.foregroundColor, value: pill.text, range: range)
+            storage.addAttribute(.centraidChipFill, value: pill.fill, range: range)
             if let font = face(600) { storage.addAttribute(.font, value: font, range: range) }
         }
         for range in plan.bold.map(clip) {
@@ -406,16 +461,34 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             if check.checked {
                 let rest = NSRange(location: NSMaxRange(check.prefix), length: max(NSMaxRange(check.line) - NSMaxRange(check.prefix), 0))
                 storage.addAttribute(.foregroundColor, value: metaInk, range: clip(rest))
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: clip(rest))
+                storage.addAttribute(.strikethroughColor, value: metaInk, range: clip(rest))
             }
         }
         let tiny = UIFont.systemFont(ofSize: 0.01)
         for range in plan.hidden.map(clip) where range.length > 0 {
             storage.addAttributes([.font: tiny, .foregroundColor: UIColor.clear, .backgroundColor: UIColor.clear], range: range)
+            storage.removeAttribute(.centraidChipFill, range: range)
         }
         storage.endEditing()
         view.typingAttributes[.foregroundColor] = ink
         if let font = view.font { view.typingAttributes[.font] = font }
         coordinator.placeBoxes(plan.checks, in: view)
+    }
+
+    private func chipColors(for style: NoteChipStyle?, default mention: UIColor) -> (text: UIColor, fill: UIColor) {
+        let mentionFill = AppAccent("people").tint.map { UIColor($0) } ?? UIColor(Surface.fill)
+        guard let style else { return (mention, mentionFill) }
+        switch style.kind {
+        case .missing:
+            return (UIColor(StateColor.red.text), UIColor(StateColor.red.tint))
+        case .trashed:
+            return (UIColor(Surface.meta), UIColor(Surface.fill))
+        default:
+            guard !style.hueKey.isEmpty else { return (UIColor(Surface.ink), UIColor(Surface.fill)) }
+            let accent = AppAccent(style.hueKey)
+            return (UIColor(accent.text), accent.tint.map { UIColor($0) } ?? UIColor(Surface.fill))
+        }
     }
 
     private func applyStyle(to view: UITextView) {
@@ -734,7 +807,8 @@ struct NoteEditorCanvasView: View {
                     selection: $bodySelection,
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
-                    caret: $caretRect
+                    caret: $caretRect,
+                    chipStyles: NoteChipStyle.map(editor.rich)
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .accessibilityLabel(editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY)
@@ -805,7 +879,11 @@ struct NoteEditorCanvasView: View {
                     styleItem(.code, KitWords.NOTE_FORMAT_CODE)
                     styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
                 } label: {
-                    KitKeyboardGlyph(iconKey: action.icon)
+                    Text("Aa")
+                        .kitType(.key)
+                        .foregroundStyle(Surface.ink)
+                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(action.label)
                 .accessibilityIdentifier("note-format-style")
