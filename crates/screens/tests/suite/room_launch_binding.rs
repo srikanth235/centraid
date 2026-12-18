@@ -1,0 +1,84 @@
+//! A room opened before the shelf binds the vault at launch is not a room of another vault.
+
+use crate::vault_support::*;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::vaults::Vaults as _;
+use centraid_screens::room::{RoomRuntime, shell};
+
+fn rooms_on(phone: &Phone) {
+    phone
+        .driver
+        .handle
+        .attach_rooms(Arc::new(RoomRuntime::new(shell::registry())));
+}
+
+fn open(phone: &Phone, key: &str, root: bool) -> u32 {
+    let answer = phone
+        .driver
+        .handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: key.to_owned(),
+                    tab: "home".to_owned(),
+                    root,
+                    ..Default::default()
+                })),
+            })),
+        })
+        .expect("the room opens");
+    let Some(wire::response::Kind::Room(room)) = answer.kind else {
+        panic!("a room request answered {:?}", answer.kind);
+    };
+    room.shown[0].depth
+}
+
+#[test]
+fn a_room_opened_before_the_launch_binds_the_vault_survives_the_binding() {
+    let dir = scratch();
+    lay_down(&dir, "a", "A");
+    let mut phone = Phone::standard(&dir);
+    phone.keep_seed();
+    rooms_on(&phone);
+    open(&phone, "home", true);
+    assert_eq!(open(&phone, "settings", false), 2);
+    phone.launch();
+    phone.driver.pump(Duration::from_millis(800));
+    assert_eq!(
+        open(&phone, "settings", false),
+        3,
+        "the launch binding re-rooted Home over a room opened before it"
+    );
+}
+
+#[test]
+fn a_real_switch_between_two_vaults_still_resets_every_room() {
+    let dir = scratch();
+    let a = lay_down(&dir, "a", "A");
+    let b = lay_down(&dir, "b", "B");
+    let mut phone = Phone::standard(&dir);
+    phone.keep_seed();
+    phone.record_index(&a, 0);
+    phone.record_index(&b, 1);
+    rooms_on(&phone);
+    phone.launch();
+    phone.driver.pump(Duration::from_millis(800));
+    open(&phone, "home", true);
+    assert_eq!(open(&phone, "settings", false), 2);
+    let other = if phone.holdings().foreground == a {
+        &b
+    } else {
+        &a
+    };
+    assert!(phone.shelf.bring_to_front(other));
+    phone.driver.pump(Duration::from_millis(800));
+    assert_eq!(
+        open(&phone, "settings", false),
+        2,
+        "a switch to another vault kept the rooms of the first"
+    );
+}

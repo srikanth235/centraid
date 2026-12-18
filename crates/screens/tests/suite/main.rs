@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 #[path = "../vault_support/mod.rs"]
+mod room_launch_binding;
 mod vault_support;
 #[path = "../words_support/mod.rs"]
 mod words_support;

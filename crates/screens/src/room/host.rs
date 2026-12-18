@@ -73,6 +73,8 @@ impl RoomRuntime {
     }
 
     /// Detect a shelf foreground change while the room lock serializes all runtime entry points.
+    /// While the launch is still opening the vaults the id is a placeholder, not a vault, so nothing
+    /// is bound until one is in front; a room opened before that is the first vault's own.
     /// Kept drafts are device data, so clear only the outgoing vault's registered D1 family.
     fn transition_vault(
         &self,
@@ -84,6 +86,7 @@ impl RoomRuntime {
         let old = {
             let mut binding = self.vault.lock().unwrap_or_else(PoisonError::into_inner);
             match binding.as_mut() {
+                None if ctx.opening() => return None,
                 None => {
                     *binding = Some(VaultBinding {
                         id: current_id,

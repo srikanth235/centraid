@@ -229,12 +229,6 @@ final class RoomStore: ObservableObject {
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
-                #if DEBUG
-                if change.table == "shelf", let self {
-                    self.devShelfBound = true
-                    self.resumeStateWaiters()
-                }
-                #endif
                 if change.table == "vault", let self {
                     self.clearWidgetSnapshots()
                     await Notifications.launch(core: self.core)
@@ -287,8 +281,6 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    private var devShelfBound = false
-
     /// `shell:more` and `shell:filter` reach the controls the shell draws itself, through the code a tap on them
     /// runs: the view that owns the control takes the request, whenever it appears.
     private func postShellEvent(_ name: String) async {
@@ -296,11 +288,7 @@ final class RoomStore: ObservableObject {
         for await pending in DevShell.shared.$pending.values where pending == nil { break }
     }
 
-    /// The core rebuilds Home once the shelf binds the vault, which replaces anything pushed
-    /// before it: the shelf's first change is awaited, Home is rooted again, and then the room opens.
     private func launchDevRoom(key: String, events: [String]) async {
-        while !devShelfBound { await withCheckedContinuation { stateWaiters.append($0) } }
-        await open(key: "home", tab: RustScreens.homeTab, root: true)
         if key != "home" { await open(key: key) }
         await settled()
         if key != "home", presentedRoom.map({ $0.room.key == "home" || $0.room.key == "welcome" }) ?? true {
