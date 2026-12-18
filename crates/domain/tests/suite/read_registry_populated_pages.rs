@@ -1077,6 +1077,23 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         "flag.set",
         json!({ "flag": "archived", "ids": &photo_rows[..hidden] }),
     );
+    let fixture = Connection::open(world.vault.path()).expect("photo fixture");
+    fixture
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("foreign keys");
+    let photo = |i: usize| centraid_vault::id::parse_id_bytes(&photo_rows[i]).expect("photo id");
+    assert_eq!(
+        fixture
+            .execute(
+                "UPDATE entity SET parent_id=(SELECT id FROM note LIMIT 1), parent_kind='note'
+          WHERE id IN (?1, ?2)",
+                [photo(0), photo(at + 1)],
+            )
+            .expect("attach two photos"),
+        2
+    );
+    drop(fixture);
+    world.ok("entity.trash", json!({ "id": photo_rows[at + 2] }));
     let mut changed = reader
         .run(&photos::LIBRARY_STRIP, &strip(Some(rank)))
         .expect("recount")
@@ -1084,7 +1101,16 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     changed.sort_unstable_by(by_key);
     let updated = changed[7].rank.as_ref().expect("new anchor rank");
     assert_eq!(updated.newer, (at - hidden) as i64);
+    assert_eq!(updated.older, rank.older - 2);
+    assert_eq!(changed[8].id, photo_rows[at + 3]);
     assert_eq!(updated.first, photo_rows[hidden]);
+    let shifted = reader
+        .run(&photos::LIBRARY_JUMP, &deep)
+        .expect("jump past hidden photos");
+    assert_eq!(
+        shifted.rows[0].as_ref(),
+        Some(&photo_rows[at + 50 + hidden + 2])
+    );
     let wrap = reader
         .run(&photos::LIBRARY_JUMP, &jump(rank))
         .expect("stale wrap");

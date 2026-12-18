@@ -722,11 +722,13 @@ struct NoteEditorCanvasView: View {
             if !bodyEditing && !localBody.isEmpty && !editor.rich.isEmpty && localBody == editor.body {
                 KitRichText(lines: editor.rich, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
+                    .modifier(KitEditProse(
+                        lines: editor.rich,
+                        label: editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY
+                    ) {
                         bodySelection = NSRange(location: (localBody as NSString).length, length: 0)
                         bodyEditing = true
-                    }
+                    })
                     .accessibilityIdentifier("\(editor.selectorID)-rendered")
             } else {
                 NoteBodyTextEditor(

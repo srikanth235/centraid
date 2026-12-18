@@ -1,5 +1,30 @@
 import SwiftUI
 
+struct KitEditProse: ViewModifier {
+    let lines: [Centraid_Core_V1_RoomRichLine]
+    let label: String
+    let edit: () -> Void
+
+    func body(content: Content) -> some View {
+        if lines.contains(where: { line in
+            line.kind == .check || line.spans.contains { !$0.selectorID.isEmpty }
+        }) {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: edit)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default) { edit() }
+        } else {
+            Button(action: edit) {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 /// THE ONE MARKDOWN VIEW. Rust reads the text into lines of typed spans (`kit::rich_text`); this
 /// draws them: headings, lists, live checkboxes, emphasis, code, and `[[links]]` as chips in the
 /// colour of the app they open (a person's as a mention, a title nothing carries in red).

@@ -5,7 +5,7 @@ description: Use for visual changes, interactions, member-facing words, accessib
 
 # Design
 
-Start with the member’s task, the decision they need to make and the state they should return to. Find the [product ruling](../product/SKILL.md) and nearest [light board](mockups.md) before changing either shell. If a new control is needed, identify what will consume the choice.
+Start with the member’s task, the decision they need to make and the state they should return to. Find the [product ruling](../product/SKILL.md) and nearest [light board](mockups.md) before changing either shell. Offer a choice when members have different intentions or meaningful tradeoffs. Keep implementation tuning out of settings. Identify what consumes each choice.
 
 ## What should feel familiar?
 
@@ -20,4 +20,4 @@ Let the platform own navigation chrome and sheet presentation. Use the shared ki
 
 Check light and dark, right-to-left layout, the largest system text, the keyboard, reduced motion and transparency, VoiceOver and TalkBack. Keep essential values readable by reflowing instead of truncating. Label actions and hide decoration. Preserve text contrast of 4.5:1, controls at 3:1 and hit targets of 44 points on iOS and 48 dp on Android. Make secure and high-contrast surfaces opaque where required.
 
-[Compare actual screens](../land/mobile.md) against the approved states. Include refusal, empty, interrupted and restored paths where relevant.
+[Compare actual screens](../land/mobile.md) against the approved states. Include refusal, empty, interrupted and restored paths where relevant. Follow a failed save through correction, retry and Back. Check entered work, selection, scroll and accessibility focus while respecting [draft and privacy rules](../product/rulings/change-safely.md#what-survives-an-interruption).
