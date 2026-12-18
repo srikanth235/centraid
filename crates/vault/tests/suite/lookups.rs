@@ -194,6 +194,18 @@ fn a_founded_vault_has_its_index_file_attached_and_its_tables_are_not_the_vaults
         .expect("a rung");
     assert_eq!(tag, centraid_vault::format::INDEX_APPLICATION_ID);
     assert_eq!(rung, centraid_vault::migrations::index_head_version());
+    for sql in [
+        "INSERT INTO search_word VALUES (1, 'invalid', 1, 'many')",
+        "INSERT INTO search_lexicon_kind VALUES ('invalid', 1, 'many')",
+    ] {
+        let error = plain
+            .execute(sql, [])
+            .expect_err("counters must be integers");
+        assert_eq!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ConstraintViolation)
+        );
+    }
 }
 
 /// A founded vault's file, closed so its index file is on disk too, in a scratch directory of its own.

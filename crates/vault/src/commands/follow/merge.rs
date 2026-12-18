@@ -1873,6 +1873,8 @@ mod tests {
             assert!(plan.contains(key), "{sql}\n{plan}");
             Ok(())
         };
+        check(crate::commands::person::RELATIVE_BY_NAME, "title=?")?;
+        check(crate::commands::photo::ALBUM_BY_NAME, "title=?")?;
         check(MATCH_PERSON, "title=?")?;
         check(MATCH_PHOTO, "taken_at=? AND width=? AND height=?")?;
         check(MATCH_TOMBSTONE, "fingerprint=?")?;

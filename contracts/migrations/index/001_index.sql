@@ -52,14 +52,14 @@ CREATE TABLE search_lexicon (
 CREATE TABLE search_lexicon_kind (
   term TEXT NOT NULL, kind_mask INTEGER NOT NULL, docs INTEGER NOT NULL,
   PRIMARY KEY(term, kind_mask)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 CREATE TABLE search_word (
   entity_n INTEGER NOT NULL,
   term TEXT NOT NULL,
   kind_mask INTEGER NOT NULL,
   sources INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY(entity_n, term)
-) WITHOUT ROWID;
+) STRICT, WITHOUT ROWID;
 CREATE INDEX search_word_by_term ON search_word(term, kind_mask);
 CREATE VIRTUAL TABLE search_gram USING fts5(
   text, kind, content = '',

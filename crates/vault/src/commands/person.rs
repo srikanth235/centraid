@@ -1736,6 +1736,12 @@ fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // Relationships
 // ---------------------------------------------------------------------------
 
+pub(super) const RELATIVE_BY_NAME: &str = "SELECT e.id
+     FROM entity e INDEXED BY entity_by_title_nocase CROSS JOIN person p ON p.id = e.id
+    WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.form = ?1
+      AND e.title = ?2 COLLATE NOCASE
+    ORDER BY e.created_at, e.id LIMIT 1";
+
 /// The person a relationship names: the one given, else a live one of that name and form (two
 /// "Mum"s is how a vault grows a duplicate nobody meant).
 fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -1750,10 +1756,7 @@ fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(ctx
         .connection()
         .query_row(
-            "SELECT e.id FROM entity e JOIN person p ON p.id = e.id
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.form = ?1
-                AND e.title = ?2 COLLATE NOCASE
-              ORDER BY e.created_at, e.id LIMIT 1",
+            RELATIVE_BY_NAME,
             [form, ctx.required_str("name")?.trim()],
             |row| crate::id::get_id(row, 0),
         )
