@@ -28,16 +28,12 @@ fn note(core: &Handle, title: &str) {
     .expect("a note is written");
 }
 
-fn titles(core: &Handle) -> Vec<String> {
+fn holds(core: &Handle, title: &str) -> bool {
     core.with_vault(|vault| {
-        Ok(vault.read(|db| {
-            let mut statement =
-                db.prepare("SELECT title FROM entity WHERE kind = 'note' ORDER BY title")?;
-            let rows = statement.query_map([], |row| row.get(0))?;
-            Ok(rows.collect::<Result<Vec<String>, _>>()?)
-        })?)
+        Ok(vault.read(|db| Ok(centraid_vault::testdoor::live_entities_titled(db, title)))?)
     })
     .expect("the notes read")
+        > 0
 }
 
 /// Restore through `door` as a shell does: what it asks to keep is kept, then it is asked again.
@@ -163,7 +159,7 @@ fn the_phone_that_made_a_vault_takes_it_back_in_place_and_goes_on_writing_to_it(
     let door = phone.driver.handle.clone();
     let asked = restore(&door, &gateway.payload(), Vec::new());
     assert_eq!(asked.unsent_local.len(), 1, "it asks first: {asked:?}");
-    assert!(titles(&core).contains(&"Never sent".to_owned()));
+    assert!(holds(&core, "Never sent"));
 
     let consent = asked.unsent_local[0].consent.clone().expect("a consent");
     let done = restore(&door, &gateway.payload(), vec![consent]);
@@ -189,12 +185,11 @@ fn the_phone_that_made_a_vault_takes_it_back_in_place_and_goes_on_writing_to_it(
 
     let live = phone.shelf.core_of(&id).expect("the vault is still open");
     assert!(!status(&live).frozen, "it is this phone's again");
-    let now = titles(&live);
-    assert!(now.contains(&"From the other phone".to_owned()), "{now:?}");
-    assert!(!now.contains(&"Never sent".to_owned()), "{now:?}");
+    assert!(holds(&live, "From the other phone"));
+    assert!(!holds(&live, "Never sent"));
 
     note(&live, "After taking it back");
     let path = phone.homes()[0].join(VAULT_FILE);
     let on_disk = Core::open(CoreConfig::new(path).opening_existing()).expect("opens");
-    assert!(titles(&on_disk).contains(&"After taking it back".to_owned()));
+    assert!(holds(&on_disk, "After taking it back"));
 }

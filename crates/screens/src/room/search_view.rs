@@ -300,21 +300,6 @@ pub(super) fn result_row(
         {
             meta.push(stated.to_owned());
         }
-        if !target.source.is_empty() {
-            meta.push(fill(
-                &shared::search_source(EN),
-                &[("title", &target.source)],
-            ));
-        } else if let Some(context) = summary
-            .get("context")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            meta.push(fill(
-                &shared::search_source(EN),
-                &[("title", context.lines().next().unwrap_or_default())],
-            ));
-        }
     }
     let app = app_of(&target.entity);
     let mark = if target.entity == "photo" {
@@ -326,7 +311,6 @@ pub(super) fn result_row(
     };
     let mut row = blocks::row(sel, id, &target.title, action)
         .meta(&meta.join(" · "))
-        .snippet(&target.snippet)
         .mark(mark)
         .build();
     row.chevron = target.entity == "workout";
@@ -364,15 +348,69 @@ pub(super) fn result_row(
             length: r.length,
         })
         .collect();
-    row.snippet_highlights = target
+    if let Some((reason, highlights)) = reason_of(target) {
+        reasoned(&mut row, &meta.join(" · "), &reason, highlights);
+    }
+    row
+}
+
+fn reason_of(target: &centraid_search::Target) -> Option<(String, Vec<wire::RoomHighlight>)> {
+    if !target.title_highlights.is_empty() {
+        return None;
+    }
+    if target.snippet.is_empty() {
+        return (!target.source.is_empty()).then(|| {
+            (
+                fill(&shared::search_source(EN), &[("title", &target.source)]),
+                Vec::new(),
+            )
+        });
+    }
+    let said = match target.matched_in {
+        centraid_search::MatchedIn::Text => target.snippet.clone(),
+        centraid_search::MatchedIn::Tag => {
+            fill(&shared::tagged_what(EN), &[("what", &target.snippet)])
+        }
+        centraid_search::MatchedIn::Context => {
+            fill(&shared::search_source(EN), &[("title", &target.snippet)])
+        }
+    };
+    let lead = said
+        .find(&target.snippet)
+        .map_or(0, |at| said[..at].encode_utf16().count());
+    let lead = u32::try_from(lead).unwrap_or_default();
+    let highlights = target
         .snippet_highlights
         .iter()
         .map(|r| wire::RoomHighlight {
-            start: r.start,
+            start: r.start + lead,
             length: r.length,
         })
         .collect();
-    row
+    Some((said, highlights))
+}
+
+pub(super) fn reasoned(
+    row: &mut wire::RoomRow,
+    lead: &str,
+    reason: &str,
+    highlights: Vec<wire::RoomHighlight>,
+) {
+    let head = if lead.is_empty() {
+        String::new()
+    } else {
+        format!("{lead} · ")
+    };
+    let shift = u32::try_from(head.encode_utf16().count()).unwrap_or_default();
+    row.meta = format!("{head}{reason}");
+    row.snippet = String::new();
+    row.meta_highlights = highlights
+        .into_iter()
+        .map(|h| wire::RoomHighlight {
+            start: h.start + shift,
+            length: h.length,
+        })
+        .collect();
 }
 
 fn target_route(target: &centraid_search::Target) -> String {
@@ -397,17 +435,21 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
         .iter()
         .take(3)
         .map(|t| {
-            blocks::block(wire::room_block::Kind::Row(Box::new(result_row(
+            let mut row = result_row(
                 sel,
                 t,
                 &format!("search/top/{}", t.id),
                 Handler::OpenSearchResult(target_route(t)),
-            ))))
+            );
+            row.mark = None;
+            blocks::block(wire::room_block::Kind::Row(Box::new(row)))
         })
         .collect::<Vec<_>>();
     if !top.is_empty() {
         out.push(
             blocks::section(sel, "search/top", &shared::search_top_hit(EN))
+                .style(wire::RoomSectionStyle::Day)
+                .hue("top")
                 .blocks(top)
                 .into_block(),
         );
@@ -604,6 +646,91 @@ pub(super) fn unavailable() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn said(target: centraid_search::Target) -> wire::RoomRow {
+        result_row(
+            &mut Sel::new(),
+            &target,
+            "result",
+            Handler::OpenSearchResult("photos/photo/item".to_owned()),
+        )
+    }
+
+    fn bold(row: &wire::RoomRow) -> Vec<String> {
+        let units: Vec<u16> = row.meta.encode_utf16().collect();
+        row.meta_highlights
+            .iter()
+            .map(|h| {
+                String::from_utf16_lossy(&units[h.start as usize..(h.start + h.length) as usize])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_album_match_says_in_the_album_with_the_word_bold() {
+        let row = said(centraid_search::Target {
+            entity: "photo".to_owned(),
+            title: "Sunset".to_owned(),
+            snippet: "Lisbon".to_owned(),
+            snippet_highlights: vec![centraid_search::Highlight {
+                start: 0,
+                length: 6,
+            }],
+            matched_in: centraid_search::MatchedIn::Context,
+            ..Default::default()
+        });
+        assert_eq!(row.meta, "Photo · In Lisbon");
+        assert_eq!(bold(&row), ["Lisbon"]);
+        assert!(row.snippet.is_empty() && row.snippet_highlights.is_empty());
+    }
+
+    #[test]
+    fn a_tag_match_says_tagged_with_the_word_bold() {
+        let row = said(centraid_search::Target {
+            entity: "photo".to_owned(),
+            title: "Dusk".to_owned(),
+            snippet: "lisbon".to_owned(),
+            snippet_highlights: vec![centraid_search::Highlight {
+                start: 0,
+                length: 6,
+            }],
+            matched_in: centraid_search::MatchedIn::Tag,
+            ..Default::default()
+        });
+        assert_eq!(row.meta, "Photo · Tagged lisbon");
+        assert_eq!(bold(&row), ["lisbon"]);
+    }
+
+    #[test]
+    fn a_text_match_shows_its_snippet_after_the_kind() {
+        let row = said(centraid_search::Target {
+            entity: "note".to_owned(),
+            title: "Packing".to_owned(),
+            snippet: "…gate for Lisbon…".to_owned(),
+            snippet_highlights: vec![centraid_search::Highlight {
+                start: 10,
+                length: 6,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(row.meta, "Note · …gate for Lisbon…");
+        assert_eq!(bold(&row), ["Lisbon"]);
+    }
+
+    #[test]
+    fn a_title_only_match_shows_no_reason() {
+        let row = said(centraid_search::Target {
+            entity: "photo".to_owned(),
+            title: "Lisbon tram".to_owned(),
+            title_highlights: vec![centraid_search::Highlight {
+                start: 0,
+                length: 6,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(row.meta, "Photo");
+        assert!(row.meta_highlights.is_empty() && row.snippet.is_empty());
+    }
 
     #[test]
     fn an_earlier_money_match_retains_its_date_account_and_category() {

@@ -131,7 +131,19 @@ pub fn tag_sheet(
     }
 }
 
-/// A sheet whose rows tap `{tag_prefix}:{id}:{title}`.
+fn kind_rank(kind: &str) -> u8 {
+    match kind {
+        "person" => 0,
+        "note" => 1,
+        "document" => 2,
+        "task" => 3,
+        "event" => 4,
+        _ => 5,
+    }
+}
+
+/// A sheet whose rows tap `{tag_prefix}:{id}:{title}`: people first, then notes, documents,
+/// reminders and events, each kind in the order the search ranked it.
 pub fn sheet(
     b: &mut Build<'_>,
     tag_prefix: &str,
@@ -142,6 +154,8 @@ pub fn sheet(
         Ok(rows) => (rows, String::new()),
         Err(message) => (Vec::new(), message),
     };
+    let mut candidates = candidates;
+    candidates.sort_by_key(|c| kind_rank(&c.kind));
     let candidates = candidates
         .into_iter()
         .map(|c| wire::RoomNoteMentionCandidate {

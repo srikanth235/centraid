@@ -216,7 +216,7 @@ public fun CentraidRow(
                             metaRuns,
                             style = kitTextStyle(KitType.Meta),
                             color = metaInk,
-                            maxLines = 2,
+                            maxLines = if (rememberLargestText()) 4 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {

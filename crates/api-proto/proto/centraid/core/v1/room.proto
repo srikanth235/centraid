@@ -909,6 +909,8 @@ message RoomRow {
   bool add = 87;
   // The title in the strong rung (an earlier-version row's date).
   bool title_strong = 88;
+  // The runs of `meta` drawn strong, in UTF-16 units: the matched words of a search result's reason ("Photo · In Lisbon").
+  repeated RoomHighlight meta_highlights = 89;
 }
 
 message RoomSection {

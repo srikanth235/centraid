@@ -1,5 +1,7 @@
 use centraid_search::runner::{Batch, Job, Runner, Status};
-use centraid_search::{Answer, EachRequest, Principal, Search, SearchRequest, SqliteDoor, Target};
+use centraid_search::{
+    Answer, EachRequest, MatchedIn, Principal, Search, SearchRequest, SqliteDoor, Target,
+};
 use centraid_vault::{Vault, model::Kind};
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
@@ -681,6 +683,53 @@ fn related_notes_and_touches_supply_context_in_their_target_scope() {
             assert_eq!(linked.source, source);
             assert!(linked.snippet.contains(term));
         }
+    }
+}
+
+#[test]
+fn a_match_says_whether_it_was_a_tag_a_linked_title_or_other_words() {
+    let f = Fixture::new();
+    let tagged = f.note("Plans", "");
+    let linked = f.note("Recipes", "");
+    let kitchen = f.note("Kitchen", "");
+    let person = f.person("Annabel");
+    let tag = f.vault.ids().next();
+    f.vault
+        .commit(|tx| {
+            let now = f.vault.clock().now_text();
+            tx.insert_entity(&tag, Kind::Tag, "holiday", &now)?;
+            tx.connection().execute(
+                "INSERT INTO grouping(is_label,id,kind,key) VALUES(1,?1,'tag','holiday')",
+                [centraid_vault::id::parse_id_bytes(&tag)?],
+            )?;
+            tx.connection().execute(
+                "INSERT INTO edge(from_id,rel,to_id,created_at) VALUES(?1,'tagged',?2,1),(?3,'about',?4,1)",
+                params![
+                    centraid_vault::id::parse_id_bytes(&tagged)?,
+                    centraid_vault::id::parse_id_bytes(&tag)?,
+                    centraid_vault::id::parse_id_bytes(&linked)?,
+                    centraid_vault::id::parse_id_bytes(&kitchen)?
+                ],
+            )?;
+            tx.connection().execute(
+                "UPDATE person SET nickname='Annie' WHERE id=?1",
+                [centraid_vault::id::parse_id_bytes(&person)?],
+            )?;
+            for id in [&tagged, &linked, &person] {
+                tx.mark_for_index(id);
+            }
+            Ok(())
+        })
+        .expect("records");
+    for (kind, term, id, matched_in) in [
+        ("note", "holiday", &tagged, MatchedIn::Tag),
+        ("note", "kitchen", &linked, MatchedIn::Context),
+        ("person", "annie", &person, MatchedIn::Text),
+    ] {
+        let rows = f.search(&SearchRequest::new(kind, term, 4));
+        let found = rows.iter().find(|row| &row.id == id).expect("a match");
+        assert_eq!(found.matched_in, matched_in, "{term}: {found:?}");
+        assert_eq!(found.snippet.to_lowercase(), term);
     }
 }
 

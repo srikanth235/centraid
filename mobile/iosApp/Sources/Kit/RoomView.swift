@@ -1352,6 +1352,7 @@ struct RoomFilterButton: View {
         #endif
         .accessibilityIdentifier(filter.hasMenu ? filter.menu.selectorID : "room-filter-menu")
         .accessibilityLabel(filterAccessibilityLabel)
+        .accessibilityValue(filter.filtering ? filter.chip.label : "")
     }
 
     /// The headings Rust wrote for the menu and the sheet ("Filter, Sort"); the kit's word when there are none.
@@ -1470,11 +1471,15 @@ struct RoomSearchInput: View {
                     callbacks.change(current.selectorID, seq, .text(draft.term))
                 }
             }
-        if !draft.term.isEmpty, search.open, search.closeSelectorID.isEmpty {
+        if !draft.term.isEmpty, search.open {
             Button { text.wrappedValue = "" } label: {
-                CentraidIconView(iconKey: "XCircle", tint: Surface.meta, size: 18)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                ZStack {
+                    Circle().fill(Surface.meta)
+                    CentraidIconView(iconKey: "X", tint: Surface.page, size: 10)
+                }
+                .frame(width: 20, height: 20)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(KitWords.CLEAR_SEARCH)

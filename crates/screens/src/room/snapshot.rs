@@ -620,7 +620,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
                 "snippet",
                 q_highlighted(&row.snippet, &row.snippet_highlights),
             ),
-            ("meta", q(&row.meta)),
+            ("meta", q_highlighted(&row.meta, &row.meta_highlights)),
             ("trailing", trailing),
             (
                 "toggle",

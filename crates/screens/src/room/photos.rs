@@ -987,9 +987,13 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
                 &format!("search/hit/{}", hit.id),
                 Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
             );
-            row.meta = String::new();
-            row.snippet_highlights = reason_highlights(&reason, term);
-            row.snippet = reason;
+            let highlights = reason_highlights(&reason, term);
+            search_view::reasoned(
+                &mut row,
+                &super::home::kind_label("photo"),
+                &reason,
+                highlights,
+            );
             rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
             continue;
         }
