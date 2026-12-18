@@ -5,7 +5,7 @@ description: Use before writing or reviewing Rust, SQL or SQLite, Python, SwiftU
 
 # Stack
 
-Before editing, read the [shared conventions](conventions.md) and the guide for each language you will touch. **Apply the linked best practices for the task** when writing and reviewing code. Check the nearest implementation and tests for the local API, supported versions and product constraints.
+Before editing, read the [shared conventions](conventions.md) and the guide for each language you will touch. Apply the same [standard for added complexity](conventions.md#when-extra-complexity-is-justified) across the stack. **Apply the linked best practices for the task** when writing and reviewing code. Check the nearest implementation and tests for the local API, supported versions and product constraints.
 
 | Work | Start here |
 | --- | --- |
