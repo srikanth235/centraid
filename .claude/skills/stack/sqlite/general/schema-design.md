@@ -1,8 +1,8 @@
 # SQLite Schema Design
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Where this repo differs, "In this repo" in [SKILL.md](../centraid.md) wins.
+> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
-Engine-agnostic. Type affinity, STRICT tables, foreign-key enforcement, generated columns, and `WITHOUT ROWID` behave identically on every host. For ready-made table recipes see [`schema-patterns.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/schema-patterns.md); for changing an existing schema see [`migration-patterns.md`](migration-patterns.md).
+Engine-agnostic. Type affinity, STRICT tables, foreign-key enforcement, generated columns, and `WITHOUT ROWID` behave identically on every host. For ready-made table recipes see [`schema-patterns.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/schema-patterns.md); for changing an existing schema see [`migration-patterns.md`](migration-patterns.md).
 
 ## Contents
 
@@ -228,7 +228,7 @@ SQLite has no dedicated DATE, TIME, or BOOLEAN storage class. Pick one conventio
 | Date only | `TEXT` `'2026-08-04'` | Same sorting property |
 | Boolean | `INTEGER` 0/1 | `TRUE`/`FALSE` keywords exist (3.23+) and store as 1/0 |
 | Money | `INTEGER` minor units (cents) | Avoids float rounding; `REAL` money is a bug factory |
-| JSON document | `TEXT` (or JSONB, 3.45+) | See [`feature-modules.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/feature-modules.md) |
+| JSON document | `TEXT` (or JSONB, 3.45+) | See [`feature-modules.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/feature-modules.md) |
 | Binary | `BLOB` | Keep large blobs out of hot tables — they widen every row read |
 
 **Never mix conventions across tables.** A database with epoch integers in one table and ISO strings in another guarantees a comparison bug eventually.

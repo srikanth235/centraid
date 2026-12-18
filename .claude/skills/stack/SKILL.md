@@ -1,23 +1,26 @@
 ---
 name: stack
-description: Use for Centraid coding conventions, Rust, SQLite, SwiftUI, Kotlin, Compose, Python, site scripts, dependencies and tool choices.
+description: Use before writing or reviewing Rust, SQL or SQLite, Python, SwiftUI, Kotlin, Compose, site scripts, dependencies or security-sensitive code in Centraid.
 ---
 
 # Stack
 
-Find the closest implementation and the test that defines its behaviour. Follow local constraints first. Use language references for a specific question. Keep versions, flags and dependency lists in their manifests.
+Before editing, read the [shared conventions](conventions.md) and the guide for each language you will touch. **Apply the linked best practices for the task** when writing and reviewing code. Check the nearest implementation and tests for the local API, supported versions and product constraints.
 
-## What must survive a refactor?
+| Work | Start here |
+| --- | --- |
+| Rust, including FFI | [Rust practices, errors and ownership](rust/centraid.md) |
+| SQL in any language | [SQLite schema, queries and transactions](sqlite/centraid.md) |
+| Python | [Google Python style and trainer conventions](python/centraid.md) |
+| Swift and SwiftUI | [SwiftUI state, isolation and accessibility](swift/centraid.md) |
+| Kotlin and Compose | [Android state, cancellation and testing](kotlin/centraid.md) |
+| Site scripts | [JavaScript and type design](typescript/centraid.md) |
+| Dependencies, workflows and trust boundaries | [Security review](security/centraid.md) |
 
-- **Rust.** Keep invariants in types and failures explicit. Isolate blocking work and respect the [native boundary](rust/centraid.md).
-- **SQLite.** Preserve [identity, integrity and predictable work](sqlite/centraid.md). Read the founding schema before choosing representations.
-- **[SwiftUI](swift/centraid.md).** Preserve binding effects, view lifetimes and actor isolation.
-- **[Kotlin and Compose](kotlin/centraid.md).** Preserve cancellation, replay and delivery across lifecycle changes.
-- **[Python](python/centraid.md).** Keep training reproducible and evaluation independent.
-- **[Sites](typescript/centraid.md).** Keep builds static and reuse shared design roles.
+For a Rust query, apply both Rust and SQLite guidance. Where a general recommendation conflicts with a Centraid decision, follow the documented project rule. A nearby shortcut alone does not establish an exception. Use [Land](../land/SKILL.md) to verify the result.
 
-## What needs approval?
+## Dependencies and sources
 
-Prefer capabilities already present in the [workspace](../../../Cargo.toml), [Android catalogue](../../../mobile/gradle/libs.versions.toml) and [Apple project](../../../mobile/iosApp/project.yml). Get an owner ruling before adding a dependency. Explain the need, alternatives and ongoing cost. Review licences, lockfiles and platform impact.
+Check the [workspace](../../../Cargo.toml), [Android catalogue](../../../mobile/gradle/libs.versions.toml) and [Apple project](../../../mobile/iosApp/project.yml) before adding tools. New dependencies need an owner ruling covering need, alternatives, licences, lockfiles and platform impact.
 
-Apply [shared conventions](conventions.md) and [verification by risk](../land/SKILL.md). External references, including the [security guidance](security/centraid.md), remain supplementary. Preserve their attribution and licences.
+Use the reviewed local references for everyday work. When refreshing them, compare the linked revision with the latest upstream source, carry over applicable changes and update the attribution. Preserve licences and Centraid-specific exceptions. Use the [security sync](security/sync.py) for verbatim copies.

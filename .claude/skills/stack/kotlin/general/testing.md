@@ -32,9 +32,9 @@ Two rules follow. Keep `,` `.` `(` `)` `:` `?` out of every `commonTest` declara
 
 Don't confuse this with the Android rule Kotlin's coding conventions cite: D8 rejects _spaces_ below `minSdk` 30, which bites instrumented tests only — and never commas, which the DEX `SimpleName` grammar has never allowed at any API level.
 
-## Compose tests now default to `StandardTestDispatcher`
+## Check which Compose test API is imported
 
-`createComposeRule()` / `runComposeUiTest {}` default to `StandardTestDispatcher` (matching `kotlinx.coroutines.test.runTest`) — **there is no separate "v2" package.** It's gated by `androidx.compose.ui.test.ComposeUiTestFlags.isStandardTestDispatcherSupportEnabled` (defaults to `true`), so the regular `androidx.compose.ui.test.junit4.createComposeRule` already uses it. To pin a scheduler, pass it through: `createComposeRule(effectContext = StandardTestDispatcher())`. Under this default, a `LaunchedEffect` that previously ran eagerly (the old `UnconfinedTestDispatcher` behaviour) may need an explicit `mainClock.advanceTimeBy(0)` / `runCurrent()` to drain queued work; set the flag `false` only to temporarily restore the legacy behaviour.
+The original `androidx.compose.ui.test.junit4.createAndroidComposeRule` uses an eager `UnconfinedTestDispatcher` by default. The `v2` entry points use `StandardTestDispatcher` and queue work until the scheduler runs. Check the import before diagnosing a test that reads stale state. Synchronize on observable UI state or advance the scheduler that owns the work.
 
 **Two-schedulers trap** (the one coroutine-test gotcha worth stating): a `MainDispatcherRule`'s `TestDispatcher` and the dispatcher `runTest { }` creates have **separate** `TestCoroutineScheduler`s. Pass `mainRule.dispatcher` into `runTest(mainRule.dispatcher)` so `Dispatchers.Main` and the test body share one — otherwise `advanceUntilIdle()` flushes only one and assertions race the ViewModel.
 

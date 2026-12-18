@@ -1,8 +1,8 @@
 # SQLite Concurrency and Durability
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Where this repo differs, "In this repo" in [SKILL.md](../centraid.md) wins.
+> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
-Engine-agnostic. The locking model, journal modes, and transaction semantics below are properties of SQLite itself and behave identically in every host that gives you a real connection. Managed engines (D1) hide most of this — see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/d1-edge.md).
+Engine-agnostic. The locking model, journal modes, and transaction semantics below are properties of SQLite itself and behave identically in every host that gives you a real connection. Managed engines (D1) hide most of this — see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/d1-edge.md).
 
 ## Contents
 
@@ -221,7 +221,7 @@ PRAGMA synchronous = NORMAL;
 PRAGMA cache_size = -64000;   -- negative = KiB, so this is 64 MB
 ```
 
-See [`hosts.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/hosts.md) for this baseline written out per host.
+See [`hosts.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/hosts.md) for this baseline written out per host.
 
 ---
 
@@ -237,7 +237,7 @@ See [`hosts.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb
 | WSL accessing a Windows drive (`/mnt/c`) | Locking is unreliable across the boundary — keep the database on the native filesystem |
 | Cloud object storage (S3 et al.) | Not a filesystem; use a purpose-built layer (libSQL, Litestream-style replication) |
 
-If you need SQLite semantics over a network, put a **server** in front of it (libSQL/Turso, rqlite, or your own service) rather than sharing the file. See [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/d1-edge.md).
+If you need SQLite semantics over a network, put a **server** in front of it (libSQL/Turso, rqlite, or your own service) rather than sharing the file. See [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/d1-edge.md).
 
 **Litestream-style continuous replication** is the standard answer for durability of a single-node SQLite database: it streams WAL frames to object storage without changing how the application talks to the database.
 

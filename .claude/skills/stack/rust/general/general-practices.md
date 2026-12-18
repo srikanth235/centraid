@@ -1,6 +1,6 @@
 # Rust design and implementation practices
 
-Detailed general Rust guidance distilled from the source guides. Centraid workflow and constraints in [`../SKILL.md`](../centraid.md) take precedence where they differ.
+Detailed general Rust guidance distilled from the source guides. Centraid workflow and constraints in [the Centraid guide](../centraid.md) take precedence where they differ.
 
 ## 1. Mindset
 

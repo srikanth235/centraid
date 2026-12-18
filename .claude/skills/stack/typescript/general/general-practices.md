@@ -1,6 +1,6 @@
 # General TypeScript practices
 
-Detailed language, testing, and performance guidance. Centraid-specific commands and generated-file rules in [`../SKILL.md`](../centraid.md) take precedence.
+Detailed language, testing, and performance guidance. Centraid-specific commands and generated-file rules in [the Centraid guide](../centraid.md) take precedence.
 
 Centraid has no TypeScript source or TypeScript test project. Its site bundling scripts use JavaScript with Node built-ins; this page is language reference only. Do not add a TypeScript toolchain or test runner.
 

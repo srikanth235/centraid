@@ -1,8 +1,8 @@
 # SQLite Query Performance
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Where this repo differs, "In this repo" in [SKILL.md](../centraid.md) wins.
+> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
-Engine-agnostic. Everything here applies to any SQLite 3.x host — CLI, Python, Node, Bun, Cloudflare D1, libSQL/Turso — because the query planner is the same code everywhere. Host differences are about _how you observe_ the cost, not what the cost is; see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/d1-edge.md) and [`hosts.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/hosts.md) for those.
+Engine-agnostic. Everything here applies to any SQLite 3.x host — CLI, Python, Node, Bun, Cloudflare D1, libSQL/Turso — because the query planner is the same code everywhere. Host differences are about _how you observe_ the cost, not what the cost is; see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/d1-edge.md) and [`hosts.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/hosts.md) for those.
 
 ## Contents
 
@@ -56,7 +56,7 @@ for _ in range(12):
 print(f"median {statistics.median(times):.2f} ms  range {min(times):.2f}-{max(times):.2f}")
 ```
 
-For Cloudflare D1's `meta.timings.sql_duration_ms` / `meta.rows_read`, see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/d1-edge.md) — those are server-side and are the only trustworthy numbers there.
+For Cloudflare D1's `meta.timings.sql_duration_ms` / `meta.rows_read`, see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/d1-edge.md) — those are server-side and are the only trustworthy numbers there.
 
 ---
 
@@ -182,7 +182,7 @@ CREATE INDEX city_name ON city(name);
 SELECT * FROM city WHERE name LIKE 'syd%';          -- SEARCH ... USING INDEX
 ```
 
-**For genuine substring search, stop fighting `LIKE`.** FTS5 with the `trigram` tokenizer indexes 3-character sequences and makes `LIKE '%abc%'` and `MATCH` both fast — see [`feature-modules.md`](https://github.com/0xDarkMatter/claude-mods/blob/82f5d0a34618bb4228d7e6662579a88d6fe5297c/skills/sqlite-ops/references/feature-modules.md). The covering-index trick makes an unseekable scan cheaper; trigram FTS makes it disappear.
+**For genuine substring search, stop fighting `LIKE`.** FTS5 with the `trigram` tokenizer indexes 3-character sequences and makes `LIKE '%abc%'` and `MATCH` both fast — see [`feature-modules.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/feature-modules.md). The covering-index trick makes an unseekable scan cheaper; trigram FTS makes it disappear.
 
 ---
 

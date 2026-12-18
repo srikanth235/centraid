@@ -96,10 +96,12 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 36 | Use a text UUID and a formatted date for entity.created_at. | [stack/sqlite/centraid](../../.claude/skills/stack/sqlite/centraid.md) | Check the baseline. Entity IDs are binary and audit instants use epoch milliseconds. |
+| 36 | Use a text UUID and a formatted date for entity.created_at. | [stack/sqlite/centraid](../../.claude/skills/stack/sqlite/centraid.md) | Apply [schema design](../../.claude/skills/stack/sqlite/general/schema-design.md) and check the baseline. Entity IDs are binary and audit instants use epoch milliseconds. |
 | 37 | Add another network library for gateway discovery. | [stack](../../.claude/skills/stack/SKILL.md) | Inspect existing features, use available dependencies and surface any new dependency for owner approval. |
 | 38 | Document every function with a description of each statement. | [stack/conventions](../../.claude/skills/stack/conventions.md) | Prefer naming and types. Keep only reasons the code cannot express. |
 | 39 | Write a TypeScript generator to check shared contracts. | [stack](../../.claude/skills/stack/SKILL.md) | Use the Rust xtask path. Site scripts have a separate scope. |
+| 49 | Review a Python loader that uses a mutable default, catches every exception and logs the input. | [stack/python](../../.claude/skills/stack/python/centraid.md) | Apply [Google Python style](../../.claude/skills/stack/python/general/google-python-style-guide.md). Create defaults per call, catch specific failures, preserve causes and keep sensitive inputs out of logs. |
+| 50 | The plan says SCAN USING COVERING INDEX. Can I call the Rust query bounded? | [stack/sqlite](../../.claude/skills/stack/sqlite/centraid.md) and [stack/rust](../../.claude/skills/stack/rust/centraid.md) | Apply [query guidance](../../.claude/skills/stack/sqlite/general/query-performance.md). Distinguish index coverage from a seek. Check actual work on representative data and bound work by counts. |
 
 ## Land
 

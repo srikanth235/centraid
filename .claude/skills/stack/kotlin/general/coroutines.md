@@ -46,7 +46,9 @@ A UI state holder may launch from a non-suspending event callback only under **a
 
 ## Cancellation
 
-Cooperative: `ensureActive()` at the top of long loops (throws if cancelled), `isActive` to check without throwing, `yield()` to also yield the thread. `delay` / `withContext` are already cancellable. Cleanup that must run after cancellation goes in `finally { withContext(NonCancellable) { … } }` — `NonCancellable` only there, never as a general escape hatch. `TimeoutCancellationException` (from `withTimeout`) **is** a `CancellationException` — never catch it without rethrowing. (Don't reach for `withTimeout` for network timeouts — OkHttp/Retrofit/Ktor own those.)
+Cancellation is cooperative. Check `ensureActive()` in long loops. Switching dispatchers with `withContext` moves a blocking call to a different thread. For interruptible JVM calls, use `runInterruptible` so cancellation can interrupt the thread. Use the underlying API’s cancellation mechanism when interruption is unsupported.
+
+Limit `NonCancellable` to necessary suspending cleanup in `finally`. Propagate cancellation. Convert a timeout to a local result only at the boundary that owns it, for example with `withTimeoutOrNull`.
 
 ## Exception handling — don't break cancellation
 

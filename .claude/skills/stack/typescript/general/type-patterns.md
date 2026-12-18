@@ -1,6 +1,6 @@
 # TypeScript type patterns
 
-Rules for type design. Where this repo differs, "In this repo" in [SKILL.md](../centraid.md) wins.
+Rules for type design. Follow the [site constraints](../centraid.md) for project choices.
 
 ## When to use
 

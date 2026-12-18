@@ -1,6 +1,6 @@
 # General Python practices
 
-General typing, error handling, style, files, testing, and performance guidance. Centraid's actual commands and ML data rules in [`../SKILL.md`](../centraid.md) take precedence.
+General typing, error handling, style, files, testing, and performance guidance. Centraid's actual commands and ML data rules in [the Centraid guide](../centraid.md) take precedence.
 
 ## 1. Mindset
 
