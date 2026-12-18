@@ -1753,7 +1753,13 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);
     }
-    let (mut sel, reads, watched, read_failed) = build.into_parts();
+    let (mut sel, reads, mut watched, read_failed) = build.into_parts();
+    // No vault is in front yet, so a read that failed has not been answered: the room loads until the
+    // shelf says one is, and is then built again.
+    let opening = door.opening();
+    if opening {
+        watched.insert(centraid_core::vaults::SHELF_TABLE);
+    }
     if !read_failed
         && matches!(room.state, Some(wire::room::State::Ready(_)))
         && let Some(search) = room.search.as_mut().filter(|search| search.open)
@@ -1782,14 +1788,18 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             header.keys.clear();
             header.filter = None;
         }
-        room.state = Some(wire::room::State::Failed(wire::RoomFailed {
-            sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
-            retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
-            retry_selector_id: sel.on(
-                "system/read-retry",
-                Handler::Tag("system:read-retry".to_owned()),
-            ),
-        }));
+        room.state = Some(if opening {
+            wire::room::State::Loading(wire::RoomLoading::default())
+        } else {
+            wire::room::State::Failed(wire::RoomFailed {
+                sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
+                retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
+                retry_selector_id: sel.on(
+                    "system/read-retry",
+                    Handler::Tag("system:read-retry".to_owned()),
+                ),
+            })
+        });
     }
     if let Some(status) = entry.status.as_mut()
         && status.seq == 0

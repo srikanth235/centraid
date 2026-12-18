@@ -134,6 +134,8 @@ pub struct Driver {
     pub effects: Vec<wire::EffectRequest>,
     /// Instances closed so far, oldest first.
     pub closed: Vec<u64>,
+    /// Rooms the core drew again by itself, oldest first.
+    pub rooms: Vec<wire::RoomShown>,
     /// The scratch directory this driver made, removed when it drops. `None`
     /// for a directory the caller gave ([`Self::shelved_with`]), which a test
     /// may open again after this driver is gone.
@@ -215,6 +217,7 @@ impl Driver {
             navigation: None,
             effects: Vec::new(),
             closed: Vec::new(),
+            rooms: Vec::new(),
             scratch: Some(dir),
         }
     }
@@ -264,6 +267,7 @@ impl Driver {
             navigation: None,
             effects: Vec::new(),
             closed: Vec::new(),
+            rooms: Vec::new(),
             scratch: Some(dir),
         }
     }
@@ -343,6 +347,7 @@ impl Driver {
             navigation: None,
             effects: Vec::new(),
             closed: Vec::new(),
+            rooms: Vec::new(),
             scratch: None,
         }
     }
@@ -554,6 +559,9 @@ impl Driver {
                     self.absorb(*update);
                     arrived += 1;
                 }
+                Some(wire::Event {
+                    kind: Some(wire::event::Kind::Room(shown)),
+                }) => self.rooms.push(*shown),
                 Some(_) => {}
                 None if left.is_zero() => return arrived,
                 None => {}

@@ -17,6 +17,10 @@ fn rooms_on(phone: &Phone) {
 }
 
 fn open(phone: &Phone, key: &str, root: bool) -> u32 {
+    shown(phone, key, root).depth
+}
+
+fn shown(phone: &Phone, key: &str, root: bool) -> wire::RoomShown {
     let answer = phone
         .driver
         .handle
@@ -34,7 +38,7 @@ fn open(phone: &Phone, key: &str, root: bool) -> u32 {
     let Some(wire::response::Kind::Room(room)) = answer.kind else {
         panic!("a room request answered {:?}", answer.kind);
     };
-    room.shown[0].depth
+    room.shown[0].clone()
 }
 
 #[test]
@@ -52,6 +56,41 @@ fn a_room_opened_before_the_launch_binds_the_vault_survives_the_binding() {
         open(&phone, "settings", false),
         3,
         "the launch binding re-rooted Home over a room opened before it"
+    );
+}
+
+fn state(shown: &wire::RoomShown) -> &wire::room::State {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.state.as_ref())
+        .expect("a room has a state")
+}
+
+#[test]
+fn a_room_opened_before_the_vault_is_loading_and_is_read_when_the_vault_arrives() {
+    let dir = scratch();
+    lay_down(&dir, "a", "A");
+    let mut phone = Phone::standard(&dir);
+    phone.keep_seed();
+    rooms_on(&phone);
+    open(&phone, "home", true);
+    let early = shown(&phone, "notes", false);
+    assert!(
+        matches!(state(&early), wire::room::State::Loading(_)),
+        "{early:?}"
+    );
+    phone.launch();
+    phone.driver.pump(Duration::from_millis(800));
+    let late = phone
+        .driver
+        .rooms
+        .iter()
+        .rfind(|room| room.instance == early.instance)
+        .expect("the room is drawn again when the vault arrives");
+    assert!(
+        matches!(state(late), wire::room::State::Ready(_)),
+        "{late:?}"
     );
 }
 
