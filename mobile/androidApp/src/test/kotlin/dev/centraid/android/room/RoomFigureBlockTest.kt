@@ -6,10 +6,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import centraid.core.v1.RoomFigure
 import centraid.core.v1.RoomFigurePart
 import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,4 +58,15 @@ class RoomFigureBlockTest {
 
     @Test
     fun amountIsOneRunAndItsCaptionStaysInsideAtTheLargestText() = check(2f)
+
+    @Test
+    fun anAmountKeepsItsDigitsEvenWithoutAMonospaceFace() {
+        draw(1f)
+        val node = rule.onNodeWithText("-₹1,840", useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        val style = results.single().layoutInput.style
+        assertNotEquals(FontFamily.Monospace, style.fontFamily)
+        assertEquals("tnum", style.fontFeatureSettings)
+    }
 }

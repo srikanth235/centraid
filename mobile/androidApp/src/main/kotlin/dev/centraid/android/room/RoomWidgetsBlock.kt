@@ -367,7 +367,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
     val revision = LocalRoomRevision.current
     var resolved by remember(resolver.scopeKey, refs) { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(resolver.scopeKey, refs, revision) {
-        if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolve(refs)
+        if (resolver.scopeKey.isNotEmpty() && refs.any { it !in resolved }) resolved = resolver.resolve(refs)
     }
     val tokens = LocalCentraidTokens.current
 

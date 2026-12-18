@@ -27,10 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 class MosaicRefreshTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test
-    fun aMosaicAsksAgainForItsThumbnailsWhenTheRoomChanges() {
-        val asked = mutableListOf<List<String>>()
-        var revision by mutableLongStateOf(1L)
+    private fun draw(asked: MutableList<List<String>>, revision: () -> Long, answer: (List<String>) -> Map<String, String>) {
         val widget = RoomWidget(
             widget_key = "photos",
             name = "Photos",
@@ -40,8 +37,8 @@ class MosaicRefreshTest {
         rule.setContent {
             CentraidTheme(dark = false) {
                 CompositionLocalProvider(
-                    LocalRoomPhotoContentResolver provides RoomPhotoContentResolver("scope") { refs -> asked += refs; emptyMap() },
-                    LocalRoomRevision provides revision,
+                    LocalRoomPhotoContentResolver provides RoomPhotoContentResolver("scope") { refs -> asked += refs; answer(refs) },
+                    LocalRoomRevision provides revision(),
                 ) {
                     RoomWidgetsBlock(
                         RoomWidgets(widgets = listOf(widget), rows = listOf(RoomWidgetRow(widget_keys = listOf("photos")))),
@@ -51,9 +48,27 @@ class MosaicRefreshTest {
             }
         }
         rule.waitForIdle()
+    }
+
+    private var revision by mutableLongStateOf(1L)
+
+    @Test
+    fun aMosaicAsksAgainForItsThumbnailsWhenTheRoomChanges() {
+        val asked = mutableListOf<List<String>>()
+        draw(asked, { revision }) { emptyMap() }
         assertEquals(1, asked.size)
         revision = 2L
         rule.waitForIdle()
         assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun aMosaicWithEveryThumbnailInHandDoesNotAskAgain() {
+        val asked = mutableListOf<List<String>>()
+        draw(asked, { revision }) { refs -> refs.associateWith { "/tmp/$it" } }
+        assertEquals(1, asked.size)
+        revision = 2L
+        rule.waitForIdle()
+        assertEquals(1, asked.size)
     }
 }
