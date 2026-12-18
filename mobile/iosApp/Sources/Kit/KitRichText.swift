@@ -99,7 +99,7 @@ struct KitRichText: View {
     @ViewBuilder
     private func words(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool = false) -> some View {
         if line.spans.contains(where: { Self.isChip($0.kind) }) {
-            RichChipFlow(spans: line.spans, strong: strong, onTap: onTap)
+            RichChipFlow(spans: line.spans, strong: strong, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             plainWords(line, strong: strong)
@@ -236,7 +236,6 @@ private struct FlowLead: LayoutValueKey {
 private struct RichFlowLayout: Layout {
     var gap: CGFloat
     var rowSpacing: CGFloat
-    var rightToLeft: Bool
 
     private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var points = [CGPoint](repeating: .zero, count: subviews.count)
@@ -281,10 +280,10 @@ private struct RichFlowLayout: Layout {
         for (index, subview) in subviews.enumerated() {
             let bound = ProposedViewSize(width: bounds.width, height: nil)
             let size = subview.sizeThatFits(bound)
-            let x = rightToLeft
-                ? bounds.maxX - result.points[index].x - size.width
-                : bounds.minX + result.points[index].x
-            subview.place(at: CGPoint(x: x, y: bounds.minY + result.points[index].y), proposal: ProposedViewSize(size))
+            subview.place(
+                at: CGPoint(x: bounds.minX + result.points[index].x, y: bounds.minY + result.points[index].y),
+                proposal: ProposedViewSize(size)
+            )
         }
     }
 }
@@ -292,9 +291,9 @@ private struct RichFlowLayout: Layout {
 private struct RichChipFlow: View {
     let spans: [Centraid_Core_V1_RoomRichSpan]
     let strong: Bool
+    let spokenLabel: String
     let onTap: (String) -> Void
 
-    @Environment(\.layoutDirection) private var layoutDirection
     @ScaledMetric(relativeTo: .body) private var rowSpacing: CGFloat = 4
 
     private var gap: CGFloat {
@@ -304,7 +303,7 @@ private struct RichChipFlow: View {
         return (" " as NSString).size(withAttributes: [.font: font]).width
     }
 
-    private var spoken: String { spans.map(\.text).joined() }
+    private var spoken: String { spokenLabel.isEmpty ? spans.map(\.text).joined() : spokenLabel }
 
     private struct Item {
         var span: Centraid_Core_V1_RoomRichSpan
@@ -336,7 +335,7 @@ private struct RichChipFlow: View {
     }
 
     var body: some View {
-        let flow = RichFlowLayout(gap: gap, rowSpacing: rowSpacing, rightToLeft: layoutDirection == .rightToLeft) {
+        let flow = RichFlowLayout(gap: gap, rowSpacing: rowSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Group {
                     if item.chip {

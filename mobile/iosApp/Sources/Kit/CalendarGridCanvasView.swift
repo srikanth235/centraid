@@ -588,7 +588,7 @@ struct CalendarGridCanvasView: View {
         let gap: CGFloat = 6
         let row = CentraidGeometry.targetMinCoarse + gap
         let count = min(4, max(1, ((limit - gap) / row).rounded(.down)))
-        let cap = dynamicTypeSize >= Theme.reflowSize ? min(limit, 3 * CentraidGeometry.targetMinCoarse) : count * row + gap
+        let cap = count * row + gap
         let chips = VStack(spacing: gap) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 allDayChip(item: item)
@@ -828,7 +828,7 @@ struct CalendarGridCanvasView: View {
                     .frame(width: 18, height: 18)
                     .frame(height: CentraidGeometry.targetMinCoarse)
                     .modifier(CalendarCheckTap(item: item, onTap: onTap))
-                if dynamicTypeSize >= Theme.reflowSize {
+                if pageScrolls {
                     VStack(alignment: .leading, spacing: 4) {
                         overdueTitle(item.title)
                         overdueTime(item.timeLabel)
@@ -994,14 +994,14 @@ struct CalendarGridCanvasView: View {
                             .kitStrong()
                             .strikethrough(item.done)
                             .foregroundStyle(item.done ? Surface.meta : words)
-                            .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : (compact ? 2 : 3))
+                            .lineLimit(pageScrolls ? nil : (compact ? 2 : 3))
                             .alignFirstLineCenter()
                         if !compact && !item.timeLabel.isEmpty {
                             Text(item.detail.isEmpty ? item.timeLabel : "\(item.timeLabel) · \(item.detail)")
                                 .centraidType((pageScrolls ? KitType.meta : KitType.badge).role)
                                 .dynamicTypeSize(...(pageScrolls ? DynamicTypeSize.accessibility5 : Theme.reflowSize))
                                 .foregroundStyle(item.done ? Surface.meta : words.opacity(0.85))
-                                .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : 1)
+                                .lineLimit(pageScrolls ? nil : 1)
                         }
                     }
                 }

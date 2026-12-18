@@ -157,6 +157,8 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                 )) { append(span.text) }
             }
         }
-        Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, modifier = Modifier.fillMaxWidth().then(if (heading) Modifier.semantics { heading() } else Modifier))
+        Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, modifier = Modifier.fillMaxWidth()
+            .then(if (heading) Modifier.semantics { heading() } else Modifier)
+            .then(if (line.kind != RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK && line.a11y_label.isNotEmpty()) Modifier.semantics { contentDescription = line.a11y_label } else Modifier))
     }
 }

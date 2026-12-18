@@ -186,6 +186,7 @@ private fun CalendarControlStrip(
     onTap: (String) -> Unit,
 ) {
     if (grid.view_label.isEmpty()) return
+    val largest = rememberLargestText()
     var menuOpen by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -247,7 +248,7 @@ private fun CalendarControlStrip(
                 }
             }
             // The year's hint ("Tap a month to open it") sits beside the view control.
-            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty()) {
+            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty() && !largest) {
                 KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1)
             } else {
                 Spacer(Modifier.weight(1f))
@@ -260,8 +261,8 @@ private fun CalendarControlStrip(
                 CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
             }
         }
-        if (grid.range_label.isNotEmpty() && grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR) {
-            KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = 1)
+        if (grid.range_label.isNotEmpty() && (grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR || largest)) {
+            KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = if (largest) Int.MAX_VALUE else 1)
         }
         if (grid.days.isEmpty() && grid.empty_line.isNotEmpty()) {
             KitText(grid.empty_line, KitType.Row, Surface.meta, Modifier.padding(vertical = 16.dp))
@@ -411,9 +412,22 @@ private fun CalendarDayView(
                     KitText(grid.overdue.size.toString(), KitType.Meta, Surface.meta)
                     CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                 }
-                grid.overdue.forEachIndexed { idx, item ->
-                    CalendarItemRow(item = item, onTap = onTap)
-                    if (idx < grid.overdue.lastIndex) RoomHairline()
+                val rows: @Composable () -> Unit = {
+                    grid.overdue.forEachIndexed { idx, item ->
+                        CalendarItemRow(item = item, onTap = onTap)
+                        if (idx < grid.overdue.lastIndex) RoomHairline()
+                    }
+                }
+                if (pageScrolls) {
+                    rows()
+                } else {
+                    val threeRows = (KitGeometry.ROW_MIN + 16.dp) * 3f
+                    val share = LocalConfiguration.current.screenHeightDp.dp * 0.42f
+                    Column(
+                        Modifier
+                            .heightIn(max = if (threeRows < share) threeRows else share)
+                            .verticalScroll(rememberScrollState()),
+                    ) { rows() }
                 }
             }
         }
@@ -426,7 +440,12 @@ private fun CalendarDayView(
                 }
             }
         } else {
-            FillScroll {
+            val openingHour = if (activeDay.today && grid.now_minute in 1..1439) {
+                grid.now_minute / 60 - 1
+            } else {
+                (timedItems.minOfOrNull { it.start_minute } ?: (8 * 60)) / 60 - 1
+            }
+            FillScroll(opensAt = HOUR_ROW_HEIGHT * max(openingHour - startHour, 0)) {
                 CalendarSingleDayTimeGrid(
                     day = activeDay,
                     timedItems = timedItems,
@@ -639,9 +658,11 @@ private fun CalendarWeekView(
     val hourMarks = rememberCalendarHourMarks()
     val anyAllDay = days.any { day -> day.items.any { it.all_day } }
 
+    val pageScrolls = rememberLargestText()
     Column(
         Modifier
             .fillMaxWidth()
+            .then(if (pageScrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .testTag("calendar-view-week"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -649,7 +670,23 @@ private fun CalendarWeekView(
             CalendarDayStrip(days = days, onPickDay = onPickDay)
         }
 
-        if (anyAllDay) {
+        if (pageScrolls) {
+            days.filter { it.items.isNotEmpty() }.forEach { day ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+                    KitText(
+                        text = day.label,
+                        rung = KitType.Group,
+                        color = if (day.today) appAccent("calendar").text else Surface.meta,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    val rows = day.items.sortedWith(compareBy({ !it.all_day }, { it.start_minute }))
+                    rows.forEachIndexed { idx, item ->
+                        CalendarItemRow(item = item, onTap = onTap)
+                        if (idx < rows.lastIndex) RoomHairline()
+                    }
+                }
+            }
+        } else if (anyAllDay) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -679,7 +716,7 @@ private fun CalendarWeekView(
             }
         }
 
-        FillScroll {
+        if (!pageScrolls) FillScroll {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
                 HoldGridText {
                     Column(Modifier.width(34.dp)) {

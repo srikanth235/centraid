@@ -140,14 +140,20 @@ fn every_photograph_has_bytes_where_the_apps_own_store_looks(dir: &Path) {
         .read(|connection| Ok(testdoor::photo_ids(connection)))
         .expect("reads");
     assert!(photos.len() >= 30);
+    let mut videos = 0;
     for id in photos {
         let location = vault.content_location(&id).expect("locates");
         let found = location
             .path
             .expect("the photograph's bytes are in the store");
         assert!(found.exists(), "{}", found.display());
-        assert!(location.embeddable && location.media_type.starts_with("image/"));
+        if location.media_type.starts_with("video/") {
+            videos += 1;
+        } else {
+            assert!(location.embeddable && location.media_type.starts_with("image/"));
+        }
     }
+    assert_eq!(videos, 1, "the library holds one clip");
 }
 
 #[test]
