@@ -1107,8 +1107,24 @@ impl TurnEngine {
             ScalarExpr::FreeAt(t) => match eval_temporal_zoned(t, now) {
                 Ok(eval) => {
                     let target_iso = temporal_start_str(&eval).to_owned();
+                    let filter_val = match &eval {
+                        EvaluatedTemporal::Instant(s) => {
+                            let end = s
+                                .parse::<jiff::civil::DateTime>()
+                                .ok()
+                                .and_then(|dt| dt.checked_add(jiff::Span::new().minutes(1)).ok())
+                                .map(|dt| dt.strftime("%Y-%m-%dT%H:%M").to_string())
+                                .unwrap_or_else(|| s.clone());
+                            format!("{s}..{end}")
+                        }
+                        EvaluatedTemporal::DateTimeRange { start, end }
+                        | EvaluatedTemporal::DateRange { start, end } => {
+                            format!("{start}..{end}")
+                        }
+                        EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
+                    };
                     let mut filters = BTreeMap::new();
-                    filters.insert("start".to_owned(), SlotValue::Text(target_iso.clone()));
+                    filters.insert("start".to_owned(), SlotValue::Text(filter_val));
                     let query = QueryCall {
                         kind: "event".to_owned(),
                         within: None,
@@ -1424,10 +1440,19 @@ impl TurnEngine {
                         payload: set_handle,
                     });
                 }
-                let body = result
-                    .summary
-                    .take()
-                    .unwrap_or_else(|| format_query_summary(query, &kind, total, &result.cards));
+                let body = if total == 1
+                    && result.cards.len() == 1
+                    && result.cards[0].entity == "note"
+                    && let Some(full) = door.note_body(&result.cards[0].id)
+                    && let Some(checklist) = format_checklist_summary(&result.cards[0].title, &full)
+                {
+                    checklist
+                } else {
+                    result
+                        .summary
+                        .take()
+                        .unwrap_or_else(|| format_query_summary(query, &kind, total, &result.cards))
+                };
                 let text = match header {
                     Some(h) if !h.is_empty() && !body.starts_with(h) => format!("{h}\n\n{body}"),
                     _ => body,
@@ -2555,6 +2580,34 @@ fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card
         format!("Found {total} {label}: {}.", preview.join(", "))
     } else {
         format!("Found {total} {label}, including {}.", preview.join(", "))
+    }
+}
+
+fn format_checklist_summary(title: &str, body: &str) -> Option<String> {
+    let mut unchecked = Vec::new();
+    let mut has_checklist = false;
+    for raw in body.lines() {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
+            has_checklist = true;
+            let item = rest.trim();
+            if !item.is_empty() {
+                unchecked.push(item.to_owned());
+            }
+        } else if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+            has_checklist = true;
+        }
+    }
+    if !has_checklist {
+        return None;
+    }
+    if unchecked.is_empty() {
+        Some(format!("Everything in {title} is checked off."))
+    } else {
+        Some(format!(
+            "Still unchecked in {title}: {}.",
+            unchecked.join(", ")
+        ))
     }
 }
 

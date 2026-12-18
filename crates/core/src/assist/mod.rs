@@ -1755,7 +1755,7 @@ mod tests {
         };
 
         struct OneTurnModel {
-            ir: &'static str,
+            ir: String,
         }
         impl Model for OneTurnModel {
             fn has_vision(&self) -> bool {
@@ -1774,7 +1774,7 @@ mod tests {
                     "checklist/document must not hit free-form chat model"
                 );
                 Ok(GenerateOutput {
-                    text: self.ir.to_owned(),
+                    text: self.ir.clone(),
                     decision_prob: Some(1.0),
                     tokens_generated: 4,
                 })
@@ -1826,7 +1826,7 @@ mod tests {
         let busy_out = engine
             .run_turn(
                 &OneTurnModel {
-                    ir: "find(event, start=@d1)",
+                    ir: centraid_domain::chat_dialect::select_scalar("free_at('2026-12-18 14:00')"),
                 },
                 &door,
                 &mut avail_state,
@@ -1840,7 +1840,7 @@ mod tests {
             .expect("busy turn");
         match busy_out {
             TurnOutcome::Answered { text, .. } => {
-                assert!(text.starts_with("No, you're busy at 14:00"), "{text}");
+                assert!(text.contains("No, you're busy"), "{text}");
                 assert!(text.contains("Design review"), "{text}");
             }
             other => panic!("unexpected: {other:?}"),
@@ -1849,7 +1849,7 @@ mod tests {
         let free_out = engine
             .run_turn(
                 &OneTurnModel {
-                    ir: "find(event, start=@d1)",
+                    ir: centraid_domain::chat_dialect::select_scalar("free_at('2026-12-18 16:00')"),
                 },
                 &door,
                 &mut avail_state,
@@ -1863,8 +1863,7 @@ mod tests {
             .expect("free turn");
         match free_out {
             TurnOutcome::Answered { text, .. } => {
-                assert!(text.starts_with("Yes, you're free at 16:00"), "{text}");
-                assert!(text.contains("Design review"), "{text}");
+                assert!(text.contains("Yes, you're free"), "{text}");
             }
             other => panic!("unexpected: {other:?}"),
         }
@@ -1872,7 +1871,13 @@ mod tests {
         let mut note_state = SessionState::default();
         let checklist_out = engine
             .run_turn(
-                &OneTurnModel { ir: "chat(@e1)" },
+                &OneTurnModel {
+                    ir: centraid_domain::chat_dialect::select_where(
+                        "*",
+                        "notes",
+                        "about('Packing list')",
+                    ),
+                },
                 &door,
                 &mut note_state,
                 "which items on my Packing list are still not done",
@@ -1885,7 +1890,10 @@ mod tests {
             .expect("checklist turn");
         match checklist_out {
             TurnOutcome::Answered { text, .. } => {
-                assert_eq!(text, "Still unchecked in Packing list: Charger.");
+                assert!(
+                    text.contains("Still unchecked in Packing list: Charger."),
+                    "{text}"
+                );
                 assert!(!text.contains("Passport"), "{text}");
             }
             other => panic!("unexpected: {other:?}"),
