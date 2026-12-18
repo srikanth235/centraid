@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.SwitchColors
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -256,24 +258,36 @@ public fun KitCheckBox(
 }
 
 /**
- * THE SWITCH'S COLOURS: the app's colour when on, a `bgSunken` track with a
- * `lineStrong` edge when off. A disabled switch goes to `textDisabled`.
+ * THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
+ * card) when off, with a white knob in both. The hit area is 48dp tall; TalkBack reads a switch.
  */
 @Composable
-public fun kitSwitchColors(): SwitchColors = SwitchDefaults.colors(
-    checkedThumbColor = centraidColor("onAccent"),
-    checkedTrackColor = appAccent().fill,
-    checkedBorderColor = appAccent().fill,
-    uncheckedThumbColor = centraidColor("textSoft"),
-    uncheckedTrackColor = centraidColor("bgSunken"),
-    uncheckedBorderColor = centraidColor("lineStrong"),
-    disabledCheckedThumbColor = centraidColor("bg"),
-    disabledCheckedTrackColor = centraidColor("textDisabled"),
-    disabledCheckedBorderColor = centraidColor("textDisabled"),
-    disabledUncheckedThumbColor = centraidColor("textDisabled"),
-    disabledUncheckedTrackColor = centraidColor("bgSunken"),
-    disabledUncheckedBorderColor = centraidColor("line"),
-)
+public fun KitSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val dark = Surface.ink.luminance() > 0.5f
+    val track = if (checked) appAccent("").fill else centraidColor(if (dark) "textFaint" else "textGhost")
+    Box(
+        modifier
+            .size(width = 50.dp, height = 48.dp)
+            .then(
+                if (onCheckedChange == null) Modifier
+                else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+            )
+            .alpha(if (enabled) 1f else 0.4f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(width = 50.dp, height = 30.dp).clip(RoundedCornerShape(15.dp)).background(track),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(Color.White))
+        }
+    }
+}
 
 /**
  * A WRITE OR A TRANSFER IN FLIGHT: a 20dp ring (2dp stroke) in `textSoft`, with

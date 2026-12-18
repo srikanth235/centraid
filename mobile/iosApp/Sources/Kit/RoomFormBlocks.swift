@@ -49,8 +49,22 @@ struct RoomFormBlock: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
             } else {
-                ForEach(Array(form.fields.prefix(leadCount).enumerated()), id: \.offset) { index, field in
-                    if !field.inlineWithPrevious || index == 0 { line(index) }
+                ForEach(Array(Self.runs(form.fields, upTo: leadCount, split: dynamicTypeSize >= Theme.reflowSize).enumerated()), id: \.offset) { _, run in
+                    if run.carded {
+                        VStack(spacing: 0) {
+                            ForEach(Array(run.indices.enumerated()), id: \.offset) { at, index in
+                                line(index)
+                                    .environment(\.roomCardField, true)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 6)
+                                if at < run.indices.count - 1 { KitHairline(inset: 16) }
+                            }
+                        }
+                        .kitCard()
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                    } else {
+                        ForEach(run.indices, id: \.self) { index in line(index) }
+                    }
                 }
             }
             ForEach(form.repeats, id: \.selectorID) { rep in
@@ -86,6 +100,36 @@ struct RoomFormBlock: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    struct Run {
+        var carded: Bool
+        var indices: [Int]
+    }
+
+    /// THE ONE FORM RULE: fields that are a value under a label stand together in one white card with a
+    /// hairline between them; a control with a track of its own (segments, colours, icons) stands bare
+    /// between cards. At the largest text each field is its own card, so no row is cut to fit.
+    static func runs(_ fields: [Centraid_Core_V1_RoomField], upTo count: Int, split: Bool) -> [Run] {
+        var runs: [Run] = []
+        for index in fields.indices.prefix(count) where index == 0 || !fields[index].inlineWithPrevious {
+            let carded = isCardable(fields[index])
+            if carded, !split, let last = runs.last, last.carded {
+                runs[runs.count - 1].indices.append(index)
+            } else {
+                runs.append(Run(carded: carded, indices: [index]))
+            }
+        }
+        return runs
+    }
+
+    static func isCardable(_ field: Centraid_Core_V1_RoomField) -> Bool {
+        switch field.input {
+        case .text(let text)?: return text.kind != .search
+        case .choice(let choice)?: return choice.style == .menu
+        case .money?, .moment?, .toggle?, .item?, .file?, .secret?: return true
+        case nil: return false
+        }
     }
 
     private static func isRow(_ field: Centraid_Core_V1_RoomField) -> Bool {
@@ -129,6 +173,18 @@ struct RoomFormBlock: View {
 
 private struct RoomCardFieldKey: EnvironmentKey {
     static let defaultValue = false
+}
+
+private struct RoomLabelHiddenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only.
+    var roomLabelHidden: Bool {
+        get { self[RoomLabelHiddenKey.self] }
+        set { self[RoomLabelHiddenKey.self] = newValue }
+    }
 }
 
 extension EnvironmentValues {
@@ -655,13 +711,15 @@ private struct RoomSecretField: View {
     @State private var typed = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
+    @Environment(\.roomCardField) private var inCard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: inCard ? 0 : 6) {
             if !label.isEmpty {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
+                    .accessibilityHidden(true)
             }
             HStack(spacing: 8) {
                 Group {
@@ -679,13 +737,18 @@ private struct RoomSecretField: View {
                 .focused($isFocused)
                 .kitType(.row)
                 .foregroundStyle(Surface.ink)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, inCard ? 0 : 12)
                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                .background(Surface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
-                )
+                .background {
+                    if !inCard { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card) }
+                }
+                .overlay {
+                    if !inCard {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
+                    }
+                }
+                .accessibilityLabel(label)
                 .accessibilityIdentifier(selectorID)
 
                 if !secret.revealSelectorID.isEmpty {
@@ -747,7 +810,13 @@ private struct RoomRepeatView: View {
     let repeatGroup: Centraid_Core_V1_RoomRepeat
     let callbacks: RoomCallbacks
 
-    @Environment(\.appAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var stackLayout: AnyLayout {
+        dynamicTypeSize >= Theme.reflowSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -757,40 +826,49 @@ private struct RoomRepeatView: View {
                     .foregroundStyle(Surface.body)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
-            ForEach(repeatGroup.rows, id: \.selectorID) { group in
-                VStack(alignment: .leading, spacing: 8) {
-                    if group.row, group.fields.count >= 2 {
+            if !repeatGroup.rows.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(repeatGroup.rows.enumerated()), id: \.element.selectorID) { at, group in
                         HStack(alignment: .center, spacing: 8) {
-                            RoomFieldView(field: group.fields[0], callbacks: callbacks)
-                                .fixedSize(horizontal: true, vertical: false)
-                            RoomFieldView(field: group.fields[1], callbacks: callbacks)
+                            VStack(alignment: .leading, spacing: 4) {
+                                if group.row, group.fields.count >= 2 {
+                                    stackLayout {
+                                        RoomFieldView(field: group.fields[0], callbacks: callbacks)
+                                            .fixedSize(horizontal: dynamicTypeSize < Theme.reflowSize, vertical: false)
+                                        RoomFieldView(field: group.fields[1], callbacks: callbacks)
+                                    }
+                                }
+                                ForEach(group.fields.dropFirst(group.row ? 2 : 0), id: \.selectorID) { field in
+                                    RoomFieldView(field: field, callbacks: callbacks)
+                                }
+                            }
+                            .environment(\.roomCardField, true)
+                            .environment(\.roomLabelHidden, true)
+                            if !group.removeSelectorID.isEmpty {
+                                KitIconKey(
+                                    iconKey: "X",
+                                    label: KitWords.DELETE,
+                                    identifier: group.removeSelectorID,
+                                    action: { callbacks.tap(group.removeSelectorID) }
+                                )
+                            }
                         }
-                    }
-                    ForEach(group.fields.dropFirst(group.row ? 2 : 0), id: \.selectorID) { field in
-                        RoomFieldView(field: field, callbacks: callbacks)
-                    }
-                    if !group.removeSelectorID.isEmpty {
-                        KitLink(
-                            label: KitWords.DELETE,
-                            dense: true,
-                            tint: StateColor.red.text,
-                            identifier: group.removeSelectorID,
-                            action: { callbacks.tap(group.removeSelectorID) }
-                        )
-                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .modifier(OptionalIdentifier(identifier: group.selectorID))
+                        if at < repeatGroup.rows.count - 1 { KitHairline(inset: 16) }
                     }
                 }
-                .padding(.vertical, 6)
-                .overlay(alignment: .bottom) { KitHairline() }
-                .modifier(OptionalIdentifier(identifier: group.selectorID))
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
             }
             if repeatGroup.hasAdd, !repeatGroup.add.label.isEmpty {
                 Button { callbacks.tap(repeatGroup.add.selectorID) } label: {
                     HStack(spacing: 8) {
-                        CentraidIconView(iconKey: repeatGroup.add.icon, tint: accent.text, size: 18)
+                        CentraidIconView(iconKey: repeatGroup.add.icon, tint: Surface.ink, size: 18)
                         Text(repeatGroup.add.label)
                             .kitType(.action)
-                            .foregroundStyle(accent.text)
+                            .foregroundStyle(Surface.ink)
                     }
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                     .padding(.horizontal, CentraidGeometry.pageMargin)

@@ -56,6 +56,7 @@ struct RoomTextField: View {
     @State private var initialFocusConsumed = false
     @FocusState private var isFocused: Bool
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomLabelHidden) private var labelHidden
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -81,10 +82,11 @@ struct RoomTextField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard || !infoSelectorID.isEmpty ? 2 : 6) {
-            if !label.isEmpty, !text.row {
+            if !label.isEmpty, !text.row, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
+                    .accessibilityHidden(true)
             }
             if !text.chips.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -98,10 +100,17 @@ struct RoomTextField: View {
             HStack(spacing: infoSelectorID.isEmpty ? 8 : 12) {
             if let preview {
                 if infoSelectorID.isEmpty {
-                    CentraidIconView(iconKey: preview.icon, tint: .white, size: 20)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        .background(KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .accessibilityHidden(true)
+                    let hue = KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill
+                    ZStack {
+                        if preview.icon.isEmpty {
+                            Circle().fill(hue).frame(width: 14, height: 14)
+                        } else {
+                            CentraidIconView(iconKey: preview.icon, tint: hue, size: 22)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .background(Surface.fill, in: Circle())
+                    .accessibilityHidden(true)
                 } else {
                     KitCheckBox(state: .off, label: "", round: true, tint: accent.fill, action: {})
                         .allowsHitTesting(false)
@@ -121,6 +130,7 @@ struct RoomTextField: View {
                     .multilineTextAlignment(text.row ? .trailing : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
+                    .accessibilityHint(error)
                     .focused($isFocused)
                     .submitLabel(text.kind == .search ? .search : text.submitSelectorID.isEmpty ? .return : .next)
                     .onSubmit(submit)
@@ -139,8 +149,8 @@ struct RoomTextField: View {
                     .accessibilityIdentifier(infoSelectorID)
                 }
             }
-                .kitType(quiet ? .meta : inCard && prominent ? .section : .row)
-                .fontWeight(inCard && prominent ? .bold : nil)
+                .kitType(quiet ? .meta : inCard && prominent && preview == nil ? .section : .row)
+                .fontWeight(inCard && prominent && preview == nil ? .bold : nil)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
                 .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
@@ -298,13 +308,15 @@ struct RoomMoneyField: View {
     @State private var lastSent = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
+    @Environment(\.roomCardField) private var inCard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: inCard ? 0 : 6) {
             if !label.isEmpty {
                 Text(label)
                     .kitType(.meta)
-                    .foregroundStyle(Surface.body)
+                    .foregroundStyle(inCard ? Surface.meta : Surface.body)
+                    .accessibilityHidden(true)
             }
             HStack(spacing: 8) {
                 Text(symbol)
@@ -320,17 +332,21 @@ struct RoomMoneyField: View {
                     .accessibilityLabel(label.isEmpty ? money.currency : label)
                     .accessibilityIdentifier(selectorID)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, inCard ? 0 : 12)
+            .padding(.vertical, inCard ? 2 : 10)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        error.isEmpty ? Surface.border : StateColor.red.text,
-                        lineWidth: CentraidGeometry.hairline
-                    )
-            )
+            .background {
+                if !inCard { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card) }
+            }
+            .overlay {
+                if !inCard {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            error.isEmpty ? Surface.border : StateColor.red.text,
+                            lineWidth: CentraidGeometry.hairline
+                        )
+                }
+            }
             if !error.isEmpty {
                 Text(error)
                     .kitType(.meta)

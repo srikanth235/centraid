@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
@@ -212,8 +213,8 @@ internal fun RoomTextField(
         // A unit field reads along one line: "Every [2] weeks".
         val unit = field.suffix.isNotEmpty()
         val rowMode = text.row
-        if (field.label.isNotEmpty() && !unit && !rowMode) {
-            KitText(field.label, KitType.Meta, Surface.meta)
+        if (field.label.isNotEmpty() && !unit && !rowMode && !LocalLabelHidden.current && !(plain && field.preview != null && !inlineCapture)) {
+            KitText(field.label, KitType.Meta, Surface.meta, Modifier.clearAndSetSemantics {})
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -225,9 +226,15 @@ internal fun RoomTextField(
                 Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
             } else {
                 Box(
-                    Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
+                    Modifier.size(KitGeometry.ROW_MIN).clip(CircleShape).background(Surface.fill),
                     contentAlignment = Alignment.Center,
-                ) { CentraidIcon(glyph.icon, tint = appAccent().onFill, size = 20.dp) }
+                ) {
+                    if (glyph.icon.isEmpty()) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(hueColor(glyph.hue_key)))
+                    } else {
+                        CentraidIcon(glyph.icon, tint = hueColor(glyph.hue_key), size = 22.dp)
+                    }
+                }
             }
         }
         Box(
@@ -248,7 +255,7 @@ internal fun RoomTextField(
                 ),
             contentAlignment = when {
                 rowMode -> Alignment.CenterEnd
-                inlineCapture -> Alignment.CenterStart
+                inlineCapture || LocalLabelHidden.current -> Alignment.CenterStart
                 else -> Alignment.TopStart
             },
         ) {
