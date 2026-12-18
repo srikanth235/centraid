@@ -89,7 +89,8 @@ fn done_today(b: &mut Build<'_>, today: &str) -> Vec<reads::TaskSummary> {
         .collect()
 }
 
-/// The due's local clock time ("09:30"), empty for a date-only due.
+/// The due's local clock time as `HH:MM`, empty for a date-only due. Always 24-hour: rows group and
+/// sort by it. What a member reads goes through `Door::time_at`.
 pub(super) fn task_due_time(
     due: Option<&str>,
     timing: Option<&str>,
@@ -111,10 +112,7 @@ pub(super) fn task_due_time(
     } else {
         return String::new();
     };
-    local
-        .get(11..16)
-        .map(|time| crate::kit::civil::time_for(EN, time, crate::kit::civil::HourCycle::H24))
-        .unwrap_or_default()
+    local.get(11..16).map(str::to_owned).unwrap_or_default()
 }
 
 fn snooze_task(e: &mut Event<'_>, id: &str) -> Outcome {
@@ -293,19 +291,29 @@ fn store_view(door: &dyn Door, scope: &str, completed_by_default: bool, tag: &st
 
 fn task_row(
     sel: &mut Sel,
+    cycle: civil::HourCycle,
     task: &reads::TaskSummary,
     today: &str,
     prefix: &str,
     selecting: bool,
     selected: bool,
 ) -> wire::RoomBlock {
-    task_row_in(sel, task, today, prefix, (selecting, selected), false)
+    task_row_in(
+        sel,
+        cycle,
+        task,
+        today,
+        prefix,
+        (selecting, selected),
+        false,
+    )
 }
 
 /// A task row. `in_day_group` is a row under a heading that already names its day or that it is
 /// overdue (Today's groups): its meta says only the time or how long ago.
 pub(super) fn task_row_in(
     sel: &mut Sel,
+    cycle: civil::HourCycle,
     task: &reads::TaskSummary,
     today: &str,
     prefix: &str,
@@ -319,20 +327,36 @@ pub(super) fn task_row_in(
         prefix,
         picking,
         in_day_group,
-        RowExtra::default(),
+        RowExtra::new(cycle),
     )
 }
 
 /// What a row's meta line adds beyond its due: the list it sits in (Today), what it is about and
 /// tagged with, and how many subtasks it holds (a list page).
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) struct RowExtra<'a> {
+    pub cycle: civil::HourCycle,
     pub list: Option<&'a str>,
     pub marks: &'a [reads::TaskMark],
     pub subtasks: usize,
     pub indent: bool,
     pub movable: bool,
     pub sections: &'a [reads::SectionRow],
+}
+
+impl RowExtra<'_> {
+    /// A row with nothing beyond its due, worded in the phone's cycle.
+    pub(super) fn new(cycle: civil::HourCycle) -> Self {
+        Self {
+            cycle,
+            list: None,
+            marks: &[],
+            subtasks: 0,
+            indent: false,
+            movable: false,
+            sections: &[],
+        }
+    }
 }
 
 pub(super) fn task_row_full(
@@ -466,7 +490,13 @@ pub(super) fn task_row_full(
         task.due_timing.as_deref(),
         task.zone.as_deref(),
     );
-    let when = super::schedule_words::due_label(EN, &due_day, &due_time, today, in_day_group);
+    let when = super::schedule_words::due_label(
+        EN,
+        &due_day,
+        &civil::time_for(EN, &due_time, extra.cycle),
+        today,
+        in_day_group,
+    );
     let mut meta = view::meta(extra.list, &when, task.rule.as_deref(), extra.marks);
     if extra.subtasks > 0 {
         let count = words::subtask_count(EN, extra.subtasks as u64);
@@ -1047,7 +1077,7 @@ impl RoomScreen for SmartListPage {
                     RowExtra {
                         list,
                         marks: &marks,
-                        ..RowExtra::default()
+                        ..RowExtra::new(b.door.hour_cycle())
                     },
                 );
                 groups[group].push(row);
@@ -1118,6 +1148,7 @@ impl RoomScreen for SmartListPage {
                 .map(|t| {
                     task_row(
                         &mut b.sel,
+                        b.door.hour_cycle(),
                         t,
                         &today,
                         "task",
@@ -1246,6 +1277,7 @@ impl RoomScreen for InboxList {
             .map(|task| {
                 task_row(
                     &mut b.sel,
+                    b.door.hour_cycle(),
                     task,
                     &today,
                     "inbox-task",
@@ -1661,6 +1693,7 @@ impl RoomScreen for TaskListDetail {
                 .filter(|task| picked.contains(&task.id))
                 .all(|task| task.starred_at.is_some());
 
+        let cycle = b.door.hour_cycle();
         let draw = |sel: &mut Sel, ui: &super::ui::Ui, task: &reads::TaskSummary| {
             let subs = children.get(task.id.as_str());
             let mut rows = vec![task_row_full(
@@ -1674,7 +1707,7 @@ impl RoomScreen for TaskListDetail {
                     subtasks: subs.map_or(0, Vec::len),
                     movable: shown.sort == view::Sort::Manual && !selecting,
                     sections: &sections,
-                    ..RowExtra::default()
+                    ..RowExtra::new(cycle)
                 },
             )];
             for sub in subs.into_iter().flatten() {
@@ -1690,7 +1723,7 @@ impl RoomScreen for TaskListDetail {
                     false,
                     RowExtra {
                         indent: true,
-                        ..RowExtra::default()
+                        ..RowExtra::new(cycle)
                     },
                 ));
             }
@@ -1773,6 +1806,7 @@ impl RoomScreen for TaskListDetail {
                 .map(|task| {
                     task_row(
                         &mut b.sel,
+                        b.door.hour_cycle(),
                         task,
                         &today,
                         "list-done",
@@ -1969,7 +2003,17 @@ impl RoomScreen for CatchUp {
         } else {
             let rows: Vec<wire::RoomBlock> = overdue
                 .iter()
-                .map(|task| task_row_in(&mut b.sel, task, &today, "task", (false, false), true))
+                .map(|task| {
+                    task_row_in(
+                        &mut b.sel,
+                        b.door.hour_cycle(),
+                        task,
+                        &today,
+                        "task",
+                        (false, false),
+                        true,
+                    )
+                })
                 .collect();
             let all = blocks::action(
                 &mut b.sel,
@@ -2739,7 +2783,7 @@ impl RoomScreen for TaskDetailRoom {
                 &words::row_time(EN),
                 Handler::Open(edit.clone()),
             )
-            .meta(&time)
+            .meta(&b.door.time_at(&time))
             .toggle_key(
                 &mut b.sel,
                 "when/time/switch",
@@ -2766,7 +2810,7 @@ impl RoomScreen for TaskDetailRoom {
             } else {
                 alerts
                     .iter()
-                    .map(|a| alert_label(a.offset_min, time.is_empty()))
+                    .map(|a| alert_label(a.offset_min, time.is_empty(), b.door.hour_cycle()))
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -2908,7 +2952,17 @@ impl RoomScreen for TaskDetailRoom {
         if !is_subtask {
             let mut sub_blocks: Vec<wire::RoomBlock> = subtasks
                 .iter()
-                .map(|sub| task_row(&mut b.sel, sub, &today, "sub", false, false))
+                .map(|sub| {
+                    task_row(
+                        &mut b.sel,
+                        b.door.hour_cycle(),
+                        sub,
+                        &today,
+                        "sub",
+                        false,
+                        false,
+                    )
+                })
                 .collect();
             let mut pinned = None;
             if self.capturing {
@@ -3507,11 +3561,14 @@ fn repeat_label(code: &str) -> String {
 
 /// A lead as the member reads it. A reminder for a day with no time sounds at the vault's day alert
 /// time, so its "at due time" is "On the day, 09:00".
-pub(super) fn alert_label(minutes: i64, day_only: bool) -> String {
+pub(super) fn alert_label(minutes: i64, day_only: bool, cycle: civil::HourCycle) -> String {
     match minutes {
         0 if day_only => fill(
             &words::alert_on_the_day(EN),
-            &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+            &[(
+                "time",
+                &civil::time_for(EN, centraid_vault::alerts::DAY_ALERT_TIME, cycle),
+            )],
         ),
         0 => words::alert_at_due_time(EN),
         60 => words::alert_1_hour(EN),
@@ -3521,7 +3578,7 @@ pub(super) fn alert_label(minutes: i64, day_only: bool) -> String {
 }
 
 /// An alert menu: None, the presets, and the loaded lead when it is none of them.
-fn alert_options(selected: &str, day_only: bool) -> Vec<wire::RoomOption> {
+fn alert_options(selected: &str, day_only: bool, cycle: civil::HourCycle) -> Vec<wire::RoomOption> {
     let mut options = vec![blocks::option(
         "none",
         &words::alert_none(EN),
@@ -3537,7 +3594,7 @@ fn alert_options(selected: &str, day_only: bool) -> Vec<wire::RoomOption> {
         let code = lead.to_string();
         options.push(blocks::option(
             &code,
-            &alert_label(lead, day_only),
+            &alert_label(lead, day_only, cycle),
             selected == code,
         ));
     }
@@ -3780,10 +3837,7 @@ impl TaskForm {
             Some(day) => {
                 let date = civil::short_day(EN, day);
                 match due_value.get(11..16).filter(|_| !self.all_day) {
-                    Some(time) => format!(
-                        "{date} · {}",
-                        civil::time_for(EN, time, civil::HourCycle::H24)
-                    ),
+                    Some(time) => format!("{date} · {}", b.door.time_at(time)),
                     None => date,
                 }
             }
@@ -3809,7 +3863,7 @@ impl TaskForm {
                 time_label: due_value
                     .get(11..16)
                     .filter(|_| !self.all_day)
-                    .map(|time| civil::time_for(EN, time, civil::HourCycle::H24))
+                    .map(|time| b.door.time_at(time))
                     .unwrap_or_default(),
                 ..wire::RoomMoment::default()
             },
@@ -4217,12 +4271,15 @@ impl RoomScreen for TaskForm {
                 "alert",
                 &words::field_alert(EN),
                 wire::RoomChoiceStyle::Menu,
-                alert_options(&self.alert, self.all_day),
+                alert_options(&self.alert, self.all_day, b.door.hour_cycle()),
             );
             if self.all_day && self.alert != "none" {
                 alert = alert.hint(&fill(
                     &words::day_alert_hint(EN),
-                    &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+                    &[(
+                        "time",
+                        &b.door.time_at(centraid_vault::alerts::DAY_ALERT_TIME),
+                    )],
                 ));
             }
             if self.alert != "none"
@@ -4238,7 +4295,7 @@ impl RoomScreen for TaskForm {
                         "alert2",
                         &words::field_alert_second(EN),
                         wire::RoomChoiceStyle::Menu,
-                        alert_options(&self.alert2, self.all_day),
+                        alert_options(&self.alert2, self.all_day, b.door.hour_cycle()),
                     )
                     .build(),
                 );
@@ -4743,13 +4800,19 @@ impl RoomScreen for PurgeConfirm {
 #[cfg(test)]
 mod day_alert_tests {
     use super::{alert_label, alert_options};
+    use crate::kit::civil;
 
     #[test]
     fn a_reminder_with_no_time_sounds_on_the_day_at_nine() {
-        assert_eq!(alert_label(0, true), "On the day, 09:00");
-        assert_eq!(alert_label(0, false), "At due time");
-        assert_eq!(alert_label(60, true), "1 hour before");
-        let labels: Vec<String> = alert_options("0", true)
+        let h24 = civil::HourCycle::H24;
+        assert_eq!(alert_label(0, true, h24), "On the day, 09:00");
+        assert_eq!(
+            alert_label(0, true, civil::HourCycle::H12),
+            "On the day, 9:00 AM"
+        );
+        assert_eq!(alert_label(0, false, h24), "At due time");
+        assert_eq!(alert_label(60, true, h24), "1 hour before");
+        let labels: Vec<String> = alert_options("0", true, civil::HourCycle::H24)
             .into_iter()
             .filter(|option| option.selected)
             .map(|option| option.label)

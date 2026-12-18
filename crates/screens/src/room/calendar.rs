@@ -305,6 +305,15 @@ fn time_minutes(starts: &str) -> Option<(u32, String)> {
     Some((hh * 60 + mm, format!("{hh:02}:{mm:02}")))
 }
 
+/// [`time_minutes`] with the label worded as the phone words a time.
+fn worded_minutes(door: &dyn Door, starts: &str) -> Option<(u32, String)> {
+    time_minutes(starts).map(|(minute, hhmm)| (minute, door.time_at(&hhmm)))
+}
+
+fn minutes_label(door: &dyn Door, minutes: u32) -> String {
+    door.time_at(&format!("{:02}:{:02}", minutes / 60, minutes % 60))
+}
+
 fn load_lens(door: &dyn Door) -> String {
     door.device_get(VIEW_PREF_KEY)
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -536,7 +545,7 @@ fn event_segment(
     let starts = if starts_here { start_minute } else { 0 };
     let ends = if end_day == day { end_minute } else { 1440 };
     let time_label = if starts_here {
-        time_minutes(&start).map_or_else(String::new, |(_, label)| label)
+        worded_minutes(door, &start).map_or_else(String::new, |(_, label)| label)
     } else {
         String::new()
     };
@@ -585,7 +594,7 @@ pub(super) fn widget_events(b: &mut Build<'_>, day: &str) -> Result<Vec<WidgetEv
         let to = if all_day || ends >= 1440 {
             String::new()
         } else {
-            format!("{:02}:{:02}", ends / 60, ends % 60)
+            minutes_label(b.door, ends)
         };
         today.push((
             starts,
@@ -1413,11 +1422,7 @@ impl RoomScreen for CalendarRoot {
                 let time_label = if all_day || start_label.is_empty() || end_minute >= 1440 {
                     start_label
                 } else {
-                    format!(
-                        "{start_label} – {:02}:{:02}",
-                        end_minute / 60,
-                        end_minute % 60
-                    )
+                    format!("{start_label} – {}", minutes_label(b.door, end_minute))
                 };
                 let tentative =
                     ev.status == centraid_vault::lookups::EventStatus::Tentative.as_str();
@@ -1483,7 +1488,7 @@ impl RoomScreen for CalendarRoot {
                     (0, words::all_day_label(EN))
                 } else {
                     due.as_deref()
-                        .and_then(time_minutes)
+                        .and_then(|due| worded_minutes(b.door, due))
                         .unwrap_or((0, String::new()))
                 };
                 let done = task.status == "done";
@@ -1776,7 +1781,7 @@ impl RoomScreen for CalendarRoot {
                 } else {
                     local_wall(b.door, &event.starts, &event.timing)
                         .as_deref()
-                        .and_then(time_minutes)
+                        .and_then(|wall| worded_minutes(b.door, wall))
                         .map_or((1, String::new()), |(minute, label)| (minute + 1, label))
                 };
                 let selector_id = occurrence_key
@@ -1835,7 +1840,7 @@ impl RoomScreen for CalendarRoot {
                     .due_timing
                     .as_deref()
                     .filter(|_| task.due_timing.as_deref() != Some("all-day"))
-                    .and_then(|_| time_minutes(&local_due))
+                    .and_then(|_| worded_minutes(b.door, &local_due))
                     .map_or_else(
                         || (0, words::all_day_label(EN)),
                         |(minute, time)| (minute + 1, time),
@@ -3056,7 +3061,7 @@ impl RoomScreen for EventDetailRoom {
                     .get(..10)
                     .map(day_label)
                     .unwrap_or_else(|| value.to_owned());
-                let time = time_minutes(value)
+                let time = worded_minutes(b.door, value)
                     .map(|(_, label)| label)
                     .unwrap_or_default();
                 if time.is_empty() {
@@ -3072,6 +3077,7 @@ impl RoomScreen for EventDetailRoom {
             .filter(|end| !end.is_empty())
             .map(|end| local_wall(b.door, end, &event.timing).unwrap_or_else(|| end.to_owned()));
         let when_text = when_line(
+            b.door,
             &start,
             end.as_deref(),
             event.timing == "all-day",
@@ -3275,7 +3281,7 @@ impl RoomScreen for EventDetailRoom {
             let alert_rows: Vec<wire::RoomBlock> = alerts
                 .iter()
                 .map(|a| {
-                    let label = day_alert_label(a.offset_min, event.timing == "all-day");
+                    let label = day_alert_label(b.door, a.offset_min, event.timing == "all-day");
                     blocks::still_row(&mut b.sel, &format!("alert/{}", a.id), &label).into_block()
                 })
                 .collect();
@@ -3615,6 +3621,7 @@ impl RoomScreen for EventDetailRoom {
 
 /// The detail's time line: one day reads "Wednesday 4 November · 15:00–16:00".
 fn when_line(
+    door: &dyn Door,
     start: &str,
     end: Option<&str>,
     all_day: bool,
@@ -3625,8 +3632,10 @@ fn when_line(
     match (all_day, same_day, end) {
         (true, true, _) => day(start),
         (false, true, end) => {
-            let from = time_minutes(start).map(|(_, label)| label);
-            let to = end.and_then(time_minutes).map(|(_, label)| label);
+            let from = worded_minutes(door, start).map(|(_, label)| label);
+            let to = end
+                .and_then(|end| worded_minutes(door, end))
+                .map(|(_, label)| label);
             match (from, to) {
                 (Some(from), Some(to)) => format!("{} · {from}–{to}", day(start)),
                 (Some(from), None) => format!("{} · {from}", day(start)),
@@ -3647,11 +3656,14 @@ fn lower_first(text: &str) -> String {
 
 /// An alert's lead as the member reads it. An all-day item has no moment: its alert counts back
 /// from the vault's day alert time, so "at time" is "On the day, 09:00".
-fn day_alert_label(offset_min: i64, all_day: bool) -> String {
+fn day_alert_label(door: &dyn Door, offset_min: i64, all_day: bool) -> String {
     if all_day && offset_min == 0 {
         fill(
             &words::alert_on_the_day(EN),
-            &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+            &[(
+                "time",
+                &door.time_at(centraid_vault::alerts::DAY_ALERT_TIME),
+            )],
         )
     } else {
         alert_label(offset_min)
@@ -3678,7 +3690,12 @@ const REMINDER_LEADS: &[i64] = &[0, 5, 10, 15, 30, 60, 120, 1440, 2880];
 const TRAVEL_LEADS: &[i64] = &[5, 10, 15, 30, 45, 60, 90, 120];
 
 /// A lead menu: None, the presets, and the loaded lead when it is none of them.
-fn lead_options(selected: &str, presets: &[i64], all_day: bool) -> Vec<wire::RoomOption> {
+fn lead_options(
+    door: &dyn Door,
+    selected: &str,
+    presets: &[i64],
+    all_day: bool,
+) -> Vec<wire::RoomOption> {
     let mut leads = presets.to_vec();
     if let Ok(own) = selected.parse::<i64>()
         && !leads.contains(&own)
@@ -3693,7 +3710,11 @@ fn lead_options(selected: &str, presets: &[i64], all_day: bool) -> Vec<wire::Roo
     )];
     options.extend(leads.into_iter().map(|lead| {
         let code = lead.to_string();
-        blocks::option(&code, &day_alert_label(lead, all_day), selected == code)
+        blocks::option(
+            &code,
+            &day_alert_label(door, lead, all_day),
+            selected == code,
+        )
     }));
     options
 }
@@ -5235,12 +5256,15 @@ impl RoomScreen for EventForm {
             "alert",
             &words::field_reminder(EN),
             wire::RoomChoiceStyle::Menu,
-            lead_options(&self.alert, REMINDER_LEADS, self.all_day),
+            lead_options(b.door, &self.alert, REMINDER_LEADS, self.all_day),
         );
         if self.all_day {
             reminder = reminder.hint(&fill(
                 &words::all_day_alert_hint(EN),
-                &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+                &[(
+                    "time",
+                    &b.door.time_at(centraid_vault::alerts::DAY_ALERT_TIME),
+                )],
             ));
         }
         if !self.reminder_leads().is_empty()
@@ -5255,7 +5279,7 @@ impl RoomScreen for EventForm {
                 "alert2",
                 &words::field_reminder_second(EN),
                 wire::RoomChoiceStyle::Menu,
-                lead_options(&self.alert2, REMINDER_LEADS, self.all_day),
+                lead_options(b.door, &self.alert2, REMINDER_LEADS, self.all_day),
             )
             .build(),
         );
@@ -5290,7 +5314,7 @@ impl RoomScreen for EventForm {
                 "travel",
                 &words::field_travel(EN),
                 wire::RoomChoiceStyle::Menu,
-                lead_options(&self.travel, TRAVEL_LEADS, false),
+                lead_options(b.door, &self.travel, TRAVEL_LEADS, false),
             )
             .build(),
         );
@@ -6604,11 +6628,20 @@ mod occurrence_time_tests {
 #[cfg(test)]
 mod day_alert_tests {
     use super::{EventForm, day_alert_label};
+    use crate::kit::civil::HourCycle::{H12, H24};
+    use crate::room::door::CycleDoor;
 
     #[test]
     fn an_all_day_alert_sounds_on_the_day_and_a_new_event_warns_ten_minutes_before() {
-        assert_eq!(day_alert_label(0, true), "On the day, 09:00");
-        assert_eq!(day_alert_label(0, false), "At time");
+        assert_eq!(
+            day_alert_label(&CycleDoor(H24), 0, true),
+            "On the day, 09:00"
+        );
+        assert_eq!(
+            day_alert_label(&CycleDoor(H12), 0, true),
+            "On the day, 9:00 AM"
+        );
+        assert_eq!(day_alert_label(&CycleDoor(H24), 0, false), "At time");
         assert_eq!(EventForm::new_event(None).alert, "10");
     }
 }

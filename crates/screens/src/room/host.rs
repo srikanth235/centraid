@@ -362,6 +362,10 @@ impl CtxDoor<'_> {
 }
 
 impl Door for CtxDoor<'_> {
+    fn hour_cycle(&self) -> crate::kit::civil::HourCycle {
+        crate::kit::civil::HourCycle::of(self.ctx.hour_cycle_12())
+    }
+
     fn alert_facts(&self) -> crate::kit::permission::AlertFacts {
         self.ctx
             .notify_facts()
@@ -1277,6 +1281,20 @@ impl RoomHost for RoomRuntime {
         for effect in effects {
             ctx.push_effect(effect);
         }
+        for each in shown {
+            let mut shown = each.wire();
+            shown.secure_epoch = ctx.locker_epoch();
+            ctx.push(shown);
+        }
+    }
+
+    fn environment_changed(&self, ctx: &dyn RoomCtx) {
+        let door = CtxDoor { ctx, runtime: self };
+        let shown = self
+            .rooms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .redraw(&door);
         for each in shown {
             let mut shown = each.wire();
             shown.secure_epoch = ctx.locker_epoch();

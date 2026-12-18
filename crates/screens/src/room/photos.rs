@@ -2127,7 +2127,7 @@ impl RoomScreen for PhotoViewer {
 
         let stamp = local.stamp.as_str();
         let page_title = stamp_date(short_day(stamp));
-        let mut stamp_line = vec![civil::clock(stamp)];
+        let mut stamp_line = vec![b.door.clock_at(stamp)];
         stamp_line.extend(photo.place_title.clone());
         let stamp_line = stamp_line
             .into_iter()

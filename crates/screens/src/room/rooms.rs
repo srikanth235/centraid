@@ -1309,6 +1309,22 @@ impl Rooms {
         self.foreground(door)
     }
 
+    /// The phone's facts a room words itself by (its 12 or 24 hour clock) changed: each tab's top
+    /// room is built again, the rest when they next come forward.
+    pub fn redraw(&mut self, door: &dyn Door) -> Vec<Shown> {
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        let mut shown = Vec::new();
+        for tab in tabs {
+            let Some(entry) = self.stacks.get_mut(&tab).and_then(|stack| stack.last_mut()) else {
+                continue;
+            };
+            if rebuild(entry, door).is_ok() {
+                shown.push(self.shown(&tab, Move::Reload));
+            }
+        }
+        shown
+    }
+
     /// Rebuild each tab's authoritative top room after a shell returns to the foreground.
     pub fn foreground(&mut self, door: &dyn Door) -> Vec<Shown> {
         self.clear_chat_ephemeral(door);

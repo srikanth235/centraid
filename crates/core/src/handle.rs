@@ -2034,6 +2034,7 @@ impl HandleState {
             self.events(),
             self.owner(),
             crate::phone::Plane::of(&self.path),
+            self.hour_cycle_12(),
         )
     }
 
@@ -2236,6 +2237,9 @@ impl HandleState {
             // THE SCREEN RUNTIME (#1135, lane C2): navigation and a screen's
             // events. A core with no runtime attached refuses by name.
             K::Screen(request) => {
+                if let Some(wire::screen_request::Kind::Environment(environment)) = &request.kind {
+                    self.hear_hour_cycle(environment.hour_cycle_12);
+                }
                 let host = self.screens.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.ScreenRequest".to_owned(),
                 })?;

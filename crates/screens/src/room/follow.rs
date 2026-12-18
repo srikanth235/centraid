@@ -156,7 +156,13 @@ fn display_text(door: &dyn Door, field: &str, text: &str) -> String {
             return crate::kit::civil::short_day(EN, text);
         }
         if let Some(local) = door.wall_time(text) {
-            return local;
+            let time = door.clock_at(&local);
+            return match local.get(..10) {
+                Some(day) if !time.is_empty() => {
+                    format!("{} · {time}", crate::kit::civil::short_day(EN, day))
+                }
+                _ => local,
+            };
         }
     }
     text.to_owned()

@@ -769,6 +769,10 @@ impl crate::rooms::RoomCtx for HandleState {
         ScreenCtx::now_ms(self).unwrap_or_default()
     }
 
+    fn hour_cycle_12(&self) -> bool {
+        HandleState::hour_cycle_12(self)
+    }
+
     fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
         ScreenCtx::notify_facts(self)
     }
