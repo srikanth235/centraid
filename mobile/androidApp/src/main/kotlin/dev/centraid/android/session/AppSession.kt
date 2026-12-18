@@ -98,9 +98,10 @@ internal object AppSession {
 
         suspend fun refreshWidgets(refreshNotifications: Boolean) {
             val owner = if (refreshNotifications) {
-                val current = Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }.orEmpty()
+                val launched = Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
+                val current = launched.orEmpty()
                 currentVaultOwnerId = current
-                initialOwnerReady.complete(Unit)
+                if (launched != null) initialOwnerReady.complete(Unit)
                 current
             } else currentVaultOwnerId
             val validOwner = owner.takeIf(String::isNotEmpty)
