@@ -521,7 +521,7 @@ impl Shared {
     }
 
     /// The operator's `pair` verb: a fresh secret, good for one new vault for
-    /// a day. Its plaintext exists only in what this returns.
+    /// one hour. Its plaintext exists only in what this returns.
     ///
     /// # Errors
     ///

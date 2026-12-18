@@ -60,6 +60,7 @@ struct State {
     /// the shell learns a stall ended without ever learning it began, which is
     /// the one health report it actually needs.
     stall_unreported: bool,
+    shelf_pending: bool,
 }
 
 /// The queue itself. Shared between the producer (sync, the applier) and the
@@ -87,6 +88,7 @@ impl EventQueue {
                 closed: false,
                 stalled: false,
                 stall_unreported: false,
+                shelf_pending: false,
             }),
             signal: Condvar::new(),
         }
@@ -111,29 +113,75 @@ impl EventQueue {
             return true;
         }
         if state.queue.len() >= EVENT_QUEUE_CAP {
-            if !state.stalled {
-                state.stalled = true;
-                let health = health_event(&state, true);
-                // A HEALTH EVENT IS A SAMPLE and the newest is the true one, so
-                // a waiting one may be replaced. A CHANGE EVENT IS A SET nobody
-                // else will resend, so it may not. When the queue holds only
-                // change events the report waits for the first freed slot.
-                if let Some(index) = state
-                    .queue
-                    .iter()
-                    .position(|waiting| matches!(waiting.kind, Some(event::Kind::Health(_))))
-                {
-                    state.queue[index] = health;
-                } else {
-                    state.stall_unreported = true;
-                }
-                self.signal.notify_all();
-            }
+            self.stall(&mut state);
             return false;
         }
         state.queue.push_back(event);
         self.signal.notify_all();
         true
+    }
+
+    fn stall(&self, state: &mut State) {
+        if !state.stalled {
+            state.stalled = true;
+            let health = health_event(state, true);
+            // A HEALTH EVENT IS A SAMPLE and the newest is the true one, so
+            // a waiting one may be replaced. A CHANGE EVENT IS A SET nobody
+            // else will resend, so it may not. When the queue holds only
+            // change events the report waits for the first freed slot.
+            if let Some(index) = state
+                .queue
+                .iter()
+                .position(|waiting| matches!(waiting.kind, Some(event::Kind::Health(_))))
+            {
+                state.queue[index] = health;
+            } else {
+                state.stall_unreported = true;
+            }
+            self.signal.notify_all();
+        }
+    }
+
+    // The shelf can announce from the consumer's own call. One pending redraw covers
+    // every change until the shell can read holdings again.
+    pub fn shelf_changed(&self) {
+        let mut state = self.lock();
+        if state.closed || state.shelf_pending {
+            return;
+        }
+        let change = shelf_change();
+        if coalesce_into(&mut state.queue, &change) {
+            return;
+        }
+        if state.queue.len() == EVENT_QUEUE_CAP {
+            state.shelf_pending = true;
+            self.stall(&mut state);
+        } else {
+            state.queue.push_back(Event {
+                kind: Some(event::Kind::Change(change)),
+            });
+            self.signal.notify_all();
+        }
+    }
+
+    // Only detached producers may wait here. Release the turn before the
+    // consumer can see its answer and submit a follow-up.
+    pub(crate) fn publish_when_ready(&self, event: Event, on_publish: impl FnOnce()) {
+        let mut state = self.lock();
+        if !state.closed && state.queue.len() == EVENT_QUEUE_CAP {
+            self.stall(&mut state);
+            state = self
+                .signal
+                .wait_while(state, |state| {
+                    !state.closed && state.queue.len() == EVENT_QUEUE_CAP
+                })
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        if !state.closed {
+            on_publish();
+            state.queue.push_back(event);
+            self.signal.notify_all();
+        }
     }
 
     /// Take the next event, waiting up to `timeout`.
@@ -148,6 +196,12 @@ impl EventQueue {
                     state.stall_unreported = false;
                     let health = health_event(&state, true);
                     state.queue.push_back(health);
+                }
+                if state.shelf_pending && state.queue.len() < EVENT_QUEUE_CAP {
+                    state.shelf_pending = false;
+                    state.queue.push_back(Event {
+                        kind: Some(event::Kind::Change(shelf_change())),
+                    });
                 }
                 if state.stalled && state.queue.len() < EVENT_QUEUE_CAP {
                     // The producer may resume, and the shell is told the stall
@@ -362,7 +416,13 @@ impl ChangeFeed {
     }
 }
 
-/// One health sample off the queue's current state.
+fn shelf_change() -> ChangeEvent {
+    ChangeEvent {
+        table: crate::vaults::SHELF_TABLE.to_owned(),
+        pk_set: Vec::new(),
+    }
+}
+
 fn health_event(state: &State, stalled: bool) -> Event {
     Event {
         kind: Some(event::Kind::Health(HealthEvent {
@@ -553,6 +613,52 @@ mod tests {
         // there, and the refused one was never accepted so nobody believes it
         // was delivered.
         assert_eq!(queue.depth(), EVENT_QUEUE_CAP);
+    }
+
+    #[test]
+    fn a_stalled_queue_keeps_one_shelf_refresh_and_releases_detached_producers() {
+        for close in [false, true] {
+            let queue = EventQueue::new();
+            for _ in 0..EVENT_QUEUE_CAP {
+                assert!(queue.push(Event::default()));
+            }
+            std::thread::scope(|scope| {
+                let producer = scope.spawn(|| {
+                    let mut published = false;
+                    queue.publish_when_ready(change("terminal", &[]), || published = true);
+                    published
+                });
+                drop(
+                    queue
+                        .signal
+                        .wait_while(queue.lock(), |s| !s.stalled)
+                        .expect("stall signalled"),
+                );
+                for _ in 0..EVENT_QUEUE_CAP {
+                    queue.shelf_changed();
+                }
+                assert_eq!(queue.depth(), EVENT_QUEUE_CAP);
+                if close {
+                    queue.close();
+                } else {
+                    for _ in 0..EVENT_QUEUE_CAP {
+                        assert_eq!(queue.next(Duration::ZERO), Next::Event(Event::default()));
+                    }
+                }
+                assert_eq!(producer.join().expect("producer finished"), !close);
+            });
+            let mut changes = Vec::new();
+            while let Next::Event(event) = queue.next(Duration::ZERO) {
+                if let Some(event::Kind::Change(change)) = event.kind {
+                    changes.push(change.table);
+                }
+            }
+            let mut expected = vec![crate::vaults::SHELF_TABLE];
+            if !close {
+                expected.push("terminal");
+            }
+            assert_eq!(changes, expected);
+        }
     }
 
     #[test]

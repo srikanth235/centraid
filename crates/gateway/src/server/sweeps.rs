@@ -624,7 +624,7 @@ pub fn scrub_once(shared: &Shared) -> Result<ScrubCounts, Fault> {
 /// failures are logged as counts and skipped so one transient failure does not
 /// block other vaults.
 pub async fn republish_discovery_once(
-    shared: &Shared,
+    shared: &Handle,
     pkarr: &pkarr::Client,
 ) -> Result<u64, Fault> {
     if shared.is_recovery_mode() {
@@ -634,8 +634,10 @@ pub async fn republish_discovery_once(
     let mut republished = 0_u64;
     let mut failed = 0_u64;
     loop {
-        let page =
-            shared.rules(|gateway| Ok(gateway.state.discovery_packets(after.as_ref(), PAGE)?))?;
+        let page = super::rpc::blocking(shared, move |gateway| {
+            Ok(gateway.state.discovery_packets(after.as_ref(), PAGE)?)
+        })
+        .await?;
         let done = page.len() < PAGE;
         if let Some(last) = page.last() {
             after = Some(last.vault);
@@ -673,7 +675,13 @@ pub async fn run_with_relay(
     relay: crate::server::serve::RelayConfig,
 ) {
     const TICK: Duration = Duration::from_secs(60);
-    let mut finished = match Finished::load_or_start(shared.data_dir(), shared.now()) {
+    let held = shared.clone();
+    let mut finished = match tokio::task::spawn_blocking(move || {
+        Finished::load_or_start(held.data_dir(), held.now())
+    })
+    .await
+    .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    {
         Ok(finished) => finished,
         Err(error) => {
             tracing::warn!(%error, "the sweeps cannot record their times; not sweeping");
@@ -722,7 +730,7 @@ pub async fn run_with_relay(
                     }
                 }
             }
-            record(&shared, &finished);
+            record(&shared, finished).await;
         }
         if due(schedule.scrub_every, finished.scrub_ms, shared.now()) {
             let held = shared.clone();
@@ -745,15 +753,19 @@ pub async fn run_with_relay(
                     failed_at(schedule.scrub_every, shared.now())
                 }
             };
-            record(&shared, &finished);
+            record(&shared, finished).await;
         }
     }
 }
 
 /// Keep the sweeps' times. A write that fails is logged and the times held
 /// in memory still pace this run.
-fn record(shared: &Shared, finished: &Finished) {
-    if let Err(error) = finished.save(shared.data_dir()) {
+async fn record(shared: &Handle, finished: Finished) {
+    let held = shared.clone();
+    if let Err(error) = tokio::task::spawn_blocking(move || finished.save(held.data_dir()))
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    {
         tracing::warn!(%error, "the sweeps could not record their times");
     }
 }

@@ -395,6 +395,8 @@ pub struct HandleState {
     files_tidied: AtomicBool,
     /// Whether a thread is writing the search rows a commit left owed.
     index_draining: AtomicBool,
+    #[cfg(test)]
+    progress: tests::Progress,
 }
 
 pub(crate) struct LockerSession {
@@ -569,6 +571,8 @@ impl Core {
             last_used: AtomicU64::new(0),
             files_tidied: AtomicBool::new(false),
             index_draining: AtomicBool::new(false),
+            #[cfg(test)]
+            progress: tests::Progress::default(),
         });
         handle.start_trash_tidy();
         handle.start_index_drain();
@@ -883,6 +887,12 @@ impl HandleState {
                         }
                     }
                 }
+                #[cfg(test)]
+                if matches!(which, Tidy::Trash)
+                    && let Some(state) = weak.upgrade()
+                {
+                    state.progress.trash_finished.signal();
+                }
                 if matches!(which, Tidy::Index)
                     && let Some(state) = weak.upgrade()
                 {
@@ -1183,6 +1193,8 @@ impl HandleState {
                     return Err(error.into());
                 }
                 forwarded.insert(request_id, front.clone());
+                #[cfg(test)]
+                self.progress.route_registered.signal();
             }
             let answer = front.call_registered(request, request_id, kind);
             self.finish_forwarded(request_id);
@@ -1200,6 +1212,8 @@ impl HandleState {
         // must not see an active parent session after its route disappears,
         // nor may a reused id replace the route before this cleanup ends.
         let mut forwarded = self.lock_forwarded();
+        #[cfg(test)]
+        self.progress.route_locked.signal();
         self.lock_session().settle(request_id);
         forwarded.remove(&request_id);
     }
@@ -1477,6 +1491,7 @@ impl HandleState {
     /// somebody else already did.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.assist.cancel_all();
         // A chat door may outlive this handle through a parked native session.
         // Clear the shared session before teardown so retaining that door cannot
         // retain the Locker key after close.
@@ -4324,6 +4339,35 @@ fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[derive(Default)]
+    pub(super) struct Progress {
+        pub(super) trash_finished: Signal,
+        pub(super) route_locked: Signal,
+        pub(super) route_registered: Signal,
+    }
+
+    #[derive(Default)]
+    pub(super) struct Signal {
+        reached: Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Signal {
+        pub(super) fn signal(&self) {
+            *self.reached.lock().expect("progress lock") = true;
+            self.changed.notify_all();
+        }
+
+        fn wait(&self, message: &str) {
+            let reached = self.reached.lock().expect("progress lock");
+            let (reached, _) = self
+                .changed
+                .wait_timeout_while(reached, Duration::from_secs(10), |done| !*done)
+                .expect("progress lock");
+            assert!(*reached, "{message}");
+        }
+    }
+
     #[test]
     fn trash_tidy_releases_a_zero_progress_empty_cursor_instead_of_spinning() {
         let calls = std::cell::Cell::new(0);
@@ -5053,16 +5097,12 @@ mod tests {
         trashed_note(&scratch.handle, "note:doomed", true);
         let path = scratch.handle.path().to_path_buf();
         scratch.handle.close();
-        drop(scratch.handle.clone());
         let reopened = Core::open(CoreConfig::new(&path)).expect("reopens");
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while rows(&reopened, "note:doomed") != 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the launch pass never ran"
-            );
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        reopened
+            .progress
+            .trash_finished
+            .wait("the launch pass never finished");
+        assert_eq!(rows(&reopened, "note:doomed"), 0);
     }
 
     /// A file no row claims is swept at launch, and a file written since the
@@ -5539,23 +5579,17 @@ mod tests {
         let vault = next.handle.vault.lock().expect("the next vault lock");
         let completing = shelf.handle.clone();
         let completion = std::thread::spawn(move || completing.finish_forwarded(42));
-        let until = |condition: &dyn Fn() -> bool, message: &str| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while !condition() {
-                assert!(std::time::Instant::now() < deadline, "{message}");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
-        // Cleanup must hold the route lock while waiting to settle the
-        // session. Removing the route first exposes a cancellation gap.
-        until(
-            &|| {
-                matches!(
-                    shelf.handle.forwarded.try_lock(),
-                    Err(std::sync::TryLockError::WouldBlock)
-                )
-            },
-            "completion did not hold the route through settlement",
+        shelf
+            .handle
+            .progress
+            .route_locked
+            .wait("cleanup did not reach settlement");
+        assert!(
+            matches!(
+                shelf.handle.forwarded.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ),
+            "cleanup must hold the route through settlement"
         );
         let registering = shelf.handle.clone();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -5575,10 +5609,12 @@ mod tests {
         completion
             .join()
             .expect("completion finishes before registration proceeds");
-        until(
-            &|| next.handle.lock_session().is_in_flight(42),
-            "the next request was not registered",
-        );
+        shelf
+            .handle
+            .progress
+            .route_registered
+            .wait("the next route was not registered");
+        assert!(next.handle.lock_session().is_in_flight(42));
         assert_eq!(
             shelf
                 .handle

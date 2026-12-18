@@ -75,19 +75,21 @@ pub(crate) struct Slot {
     pub(crate) last_chips: Mutex<Vec<Chip>>,
     pub(crate) last_pending_wire: Mutex<Option<wire::AssistPending>>,
     pub(crate) last_tz: Mutex<String>,
-    pub(crate) cancel: Mutex<CancelFlag>,
-    pub(crate) running: AtomicBool,
+    active: Mutex<Option<CancelFlag>>,
     pub(crate) thread: Mutex<Option<String>>,
     pub(crate) last_attachments: Mutex<Vec<store::AttachmentRef>>,
     pub(crate) last_saved: AtomicBool,
     last_ordinal: AtomicI64,
 }
 
-struct Running<'a>(&'a AtomicBool);
+struct Running {
+    slot: Arc<Slot>,
+    cancel: CancelFlag,
+}
 
-impl Drop for Running<'_> {
+impl Drop for Running {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        *locked(&self.slot.active) = None;
     }
 }
 
@@ -160,7 +162,7 @@ impl Hub {
         locked(&self.sessions)
             .slots
             .values()
-            .any(|slot| slot.running.load(Ordering::SeqCst))
+            .any(|slot| locked(&slot.active).is_some())
     }
 
     pub fn use_host(&self, host: Arc<ModelHost>) {
@@ -183,8 +185,7 @@ impl Hub {
                 last_chips: Mutex::new(Vec::new()),
                 last_pending_wire: Mutex::new(None),
                 last_tz: Mutex::new("UTC".to_owned()),
-                cancel: Mutex::new(CancelFlag::new()),
-                running: AtomicBool::new(false),
+                active: Mutex::new(None),
                 last_saved: AtomicBool::new(thread.is_some()),
                 last_ordinal: AtomicI64::new(-1),
                 thread: Mutex::new(thread),
@@ -195,7 +196,7 @@ impl Hub {
             let idle = sessions
                 .slots
                 .iter()
-                .find(|(_, slot)| !slot.running.load(Ordering::SeqCst))
+                .find(|(_, slot)| locked(&slot.active).is_none())
                 .map(|(id, _)| *id);
             match idle {
                 Some(oldest) => {
@@ -205,6 +206,32 @@ impl Hub {
             }
         }
         id
+    }
+
+    fn reserve(&self, id: u64) -> Result<Option<Running>> {
+        let sessions = locked(&self.sessions);
+        let slot = sessions
+            .slots
+            .get(&id)
+            .ok_or_else(|| invalid("no such chat"))?;
+        let mut active = locked(&slot.active);
+        if active.is_some() {
+            return Ok(None);
+        }
+        let cancel = CancelFlag::new();
+        *active = Some(cancel.clone());
+        Ok(Some(Running {
+            slot: Arc::clone(slot),
+            cancel,
+        }))
+    }
+
+    pub(crate) fn cancel_all(&self) {
+        for slot in locked(&self.sessions).slots.values() {
+            if let Some(cancel) = locked(&slot.active).as_ref() {
+                cancel.cancel();
+            }
+        }
     }
 
     pub(crate) fn slot(&self, id: u64) -> Option<Arc<Slot>> {
@@ -317,14 +344,18 @@ fn response(kind: wire::assist_response::Kind) -> wire::AssistResponse {
     wire::AssistResponse { kind: Some(kind) }
 }
 
-fn emit(handle: &Handle, session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) {
-    let event = wire::Event {
+fn assist_event(session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) -> wire::Event {
+    wire::Event {
         kind: Some(wire::event::Kind::Assist(wire::AssistEvent {
             session_id,
             turn_id,
             kind: Some(kind),
         })),
-    };
+    }
+}
+
+fn emit(handle: &Handle, session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) {
+    let event = assist_event(session_id, turn_id, kind);
     let queue = handle.events();
     let started = Instant::now();
     while !queue.push(event.clone()) {
@@ -382,14 +413,12 @@ fn refusal_response(
     turn_id: u64,
     reason: wire::AssistRefusalReason,
     detail: String,
-    saved: Option<&store::Saved>,
-    emit_event: bool,
 ) -> wire::AssistResponse {
     let refusal = wire::AssistRefusal {
         reason: reason as i32,
         detail,
     };
-    if emit_event {
+    if reason != wire::AssistRefusalReason::Busy {
         emit(
             handle,
             session_id,
@@ -399,8 +428,7 @@ fn refusal_response(
     }
     response(wire::assist_response::Kind::Sent(wire::AssistSent {
         outcome: Some(wire::assist_sent::Outcome::Refused(refusal)),
-        thread_id: saved.map_or_else(String::new, |s| s.thread_id.clone()),
-        thread_title: saved.map_or_else(String::new, |s| s.title.clone()),
+        ..Default::default()
     }))
 }
 
@@ -495,8 +523,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 },
             )))
         }
-        K::Send(asked) if asked.detach => send_detached(handle, asked),
-        K::Send(asked) => send(handle, asked, false),
+        K::Send(asked) => send(handle, asked),
         K::ChipTap(asked) => chip_tap(handle, asked),
         K::Confirm(asked) => confirm(handle, asked),
         K::Dismiss(asked) => dismiss(handle, asked),
@@ -536,8 +563,10 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Cancel(asked) => {
-            if let Some(slot) = hub.slot(asked.session_id) {
-                locked(&slot.cancel).cancel();
+            if let Some(slot) = hub.slot(asked.session_id)
+                && let Some(cancel) = locked(&slot.active).as_ref()
+            {
+                cancel.cancel();
             }
             Ok(response(wire::assist_response::Kind::Ack(
                 wire::AssistAck {},
@@ -580,34 +609,124 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
     }
 }
 
-/// A room's send: checked here, run on the core's own thread, told only through events.
-fn send_detached(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::AssistResponse> {
-    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
-    if handle.assist.slot(session_id).is_none() {
-        return Err(invalid("no such chat"));
-    }
+fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::AssistResponse> {
     if !asked.regenerate && asked.text.trim().is_empty() {
         return Err(invalid("a message with no text"));
     }
     attach::validate(&asked.attachments)?;
-    let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
-    let asked = asked.clone();
-    std::thread::spawn(move || {
-        if let Err(error) = send(&owned, &asked, true) {
-            emit(
-                &owned,
+    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
+    let running = handle.assist.reserve(session_id)?;
+    if handle.is_closed() {
+        return Err(CoreError::Closed);
+    }
+    let busy = wire::AssistRefusalReason::Busy;
+    if !asked.detach {
+        let Some(running) = running else {
+            return Ok(refusal_response(
+                handle,
                 session_id,
                 turn_id,
-                wire::assist_event::Kind::Failed(wire::AssistRefusal {
-                    reason: wire::AssistRefusalReason::Unspecified as i32,
-                    detail: error.to_string(),
-                }),
-            );
+                busy,
+                String::new(),
+            ));
+        };
+        let reply = run_turn(handle, asked, &running)?;
+        return Ok(reply.finish(handle, asked, running));
+    }
+
+    if let Some(running) = running {
+        let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
+        let asked = asked.clone();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let reply = run_turn(&owned, &asked, &running).unwrap_or_else(|error| {
+                    Reply::refused(wire::AssistRefusalReason::Unspecified, error.to_string())
+                });
+                reply.finish(&owned, &asked, running);
+            })
+            .map_err(|error| CoreError::Invariant {
+                context: format!("cannot start a chat turn: {error}"),
+            })?;
+    } else {
+        let failed = wire::assist_event::Kind::Failed(wire::AssistRefusal {
+            reason: busy as i32,
+            detail: String::new(),
+        });
+        // A busy retry owns no worker. Never acknowledge it without a queued refusal.
+        if !handle
+            .events()
+            .push(assist_event(session_id, turn_id, failed))
+        {
+            return Err(invalid("a turn is still running in that chat"));
         }
-    });
+    }
     Ok(response(wire::assist_response::Kind::Sent(
         wire::AssistSent::default(),
     )))
+}
+
+struct Reply {
+    outcome: wire::assist_sent::Outcome,
+    saved: Option<store::Saved>,
+}
+
+impl Reply {
+    fn refused(reason: wire::AssistRefusalReason, detail: String) -> Self {
+        Self {
+            outcome: wire::assist_sent::Outcome::Refused(wire::AssistRefusal {
+                reason: reason as i32,
+                detail,
+            }),
+            saved: None,
+        }
+    }
+
+    fn finish(
+        self,
+        handle: &Handle,
+        asked: &wire::AssistSendRequest,
+        running: Running,
+    ) -> wire::AssistResponse {
+        use wire::assist_event::Kind;
+        use wire::assist_sent::Outcome;
+
+        let (session, turn) = (asked.session_id, asked.turn_id);
+        if let Some(saved) = &self.saved {
+            let event = Kind::Saved(wire::AssistSaved {
+                thread_id: saved.thread_id.clone(),
+                thread_title: saved.title.clone(),
+                assistant_ordinal: saved.assistant_ordinal,
+            });
+            if asked.detach {
+                handle
+                    .events()
+                    .publish_when_ready(assist_event(session, turn, event), || {});
+            } else {
+                emit(handle, session, turn, event);
+            }
+        }
+        let terminal = match &self.outcome {
+            Outcome::Answered(answer) => Kind::Answer(answer.clone()),
+            Outcome::Refused(refusal) => Kind::Failed(refusal.clone()),
+        };
+        if asked.detach {
+            handle
+                .events()
+                .publish_when_ready(assist_event(session, turn, terminal), move || drop(running));
+        } else {
+            drop(running);
+            emit(handle, session, turn, terminal);
+        }
+        let (thread_id, thread_title) = self
+            .saved
+            .map(|s| (s.thread_id, s.title))
+            .unwrap_or_default();
+        response(wire::assist_response::Kind::Sent(wire::AssistSent {
+            outcome: Some(self.outcome),
+            thread_id,
+            thread_title,
+        }))
+    }
 }
 
 fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wire::AssistResponse> {
@@ -648,37 +767,16 @@ fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wir
     )))
 }
 
-fn send(
-    handle: &Handle,
-    asked: &wire::AssistSendRequest,
-    detached: bool,
-) -> Result<wire::AssistResponse> {
-    let hub = &handle.assist;
+fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running) -> Result<Reply> {
     let (session_id, turn_id) = (asked.session_id, asked.turn_id);
-    let slot = hub
-        .slot(session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if !asked.regenerate && asked.text.trim().is_empty() {
-        return Err(invalid("a message with no text"));
-    }
-    attach::validate(&asked.attachments)?;
-    if slot.running.swap(true, Ordering::SeqCst) {
-        return Ok(refusal_response(
-            handle,
-            session_id,
-            turn_id,
-            wire::AssistRefusalReason::Busy,
+    let slot = &running.slot;
+    let mut state = locked(&slot.state);
+    if running.cancel.is_cancelled() {
+        return Ok(Reply::refused(
+            wire::AssistRefusalReason::Cancelled,
             String::new(),
-            None,
-            detached,
         ));
     }
-    let running = Running(&slot.running);
-    let cancel = CancelFlag::new();
-    *locked(&slot.cancel) = cancel.clone();
-
-    let mut state = locked(&slot.state);
-
     let text = if asked.regenerate && asked.text.trim().is_empty() {
         state
             .recent_turns
@@ -695,16 +793,10 @@ fn send(
     };
     *locked(&slot.last_tz) = tz.clone();
 
-    let Some(model) = hub.engine() else {
-        drop(running);
-        return Ok(refusal_response(
-            handle,
-            session_id,
-            turn_id,
+    let Some(model) = handle.assist.engine() else {
+        return Ok(Reply::refused(
             wire::AssistRefusalReason::ModelAbsent,
             String::new(),
-            None,
-            true,
         ));
     };
 
@@ -712,15 +804,9 @@ fn send(
         attach::ResolvedAttachments::default()
     } else {
         if attach::carries_image(&asked.attachments) && !model.has_vision() {
-            drop(running);
-            return Ok(refusal_response(
-                handle,
-                session_id,
-                turn_id,
+            return Ok(Reply::refused(
                 wire::AssistRefusalReason::VisionAbsent,
                 String::new(),
-                None,
-                true,
             ));
         }
         match attach::resolve(handle, &asked.attachments)? {
@@ -737,16 +823,7 @@ fn send(
                         wire::AssistRefusalReason::AttachmentTooLarge
                     }
                 };
-                drop(running);
-                return Ok(refusal_response(
-                    handle,
-                    session_id,
-                    turn_id,
-                    reason,
-                    String::new(),
-                    None,
-                    true,
-                ));
+                return Ok(Reply::refused(reason, String::new()));
             }
         }
     };
@@ -787,7 +864,7 @@ fn send(
         ocr_lines,
         vision,
         &tz,
-        cancel,
+        running.cancel.clone(),
         &mut |event| match event {
             TurnEvent::Activity { app, op } => {
                 read_ran = true;
@@ -881,15 +958,9 @@ fn send(
             if let Some(new_state) = branch {
                 if saved.is_none() {
                     *locked(&slot.last_pending_wire) = None;
-                    drop(running);
-                    return Ok(refusal_response(
-                        handle,
-                        session_id,
-                        turn_id,
+                    return Ok(Reply::refused(
                         wire::AssistRefusalReason::QueryFailed,
                         String::new(),
-                        None,
-                        true,
                     ));
                 }
                 *state = new_state;
@@ -903,16 +974,6 @@ fn send(
                 slot.last_ordinal
                     .store(s.assistant_ordinal, Ordering::SeqCst);
                 *locked(&slot.thread) = Some(s.thread_id.clone());
-                emit(
-                    handle,
-                    session_id,
-                    turn_id,
-                    wire::assist_event::Kind::Saved(wire::AssistSaved {
-                        thread_id: s.thread_id.clone(),
-                        thread_title: s.title.clone(),
-                        assistant_ordinal: s.assistant_ordinal,
-                    }),
-                );
             }
             let found_nothing = read_ran
                 && cards.is_empty()
@@ -931,23 +992,10 @@ fn send(
                 guide: guide.as_ref().map(guide_to_wire),
                 found_nothing,
             };
-            // The turn is over before its answer is seen: a follow-up sent at once is not "busy".
-            drop(running);
-            emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Answer(Box::new(wire_answer.clone())),
-            );
-            Ok(response(wire::assist_response::Kind::Sent(
-                wire::AssistSent {
-                    outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
-                    thread_id: saved
-                        .as_ref()
-                        .map_or_else(String::new, |s| s.thread_id.clone()),
-                    thread_title: saved.as_ref().map_or_else(String::new, |s| s.title.clone()),
-                },
-            )))
+            Ok(Reply {
+                outcome: wire::assist_sent::Outcome::Answered(Box::new(wire_answer)),
+                saved,
+            })
         }
         Ok(TurnOutcome::Refused { reason, detail }) => {
             let wire_reason = match reason.as_str() {
@@ -955,16 +1003,7 @@ fn send(
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
-            drop(running);
-            Ok(refusal_response(
-                handle,
-                session_id,
-                turn_id,
-                wire_reason,
-                detail,
-                None,
-                true,
-            ))
+            Ok(Reply::refused(wire_reason, detail))
         }
         Err(err) => {
             let (reason, detail) = match err {
@@ -978,10 +1017,7 @@ fn send(
                 }
                 ModelError::Engine(msg) => (wire::AssistRefusalReason::ModelFailed, msg),
             };
-            drop(running);
-            Ok(refusal_response(
-                handle, session_id, turn_id, reason, detail, None, true,
-            ))
+            Ok(Reply::refused(reason, detail))
         }
     }
 }
@@ -989,24 +1025,17 @@ fn send(
 /// 0-ms Rust execution of `AssistChipTapRequest` (Proposal pill edits or quick-tap chips) without
 /// touching the LLM.
 fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire::AssistResponse> {
-    let hub = &handle.assist;
     let (session_id, turn_id) = (asked.session_id, asked.turn_id);
-    let slot = hub
-        .slot(session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.swap(true, Ordering::SeqCst) {
+    let Some(running) = handle.assist.reserve(session_id)? else {
         return Ok(refusal_response(
             handle,
             session_id,
             turn_id,
             wire::AssistRefusalReason::Busy,
             String::new(),
-            None,
-            false,
         ));
-    }
-
-    let running = Running(&slot.running);
+    };
+    let slot = Arc::clone(&running.slot);
     let tz = if asked.tz.is_empty() {
         locked(&slot.last_tz).clone()
     } else {
@@ -1064,8 +1093,6 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
             turn_id,
             wire::AssistRefusalReason::NoToolFits,
             detail,
-            None,
-            true,
         ));
     };
     *locked(&slot.last_chips) = chips.clone();
@@ -1159,14 +1186,11 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
 }
 
 fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::AssistResponse> {
-    let slot = handle
+    let running = handle
         .assist
-        .slot(asked.session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.swap(true, Ordering::SeqCst) {
-        return Err(invalid("a turn is still running in that chat"));
-    }
-    let _running = Running(&slot.running);
+        .reserve(asked.session_id)?
+        .ok_or_else(|| invalid("a turn is still running in that chat"))?;
+    let slot = &running.slot;
     let (proposal, working_sets) = {
         let state = locked(&slot.state);
         let prop = match state.pending_proposal.as_ref() {
@@ -1297,14 +1321,11 @@ fn settled_steps(
 }
 
 fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::AssistResponse> {
-    let slot = handle
+    let running = handle
         .assist
-        .slot(asked.session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.swap(true, Ordering::SeqCst) {
-        return Err(invalid("a turn is still running in that chat"));
-    }
-    let _running = Running(&slot.running);
+        .reserve(asked.session_id)?
+        .ok_or_else(|| invalid("a turn is still running in that chat"))?;
+    let slot = &running.slot;
     let dismissed = {
         let mut state = locked(&slot.state);
         if state
@@ -1367,6 +1388,48 @@ mod tests {
             .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
             .expect("vault founded");
         (dir, handle)
+    }
+
+    #[test]
+    fn a_detached_send_can_be_stopped_before_the_worker_reads_its_session() {
+        let (_dir, handle) = open_test_core();
+        let session_id = handle.assist.start_with(SessionState::default(), None);
+        let slot = handle.assist.slot(session_id).expect("a live session");
+        let paused = locked(&slot.state);
+        let asked = wire::AssistSendRequest {
+            session_id,
+            turn_id: 1,
+            detach: true,
+            text: "hello".to_owned(),
+            ..Default::default()
+        };
+        send(&handle, &asked).expect("send accepted");
+        assert!(handle.assist.turn_running());
+        answer(
+            &handle,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Cancel(
+                    wire::AssistCancelRequest { session_id },
+                )),
+            },
+        )
+        .expect("stop accepted");
+        drop(paused);
+        loop {
+            let event = handle
+                .next_event(Duration::from_secs(10))
+                .expect("queue open")
+                .expect("terminal event");
+            if let Some(wire::event::Kind::Assist(event)) = event.kind {
+                assert_eq!(event.turn_id, asked.turn_id);
+                let Some(wire::assist_event::Kind::Failed(refusal)) = event.kind else {
+                    panic!("expected a cancellation");
+                };
+                assert_eq!(refusal.reason(), wire::AssistRefusalReason::Cancelled);
+                break;
+            }
+        }
+        assert!(!handle.assist.turn_running());
     }
 
     #[test]

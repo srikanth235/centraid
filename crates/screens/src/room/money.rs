@@ -2995,7 +2995,8 @@ struct TxnForm {
     is_income: bool,
     account_id: String,
     status: String,
-    splits: Vec<SplitDraft>,
+    splits: BTreeMap<usize, SplitDraft>,
+    next_split: usize,
     splits_edited: bool,
     dirty: bool,
     drafted: bool,
@@ -3007,7 +3008,7 @@ struct TxnForm {
 
 impl TxnForm {
     fn amounts_valid(&self) -> bool {
-        self.edit.valid() && self.splits.iter().all(|split| split.edit.valid())
+        self.edit.valid() && self.splits.values().all(|split| split.edit.valid())
     }
 
     fn new_txn() -> Self {
@@ -3023,7 +3024,8 @@ impl TxnForm {
             is_income: false,
             account_id: String::new(),
             status: "posted".to_owned(),
-            splits: Vec::new(),
+            splits: BTreeMap::new(),
+            next_split: 0,
             splits_edited: false,
             dirty: false,
             drafted: false,
@@ -3050,7 +3052,7 @@ impl TxnForm {
         };
         let splits_json: Vec<Value> = self
             .splits
-            .iter()
+            .values()
             .map(|s| {
                 json!({
                     "category_id": s.category_id,
@@ -3162,6 +3164,7 @@ impl TxnForm {
                             .to_owned(),
                     }
                 })
+                .enumerate()
                 .collect();
         }
         self.dirty = true;
@@ -3263,6 +3266,7 @@ impl RoomScreen for TxnForm {
                             memo: s.memo.unwrap_or_default(),
                         }
                     })
+                    .enumerate()
                     .collect();
             } else {
                 let restored = self.restore_draft(b.door);
@@ -3276,6 +3280,7 @@ impl RoomScreen for TxnForm {
                         .unwrap_or_default();
                 }
             }
+            self.next_split = self.splits.len();
         }
 
         if self.editing_id.is_none() && self.account_id.is_empty() && !accounts.is_empty() {
@@ -3479,15 +3484,14 @@ impl RoomScreen for TxnForm {
         let split_groups: Vec<wire::RoomFieldGroup> = self
             .splits
             .iter()
-            .enumerate()
-            .map(|(i, sp)| {
+            .map(|(key, sp)| {
                 let cat_opts: Vec<wire::RoomOption> = categories
                     .iter()
                     .map(|c| blocks::option(&c.id, &c.title, c.id == sp.category_id))
                     .collect();
                 let cat_field = form::choice(
                     &mut b.sel,
-                    &format!("split_cat_{i}"),
+                    &format!("split_cat_{key}"),
                     &words::field_category(EN),
                     wire::RoomChoiceStyle::Menu,
                     cat_opts,
@@ -3501,7 +3505,7 @@ impl RoomScreen for TxnForm {
                     .edit
                     .field(
                         &mut b.sel,
-                        &format!("split_amt_{i}"),
+                        &format!("split_amt_{key}"),
                         &words::field_amount(EN),
                         sp.raw_amount_minor.unwrap_or(sp.amount_minor),
                         &currency,
@@ -3509,9 +3513,9 @@ impl RoomScreen for TxnForm {
                     )
                     .build();
                 form::group(
-                    &format!("split/{i}"),
+                    &format!("split/{key}"),
                     vec![cat_field, amt_field],
-                    Handler::Tag(format!("split:remove:{i}")),
+                    Handler::Tag(format!("split:remove:{key}")),
                     &mut b.sel,
                 )
             })
@@ -3672,7 +3676,8 @@ impl RoomScreen for TxnForm {
                 Outcome::default()
             }
             "split:add" => {
-                self.splits.push(SplitDraft::default());
+                self.splits.insert(self.next_split, SplitDraft::default());
+                self.next_split += 1;
                 self.splits_edited = true;
                 self.dirty = true;
                 self.persist_draft(e.door);
@@ -3697,35 +3702,29 @@ impl RoomScreen for TxnForm {
             }
             "save" => self.save(e),
             other => {
-                if let Some(idx_str) = other.strip_prefix("split:remove:")
-                    && let Ok(idx) = idx_str.parse::<usize>()
-                    && idx < self.splits.len()
-                {
-                    self.splits.remove(idx);
-                    self.splits_edited = true;
-                    self.dirty = true;
-                    self.persist_draft(e.door);
-                } else if let Some(idx_str) = other.strip_prefix("split_cat_")
-                    && let Ok(idx) = idx_str.parse::<usize>()
-                    && idx < self.splits.len()
+                let key = |prefix: &str| other.strip_prefix(prefix)?.parse::<usize>().ok();
+                if let Some(id) = key("split:remove:") {
+                    if self.splits.remove(&id).is_none() {
+                        return Outcome::default();
+                    }
+                } else if let Some(id) = key("split_cat_")
+                    && let Some(split) = self.splits.get_mut(&id)
                     && let Input::Option(opt) = input
                 {
-                    self.splits[idx].category_id = opt.clone();
-                    self.splits_edited = true;
-                    self.dirty = true;
-                    self.persist_draft(e.door);
-                } else if let Some(idx_str) = other.strip_prefix("split_amt_")
-                    && let Ok(idx) = idx_str.parse::<usize>()
-                    && idx < self.splits.len()
-                    && let Some(magnitude) = self.splits[idx].edit.magnitude(input, &self.currency)
+                    split.category_id = opt.clone();
+                } else if let Some(id) = key("split_amt_")
+                    && let Some(split) = self.splits.get_mut(&id)
+                    && let Some(magnitude) = split.edit.magnitude(input, &self.currency)
                 {
-                    self.splits[idx].amount_minor = magnitude;
-                    self.splits[idx].raw_amount_minor = None;
-                    self.splits_edited = true;
-                    self.dirty = true;
+                    split.amount_minor = magnitude;
+                    split.raw_amount_minor = None;
                     self.error = None;
-                    self.persist_draft(e.door);
+                } else {
+                    return Outcome::default();
                 }
+                self.splits_edited = true;
+                self.dirty = true;
+                self.persist_draft(e.door);
                 Outcome::default()
             }
         }
@@ -3773,7 +3772,7 @@ impl TxnForm {
 
         let active_splits: Vec<&SplitDraft> = self
             .splits
-            .iter()
+            .values()
             .filter(|s| {
                 !s.category_id.is_empty() && (s.amount_minor > 0 || s.raw_amount_minor.is_some())
             })
