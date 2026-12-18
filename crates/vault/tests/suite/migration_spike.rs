@@ -8,7 +8,7 @@ use centraid_blobs::{ByteStore, ContentBytes};
 use centraid_vault::clock::{Clock as _, FixedClock, SeededIds};
 use centraid_vault::commands::Registry;
 use centraid_vault::format::{SCHEMA_DIGEST, schema_digest};
-use centraid_vault::migrations::{LADDER, Migration, run_rungs};
+use centraid_vault::migrations::{BASELINE_SQL, LADDER, Migration, run_rungs};
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::{Command, CommandStatus, Principal, Vault};
 use serde_json::{Value, json};
@@ -304,15 +304,26 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
         .vault
         .read(|c| Ok(c.query_row("SELECT MAX(n) FROM entity", [], |r| r.get(0))?))
         .expect("max n");
-    let (entity_new_table,entity_indexes_and_triggers): (String,String) = sv.vault.read(|c| {
-        let ddl: String=c.query_row("SELECT sql FROM sqlite_schema WHERE type='table' AND name='entity'",[],|r|r.get(0))?;
-        let dependents = c.query_row("SELECT group_concat(sql, ';' ORDER BY rowid) FROM sqlite_schema WHERE tbl_name='entity' AND type IN ('index','trigger') AND sql IS NOT NULL",[],|r|r.get(0))?;
-        Ok((ddl.replacen("CREATE TABLE entity (","CREATE TABLE entity_new (",1),dependents))
-    }).expect("entity DDL including triggers defined alongside other tables");
     let (_dir, db_path) = sv.close();
 
+    // Extract exact CREATE TABLE / INDEX / TRIGGER statements for `entity` from `BASELINE_SQL`
+    // and execute a full SQLite table rebuild (CREATE entity_new, copy rows, DROP, RENAME, indexes, triggers).
+    let entity_create_start = BASELINE_SQL
+        .find("CREATE TABLE entity (")
+        .expect("entity DDL");
+    let entity_block_end = BASELINE_SQL
+        .find("-- label_kind")
+        .expect("entity block end");
+    let entity_section = &BASELINE_SQL[entity_create_start..entity_block_end];
+    let rebuild_table_sql =
+        entity_section.replacen("CREATE TABLE entity (", "CREATE TABLE entity_new (", 1);
+    let first_index = rebuild_table_sql
+        .find("CREATE INDEX entity_by_title")
+        .expect("first entity index");
+    let entity_new_table = &rebuild_table_sql[..first_index];
+    let entity_indexes_and_triggers = &rebuild_table_sql[first_index..];
     let rebuild_sql = format!(
-        "{entity_new_table};
+        "{entity_new_table}
          INSERT INTO entity_new (n, id, kind, title, parent_id, parent_kind, created_at, updated_at,
                                  edit_version, deleted_at, purge_at, trashed_by, starred_at, archived_at,
                                  arrived_via, arrived_label)
@@ -322,7 +333,12 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
            FROM entity;
          DROP TABLE entity;
          ALTER TABLE entity_new RENAME TO entity;
-         {entity_indexes_and_triggers};"
+         {entity_indexes_and_triggers}
+         CREATE TRIGGER retain_renamed_match AFTER UPDATE OF title ON entity WHEN old.title <> new.title
+  BEGIN UPDATE mention_match SET binding = 2 WHERE target_id = new.id AND binding = 0; END;
+         CREATE TRIGGER task_leaves_its_section_with_its_list AFTER UPDATE OF parent_id ON entity
+           WHEN new.parent_id IS NOT old.parent_id
+           BEGIN UPDATE task SET section_id = NULL WHERE id = new.id AND section_id IS NOT NULL; END;"
     );
 
     let rebuild_ladder = [

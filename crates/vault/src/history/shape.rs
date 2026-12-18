@@ -71,26 +71,6 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ("note", Role::Host),
     ("document", Role::Host),
     ("photo", Role::Host),
-    (
-        "photo_library",
-        Role::Outside("visible photo keys in library order"),
-    ),
-    (
-        "photo_prefix",
-        Role::Outside("counts of visible photo keys"),
-    ),
-    (
-        "person_contact",
-        Role::Outside("activity derived from attendance and links"),
-    ),
-    (
-        "reconnect_person",
-        Role::Outside("latest activity for contacts with a cadence"),
-    ),
-    (
-        "reconnect_day",
-        Role::Outside("daily counts derived from contact activity"),
-    ),
     ("account", Role::Host),
     ("txn", Role::Host),
     ("thread", Role::Host),

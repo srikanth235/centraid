@@ -461,41 +461,27 @@ fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
     })
 }
 
-struct ContactClock {
-    now: i64,
-    wall: String,
-    today: String,
-}
-
-impl ContactClock {
-    fn read(b: &Build<'_>) -> Option<Self> {
-        let now = b.door.now_ms();
-        let wall = b
-            .door
-            .wall_time(&centraid_vault::clock::format_iso_ms(now))?;
-        Some(Self {
-            now,
-            today: wall.get(..10)?.to_owned(),
-            wall,
-        })
-    }
-
-    fn args(&self) -> Args {
-        Args::new()
-            .int("now", self.now)
-            .text("now_text", &self.wall)
-            .day("today", &self.today)
-    }
+fn contact_args(b: &Build<'_>) -> Args {
+    let now = b.door.now_ms();
+    let today = b.door.today();
+    let now_text = b
+        .door
+        .wall_time(&centraid_vault::clock::format_iso_ms(now))
+        .unwrap_or_default();
+    Args::new()
+        .int("now", now)
+        .text(
+            "now_text",
+            now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
+        )
+        .day("today", &today)
 }
 
 /// Fold each person's newer contact into the roster: a past event they were a guest at, a payment
 /// with them or a photograph they are in beats an older logged touch (R6, #1219), and the row
 /// names which. A failed read leaves the logged touches as they were.
 fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) {
-    let Some(clock) = ContactClock::read(b) else {
-        return;
-    };
-    let args = clock.args();
+    let args = contact_args(b);
     let rows = match people {
         [] => return,
         [person] => b
@@ -526,18 +512,13 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
 }
 
 pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
-    use centraid_vault::time::recurrence::parse_instant_ms;
-
-    let clock = ContactClock::read(b)?;
-    // Later maxima can include a future photo, a guest event after this wall
-    // minute or a payment after today. Only this tail needs per-person checks.
-    let recheck = clock.now.min(parse_instant_ms(&clock.wall)?);
-    let base = clock.args().int("recheck", recheck);
+    let today = b.door.today();
+    let base = contact_args(b);
     let mut cadence = 0;
     let mut count = 0_usize;
     loop {
-        let cutoff = b.door.day_start(&b.door.shift_day(&clock.today, -cadence));
-        let millis = parse_instant_ms(&cutoff)?;
+        let cutoff = b.door.day_start(&b.door.shift_day(&today, -cadence));
+        let millis = centraid_vault::time::recurrence::parse_instant_ms(&cutoff)?;
         // A date or a floating minute exactly at the cutoff must compare equal.
         let text = cutoff
             .strip_suffix("T00:00:00.000Z")
@@ -546,7 +527,6 @@ pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
         let args = base
             .clone()
             .int("cadence", cadence)
-            .int("bucket", millis.min(recheck).div_euclid(86_400_000))
             .int("cutoff", millis)
             .text("cutoff_text", text);
         let answer = b.run(&reads::RECONNECT_COUNT, &args).ok()?;

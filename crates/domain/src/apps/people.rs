@@ -357,10 +357,25 @@ impl DerivedContact {
 
 macro_rules! contact_dates {
     () => {
-        "(SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'event' AND sort_key <= :now_text) AS event_at, \
-         (SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'txn' AND sort_key <= :today) AS payment_on, \
-         (SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'photo' AND sort_key <= :now) AS photo_at, \
-         (SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'note' AND sort_key <= :now) AS note_at"
+        "(SELECT MAX(v.starts) \
+                        FROM event_guest g INDEXED BY event_guest_by_person \
+                        CROSS JOIN event v ON v.id = g.event_id \
+                        JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
+                       WHERE g.person_id = e.id AND g.role <> 'non-participant' \
+                         AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
+                     (SELECT MAX(t.posted_on) \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN txn t ON t.id = x.from_id \
+                        JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
+                       WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
+                     (SELECT MAX(h.effective_at) \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN photo h ON h.id = x.from_id \
+                        JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
+                       WHERE x.to_id = e.id AND x.rel = 'depicts' \
+                         AND h.effective_at <= :now) AS photo_at, \
+                     (SELECT MAX(ne.created_at) FILTER (WHERE ne.kind = 'note') \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
+                       WHERE x.to_id = e.id AND x.rel = 'about' \
+                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at"
     };
 }
 
@@ -381,8 +396,8 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
         ],
-        reads: &["person_contact"],
-        across: &["entity"],
+        reads: &["event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
         bound: 200,
         cursor: &[
             asc("title", "a"),
@@ -408,8 +423,8 @@ pub const DERIVED_CONTACT: Read<DerivedContact> = read(
             param("today", ParamTy::Day),
             param("person", ParamTy::Id),
         ],
-        reads: &["person_contact"],
-        across: &["entity"],
+        reads: &["event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
         bound: 1,
         cursor: &[],
     },
@@ -429,20 +444,14 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
         name: "people.reconnect_count",
         shape: Shape::Aggregate,
         sql: concat!(
-            "SELECT coalesce((SELECT SUM(people) FROM reconnect_day \
-                               WHERE cadence = :cadence AND day < :bucket), 0) \
-                  + (SELECT COUNT(*) FROM reconnect_person INDEXED BY reconnect_by_latest \
-                      WHERE cadence = :cadence AND latest >= :bucket * 86400000 \
-                        AND latest < min(:cutoff, :recheck)) \
-                  + COUNT(*) AS due, \
+            "SELECT COUNT(*) AS due, \
                     (SELECT MIN(cadence_days) FROM person INDEXED BY person_by_cadence \
                       WHERE cadence_days > :cadence) AS next_cadence \
              FROM (SELECT e.created_at, p.last_touch_at, ",
             contact_dates!(),
-            " FROM reconnect_person r INDEXED BY reconnect_by_latest \
-              CROSS JOIN entity e ON e.id = r.person_id \
-              CROSS JOIN person p ON p.id = r.person_id \
-              WHERE r.cadence = :cadence AND r.latest >= :recheck) \
+            " FROM person p INDEXED BY person_by_cadence \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE p.cadence_days = :cadence AND e.deleted_at IS NULL) \
              WHERE CASE MAX(IFNULL(last_touch_at >= :cutoff, -1), \
                             IFNULL(event_at >= :cutoff_text, -1), \
                             IFNULL(payment_on >= :cutoff_text, -1), \
@@ -458,16 +467,9 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
             param("cadence", ParamTy::Int),
             param("cutoff", ParamTy::Int),
             param("cutoff_text", ParamTy::Text),
-            param("bucket", ParamTy::Int),
-            param("recheck", ParamTy::Int),
         ],
-        reads: &[
-            "person",
-            "person_contact",
-            "reconnect_person",
-            "reconnect_day",
-        ],
-        across: &["entity"],
+        reads: &["person", "event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
         bound: 1,
         cursor: &[],
     },
