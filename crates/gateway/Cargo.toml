@@ -1,6 +1,6 @@
 [package]
 name = "centraid-gateway"
-description = "The gateway protocol: blind rules, the HTTPS gateway and the phone's pinned client (#1080)."
+description = "Blind backup storage and the phone’s authenticated iroh QUIC client."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -34,7 +34,7 @@ required-features = ["server"]
 
 # TWO FEATURES, SO THE PHONE LINKS NO SERVER (#1080). `rules` is always built
 # and reaches no runtime, no socket, no file and no clock; `client` adds the
-# pinned HTTPS client a phone links; `server` adds the gateway a member runs.
+# iroh client a phone links; `server` adds the gateway a member runs.
 # The default is the whole gateway so `cargo test --workspace` — the gate's
 # `test` step — runs the wire conformance suite; a phone depends on this crate
 # with `default-features = false, features = ["client"]`.

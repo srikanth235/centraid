@@ -7,7 +7,7 @@
 //!
 //! # STAGED, HASHED, SYNCED ONCE, RENAMED, COMMITTED IN ONE TRANSACTION
 //!
-//! A `POST bundle` streams frames sequentially into `staging/<pack hex>.pack`,
+//! A bundle streams frames sequentially into `staging/<pack hex>.pack`,
 //! hashing each frame incrementally as its bytes arrive. A frame over
 //! `MAX_OBJECT_BYTES` is read past without touching the packfile; a frame whose
 //! bytes fail `DIGEST_MISMATCH` truncates the staged packfile back to
@@ -221,14 +221,14 @@ pub struct StagedEntry {
 }
 
 /// Why staging stopped.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum StageError {
-    /// More bytes than the limit the caller set.
+    #[error("frame exceeds its {limit}-byte limit")]
     TooLarge { limit: u64 },
-    /// The disk refused.
+    #[error("gateway disk full")]
     DiskFull,
-    /// Anything else the filesystem said.
-    Io(std::io::Error),
+    #[error("staging a gateway pack: {0}")]
+    Io(#[source] std::io::Error),
 }
 
 impl From<std::io::Error> for StageError {
@@ -306,9 +306,12 @@ impl ObjectStore {
     /// If the staging area cannot be read.
     pub fn clear_staged(&self) -> std::io::Result<usize> {
         let mut cleared = 0;
-        for entry in std::fs::read_dir(&self.staging)?.flatten() {
-            if std::fs::remove_file(entry.path()).is_ok() {
-                cleared += 1;
+        for entry in std::fs::read_dir(&self.staging)? {
+            let entry = entry?;
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => cleared += 1,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(cleared)
@@ -321,16 +324,19 @@ impl ObjectStore {
     /// If `staging/` cannot be read.
     pub fn staged_entries(&self) -> std::io::Result<Vec<StagedEntry>> {
         let mut out = Vec::new();
-        for entry in std::fs::read_dir(&self.staging)?.flatten() {
-            let Ok(meta) = entry.metadata() else {
-                continue;
+        for entry in std::fs::read_dir(&self.staging)? {
+            let entry = entry?;
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
             };
             if !meta.is_file() {
                 continue;
             }
             out.push(StagedEntry {
                 path: entry.path(),
-                modified_ms: modified_ms(&meta),
+                modified_ms: modified_ms(&meta)?,
             });
         }
         Ok(out)
@@ -343,7 +349,8 @@ impl ObjectStore {
     /// If `packs/` cannot be read.
     pub fn pack_files(&self) -> std::io::Result<Vec<StoredPack>> {
         let mut found = Vec::new();
-        for vault_dir in std::fs::read_dir(&self.packs)?.flatten() {
+        for vault_dir in std::fs::read_dir(&self.packs)? {
+            let vault_dir = vault_dir?;
             let Some(vault) = vault_dir
                 .file_name()
                 .to_str()
@@ -351,7 +358,7 @@ impl ObjectStore {
             else {
                 continue;
             };
-            if !vault_dir.path().is_dir() {
+            if !vault_dir.file_type()?.is_dir() {
                 continue;
             }
             found.extend(read_vault_packs(&vault_dir.path(), vault)?);
@@ -366,7 +373,7 @@ impl ObjectStore {
     /// If the directory exists and cannot be read.
     pub fn vault_pack_files(&self, vault: &VaultId) -> std::io::Result<Vec<StoredPack>> {
         let dir = self.vault_packs_dir(vault);
-        if !dir.is_dir() {
+        if !dir.try_exists()? {
             return Ok(Vec::new());
         }
         read_vault_packs(&dir, *vault)
@@ -416,8 +423,7 @@ impl ObjectStore {
     pub fn stage_pack(&self) -> PackStaging {
         PackStaging {
             staging_dir: self.staging.clone(),
-            pack: None,
-            committed_len: 0,
+            pack: PackState::Empty,
             active: None,
             #[cfg(feature = "test-harness")]
             knobs: Arc::clone(&self.knobs),
@@ -701,12 +707,35 @@ struct ActiveFrame {
     limit: u64,
 }
 
-/// Incremental async packfile writer for one `POST /bundle` stream.
+type PackWriter = tokio::io::BufWriter<tokio::fs::File>;
+
+#[derive(Debug)]
+enum PackState {
+    Empty,
+    Writing(Box<PackWriter>, StagedPack),
+    // Earlier frames refer to this pack's offsets. Never open a replacement
+    // if rollback fails or the future is cancelled partway through it.
+    Discarded,
+}
+
+impl PackState {
+    fn writing(&mut self) -> Result<(&mut PackWriter, &mut StagedPack), StageError> {
+        match self {
+            Self::Writing(writer, staged) => Ok((writer, staged)),
+            Self::Empty | Self::Discarded => Err(Self::unavailable()),
+        }
+    }
+
+    fn unavailable() -> StageError {
+        StageError::Io(std::io::Error::other("no usable staged pack"))
+    }
+}
+
+/// Incremental async packfile writer for one bundle stream.
 #[derive(Debug)]
 pub struct PackStaging {
     staging_dir: PathBuf,
-    pack: Option<(PackId, PathBuf, tokio::io::BufWriter<tokio::fs::File>)>,
-    committed_len: u64,
+    pack: PackState,
     active: Option<ActiveFrame>,
     #[cfg(feature = "test-harness")]
     knobs: Arc<crate::server::knobs::Knobs>,
@@ -731,31 +760,29 @@ impl PackStaging {
         if self.active.is_some() {
             self.abort_frame().await?;
         }
-        if self.pack.is_none() {
+        if matches!(self.pack, PackState::Empty) {
             let pack_id = PackId::random();
             let path = self
                 .staging_dir
                 .join(format!("{}{PACK_EXT}", pack_id.hex()));
-            let mut file = tokio::fs::File::create(&path).await?;
-            // Write magic directly to the file before buffering so `truncate_to_committed`
-            // dropping an unflushed `BufWriter` on the first frame never erases `PACK_MAGIC`.
-            if let Err(error) = file.write_all(PACK_MAGIC).await {
-                drop(file);
-                let _ = tokio::fs::remove_file(&path).await;
-                return Err(StageError::from(error));
-            }
-            self.committed_len = PACK_MAGIC.len() as u64;
-            self.pack = Some((
-                pack_id,
-                path,
-                tokio::io::BufWriter::with_capacity(IO_BUF_BYTES, file),
-            ));
+            // An already-running filesystem operation can outlive a cancelled await.
+            // The task itself must own cleanup as soon as it creates the file.
+            let (file, staged) =
+                tokio::task::spawn_blocking(move || StagedPack::create(pack_id, path))
+                    .await
+                    .map_err(std::io::Error::other)??;
+            self.pack = PackState::Writing(
+                Box::new(PackWriter::with_capacity(
+                    IO_BUF_BYTES,
+                    tokio::fs::File::from_std(file),
+                )),
+                staged,
+            );
         }
+        let (writer, staged) = self.pack.writing()?;
         let entry_header = encode_pack_entry_header(name, declared, limit);
-        if let Some((_, _, writer)) = self.pack.as_mut()
-            && let Err(error) = writer.write_all(&entry_header).await
-        {
-            let _ = self.truncate_to_committed().await;
+        if let Err(error) = writer.write_all(&entry_header).await {
+            self.truncate_to_committed().await?;
             return Err(StageError::from(error));
         }
         self.active = Some(ActiveFrame {
@@ -763,15 +790,15 @@ impl PackStaging {
             written: 0,
             limit,
         });
-        Ok(self.committed_len + PACK_ENTRY_HEADER_BYTES)
+        Ok(staged.len + PACK_ENTRY_HEADER_BYTES)
     }
 
     /// Append bytes of the current frame to the staged packfile.
     ///
     /// # Errors
     ///
-    /// `TooLarge` past the frame's cap, `DiskFull`, or an I/O error. Any failure
-    /// truncates the staged packfile back to `committed_len`.
+    /// `TooLarge` past the frame's cap, `DiskFull`, or an I/O error. A failed
+    /// rollback discards the whole staged pack.
     pub async fn write_frame(&mut self, bytes: &[u8]) -> Result<(), StageError> {
         let Some(active) = self.active.as_mut() else {
             return Ok(());
@@ -779,15 +806,14 @@ impl PackStaging {
         let next = active.written.saturating_add(bytes.len() as u64);
         if next > active.limit {
             let limit = active.limit;
-            let _ = self.abort_frame().await;
+            self.abort_frame().await?;
             return Err(StageError::TooLarge { limit });
         }
         active.written = next;
         active.hasher.update(bytes);
-        if let Some((_, _, writer)) = self.pack.as_mut()
-            && let Err(error) = writer.write_all(bytes).await
-        {
-            let _ = self.abort_frame().await;
+        let (writer, _) = self.pack.writing()?;
+        if let Err(error) = writer.write_all(bytes).await {
+            self.abort_frame().await?;
             return Err(StageError::from(error));
         }
         Ok(())
@@ -804,55 +830,53 @@ impl PackStaging {
         &mut self,
         declared: &Digest,
     ) -> Result<Option<(Digest, u64, u64)>, StageError> {
-        let Some(active) = self.active.take() else {
+        let Some(active) = self.active.as_ref() else {
             return Ok(None);
         };
         let computed = Digest::from_hash(&active.hasher.finalize());
         if computed != *declared {
-            self.truncate_to_committed().await?;
+            self.abort_frame().await?;
             return Ok(None);
         }
-        if let Some((_, _, writer)) = self.pack.as_mut()
-            && let Err(error) = writer.flush().await
-        {
-            let _ = self.truncate_to_committed().await;
+        let (writer, staged) = self.pack.writing()?;
+        if let Err(error) = writer.flush().await {
+            self.abort_frame().await?;
             return Err(StageError::from(error));
         }
-        let payload_offset = self.committed_len + PACK_ENTRY_HEADER_BYTES;
+        let payload_offset = staged.len + PACK_ENTRY_HEADER_BYTES;
         if active.written != active.limit {
             let len_bytes = u32::try_from(active.written)
                 .unwrap_or(u32::MAX)
                 .to_be_bytes();
-            let len_offset = self.committed_len + 64;
+            let len_offset = staged.len + 64;
             let end_offset = payload_offset.saturating_add(active.written);
-            if let Some((_, _, writer)) = self.pack.as_mut() {
-                let patch = async {
-                    writer
-                        .get_mut()
-                        .seek(std::io::SeekFrom::Start(len_offset))
-                        .await?;
-                    writer.get_mut().write_all(&len_bytes).await?;
-                    writer
-                        .get_mut()
-                        .seek(std::io::SeekFrom::Start(end_offset))
-                        .await?;
-                    Ok::<(), std::io::Error>(())
-                }
-                .await;
-                if let Err(error) = patch {
-                    let _ = self.truncate_to_committed().await;
-                    return Err(StageError::from(error));
-                }
+            let patch = async {
+                writer
+                    .get_mut()
+                    .seek(std::io::SeekFrom::Start(len_offset))
+                    .await?;
+                writer.get_mut().write_all(&len_bytes).await?;
+                writer
+                    .get_mut()
+                    .seek(std::io::SeekFrom::Start(end_offset))
+                    .await?;
+                Ok::<(), std::io::Error>(())
+            }
+            .await;
+            if let Err(error) = patch {
+                self.abort_frame().await?;
+                return Err(StageError::from(error));
             }
         }
-        self.committed_len = payload_offset.saturating_add(active.written);
+        let written = active.written;
+        staged.len = payload_offset.saturating_add(written);
+        self.active = None;
         #[cfg(feature = "test-harness")]
-        self.knobs.staged(active.written).await;
-        Ok(Some((computed, active.written, payload_offset)))
+        self.knobs.staged(written).await;
+        Ok(Some((computed, written, payload_offset)))
     }
 
-    /// Discard any partial bytes of an aborted, failed or truncated frame back
-    /// to `committed_len`.
+    /// Roll back to the end of the last verified frame.
     ///
     /// # Errors
     ///
@@ -863,103 +887,93 @@ impl PackStaging {
     }
 
     async fn truncate_to_committed(&mut self) -> Result<(), StageError> {
-        let Some((pack_id, path, writer)) = self.pack.take() else {
+        if matches!(self.pack, PackState::Empty) {
             return Ok(());
+        }
+        let PackState::Writing(writer, staged) =
+            std::mem::replace(&mut self.pack, PackState::Discarded)
+        else {
+            return Err(PackState::unavailable());
         };
-        // `into_inner` drops any unflushed bytes in memory without writing them.
+        // Discard bytes still buffered above the last verified frame.
         let mut file = writer.into_inner();
-        let outcome = match file.set_len(self.committed_len).await {
-            Ok(()) => file
-                .seek(std::io::SeekFrom::Start(self.committed_len))
-                .await
-                .map(|_| ()),
-            Err(error) => Err(error),
-        };
-        self.pack = Some((
-            pack_id,
-            path,
-            tokio::io::BufWriter::with_capacity(IO_BUF_BYTES, file),
-        ));
-        outcome.map_err(StageError::from)
+        file.set_len(staged.len).await?;
+        file.seek(std::io::SeekFrom::Start(staged.len)).await?;
+        self.pack = PackState::Writing(
+            Box::new(PackWriter::with_capacity(IO_BUF_BYTES, file)),
+            staged,
+        );
+        Ok(())
     }
 
-    /// Finalize the staged packfile when the bundle stream ends (both on clean
-    /// EOF and on mid-frame disconnect): truncate any trailing partial frame
-    /// bytes back to `committed_len` and `sync_all()` once.
+    /// Sync the verified frames, discarding any partial trailing frame.
     ///
     /// # Errors
     ///
-    /// `DiskFull` or an I/O error syncing the packfile.
-    pub async fn finish_pack(mut self) -> Result<Option<StagedPack>, StageError> {
-        if self.active.is_some() {
-            self.abort_frame().await?;
-        }
-        let Some((pack_id, path, writer)) = self.pack.take() else {
-            return Ok(None);
+    /// A rollback or sync failure leaves no pack to promote.
+    pub async fn finish_pack(self) -> Result<Option<StagedPack>, StageError> {
+        let (writer, staged) = match self.pack {
+            PackState::Empty => return Ok(None),
+            PackState::Discarded => return Err(PackState::unavailable()),
+            PackState::Writing(writer, staged) => (writer, staged),
         };
         let file = writer.into_inner();
-        file.set_len(self.committed_len).await?;
+        file.set_len(staged.len).await?;
         file.sync_all().await?;
-        Ok(Some(StagedPack {
-            pack_id,
-            staged_path: path,
-            len: self.committed_len,
-            promoted: false,
-        }))
+        Ok(Some(staged))
     }
 }
 
-impl Drop for PackStaging {
-    fn drop(&mut self) {
-        if let Some((_, path, _)) = self.pack.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// A complete, `fsync`ed packfile in `staging/`, ready to be renamed into
-/// `packs/<vault>/`. Dropped unpromoted, its staged file is removed.
+/// Owns the staged file from creation through promotion. Only synced packs
+/// leave the writer or the compaction pass.
 #[derive(Debug)]
 pub struct StagedPack {
-    pub pack_id: PackId,
-    pub(crate) staged_path: PathBuf,
+    pack_id: PackId,
+    staged_path: PathBuf,
     pub len: u64,
-    pub(crate) promoted: bool,
+    promoted: bool,
 }
 
 impl StagedPack {
-    /// Stage a synchronous packfile written on the blocking pool (used by
-    /// `compact_packs_once`), already synced to disk.
-    pub(crate) const fn from_synced(pack_id: PackId, staged_path: PathBuf, len: u64) -> Self {
-        Self {
+    pub(super) fn create(
+        pack_id: PackId,
+        staged_path: PathBuf,
+    ) -> std::io::Result<(std::fs::File, Self)> {
+        use std::io::Write as _;
+        let file = std::fs::File::create_new(&staged_path)?;
+        let staged = Self {
             pack_id,
             staged_path,
-            len,
+            len: PACK_MAGIC.len() as u64,
             promoted: false,
-        }
+        };
+        let mut file = file;
+        file.write_all(PACK_MAGIC)?;
+        Ok((file, staged))
     }
 }
 
 impl Drop for StagedPack {
     fn drop(&mut self) {
         if !self.promoted {
+            // Best effort during cancellation or unwinding. Startup clears leftovers.
             let _ = std::fs::remove_file(&self.staged_path);
         }
     }
 }
 
-fn modified_ms(meta: &std::fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
+fn modified_ms(meta: &std::fs::Metadata) -> std::io::Result<i64> {
+    let elapsed = meta
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    Ok(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
 }
 
 fn read_vault_packs(dir: &Path, vault: VaultId) -> std::io::Result<Vec<StoredPack>> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir)?.flatten() {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
@@ -969,8 +983,10 @@ fn read_vault_packs(dir: &Path, vault: VaultId) -> std::io::Result<Vec<StoredPac
         let Some(pack_id) = PackId::parse_hex(stem) else {
             continue;
         };
-        let Ok(meta) = entry.metadata() else {
-            continue;
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
         if !meta.is_file() {
             continue;
@@ -979,7 +995,7 @@ fn read_vault_packs(dir: &Path, vault: VaultId) -> std::io::Result<Vec<StoredPac
             vault,
             pack_id,
             len: meta.len(),
-            modified_ms: modified_ms(&meta),
+            modified_ms: modified_ms(&meta)?,
         });
     }
     Ok(out)
@@ -1006,6 +1022,93 @@ mod tests {
 
     fn name(byte: u8) -> Name {
         Name::from_bytes([byte; 32])
+    }
+
+    #[test]
+    fn cancelled_staging_io_leaves_no_unowned_pack() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .expect("test runtime");
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let store = ObjectStore::open(dir.path()).expect("store opens");
+        runtime.block_on(async {
+            let digest = Digest::of(b"x");
+            let object = name(1);
+            let mut rollback = store.stage_pack();
+            let mut finish = store.stage_pack();
+            for pack in [&mut rollback, &mut finish] {
+                pack.begin_frame(&object, &digest, 1).await.expect("frame");
+                pack.write_frame(b"x").await.expect("write");
+            }
+            finish
+                .finish_frame(&digest)
+                .await
+                .expect("finish")
+                .expect("valid");
+
+            // Hold the one blocking worker so each filesystem operation
+            // is definitely pending at cancellation, irrespective of speed.
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let worker = tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                let _ = wait.recv();
+            });
+            ready.await.expect("worker occupied");
+
+            let mut create = store.stage_pack();
+            let mut start = Box::pin(create.begin_frame(&object, &digest, 1));
+            assert!(futures::poll!(&mut start).is_pending());
+            drop(start);
+            let mut abort = Box::pin(rollback.abort_frame());
+            assert!(futures::poll!(&mut abort).is_pending());
+            drop(abort);
+            let mut finalize = Box::pin(finish.finish_pack());
+            assert!(futures::poll!(&mut finalize).is_pending());
+            drop(finalize);
+
+            drop(release);
+            worker.await.expect("release worker");
+            assert!(rollback.begin_frame(&object, &digest, 1).await.is_err());
+            assert!(rollback.finish_pack().await.is_err());
+        });
+        drop(runtime);
+        assert!(store.staged_entries().expect("staging").is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_finalization_or_rollback_removes_the_staged_pack() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let store = ObjectStore::open(dir.path()).expect("store opens");
+        for rollback in [false, true] {
+            let mut staging = store.stage_pack();
+            staging
+                .begin_frame(&name(1), &Digest::of(b"x"), 1)
+                .await
+                .expect("frame");
+            let (writer, staged) = staging.pack.writing().expect("file");
+            let read_only = tokio::fs::File::open(&staged.staged_path)
+                .await
+                .expect("read only");
+            *writer = PackWriter::new(read_only);
+            if rollback {
+                assert!(staging.abort_frame().await.is_err());
+            }
+            assert!(staging.finish_pack().await.is_err());
+            assert!(store.staged_entries().expect("staging").is_empty());
+        }
+    }
+
+    #[test]
+    fn staging_collision_preserves_the_other_owners_file() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("existing.pack");
+        std::fs::write(&path, b"other owner").expect("existing pack");
+        let error = StagedPack::create(PackId::from_bytes([1; 16]), path.clone())
+            .expect_err("creation must be exclusive");
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(path).expect("still present"), b"other owner");
     }
 
     #[tokio::test]

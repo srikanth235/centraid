@@ -649,7 +649,7 @@ async fn handle_get(
             return;
         }
     };
-    let (first, length) = span.map_or((0, record.size), |span| (span.first, span.len()));
+    let (first, length) = span.map_or((0, record.size), |span| (span.first(), span.len()));
     let Some(start_offset) = pack_offset.checked_add(first) else {
         let _ = write_response_header(
             send,

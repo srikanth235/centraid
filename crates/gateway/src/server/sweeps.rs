@@ -360,16 +360,14 @@ fn compact_bucket(
 
     let new_pack_id = PackId::random();
     let staged_path = store.staging_pack_path(&new_pack_id);
-    let file =
-        std::fs::File::create(&staged_path).map_err(crate::server::store::StageError::from)?;
+    let (file, mut staged_pack) = StagedPack::create(new_pack_id, staged_path)
+        .map_err(crate::server::store::StageError::from)?;
     let mut writer = std::io::BufWriter::with_capacity(IO_BUF_BYTES, file);
     let mut scratch = vec![0_u8; IO_BUF_BYTES];
     let mut remaps: Vec<(Name, PackLocation, PackLocation)> = Vec::new();
-    let mut out_offset = 0_u64;
+    let mut out_offset = staged_pack.len;
 
-    let copy_outcome = (|| -> std::io::Result<()> {
-        writer.write_all(PACK_MAGIC)?;
-        out_offset = PACK_MAGIC.len() as u64;
+    (|| -> std::io::Result<()> {
         for (candidate, rows) in &usable {
             let src_file = std::fs::File::open(store.pack_path(vault, &candidate.pack_id))?;
             for row in rows {
@@ -402,16 +400,10 @@ fn compact_bucket(
         writer.flush()?;
         writer.get_ref().sync_all()?;
         Ok(())
-    })();
-
-    if let Err(error) = copy_outcome {
-        drop(writer);
-        let _ = std::fs::remove_file(&staged_path);
-        return Err(crate::server::store::StageError::from(error).into());
-    }
+    })()
+    .map_err(crate::server::store::StageError::from)?;
     drop(writer);
-
-    let staged_pack = StagedPack::from_synced(new_pack_id, staged_path, out_offset);
+    staged_pack.len = out_offset;
     let _committing = shared.commit_guard();
     let promoted_id = store.promote_compacted_pack(staged_pack, vault)?;
 

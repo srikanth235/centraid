@@ -861,8 +861,8 @@ impl Target for MemoryTarget {
         Ok(match resolve(header.as_deref(), record.size)? {
             None => bytes.clone(),
             Some(span) => {
-                let first = usize::try_from(span.first).unwrap_or(usize::MAX);
-                let last = usize::try_from(span.last).unwrap_or(usize::MAX);
+                let first = usize::try_from(span.first()).unwrap_or(usize::MAX);
+                let last = usize::try_from(span.last()).unwrap_or(usize::MAX);
                 bytes[first..=last].to_vec()
             }
         })

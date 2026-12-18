@@ -1,25 +1,10 @@
 #![forbid(unsafe_code)]
-//! THE GATEWAY PROTOCOL 2 (#1080, #1191).
+//! The gateway stores sealed backups. The phone authenticates the gateway's
+//! Ed25519 endpoint identity over iroh QUIC, directly or through a relay.
 //!
-//! A gateway is any machine the member controls that runs `centraid-gateway`:
-//! the laptop at home, a VPS, a NAS. The phone opens a TLS connection straight
-//! to it and pins the certificate the gateway minted for itself; there is no
-//! certificate authority, no relay and no DNS service in between. The gateway
-//! holds a complete, sealed copy of each paired vault and can neither read it
-//! nor recognise a known file in it.
-//!
-//! # ONE CRATE, FOUR MODULES, TWO FEATURES
-//!
-//! | Module | Feature | What it is |
-//! | --- | --- | --- |
-//! | [`rules`] | always | the protocol as pure functions over a [`rules::state::State`], and the conformance suite |
-//! | [`client`] | `client` | the phone's HTTPS client, pinned to one certificate |
-//! | [`mark`] | `server` | the Centraid mark as terminal colour blocks, printed above the pairing QR |
-//! | [`server`] | `server` | the gateway a member runs: TLS, the SQLite state, the object directory, the sweeps, the CLI's pieces |
-//!
-//! The rules are the reference, not the server: the conformance suite in
-//! [`rules::conformance`] runs over the in-memory state and over the real
-//! server through the real client, and the two must agree case for case.
+//! The pure [`rules`] are shared by the in-memory and on-disk implementations.
+//! The phone builds with `client` alone. The `server` feature adds the listener,
+//! persistent storage and operator tools. Both paths run the same conformance suite.
 
 pub mod rules;
 
