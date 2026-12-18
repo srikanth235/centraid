@@ -6,7 +6,6 @@ import android.security.keystore.KeyProperties
 import centraid.core.v1.SecretAnswer
 import centraid.core.v1.SecretBatch
 import centraid.core.v1.SecretBatched
-import centraid.core.v1.SecretEntry
 import centraid.core.v1.SecretOp
 import centraid.core.v1.SecretStore
 import centraid.core.v1.SyncedSecretsStatus
@@ -14,11 +13,14 @@ import com.google.android.gms.auth.blockstore.Blockstore
 import com.google.android.gms.auth.blockstore.DeleteBytesRequest
 import com.google.android.gms.auth.blockstore.RetrieveBytesRequest
 import com.google.android.gms.auth.blockstore.StoreBytesData
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailabilityLight
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.tasks.await
-import okio.ByteString.Companion.toByteString
 
 /**
  * THE SHELL'S TWO SECRET STORES (#1135, lane H2): the performer of the generic
@@ -52,7 +54,10 @@ internal object SecretStores {
 
     /** Run [batch] in order, one answer per op. */
     suspend fun run(context: Context, batch: SecretBatch): SecretBatched =
-        SecretBatched(answers = batch.ops.map { perform(context, it) })
+        SecretBatched(answers = batch.ops.map {
+            currentCoroutineContext().ensureActive()
+            perform(context, it)
+        })
 
     /**
      * Whether Block Store would carry a key to another device right now.
@@ -60,10 +65,8 @@ internal object SecretStores {
      * (Block Store restores only in the device-setup flow).
      */
     suspend fun probe(context: Context): SyncedSecretsStatus {
-        val cloud = try {
+        val cloud = storeResult(false) {
             Blockstore.getClient(context).isEndToEndEncryptionAvailable.await()
-        } catch (error: Exception) {
-            false
         }
         return SyncedSecretsStatus(synchronizing = cloud, restores_after_setup = false)
     }
@@ -84,29 +87,21 @@ internal object SecretStores {
         // decode would hand the core back a different secret than it stored.
         val value = strictUtf8(op.value_.toByteArray()) ?: return SecretAnswer(ok = false)
         return when (op.op) {
-            SecretOp.Op.OP_GET -> {
-                if (synced) {
-                    val held = syncedGet(context, op.key)
-                    SecretAnswer(ok = true, found = held != null, value_ = (held ?: "").encodeToByteString())
-                } else {
-                    deviceSecretAnswer { deviceRead(context, op.key) }
-                }
+            SecretOp.Op.OP_GET -> secretReadAnswer {
+                if (synced) syncedGet(context, op.key) else deviceRead(context, op.key)
             }
-            SecretOp.Op.OP_SET -> when {
-                // An empty value deletes: an empty secret that reads back as present is a credential the app believes it has.
-                value.isEmpty() -> SecretAnswer(ok = if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key))
-                synced -> SecretAnswer(ok = syncedSet(context, op.key, value) && syncedGet(context, op.key) == value)
-                else -> SecretAnswer(ok = deviceSet(context, op.key, value))
-            }
-            SecretOp.Op.OP_DELETE ->
-                SecretAnswer(ok = if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key))
-            SecretOp.Op.OP_LIST -> {
-                val entries = if (synced) syncedList(context, op.key) else try {
-                    deviceList(context, op.key)
-                } catch (_: Exception) {
-                    return SecretAnswer(ok = false)
+            SecretOp.Op.OP_SET -> SecretAnswer(ok = storeResult(false) {
+                when {
+                    value.isEmpty() -> if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key)
+                    synced -> syncedSet(context, op.key, value) && syncedGet(context, op.key) == value
+                    else -> deviceSet(context, op.key, value)
                 }
-                SecretAnswer(ok = true, entries = entries.map { (key, held) -> SecretEntry(key = key, value_ = held.encodeToByteString()) })
+            })
+            SecretOp.Op.OP_DELETE -> SecretAnswer(ok = storeResult(false) {
+                if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key)
+            })
+            SecretOp.Op.OP_LIST -> secretListAnswer {
+                if (synced) syncedList(context, op.key) else deviceList(context, op.key)
             }
             else -> SecretAnswer()
         }
@@ -223,47 +218,40 @@ internal object SecretStores {
 
     // ---- synchronised (Block Store) ------------------------------------------------
 
-    private suspend fun syncedSet(context: Context, key: String, value: String): Boolean = try {
-        Blockstore.getClient(context).storeBytes(
+    private suspend fun syncedSet(context: Context, key: String, value: String): Boolean {
+        val bytes = value.encodeToByteArray()
+        val stored = Blockstore.getClient(context).storeBytes(
             StoreBytesData.Builder()
-                .setBytes(value.encodeToByteArray())
+                .setBytes(bytes)
                 .setKey(key)
                 .setShouldBackupToCloud(true)
                 .build(),
         ).await()
-        true
-    } catch (error: Exception) {
-        false
+        return stored == bytes.size
     }
 
-    private suspend fun syncedGet(context: Context, key: String): String? = try {
+    private suspend fun syncedGet(context: Context, key: String): String? =
         Blockstore.getClient(context).retrieveBytes(
             RetrieveBytesRequest.Builder().setKeys(listOf(key)).build(),
-        ).await().blockstoreDataMap[key]?.bytes?.decodeToString()
-    } catch (error: Exception) {
-        null
-    }
+        ).await().blockstoreDataMap[key]?.bytes?.decodeToString(throwOnInvalidSequence = true)
 
-    private suspend fun syncedDelete(context: Context, key: String): Boolean = try {
+    private suspend fun syncedDelete(context: Context, key: String): Boolean =
         Blockstore.getClient(context).deleteBytes(
             DeleteBytesRequest.Builder().setKeys(listOf(key)).build(),
         ).await()
-        true
-    } catch (error: Exception) {
-        false
-    }
 
-    private suspend fun syncedList(context: Context, prefix: String): List<Pair<String, String>> = try {
-        Blockstore.getClient(context).retrieveBytes(
+    private suspend fun syncedList(context: Context, prefix: String): List<Pair<String, String>> {
+        // Phones shipped without Play services have only the device store. A failed read on
+        // a phone with a provider must still reach Rust as a refusal.
+        if (GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) ==
+            ConnectionResult.SERVICE_MISSING
+        ) return emptyList()
+        return Blockstore.getClient(context).retrieveBytes(
             RetrieveBytesRequest.Builder().setRetrieveAll(true).build(),
         ).await().blockstoreDataMap
             .filterKeys { it.startsWith(prefix) }
-            .map { (key, data) -> key to data.bytes.decodeToString() }
-    } catch (error: Exception) {
-        emptyList()
+            .map { (key, data) -> key to data.bytes.decodeToString(throwOnInvalidSequence = true) }
     }
 }
 
 internal data class SecretRead(val value: String? = null, val failed: Boolean = false)
-
-private fun String.encodeToByteString(): okio.ByteString = encodeToByteArray().toByteString()

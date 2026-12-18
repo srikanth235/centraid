@@ -56,6 +56,7 @@ pub enum Refusal {
 /// What this phone holds before the make-vault flow starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
+    Unavailable,
     /// No seed: mint the words.
     NoSeed,
     /// A seed this phone may make vaults from: no words, the next index.
@@ -746,7 +747,9 @@ impl Assess {
                     Some(Reply::Probe(status)) => Some(status),
                     _ => None,
                 };
-                let standing = if env.secrets.seed().is_none() {
+                let standing = if !env.secrets.can_assess_seed() {
+                    Standing::Unavailable
+                } else if env.secrets.seed().is_none() {
                     Standing::NoSeed
                 } else if env.secrets.seed_settled() {
                     Standing::Settled
@@ -1338,7 +1341,10 @@ impl Runner {
             }
             // A shell that failed the batch answers nothing: the job reads the
             // cache as it was and refuses what it cannot confirm.
-            (Awaiting::Secrets, Some(Outcome::Failed(_))) => Reply::Secrets(Vec::new()),
+            (Awaiting::Secrets, Some(Outcome::Failed(_))) => {
+                env.secrets.absorb(&self.sent, &[]);
+                Reply::Secrets(Vec::new())
+            }
             (Awaiting::Probe, Some(Outcome::SyncedStatus(status))) => Reply::Probe(*status),
             (Awaiting::Probe, Some(Outcome::Failed(_))) => {
                 Reply::Probe(wire::SyncedSecretsStatus::default())

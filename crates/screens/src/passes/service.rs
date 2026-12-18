@@ -285,7 +285,7 @@ impl Service {
         let actions = match result.outcome {
             Some(Outcome::Secrets(batched)) => {
                 if let Some(ops) = self.loading.take() {
-                    if !self.secrets.loaded() {
+                    if !self.secrets.device_loaded() {
                         self.secrets.absorb(&ops, &batched.answers);
                     }
                     self.answered(&[Kind::Load]);
@@ -375,7 +375,7 @@ impl Screen for Service {
         };
         match kind {
             E::Appeared(_) => {
-                if self.secrets.loaded() {
+                if self.secrets.device_loaded() {
                     self.start(ctx, &mut out);
                 } else {
                     self.load(&mut out);
@@ -387,7 +387,7 @@ impl Screen for Service {
                 self.perform(actions, ctx, &mut out);
             }
             other => {
-                if self.secrets.loaded() {
+                if self.secrets.device_loaded() {
                     self.start(ctx, &mut out);
                     self.handle(other, ctx, &mut out);
                 } else if matches!(

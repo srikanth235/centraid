@@ -109,7 +109,13 @@ impl Service {
     fn proceed(&mut self, then: Then, ctx: &Ctx) -> Vec<wire::Effect> {
         match then {
             Then::AfterRead => {
-                if let Some(seed) = self.shelf.dev_seed() {
+                if !self.secrets.device_loaded() {
+                    self.launch = Launch::Idle;
+                    return Vec::new();
+                }
+                if self.secrets.loaded()
+                    && let Some(seed) = self.shelf.dev_seed()
+                {
                     let seed = seed.trim().to_ascii_lowercase();
                     if secrets::is_seed(&seed) && self.secrets.seed().is_none() {
                         let ops = VaultSecrets::remember_seed(&seed, false).first();
@@ -167,12 +173,15 @@ impl Screen for Service {
     fn update(&mut self, event: wire::ScreenEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         match event.kind {
             Some(E::Appeared(_)) => self.begin(ctx),
-            Some(E::EffectResult(result)) => {
-                let Some(wire::effect_result::Outcome::Secrets(batched)) = result.outcome else {
-                    return Vec::new();
-                };
-                self.answered(&batched, ctx)
-            }
+            Some(E::EffectResult(result)) => match result.outcome {
+                Some(wire::effect_result::Outcome::Secrets(batched)) => {
+                    self.answered(&batched, ctx)
+                }
+                Some(wire::effect_result::Outcome::Failed(_)) => {
+                    self.answered(&wire::SecretBatched::default(), ctx)
+                }
+                _ => Vec::new(),
+            },
             Some(E::DataChanged(changed)) => {
                 if changed
                     .tables
@@ -191,6 +200,11 @@ impl Screen for Service {
                     self.shelf.rest();
                 }
                 Vec::new()
+            }
+            Some(E::Lifecycle(lifecycle))
+                if lifecycle.foreground && self.launch == Launch::Idle =>
+            {
+                self.begin(ctx)
             }
             Some(E::Lifecycle(lifecycle)) if self.launch == Launch::Ready => {
                 if lifecycle.foreground {

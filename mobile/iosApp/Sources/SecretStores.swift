@@ -12,13 +12,15 @@ import Security
 //   synchronizable item with a device-only accessibility is refused): the seed
 //   and the seeds of vaults on their own words.
 //
-// A write is DELETE THEN ADD (`SecItemAdd` answers duplicate rather than
-// replacing), an empty value deletes (an empty secret that reads back as
-// present is a credential the app believes it has), and a SYNCHRONISED write
-// reads back and answers `ok: false` when the value is not there: iCloud
-// Keychain off still accepts an add on some systems.
-
 enum SecretStores {
+    private static let queue = DispatchQueue(label: "dev.centraid.keychain")
+
+    static func serialized<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
+    }
+
     private static let devicePrefix = "centraid.v1."
     private static let syncedService = "centraid.v1.synced."
     private static let probeKey = "availability-probe"
@@ -65,8 +67,7 @@ enum SecretStores {
         case .delete:
             answer.ok = delete(store, key: op.key)
         case .list:
-            answer.ok = true
-            answer.entries = list(store, prefix: op.key)
+            return list(store, prefix: op.key)
         default:
             break
         }
@@ -120,19 +121,22 @@ enum SecretStores {
     }
 
     private static func write(_ store: Store, key: String, value: Data) -> Bool {
-        // REPLACE, NEVER TWO: a second value under one key is a phone that
-        // answers whichever the Keychain happened to return.
-        _ = delete(store, key: key)
-        var add = query(store, key: key)
-        add[kSecValueData as String] = value
-        add[kSecAttrAccessible as String] = store == .synced
-            ? kSecAttrAccessibleAfterFirstUnlock
-            : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(add as CFDictionary, nil)
-        if status != errSecSuccess {
-            NSLog("centraid: the secure store refused a write (OSStatus %d)", status)
-        }
-        return status == errSecSuccess
+        let access = store == .synced ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return upsert(query(store, key: key), value: value, access: access) == errSecSuccess
+    }
+
+    static func upsert(
+        _ query: [String: Any], value: Data, access: CFString,
+        update: (CFDictionary, CFDictionary) -> OSStatus = { SecItemUpdate($0, $1) },
+        add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+    ) -> OSStatus {
+        let changes = [kSecValueData as String: value]
+        let status = update(query as CFDictionary, changes as CFDictionary)
+        guard status == errSecItemNotFound else { return status }
+        var item = query
+        item[kSecValueData as String] = value
+        item[kSecAttrAccessible as String] = access
+        return add(item as CFDictionary)
     }
 
     private static func delete(_ store: Store, key: String) -> Bool {
@@ -140,25 +144,41 @@ enum SecretStores {
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    private static func list(_ store: Store, prefix: String) -> [Centraid_Core_V1_SecretEntry] {
+    private static func list(_ store: Store, prefix: String) -> Centraid_Core_V1_SecretAnswer {
         var request = query(store, key: nil)
         request[kSecReturnAttributes as String] = kCFBooleanTrue
         request[kSecReturnData as String] = kCFBooleanTrue
         request[kSecMatchLimit as String] = kSecMatchLimitAll
         var found: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &found) == errSecSuccess,
-              let items = found as? [[String: Any]] else { return [] }
-        let strip = store == .device ? devicePrefix : ""
-        return items.compactMap { item in
+        let status = SecItemCopyMatching(request as CFDictionary, &found)
+        return answerForList(status: status, items: found as? [[String: Any]],
+                             strip: store == .device ? devicePrefix : "", prefix: prefix)
+    }
+
+    static func answerForList(
+        status: OSStatus, items: [[String: Any]]?, strip: String, prefix: String
+    ) -> Centraid_Core_V1_SecretAnswer {
+        var answer = Centraid_Core_V1_SecretAnswer()
+        if status == errSecItemNotFound {
+            answer.ok = true
+            return answer
+        }
+        guard status == errSecSuccess, let items else { return answer }
+        var entries = [Centraid_Core_V1_SecretEntry]()
+        for item in items {
             guard let account = item[kSecAttrAccount as String] as? String,
-                  let value = item[kSecValueData as String] as? Data,
-                  account.hasPrefix(strip) else { return nil }
+                  account.hasPrefix(strip) else { return answer }
             let key = String(account.dropFirst(strip.count))
-            guard key.hasPrefix(prefix) else { return nil }
+            guard key.hasPrefix(prefix) else { continue }
+            guard !key.isEmpty, let value = item[kSecValueData as String] as? Data,
+                  !value.isEmpty, String(data: value, encoding: .utf8) != nil else { return answer }
             var entry = Centraid_Core_V1_SecretEntry()
             entry.key = key
             entry.value = value
-            return entry
+            entries.append(entry)
         }
+        answer.ok = true
+        answer.entries = entries
+        return answer
     }
 }

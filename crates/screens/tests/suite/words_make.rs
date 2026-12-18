@@ -25,6 +25,25 @@ fn no_keychain_phone() -> Phone {
 }
 
 #[test]
+fn a_locked_store_does_not_authorize_a_new_identity_and_can_be_retried() {
+    for store in [wire::SecretStore::Device, wire::SecretStore::Synced] {
+        let mut phone = make_phone("ios");
+        phone.shell.refuse_listing = Some(store);
+        phone.driver.start();
+        phone.serve();
+        let state = phone.make();
+        assert_eq!(state.phase, Phase::Failed as i32);
+        assert_eq!(state.primary_label, "Try again");
+        assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
+        assert!(!phone.shell.synced.contains_key(secrets::SEED_KEY));
+        phone.shell.refuse_listing = None;
+        phone.primary_make();
+        phone.serve();
+        assert!(phone.make().finished);
+    }
+}
+
+#[test]
 fn a_phone_with_no_seed_mints_and_keeps_it_without_showing_the_words_even_with_no_keychain() {
     // THE KEY IS ASKED FOR AFTER THE FIRST BACKUP, ON BOTH PLATFORMS (owner, 2026-11-18).
     let mut phone = no_keychain_phone();

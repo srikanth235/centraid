@@ -222,6 +222,18 @@ impl Phone {
 // --- making a vault ----------------------------------------------------------
 
 #[test]
+fn an_unreadable_seed_never_looks_like_permission_to_mint() {
+    let mut phone = Phone::new();
+    phone
+        .shell
+        .synced
+        .insert(secrets::SEED_KEY.to_owned(), "damaged".to_owned());
+    assert_eq!(phone.standing(), Standing::Unavailable);
+    phone.shell.synced.clear();
+    assert_eq!(phone.standing(), Standing::NoSeed);
+}
+
+#[test]
 fn kept_words_are_stored_and_settled_before_the_vault_is_founded() {
     let mut phone = Phone::new();
     assert_eq!(phone.standing(), Standing::NoSeed);

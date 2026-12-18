@@ -5,6 +5,32 @@ import XCTest
 @testable import CentraidApp
 
 final class SecretReadTests: XCTestCase {
+    func testListingDistinguishesMissingLockedAndDamagedItems() {
+        func list(_ status: OSStatus, _ items: [[String: Any]]? = nil) -> Centraid_Core_V1_SecretAnswer {
+            SecretStores.answerForList(status: status, items: items, strip: "device.", prefix: "")
+        }
+        XCTAssertTrue(list(errSecItemNotFound).ok)
+        XCTAssertFalse(list(errSecInteractionNotAllowed).ok)
+        XCTAssertFalse(list(errSecAuthFailed).ok)
+        XCTAssertFalse(list(errSecSuccess).ok)
+        let item: [String: Any] = [kSecAttrAccount as String: "device.key", kSecValueData as String: Data("value".utf8)]
+        XCTAssertEqual(list(errSecSuccess, [item]).entries.first?.key, "key")
+        let malformed = list(errSecSuccess, [item, [:]])
+        XCTAssertFalse(malformed.ok)
+        XCTAssertTrue(malformed.entries.isEmpty)
+    }
+
+    func testReplacementOnlyAddsWhenTheItemIsMissing() {
+        for status in [errSecSuccess, errSecInteractionNotAllowed, errSecAuthFailed, errSecItemNotFound] {
+            var added = false
+            let result = SecretStores.upsert([:], value: Data("value".utf8),
+                access: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                update: { _, _ in status }, add: { _ in added = true; return errSecSuccess })
+            XCTAssertEqual(added, status == errSecItemNotFound)
+            XCTAssertEqual(result, added ? errSecSuccess : status)
+        }
+    }
+
     func testUnavailableKeychainIsNotAnAbsentReceipt() {
         for status in [errSecInteractionNotAllowed, errSecAuthFailed, errSecDecode] {
             let answer = SecretStores.answerForRead(status: status, data: nil)

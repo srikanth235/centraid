@@ -130,7 +130,8 @@ impl fmt::Debug for OwnSeed {
 
 #[derive(Default)]
 struct Cache {
-    loaded: bool,
+    device_loaded: bool,
+    synced_loaded: bool,
     device: BTreeMap<String, String>,
     synced: BTreeMap<String, String>,
     /// The identity (64 hex, the spelling of a token's key) of each vault the shelf opened keyed this
@@ -139,6 +140,24 @@ struct Cache {
     /// Tokens taken out of `device` ahead of the store's answer to their delete, by key, so a delete
     /// the store refuses puts them back (the store still holds them, and a later forget retries).
     unconfirmed_deletes: BTreeMap<String, String>,
+}
+
+fn checked_listing(
+    prefix: &str,
+    entries: &[wire::SecretEntry],
+) -> Option<BTreeMap<String, String>> {
+    let mut values = BTreeMap::new();
+    for entry in entries {
+        let value = std::str::from_utf8(&entry.value).ok()?;
+        if entry.key.is_empty()
+            || !entry.key.starts_with(prefix)
+            || value.is_empty()
+            || values.insert(entry.key.clone(), value.to_owned()).is_some()
+        {
+            return None;
+        }
+    }
+    Some(values)
 }
 
 impl Cache {
@@ -357,7 +376,22 @@ impl VaultSecrets {
     /// Whether the shell's secrets have been read once.
     #[must_use]
     pub fn loaded(&self) -> bool {
-        self.cache().loaded
+        let cache = self.cache();
+        cache.device_loaded && cache.synced_loaded
+    }
+
+    pub(crate) fn device_loaded(&self) -> bool {
+        self.cache().device_loaded
+    }
+
+    pub(super) fn can_assess_seed(&self) -> bool {
+        let cache = self.cache();
+        let local = cache.device.get(LOCAL_SEED);
+        let synced = cache.synced.get(SEED_KEY);
+        cache.device_loaded
+            && (cache.synced_loaded || (local.is_some() && synced.is_none()))
+            && local.is_none_or(|s| is_seed(s))
+            && synced.is_none_or(|s| is_seed(s))
     }
 
     /// The ops that read everything this phone keeps. Send them, then
@@ -372,13 +406,22 @@ impl VaultSecrets {
 
     /// Fold the shell's answers to `ops` into the cache. The answers are in the
     /// order of the ops; an answer short of them is a shell that failed the
-    /// batch and changes nothing.
+    /// batch. Its previous entries survive but an incomplete load needs a retry.
     pub fn absorb(&self, ops: &[wire::SecretOp], answers: &[wire::SecretAnswer]) {
-        if answers.len() < ops.len() {
-            return;
-        }
         let mut guard = self.cache();
         let cache = &mut *guard;
+        if answers.len() < ops.len() {
+            for op in ops {
+                if op.op == wire::secret_op::Op::List as i32 && op.key.is_empty() {
+                    if op.store == wire::SecretStore::Synced as i32 {
+                        cache.synced_loaded = false;
+                    } else {
+                        cache.device_loaded = false;
+                    }
+                }
+            }
+            return;
+        }
         for (op, answer) in ops.iter().zip(answers) {
             let device_token = op.store != wire::SecretStore::Synced as i32
                 && (op.key.starts_with(GATEWAY_TOKEN_PREFIX)
@@ -416,25 +459,30 @@ impl VaultSecrets {
             };
             let value = String::from_utf8_lossy(&op.value).into_owned();
             match wire::secret_op::Op::try_from(op.op) {
-                Ok(wire::secret_op::Op::List) if answer.ok => {
-                    map.retain(|key, _| !key.starts_with(&op.key));
-                    for entry in &answer.entries {
-                        let text = String::from_utf8_lossy(&entry.value).into_owned();
-                        if !text.is_empty() {
-                            map.insert(entry.key.clone(), text);
+                Ok(wire::secret_op::Op::List) => {
+                    let entries = answer
+                        .ok
+                        .then(|| checked_listing(&op.key, &answer.entries))
+                        .flatten();
+                    if op.key.is_empty() {
+                        if synced_store {
+                            cache.synced_loaded = entries.is_some();
+                        } else {
+                            cache.device_loaded = entries.is_some();
                         }
                     }
-                    if op.key.is_empty() {
-                        // The load lists each store whole: the cache is now known.
-                        cache.loaded = true;
+                    if let Some(entries) = entries {
+                        map.retain(|key, _| !key.starts_with(&op.key));
+                        map.extend(entries);
                     }
                 }
                 Ok(wire::secret_op::Op::Get) if answer.ok => {
-                    let text = String::from_utf8_lossy(&answer.value).into_owned();
-                    if answer.found && !text.is_empty() {
-                        map.insert(op.key.clone(), text);
-                    } else {
+                    if !answer.found {
                         map.remove(&op.key);
+                    } else if let Ok(text) = std::str::from_utf8(&answer.value)
+                        && !text.is_empty()
+                    {
+                        map.insert(op.key.clone(), text.to_owned());
                     }
                 }
                 Ok(wire::secret_op::Op::Set) if answer.ok => {

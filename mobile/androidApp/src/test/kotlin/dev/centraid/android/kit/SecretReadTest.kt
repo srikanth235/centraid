@@ -21,7 +21,7 @@ class SecretReadTest {
         val decoder = Cipher.getInstance("AES/GCM/NoPadding")
         decoder.init(Cipher.DECRYPT_MODE, key, parameters)
 
-        val answer = deviceSecretAnswer { decoder.doFinal(damaged).decodeToString() }
+        val answer = secretReadAnswer { decoder.doFinal(damaged).decodeToString() }
 
         assertFalse(answer.ok)
         assertFalse(answer.found)
@@ -30,17 +30,32 @@ class SecretReadTest {
 
     @Test
     fun aMissingValueAndAnExistingValueRemainDistinctSuccessfulReads() {
-        val missing = deviceSecretAnswer { null }
+        val missing = secretReadAnswer { null }
         assertTrue(missing.ok)
         assertFalse(missing.found)
-        val present = deviceSecretAnswer { "receipt metadata" }
+        val present = secretReadAnswer { "receipt metadata" }
         assertTrue(present.ok)
         assertTrue(present.found)
         assertEquals("receipt metadata", present.value_.utf8())
     }
 
+    @Test
+    fun emptyRefusedAndDamagedListsAreDistinct() {
+        assertTrue(secretListAnswer { emptyList() }.ok)
+        assertFalse(secretListAnswer { error("unavailable") }.ok)
+        assertFalse(secretListAnswer { listOf("key" to "") }.ok)
+        val present = secretListAnswer { listOf("key" to "value") }
+        assertTrue(present.ok)
+        assertEquals("value", present.entries.single().value_.utf8())
+    }
+
+    @Test(expected = CancellationException::class)
+    fun cancellationDuringListingPropagates() {
+        secretListAnswer { throw CancellationException() }
+    }
+
     @Test(expected = CancellationException::class)
     fun cancellingTheReaderDoesNotTurnIntoAStoreReply() {
-        deviceSecretAnswer { throw CancellationException() }
+        secretReadAnswer { throw CancellationException() }
     }
 }
