@@ -344,7 +344,6 @@ internal class RustRoot {
         }
         CompositionLocalProvider(
             LocalRoomPhotoContentResolver provides photoResolver,
-            dev.centraid.android.room.LocalRoomRevision provides shown.revision,
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
             if (under != null && top?.room?.kind == RoomKind.ROOM_KIND_DRAWER) {

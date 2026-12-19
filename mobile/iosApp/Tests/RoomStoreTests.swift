@@ -194,16 +194,15 @@ final class RoomStoreTests: XCTestCase {
         store.stop()
     }
 
-    func testAMosaicAsksForItsPicturesAgainOnlyWhileOneIsMissing() {
-        func asks(missing: Bool) -> Int {
-            var keys: Set<String> = []
-            for revision in 0..<5 {
-                keys.insert(PhotoCellsKey.resolve(scope: "s", refs: ["a", "b"], missing: missing, revision: UInt64(revision)))
-            }
-            return keys.count
+    func testAMosaicAsksForItsPicturesAgainWhenAPreviewOrTheOriginalArrives() {
+        func key(_ pictures: [Centraid_Core_V1_RoomThumbPicture]) -> String {
+            PhotoCellsKey.resolve(scope: "s", refs: ["a", "b"], pictures: pictures)
         }
-        XCTAssertEqual(asks(missing: true), 5)
-        XCTAssertEqual(asks(missing: false), 1)
+        let absent = key([.absent, .absent])
+        let preview = key([.standIn, .absent])
+        let whole = key([.whole, .absent])
+        XCTAssertEqual(Set([absent, preview, whole]).count, 3)
+        XCTAssertEqual(key([.absent, .absent]), absent)
     }
 
     func testGenericCoreBridgeFailureUsesMemberCopyAndPreservesCoreSentences() {

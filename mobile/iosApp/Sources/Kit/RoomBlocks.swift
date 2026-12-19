@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// What a mosaic resolves its pictures on: the room's own revision counts only while a picture is
-/// missing, so a room whose pictures are all here is never asked again.
+/// What a mosaic resolves its pictures on: what the core says of each photo is on this phone, so
+/// the pictures are asked for again when a preview or the original arrives and not otherwise.
 enum PhotoCellsKey {
-    static func resolve(scope: String, refs: [String], missing: Bool, revision: UInt64) -> String {
-        "\(scope)|\(missing ? String(revision) : "whole")|\(refs.joined(separator: "|"))"
+    static func resolve(scope: String, refs: [String], pictures: [Centraid_Core_V1_RoomThumbPicture]) -> String {
+        "\(scope)|\(pictures.map { String($0.rawValue) }.joined(separator: ","))|\(refs.joined(separator: "|"))"
     }
 }
 
@@ -18,7 +18,6 @@ struct RoomCallbacks {
     let videoSource: (@MainActor (String) async -> PhotoContentLocation?)?
     let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
-    let roomRevision: UInt64
 }
 
 enum RoomToneStyle {

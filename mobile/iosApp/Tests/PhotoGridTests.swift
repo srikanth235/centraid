@@ -165,8 +165,7 @@ final class PhotoGridTests: XCTestCase {
             photoTilePaths: nil,
             videoSource: nil,
             documentFile: nil,
-            photoScope: "slideshow-test",
-            roomRevision: 0
+            photoScope: "slideshow-test"
         )
         let sleep: PhotoSlideshowSleep = { duration in
             XCTAssertEqual(duration, .milliseconds(750))
