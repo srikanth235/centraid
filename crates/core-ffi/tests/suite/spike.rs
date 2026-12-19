@@ -1,110 +1,19 @@
-//! The binding spike, host half: build `spike/spike.c` with `cc` and run it.
-//!
-//! A test rather than a script, so it runs in the gate and rots visibly rather
-//! than silently (#1020, D-1020-D2-7).
-//!
-//! **These are `ci-linux-x64-4c` numbers.** The spike's purpose is to fix the
-//! ABI's *shape* before three shells are written against it: a shape that needed
-//! a sixth symbol, or a per-call allocation a shell could not free, would show
-//! here. The *numbers* are a floor — a phone's are wave 3 lane E's, and the
-//! device half (cinterop on iOS, JNA on Android, the Swift wrapper) is an owner
-//! hand-off.
-//!
-//! Run it on its own, printing the JSON:
-//!
-//! ```text
-//! cargo test -p centraid-core-ffi --test spike -- --nocapture
-//! ```
+//! Run `cargo build -p centraid-core-ffi` followed by
+//! `cargo test -p centraid-core-ffi --test suite -- spike:: --nocapture`.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
 
 use centraid_api_proto::core_v1 as wire;
 use prost::Message as _;
 
-/// The directory the `cdylib` is in.
-fn library_dir() -> Option<PathBuf> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)?;
-    let roots = [
-        std::env::var("CARGO_TARGET_DIR")
-            .ok()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| repo.join("target")),
-        repo.join("target"),
-    ];
-    for root in roots {
-        for profile in ["debug", "release"] {
-            let candidate = root.join(profile);
-            if candidate.join("libcentraid_core_ffi.so").is_file()
-                || candidate.join("libcentraid_core_ffi.dylib").is_file()
-            {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-/// **WHY A FAILING HARNESS IS USUALLY A STALE LIBRARY, AND HOW TO SAY SO**
-/// (#1029 W6b).
-///
-/// This test seeds its vault with THIS BINARY'S core and then hands the file to
-/// the **prebuilt cdylib**, which `cargo test` does not reliably relink: a
-/// `cdylib` is an artifact, not a dependency of the test binary, so a
-/// `cargo test -p centraid-core-ffi --test spike` on its own can run a harness
-/// built against a library from an older commit. When the ladder has since grown
-/// a rung the two halves disagree about `user_version`, `Vault::open` answers
-/// `DowngradeRefused`, and the harness prints `centraid_open failed: -1` —
-/// which reads exactly like a bad path and has cost at least one reviewer an
-/// hour and a wrong accusation of regression.
-///
-/// So the failure message asks the question the reader would: **does the same
-/// vault open in THIS binary?** If it does, the two halves are different builds
-/// and the remedy is a `cargo build`, not a bisect. `cargo xtask gate` already
-/// runs that build before its test step (`gate.rs`), so this bites the bare
-/// `cargo test` loop only — which is where it was found.
-fn stale_library_hint(library_dir: &Path, vault_path: &Path) -> String {
-    use centraid_core_ffi::{CENTRAID_OK, centraid_close, centraid_open};
-
-    let config = format!(
-        r#"{{"path":{:?},"create":false}}"#,
-        vault_path.display().to_string()
-    );
-    let mut handle: *mut centraid_core::Handle = std::ptr::null_mut();
-    // SAFETY: live config bytes and a live out-pointer.
-    let code = unsafe { centraid_open(config.as_ptr(), config.len(), &raw mut handle) };
-    if code != CENTRAID_OK {
-        return format!(
-            "this test binary's own `centraid_open` refuses the same vault with {code}, \
-             so the harness and this binary agree and the fault is a real one — not a \
-             stale library. The reason is in the `centraid_open refused` line above."
-        );
-    }
-    // SAFETY: the handle came from `centraid_open` and is closed exactly once.
-    unsafe { centraid_close(handle) };
-    format!(
-        "THE LIBRARY IS PROBABLY STALE. This test binary opens the same vault fine, so the \
-         `{}` the harness linked against was built from different sources — `cargo test` does \
-         not relink a `cdylib`. Run `cargo build -p centraid-core-ffi` and try again; \
-         `cargo xtask gate` does that for you.",
-        library_dir.join("libcentraid_core_ffi.so").display()
-    )
-}
-
+#[cfg(unix)]
 #[test]
 fn the_c_harness_crosses_the_abi_ten_thousand_times() {
-    let Some(library_dir) = library_dir() else {
-        println!(
-            "SKIPPED: no built cdylib. Run `cargo build -p centraid-core-ffi` first; \
-             the gate's `test` step builds it."
-        );
-        return;
-    };
-    if Command::new("cc").arg("--version").output().is_err() {
-        println!("SKIPPED: no `cc` on this machine");
-        return;
-    }
-
+    let library = super::cdylib();
+    let library_dir = library.parent().expect("the library has a directory");
     let scratch = centraid_ontology::scratch::scratch_dir();
     std::fs::create_dir_all(&scratch).expect("the directory is made");
 
@@ -144,7 +53,7 @@ fn the_c_harness_crosses_the_abi_ten_thousand_times() {
     // A vault with rows in it, so the page is a real page. Founded through the
     // Rust surface: founding is not part of the ABI and the spike measures the
     // ABI.
-    let vault_path = scratch.join("spike-vault.db");
+    let vault_path = scratch.join("spike \"vault\".db");
     {
         let handle = centraid_core::Core::open(centraid_core::CoreConfig::new(&vault_path))
             .expect("a core opens");
@@ -200,15 +109,16 @@ fn the_c_harness_crosses_the_abi_ten_thousand_times() {
     let run = Command::new(&binary)
         .arg(&vault_path)
         .arg(&request_path)
-        .env("LD_LIBRARY_PATH", &library_dir)
+        .env("LD_LIBRARY_PATH", library_dir)
+        .env("DYLD_LIBRARY_PATH", library_dir)
         .output()
         .expect("the harness runs");
     let out = String::from_utf8_lossy(&run.stdout);
     let err = String::from_utf8_lossy(&run.stderr);
     assert!(
         run.status.success(),
-        "the C harness failed:\nstdout: {out}\nstderr: {err}\n{}",
-        stale_library_hint(&library_dir, &vault_path)
+        "the C harness failed with {}:\nstdout: {out}\nstderr: {err}",
+        library.display()
     );
     println!("binding spike — C harness (ci-linux-x64-4c):\n{out}");
 
@@ -248,8 +158,8 @@ fn the_event_path_drains_through_the_abi() {
         scratch.join("vault.db").display().to_string()
     );
     let mut handle: *mut centraid_core::Handle = std::ptr::null_mut();
-    // SAFETY: `config` lives for the call and `handle` is a live local.
     assert_eq!(
+        // SAFETY: `config` lives for the call and `handle` is a live local.
         unsafe { centraid_open(config.as_ptr(), config.len(), &raw mut handle) },
         CENTRAID_OK
     );

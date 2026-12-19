@@ -12,6 +12,11 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from botocore import client as aws
+    from google.cloud import storage as gcs
 
 
 class StorageError(RuntimeError):
@@ -35,21 +40,28 @@ def join(uri: str, *parts: str) -> str:
     return "%s/%s" % (base, tail) if tail else base
 
 
+class Backend(Protocol):
+    def get(self, bucket: str, key: str, dest: str) -> None: ...
+    def put(self, src: str, bucket: str, key: str) -> None: ...
+    def keys(self, bucket: str, prefix: str) -> list[str]: ...
+    def delete(self, bucket: str, key: str) -> None: ...
+
+
 class LocalBackend:
-    def get(self, bucket, key, dest):
+    def get(self, bucket: str, key: str, dest: str) -> None:
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         try:
             shutil.copyfile(key, dest)
         except FileNotFoundError as e:
             raise StorageError("no such file: %s" % key) from e
 
-    def put(self, src, bucket, key):
+    def put(self, src: str, bucket: str, key: str) -> None:
         Path(key).parent.mkdir(parents=True, exist_ok=True)
         tmp = "%s.part" % key
         shutil.copyfile(src, tmp)
         os.replace(tmp, key)
 
-    def keys(self, bucket, prefix):
+    def keys(self, bucket: str, prefix: str) -> list[str]:
         root = Path(prefix)
         if root.is_file():
             return [prefix]
@@ -57,7 +69,7 @@ class LocalBackend:
             return []
         return sorted(str(p) for p in root.rglob("*") if p.is_file() and not p.name.endswith(".part"))
 
-    def delete(self, bucket, key):
+    def delete(self, bucket: str, key: str) -> None:
         try:
             os.remove(key)
         except FileNotFoundError:
@@ -65,25 +77,25 @@ class LocalBackend:
 
 
 class S3Backend:
-    def __init__(self, client=None):
+    def __init__(self, client: aws.BaseClient | None = None):
         self._client = client
 
     @property
-    def client(self):
+    def client(self) -> aws.BaseClient:
         if self._client is None:
             import boto3  # noqa: PLC0415 - only a run that reads s3 needs it
 
             self._client = boto3.client("s3")
         return self._client
 
-    def get(self, bucket, key, dest):
+    def get(self, bucket: str, key: str, dest: str) -> None:
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         self.client.download_file(bucket, key, str(dest))
 
-    def put(self, src, bucket, key):
+    def put(self, src: str, bucket: str, key: str) -> None:
         self.client.upload_file(str(src), bucket, key)
 
-    def keys(self, bucket, prefix):
+    def keys(self, bucket: str, prefix: str) -> list[str]:
         out, token = [], None
         while True:
             kw = {"Bucket": bucket, "Prefix": prefix}
@@ -95,56 +107,56 @@ class S3Backend:
             if not token:
                 return sorted(out)
 
-    def delete(self, bucket, key):
+    def delete(self, bucket: str, key: str) -> None:
         self.client.delete_object(Bucket=bucket, Key=key)
 
 
 class GsBackend:
-    def __init__(self, client=None):
+    def __init__(self, client: gcs.Client | None = None):
         self._client = client
 
     @property
-    def client(self):
+    def client(self) -> gcs.Client:
         if self._client is None:
             from google.cloud import storage  # noqa: PLC0415 - only a run that reads gs needs it
 
             self._client = storage.Client()
         return self._client
 
-    def get(self, bucket, key, dest):
+    def get(self, bucket: str, key: str, dest: str) -> None:
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         self.client.bucket(bucket).blob(key).download_to_filename(str(dest))
 
-    def put(self, src, bucket, key):
+    def put(self, src: str, bucket: str, key: str) -> None:
         self.client.bucket(bucket).blob(key).upload_from_filename(str(src))
 
-    def keys(self, bucket, prefix):
+    def keys(self, bucket: str, prefix: str) -> list[str]:
         return sorted(b.name for b in self.client.list_blobs(bucket, prefix=prefix))
 
-    def delete(self, bucket, key):
+    def delete(self, bucket: str, key: str) -> None:
         self.client.bucket(bucket).blob(key).delete()
 
 
-_BACKENDS = {"": LocalBackend(), "s3": S3Backend(), "gs": GsBackend()}
+_BACKENDS: dict[str, Backend] = {"": LocalBackend(), "s3": S3Backend(), "gs": GsBackend()}
 
 
-def use_backend(scheme: str, backend) -> None:
+def use_backend(scheme: str, backend: Backend) -> None:
     """Replace a scheme's backend (a test's stand-in, or a client with explicit credentials)."""
     _BACKENDS[scheme] = backend
 
 
-def _b(uri):
+def _b(uri: str) -> tuple[Backend, str, str]:
     scheme, bucket, key = split(uri)
     return _BACKENDS[scheme], bucket, key
 
 
-def get_file(uri: str, dest) -> Path:
+def get_file(uri: str, dest: str | Path) -> Path:
     backend, bucket, key = _b(uri)
     backend.get(bucket, key, str(dest))
     return Path(dest)
 
 
-def put_file(src, uri: str) -> None:
+def put_file(src: str | Path, uri: str) -> None:
     backend, bucket, key = _b(uri)
     backend.put(str(src), bucket, key)
 
@@ -154,11 +166,11 @@ def exists(uri: str) -> bool:
     return key in backend.keys(bucket, key)
 
 
-def read_text(uri: str, scratch) -> str:
+def read_text(uri: str, scratch: str | Path) -> str:
     return get_file(uri, Path(scratch) / "read.tmp").read_text(encoding="utf-8")
 
 
-def write_text(uri: str, text: str, scratch) -> None:
+def write_text(uri: str, text: str, scratch: str | Path) -> None:
     tmp = Path(scratch) / "write.tmp"
     tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(text, encoding="utf-8")
@@ -189,7 +201,7 @@ def files(uri: str) -> list[str]:
     return sorted(out)
 
 
-def put_tree(local_dir, uri: str, last: tuple[str, ...] = ()) -> None:
+def put_tree(local_dir: str | Path, uri: str, last: tuple[str, ...] = ()) -> None:
     """Upload every file of `local_dir` under `uri`; the files named in `last` (relative paths) go after all the others, in order."""
     root = Path(local_dir)
     rels = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
@@ -197,7 +209,7 @@ def put_tree(local_dir, uri: str, last: tuple[str, ...] = ()) -> None:
         put_file(root / rel, join(uri, rel))
 
 
-def get_tree(uri: str, local_dir) -> Path:
+def get_tree(uri: str, local_dir: str | Path) -> Path:
     root = Path(local_dir)
     for rel in files(uri):
         get_file(join(uri, rel), root / rel)

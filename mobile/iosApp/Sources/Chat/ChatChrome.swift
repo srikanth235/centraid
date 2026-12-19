@@ -74,12 +74,14 @@ struct ChatDrawerHost: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 if let shown = store.drawer {
-                    Color.black.opacity(0.32)
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .onTapGesture { store.dismissDrawer() }
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
+                    Button { store.dismissDrawer() } label: {
+                        Color.black.opacity(0.32)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
                     RoomView(shown: shown, store: store)
                         .id(shown.instance)
                         .frame(width: min(320, geometry.size.width * 0.85))
@@ -112,13 +114,15 @@ struct ChatDrawerHost: View {
 struct ChatDrawerPanel<Fallback: View>: View {
     let room: Centraid_Core_V1_Room
     let callbacks: RoomCallbacks
-    let searching: Bool
     @ViewBuilder let fallback: () -> Fallback
 
     @AccessibilityFocusState private var focused: Bool
 
     private var blocks: [Centraid_Core_V1_RoomBlock]? {
-        if case .ready(let ready)? = room.state, !searching { return ready.blocks }
+        if room.hasSearch, room.search.open, !room.search.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return nil
+        }
+        if case .ready(let ready)? = room.state { return ready.blocks }
         return nil
     }
 
@@ -127,41 +131,40 @@ struct ChatDrawerPanel<Fallback: View>: View {
             if room.hasSearch {
                 ChatDrawerSearch(search: room.search, callbacks: callbacks)
                     .accessibilityFocused($focused)
+                if room.search.open { RoomSearchHints(search: room.search) }
             }
             if let blocks {
-                ChatDrawerBlocks(blocks: blocks, callbacks: callbacks)
+                ChatDrawerBlocks(blocks: blocks, search: room.search.open ? room.search : nil, callbacks: callbacks)
             } else {
                 fallback()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Surface.page.ignoresSafeArea())
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focused = true }
+        .task(id: room.hasSearch) {
+            guard room.hasSearch else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            focused = true
         }
     }
 }
 
 private struct ChatDrawerBlocks: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
+    let search: Centraid_Core_V1_RoomSearch?
     let callbacks: RoomCallbacks
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var firstSection: Int? {
-        blocks.firstIndex { if case .section? = $0.kind { true } else { false } }
-    }
-
-    private func isFoot(_ index: Int) -> Bool {
-        guard case .actions? = blocks[index].kind, let first = firstSection else { return false }
-        return index > first
-    }
-
     var body: some View {
+        let actions = blocks.indices.filter { if case .actions? = blocks[$0].kind { true } else { false } }
+        let footIndex = actions.count > 1 ? actions.last : nil
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
                     ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                        if !isFoot(index) { blockView(block) }
+                        if index != footIndex { blockView(block) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -169,7 +172,7 @@ private struct ChatDrawerBlocks: View {
             }
             .scrollDismissesKeyboard(.interactively)
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                if isFoot(index), case .actions(let actions)? = block.kind {
+                if index == footIndex, case .actions(let actions)? = block.kind {
                     ForEach(actions.actions, id: \.selectorID) { action in
                         Button { callbacks.tap(action.selectorID) } label: {
                             HStack(spacing: 10) {
@@ -256,21 +259,16 @@ private struct ChatDrawerSearch: View {
     let search: Centraid_Core_V1_RoomSearch
     let callbacks: RoomCallbacks
 
-    @State private var typed = ""
-    @State private var sync = RoomTextSync()
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             CentraidIconView(iconKey: "Search", tint: Surface.meta, size: BandMetrics.searchGlyph).accessibilityHidden(true)
-            TextField(search.placeholder.isEmpty ? KitWords.SEARCH : search.placeholder, text: $typed)
-                .kitType(.row)
-                .foregroundStyle(Surface.ink)
-                .submitLabel(.search)
-                .accessibilityIdentifier(search.selectorID)
-            if !typed.isEmpty {
+            RoomSearchInput(search: search, callbacks: callbacks, focused: $focused)
+            if search.open, !search.closeSelectorID.isEmpty {
                 Button {
-                    typed = ""
-                    if !search.closeSelectorID.isEmpty { callbacks.tap(search.closeSelectorID) }
+                    focused = false
+                    callbacks.tap(search.closeSelectorID)
                 } label: {
                     CentraidIconView(iconKey: "XCircle", tint: Surface.meta, size: 18)
                         .frame(width: 44, height: 44)
@@ -278,21 +276,17 @@ private struct ChatDrawerSearch: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(KitWords.CLOSE_SEARCH)
+                .accessibilityIdentifier(search.closeSelectorID)
             }
         }
         .padding(.leading, 14)
-        .padding(.trailing, typed.isEmpty ? 14 : 0)
+        .padding(.trailing, search.open ? 0 : 14)
         .frame(minHeight: 44)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Surface.fill))
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
-        .onAppear { typed = search.term }
-        .onChange(of: typed) { _, next in
-            guard next != search.term else { return }
-            callbacks.change(search.selectorID, sync.nextSeq(), .text(next))
-        }
-        .onChange(of: search.term) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: search.acceptedSeq, localText: typed) { typed = remote }
+        .onChange(of: focused) { _, active in
+            if active && !search.open { callbacks.tap(search.selectorID) }
         }
     }
 }

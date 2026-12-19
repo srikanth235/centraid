@@ -391,12 +391,7 @@ pub(crate) fn home_refusal(
     parent: Option<&str>,
 ) -> Result<Option<String>> {
     let Some(parent_id) = parent else {
-        let may_be_top: bool = connection.query_row(
-            "SELECT may_be_top FROM entity_kind WHERE code = ?1",
-            [kind.as_str()],
-            |row| row.get(0),
-        )?;
-        if may_be_top {
+        if kind.spec().may_be_top {
             return Ok(None);
         }
         let homes: Vec<String> = connection
@@ -1099,12 +1094,7 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     } else {
         ctx.required_str("title")?.trim().to_owned()
     };
-    // A kind that carries no title (a reading's is empty: the screen formats the figure).
-    let may_be_named: bool = ctx.connection().query_row(
-        "SELECT may_be_named FROM entity_kind WHERE code = ?1",
-        [found.kind.as_str()],
-        |row| row.get(0),
-    )?;
+    let may_be_named = found.kind.spec().may_be_named;
     if !may_be_named && !title.is_empty() {
         return Ok(Some(format!("a {} has no name", found.kind.noun())));
     }
@@ -1249,7 +1239,7 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // A photograph or document captured inside an item comes back only with the item: alone it
     // would land in the library, where it never was.
     if let Some(title) = trashed_home(ctx.connection(), &found.id)?
-        && !may_be_top(ctx.connection(), found.kind)?
+        && !found.kind.spec().may_be_top
     {
         return Ok(Some(format!(
             "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
@@ -1295,14 +1285,6 @@ fn trashed_home(connection: &Connection, id: &str) -> Result<Option<String>> {
             |row| row.get(0),
         )
         .optional()?)
-}
-
-fn may_be_top(connection: &Connection, kind: Kind) -> Result<bool> {
-    Ok(connection.query_row(
-        "SELECT may_be_top FROM entity_kind WHERE code = ?1",
-        [kind.as_str()],
-        |row| row.get(0),
-    )?)
 }
 
 /// Bring one entity back from the trash, and what its trash took with it: the rows that name it
@@ -1528,6 +1510,59 @@ fn empty_trash_cursor(at: i64, n: i64, deferred: bool) -> String {
     format!("{at}\u{1f}{n}\u{1f}{}", u8::from(deferred))
 }
 
+fn trash_candidates(
+    connection: &Connection,
+    due_by: Option<i64>,
+    kinds: &[String],
+    after: Option<(i64, i64, bool)>,
+    limit: i64,
+) -> Result<Vec<(String, i64, i64)>> {
+    use rusqlite::types::Value;
+
+    let mut binds = Vec::new();
+    // Use the expiry index for launch cleanup so a single overdue item never
+    // costs a walk of everything still inside the recovery window.
+    let (time, eligible) = if let Some(now) = due_by {
+        binds.push(Value::Integer(now));
+        ("e.purge_at", "e.purge_at <= ?")
+    } else {
+        ("e.deleted_at", "e.deleted_at IS NOT NULL")
+    };
+    let mut select = format!("SELECT e.id, {time}, e.n FROM entity e WHERE {eligible}");
+    if !kinds.is_empty() {
+        let marks = std::iter::repeat_n("?", kinds.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        select.push_str(&format!(" AND e.kind IN ({marks})"));
+        binds.extend(kinds.iter().cloned().map(Value::Text));
+    }
+    let read = |seek: &str, cursor: &[i64], take: i64| -> Result<Vec<_>> {
+        let sql = format!("{select} {seek} ORDER BY {time}, e.n LIMIT ?");
+        let params = binds
+            .iter()
+            .cloned()
+            .chain(cursor.iter().copied().map(Value::Integer))
+            .chain([Value::Integer(take)]);
+        Ok(connection
+            .prepare(&sql)?
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let Some((at, n, _)) = after else {
+        return read("", &[], limit);
+    };
+    // SQLite can seek a row-value comparison by timestamp alone. Split the
+    // tie from the next range to avoid revisiting the whole timestamp.
+    let mut rows = read(&format!("AND {time} = ? AND e.n > ?"), &[at, n], limit)?;
+    let remaining = limit - rows.len() as i64;
+    if remaining > 0 {
+        rows.extend(read(&format!("AND {time} > ?"), &[at], remaining)?);
+    }
+    Ok(rows)
+}
+
 /// Purge what is in the trash: one kind's (with `with_kind`, a second beside it: a People trash holds people and lists), or every kind's; all of it, or only
 /// what has waited out its window; and, with a `limit`, at most that many
 /// entity rows, children before their holders, saying `more` when
@@ -1556,112 +1591,21 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let kinds = input
         .kinds
         .unwrap_or_else(|| input.kind.into_iter().chain(input.with_kind).collect());
-    let kind_filter_scan = if kinds.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "AND e.kind IN ({})",
-            (1..=kinds.len())
-                .map(|index| format!("?{}", index + 5))
-                .collect::<Vec<_>>()
-                .join(",")
-        )
-    };
     let mut purged = Vec::new();
     let mut more = false;
     let mut deferred = after.as_ref().is_some_and(|(_, _, deferred)| *deferred);
     let mut next_cursor = None;
-    // The doomed are read in chunks, in the order they went to the trash, so a pass of a few
-    // roots reads a few chunks and not the whole trash (a batch of the launch tidy pays for
-    // what it purges, not for what is left).
+    let paged = limit.is_some();
     'pass: loop {
-        let paged = limit.is_some();
-        let mut chunk: Vec<(String, i64, i64)>;
-        let page_has_more;
-        if paged {
-            let mut candidate_params = vec![
-                rusqlite::types::Value::Integer(i64::from(due_only)),
-                rusqlite::types::Value::Integer(ctx.now_ms),
-                rusqlite::types::Value::Null,
-                rusqlite::types::Value::Integer(0),
-                rusqlite::types::Value::Integer(DOOMED_CHUNK + 1),
-            ];
-            candidate_params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
-            let read_candidates = |sql: &str,
-                                   params: Vec<rusqlite::types::Value>|
-             -> Result<Vec<(String, i64, i64)>> {
-                Ok(ctx
-                    .connection()
-                    .prepare(sql)?
-                    .query_map(rusqlite::params_from_iter(params), |row| {
-                        Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?)
-            };
-            if let Some((after_at, after_n, _)) = &after {
-                // SQLite may use only the deleted_at prefix of a row-value cursor predicate.
-                // Read the equal-timestamp suffix and later timestamps as separate index ranges
-                // so a page never rescans prior rows that share the cursor timestamp.
-                let equal_sql = format!(
-                    "SELECT e.id, e.deleted_at, e.n FROM entity e
-                      WHERE e.deleted_at = ?3 AND e.n > ?4
-                        AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
-                      ORDER BY e.n LIMIT ?5"
-                );
-                candidate_params[2] = (*after_at).into();
-                candidate_params[3] = (*after_n).into();
-                chunk = read_candidates(&equal_sql, candidate_params.clone())?;
-                let equal_has_more = chunk.len() > DOOMED_CHUNK as usize;
-                if !equal_has_more && chunk.len() < (DOOMED_CHUNK + 1) as usize {
-                    let remaining = (DOOMED_CHUNK + 1) as usize - chunk.len();
-                    let later_sql = format!(
-                        "SELECT e.id, e.deleted_at, e.n FROM entity e
-                          WHERE e.deleted_at > ?3
-                            AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
-                          ORDER BY e.deleted_at, e.n LIMIT ?5"
-                    );
-                    candidate_params[3] = 0.into();
-                    candidate_params[4] = (remaining as i64).into();
-                    chunk.extend(read_candidates(&later_sql, candidate_params)?);
-                }
-            } else {
-                let sql = format!(
-                    "SELECT e.id, e.deleted_at, e.n FROM entity e
-                      WHERE e.deleted_at IS NOT NULL
-                        AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
-                      ORDER BY e.deleted_at, e.n LIMIT ?5"
-                );
-                chunk = read_candidates(&sql, candidate_params)?;
-            }
-            page_has_more = chunk.len() > DOOMED_CHUNK as usize;
-            chunk.truncate(DOOMED_CHUNK as usize);
-        } else {
-            let sql = format!(
-                "SELECT e.id, e.deleted_at, e.n FROM entity e
-                  WHERE e.deleted_at IS NOT NULL
-                    AND (?1 = 0 OR e.purge_at <= ?2)
-                    AND (?3 IS NULL OR (e.deleted_at, e.n) > (?3, ?4)) {kind_filter_scan}
-                  ORDER BY e.deleted_at, e.n LIMIT ?5"
-            );
-            let mut params = vec![
-                rusqlite::types::Value::Integer(i64::from(due_only)),
-                rusqlite::types::Value::Integer(ctx.now_ms),
-                after
-                    .as_ref()
-                    .map_or(rusqlite::types::Value::Null, |(at, _, _)| (*at).into()),
-                rusqlite::types::Value::Integer(after.as_ref().map_or(0, |(_, n, _)| *n)),
-                rusqlite::types::Value::Integer(DOOMED_CHUNK),
-            ];
-            params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
-            chunk = ctx
-                .connection()
-                .prepare(&sql)?
-                .query_map(rusqlite::params_from_iter(params), |row| {
-                    Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            page_has_more = false;
-        }
+        let mut chunk = trash_candidates(
+            ctx.connection(),
+            due_only.then_some(ctx.now_ms),
+            &kinds,
+            after,
+            DOOMED_CHUNK + i64::from(paged),
+        )?;
+        let page_has_more = chunk.len() > DOOMED_CHUNK as usize;
+        chunk.truncate(DOOMED_CHUNK as usize);
         if chunk.is_empty() {
             if deferred {
                 more = true;
@@ -2141,6 +2085,32 @@ mod purge_bound_tests {
         assert_eq!(
             four_thousand, two_thousand,
             "the limit+1 closure preflight runs the same SQL statements for a holder twice as large"
+        );
+    }
+
+    #[test]
+    fn one_overdue_item_skips_the_rest_of_the_recovery_window() {
+        let (_directory, vault, registry, principal) = world();
+        let account = account_with_lines(&vault, 500);
+        execute(
+            &vault,
+            &registry,
+            &principal,
+            "entity.trash",
+            json!({ "id": account }),
+        );
+        let due = person_with_readings(&vault, 0);
+        let now = vault.clock().now_ms();
+        let (rows, steps) = count_vm_steps(&vault, || {
+            vault
+                .read(|c| super::trash_candidates(c, Some(now), &[], None, DOOMED_CHUNK + 1))
+                .expect("overdue items")
+        });
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, due);
+        assert!(
+            steps < 500,
+            "one expiry visited the rest of the trash: {steps}"
         );
     }
 

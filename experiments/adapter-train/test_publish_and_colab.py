@@ -6,9 +6,14 @@ import io
 import json
 import os
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+
+from adapter_train import config
+from launchers import colab
+import test_hf
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 PUBLISH_PATH = REPO_ROOT / "scripts" / "publish_dataset.py"
@@ -18,94 +23,40 @@ assert _spec and _spec.loader
 publish_dataset = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(publish_dataset)
 
-from launchers import colab  # noqa: E402
-
 
 def _make_dummy_dataset(root: Path) -> None:
-    train_dir = root / "train-repo"
-    heldout_dir = root / "heldout-repo"
-    train_dir.mkdir(parents=True, exist_ok=True)
-    heldout_dir.mkdir(parents=True, exist_ok=True)
-
-    (train_dir / "train.jsonl.zst").write_bytes(b"zst-train")
-    (train_dir / "val.jsonl.zst").write_bytes(b"zst-val")
-    (train_dir / "val.inputs.jsonl.zst").write_bytes(b"zst-val-inputs")
-    (train_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "repo": "train",
-                "version": "v0-test",
-                "git_commit": "deadbeef",
-                "protocol_hash": "a" * 64,
-                "catalog_hash": "b" * 64,
-                "master_seed": 42,
-                "split_counts": {"train": 1, "val": 1},
-                "slice_counts": {"S1": 2},
-                "file_blake3": {
-                    "train.jsonl.zst": "1" * 64,
-                    "val.jsonl.zst": "2" * 64,
-                    "val.inputs.jsonl.zst": "3" * 64,
-                },
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    (heldout_dir / "test.jsonl.zst").write_bytes(b"zst-test")
-    (heldout_dir / "test.inputs.jsonl.zst").write_bytes(b"zst-test-inputs")
-    (heldout_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "repo": "heldout",
-                "version": "v0-test",
-                "git_commit": "deadbeef",
-                "protocol_hash": "a" * 64,
-                "catalog_hash": "b" * 64,
-                "master_seed": 42,
-                "split_counts": {"test": 1},
-                "slice_counts": {"S1": 1},
-                "file_blake3": {
-                    "test.jsonl.zst": "4" * 64,
-                    "test.inputs.jsonl.zst": "5" * 64,
-                },
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-
-class FakeRef:
-    def __init__(self, name: str):
-        self.name = name
-
-
-class FakeRefs:
-    def __init__(self, tags: list[str]):
-        self.tags = [FakeRef(t) for t in tags]
+    for repo in ("train", "heldout"):
+        folder = root / f"{repo}-repo"
+        folder.mkdir()
+        test_hf.write_manifest(folder, repo)
 
 
 class FakeHfApi:
     def __init__(self, existing_tags: dict[str, list[str]] | None = None):
         self.existing_tags = existing_tags or {}
         self.created_repos: list[tuple[str, bool]] = []
-        self.uploads: list[tuple[str, str]] = []
-        self.created_tags: list[tuple[str, str]] = []
+        self.uploads = []
+        self.created_tags = []
+        self.private = True
 
     def create_repo(
         self, repo_id: str, repo_type: str = "dataset", private: bool = True, exist_ok: bool = True
     ):
         self.created_repos.append((repo_id, private))
 
+    def dataset_info(self, repo_id):
+        return types.SimpleNamespace(private=self.private, id=repo_id)
+
     def list_repo_refs(self, repo_id: str, repo_type: str = "dataset"):
-        return FakeRefs(self.existing_tags.get(repo_id, []))
+        tags = [types.SimpleNamespace(name=name) for name in self.existing_tags.get(repo_id, [])]
+        return types.SimpleNamespace(tags=tags, branches=[])
 
-    def upload_folder(self, folder_path: str, repo_id: str, repo_type: str, commit_message: str):
-        self.uploads.append((repo_id, commit_message))
+    def upload_folder(self, folder_path, repo_id, repo_type, commit_message, allow_patterns):
+        self.uploads.append((repo_id, sorted(p.name for p in folder_path.iterdir()), allow_patterns))
+        return types.SimpleNamespace(oid=str(len(self.uploads)) * 40)
 
-    def create_tag(self, repo_id: str, tag: str, repo_type: str):
-        self.created_tags.append((repo_id, tag))
+    def create_tag(self, repo_id, tag, repo_type, revision):
+        self.created_tags.append((repo_id, tag, revision))
 
 
 class PublishDatasetTests(unittest.TestCase):
@@ -157,6 +108,51 @@ class PublishDatasetTests(unittest.TestCase):
                 publish_dataset.publish_to_hf(plan, api=fake_api)
             self.assertIn("immutable tag", str(ctx.exception))
             self.assertEqual(fake_api.uploads, [])
+
+    def test_publish_checks_destinations_and_tags_exact_snapshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_dummy_dataset(root)
+            with self.assertRaisesRegex(publish_dataset.PublishError, "distinct"):
+                publish_dataset.build_publish_plan(root, "v0", "org/data", "ORG/data")
+            plan = publish_dataset.build_publish_plan(root, "v0")
+            api = FakeHfApi()
+            api.private = False
+            with self.assertRaisesRegex(publish_dataset.PublishError, "private"):
+                publish_dataset.publish_to_hf(plan, api)
+            self.assertEqual(api.uploads, [])
+            api.private = True
+            (root / "train-repo" / "notes.txt").write_bytes(b"extra")
+            with self.assertRaisesRegex(publish_dataset.PublishError, "exactly"):
+                publish_dataset.build_publish_plan(root, "v0")
+            publish_dataset.publish_to_hf(plan, api)
+            self.assertEqual(len(api.uploads), 2)
+            for index, (repo_id, files, allowed) in enumerate(api.uploads):
+                self.assertEqual(files, allowed)
+                self.assertNotIn("notes.txt", files)
+                self.assertEqual(api.created_tags[index], (repo_id, "v0", str(index + 1) * 40))
+
+    def test_refuses_symlinks_missing_digests_and_changed_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_dummy_dataset(root)
+            plan = publish_dataset.build_publish_plan(root, "v0")
+            path = root / "heldout-repo" / "test.jsonl.zst"
+            path.write_bytes(b"changed after planning")
+            api = FakeHfApi()
+            with self.assertRaisesRegex(publish_dataset.PublishError, "BLAKE3 mismatch"):
+                publish_dataset.publish_to_hf(plan, api)
+            self.assertFalse(api.uploads)
+            path.unlink()
+            path.symlink_to(root / "train-repo" / "train.jsonl.zst")
+            with self.assertRaisesRegex(publish_dataset.PublishError, "regular files"):
+                publish_dataset.build_publish_plan(root, "v0")
+            manifest = root / "train-repo" / "manifest.json"
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            del data["file_blake3"]["train.jsonl.zst"]
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(publish_dataset.PublishError, "file_blake3"):
+                publish_dataset.build_publish_plan(root, "v0")
 
     def test_never_leaks_hf_token_in_dry_run_output(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -214,6 +210,9 @@ class ColabLauncherTests(unittest.TestCase):
             self.assertIn("flash-linear-attention", plan["script"])
             self.assertIn("causal-conv1d", plan["script"])
             self.assertIn("adapter_train.export", plan["script"])
+            self.assertNotIn("requirements-ci.txt", plan["script"])
+            self.assertIn("torch.cuda.is_available()", plan["script"])
+            self.assertEqual(plan["commands"]["export"][3], "/content/run/outputs/adapter")
             self.assertEqual(len(plan["llama_cpp_commit"]), 40)
 
             buf2 = io.StringIO()
@@ -222,6 +221,16 @@ class ColabLauncherTests(unittest.TestCase):
             self.assertEqual(rc2, 0)
             self.assertTrue((out_dir / "colab_plan.json").is_file())
             self.assertTrue((out_dir / "run_colab.sh").is_file())
+
+    def test_colab_requires_mounted_outputs_for_local_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "job.json"
+            self._write_job(cfg)
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            data["outputs"] = "gs://bucket/adapter"
+            cfg.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(config.ConfigError, "local or mounted"):
+                colab.build_plan(cfg, Path(tmp))
 
     def test_colab_rejects_vision_lora_targets(self):
         with tempfile.TemporaryDirectory() as tmp:

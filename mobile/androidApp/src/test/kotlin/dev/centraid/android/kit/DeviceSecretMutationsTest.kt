@@ -2,6 +2,7 @@ package dev.centraid.android.kit
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -23,13 +24,14 @@ class DeviceSecretMutationsTest {
             val indexWrites = AtomicInteger()
             val firstRead = CountDownLatch(1)
             val releaseFirst = CountDownLatch(1)
+            val secondStarted = CountDownLatch(1)
             val firstOK = AtomicBoolean()
             val secondOK = AtomicBoolean()
             val readNames = {
                 val snapshot = names.get()
                 if (reads.incrementAndGet() == 1) {
                     firstRead.countDown()
-                    releaseFirst.await()
+                    check(releaseFirst.await(10, TimeUnit.SECONDS))
                 }
                 snapshot
             }
@@ -52,6 +54,7 @@ class DeviceSecretMutationsTest {
                 )
             }
             val second = Thread {
+                secondStarted.countDown()
                 secondOK.set(
                     mutations.change(
                         key = "second",
@@ -66,14 +69,16 @@ class DeviceSecretMutationsTest {
             }
             first.start()
             try {
-                firstRead.await()
+                assertTrue(firstRead.await(5, TimeUnit.SECONDS))
                 second.start()
-                while (second.isAlive && second.state != Thread.State.BLOCKED) Thread.yield()
+                assertTrue(secondStarted.await(5, TimeUnit.SECONDS))
+                assertEquals(1, reads.get())
             } finally {
                 releaseFirst.countDown()
-                first.join()
-                if (second.state != Thread.State.NEW) second.join()
+                first.join(5_000)
+                second.join(5_000)
             }
+            assertFalse(first.isAlive || second.isAlive)
             assertTrue(firstKind, firstOK.get())
             assertTrue(firstKind, secondOK.get())
             assertEquals(firstKind, values.keys.toSet(), names.get())

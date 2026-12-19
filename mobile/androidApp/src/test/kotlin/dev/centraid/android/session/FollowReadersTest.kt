@@ -1,6 +1,8 @@
 package dev.centraid.android.session
 
+import android.database.ContentObserver
 import android.database.MatrixCursor
+import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.CalendarContract
 import centraid.core.v1.DeviceResponse
@@ -28,6 +30,33 @@ import org.robolectric.RuntimeEnvironment
 @Config(sdk = [34])
 class FollowReadersTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun failedWatchAndSessionCloseReleaseRegistrationsAndIgnoreLateCallbacks() {
+        val first = Uri.parse("content://example/first")
+        val denied = Uri.parse("content://example/denied")
+        val registered = mutableSetOf<ContentObserver>()
+        val watches = PhoneWatches(
+            register = { uri, observer ->
+                if (uri == denied) throw SecurityException()
+                registered.add(observer)
+            },
+            unregister = { registered.remove(it) },
+        )
+        var changes = 0
+        assertThrows(SecurityException::class.java) {
+            watches.start("files", listOf(first, denied)) { changes++ }
+        }
+        assertTrue(registered.isEmpty())
+        assertTrue(watches.start("files", listOf(first)) { changes++ })
+        val observer = registered.single()
+        observer.onChange(false)
+        watches.close()
+        observer.onChange(false)
+        assertEquals(1, changes)
+        assertFalse(watches.start("files", listOf(first)) { changes++ })
+        assertTrue(registered.isEmpty())
+    }
 
     @Test
     fun failedStoreQueryCannotBecomeAnEmptyCompleteSnapshot() {

@@ -70,6 +70,18 @@ fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
     }
 }
 
+#[test]
+fn health_enrolment_sends_the_complete_default_selection_to_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let effect = enrol_store(&handle, "health");
+    let Some(wire::shell_effect::Kind::StoreRead(request)) = effect.kind else {
+        panic!("expected a Health read");
+    };
+    assert_eq!(request.chosen, centraid_core::follow::HEALTH_TYPES);
+    assert!(request.chosen.iter().any(|code| code == "workouts"));
+}
+
 fn enrol(handle: &Handle) -> wire::ShellEffect {
     enrol_store(handle, "contacts")
 }

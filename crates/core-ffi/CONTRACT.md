@@ -1,6 +1,6 @@
 # The C ABI contract
 
-Five symbols. Ten clauses. **Each clause has a test** in `tests/contract.rs`, named after the clause, and the test calls through the C symbols — both directly as `extern "C"` functions and, for one, through `libloading` on the built `cdylib`, so the exported names are what a shell links.
+The [contract tests](tests/contract.rs) exercise the five C functions. The [symbol tests](tests/suite/symbols.rs) check the exports of the built library and the committed header.
 
 This file is normative. A shell author reads it once and then relies on it; nothing here may be relaxed without a shell change, which is why every clause has a reason rather than only a rule.
 
@@ -26,7 +26,7 @@ _Why:_ Rust's allocator is not the C one, and on Windows it is not even in the s
 
 `len` is a parameter rather than tracked because the allocator needs the layout to deallocate. A length header inside the buffer would offset the bytes the shell reads from the pointer it was handed — a mistake every shell makes once.
 
-**A null `buf` is a no-op**, so a caller need not branch on the timeout case.
+Before every call or event poll, initialize the buffer pointer to null and the length to zero. Release every non-null result even when the status signals failure. `centraid_free` accepts null. Each output slot must be separate, aligned, writable, and disjoint from the request and handle.
 
 Test: `buffers_are_callee_allocated_and_released_only_through_free`
 
@@ -58,7 +58,15 @@ Test: `every_request_carries_a_request_id_and_cancel_names_one`
 
 ## 4a. The open configuration is JSON, and one of its keys is a secret
 
-`centraid_open` reads `config`/`len` as UTF-8 JSON:
+`centraid_open` reads `config`/`len` as UTF-8 JSON. A phone supplies a `shelf` directory. The library routes vault operations to the front vault and ignores `path`, `create` and `vault` in this mode. A debug build may supply a demo seed through `devSeed`.
+
+```json
+{ "shelf": "/…/vaults", "expectedIdentity": "<artifact digest>" }
+```
+
+Both modes accept `uiThreadName`, `expectedIdentity` and `restoreDamaged`. Set `restoreDamaged` to true to obtain a recovery handle without opening the damaged vault. It defaults to false. Never log either configuration.
+
+A caller opening one vault supplies its file path.
 
 ```json
 {
@@ -70,7 +78,7 @@ Test: `every_request_carries_a_request_id_and_cancel_names_one`
 }
 ```
 
-`path` is the only required key. `create` defaults to `true` — a shell that names a path and says nothing else is founding a vault there — and `false` opens only a file that exists, which is what a shell opening the file a restore is about to write passes. `expectedIdentity` is clause 9's stale-core refusal, made before a handle exists. `vault` is the secret, and §4b is about it.
+In single-vault mode `path` is the only required key. `create` defaults to `true` — a shell that names a path and says nothing else is founding a vault there — and `false` opens only a file that exists, which is what a shell opening the file a restore is about to write passes. `expectedIdentity` is clause 9's stale-core refusal, made before a handle exists. `vault` is the secret, and §4b is about it.
 
 **Three keys a shell may still send are ignored, never refused.** `role` named one of three kinds of core and there is one ([#1029](https://github.com/srikanth235/centraid/issues/1029) §1); `pairing` was the enrolment record an iroh endpoint was checked against at open, and `device` the device key a pair or a restore minted — a gateway now knows a phone by the bearer token its pairing minted, which the device secret store keeps (below) ([#1080](https://github.com/srikanth235/centraid/issues/1080)). An older shell against a newer core is the version-skew case the handshake exists for, and refusing the open over a stale key would turn it into a product that will not start.
 
@@ -88,7 +96,7 @@ Test: `a_configuration_defaults_to_founding_and_an_explicit_choice_wins` (`src/m
 
 _Why the shell holds it and this library does not:_ a secret belongs in the platform's secure store, and this one most of all. The scrypt-wrapped recovery kit was deleted under [#1029](https://github.com/srikanth235/centraid/issues/1029) §5 with one sentence — "a file that carries keys is a file that can be copied" — and a core that invented a key file beside the vault it protects would put the one unrecoverable secret in a place no shell asked for and no backup excludes. It belongs in the iOS Keychain or the Android Keystore, and it is borrowed for the length of `centraid_open` like every other input (clause 2). The device state beside the vault (`<stem>.state.db`) holds gateway rows (`EndpointId`, optional `relay_url`, direct `addrs`), never a key and never a token.
 
-**A gateway token crosses the same way, through the device secret store, and the core writes it nowhere** (#1191 B15, the [backup skill's phone page](../../.claude/skills/backup/phone.md), "Credentials"). There is no open-configuration key for it: the screens layer (shared by both shells) keeps it in the device store through `SecretBatch` (store `DEVICE` only, never `SYNCED`), under the key `gateway-token.<vault_id hex>.<gateway_id hex>`, value the token as 64 lowercase hex characters (both `vault_id` and `gateway_id` are 64 lowercase hex), never empty (an empty set deletes).
+**A gateway token crosses the same way, through the device secret store, and the core writes it nowhere** (#1191 B15, the [backup skill's phone page](../../.agents/skills/backup/phone.md), "Credentials"). There is no open-configuration key for it: the screens layer (shared by both shells) keeps it in the device store through `SecretBatch` (store `DEVICE` only, never `SYNCED`), under the key `gateway-token.<vault_id hex>.<gateway_id hex>`, value the token as 64 lowercase hex characters (both `vault_id` and `gateway_id` are 64 lowercase hex), never empty (an empty set deletes).
 
 - **Pair:** `PairResponse.tokens` carries the minted token. The core has already written the `gateway` row and holds the token in memory; the pairing screen writes the token (`OP_SET`) at once. A write the store refuses leaves the pairing working until the process dies, then `pair_again`.
 - **Restore:** `RestoreResponse.tokens` carries one token per claim. Each is written (`OP_SET`) and read back with that vault's key metadata before the vault is opened and brought forward.
@@ -181,7 +189,7 @@ Test: `the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone` (a
 
 ## 4h. The app plane's doors: rooms, notifications, the device store, follows and the share-in drain
 
-Six request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. The meaning of each field is in [app-plane](../../.claude/skills/change/app-plane.md); this clause fixes how they behave across the boundary.
+Six request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. See the [app boundary](../../.agents/skills/change/app-plane.md) for ownership and the [protocol](../api-proto/proto/centraid/core/v1/) for field definitions.
 
 **A room is shown by key and answered whole.** `RoomRequest.open{key, tab, root}` pushes the room named by `key` on `tab` (or, with `root`, replaces the tab's stack); `send{instance, event}` is one `RoomEvent` of the room on top. Both answer a `RoomResponse` of `RoomShown`s: the room now on top, its `depth` and how to move to it (`transition`). A scroll report, a stale selector or an edit the field already holds answers none. An unknown key or instance is `INVALID_REQUEST`. When a commit reaches a room's reads, Rust pushes the same `RoomShown` as `Event.room` (transition `RELOAD`); a reload never re-sends `restore`. A shell sends a tap on `header.back.selector_id` for back, and addresses nothing but selectors.
 
@@ -195,15 +203,11 @@ Six request kinds and two events, all on `centraid_call` and `centraid_next_even
 
 ## 5. `next_event` surfaces bounded-queue backpressure as a health event
 
-The event queue is bounded at 1024 and **drops nothing**. When it fills, sync stalls and a `HealthEvent { stalled: true, queue_depth, capacity, behind }` reaches the shell — later, on the first slot a drain frees, if the queue is full of change events, because a change event may not be dropped to make room for the report.
+The event queue holds 1024 events. When full, it reports a stall through a `HealthEvent` with `stalled` set. The report waits for the first free slot if no pending health sample can be replaced. Detached producers wait for capacity or close.
 
-_Why:_ a dropped change event is a screen that stays wrong until something else happens to touch the same row, which may be never. Slow is a state a member can be told about; wrong is not.
-
-`behind` is a distance in **log positions**, not rows and not seconds.
+Writers holding the vault and callbacks on the reader thread cannot wait for the reader. They share a bounded reserve of 1024 deferred events in arrival order. Wakes coalesce, and more than 1024 distinct pending photo keys invalidate the entire photo table. Notification refresh waits until the reader has consumed the events ahead of it. If both the queue and the reserve fill with distinct events, the next poll reports `PANICKED` with a diagnostic and poisons the handle. The shell must reopen it.
 
 **What pushes.** A successful command offers one `ChangeEvent { table, pk_set }` per table its commit changed, through `crates/core`'s `ChangeFeed`. The commit hook reports table names, so these events carry an empty `pk_set`, meaning **re-read the whole table**. A fetched photograph's bytes offer its photograph ids instead. Coalescing preserves a whole-table invalidation in either arrival order: keyed events cannot narrow it. Backup-state requests also offer a `backup` table invalidation, including requests carrying an explicit caller id and passes that stop partway through.
-
-When the queue is full the producer WAITS and retries rather than dropping, which is the stall this clause names; a closed handle ends the wait, because a core being closed under a running pass is what `centraid_close` does.
 
 Test: `next_event_surfaces_bounded_queue_backpressure_as_a_health_event`; `crates/core/src/events.rs` and `crates/core/src/handle.rs` cover coalescing and command/ledger producers.
 
@@ -219,7 +223,7 @@ Test: `a_timeout_allocates_nothing`
 
 `centraid_close` releases every thread parked in `centraid_next_event`, which returns `CLOSED` (-3) once the events already accepted have been handed out. A close is **not** a discard: accepted events come out first.
 
-An entered event read keeps its own shared-state owner through waiting and screen callbacks. Releasing the caller's boxed handle does not free state an entered read is still using.
+The reader clones the shared owner on entry, before waiting or invoking screen callbacks. Keep the original handle live until that clone completes. If the shell cannot establish that polling has entered the wait, stop the poll loop and join the reader before closing. Finish outstanding requests and prevent new entries before calling `centraid_close`.
 
 After `close` the handle pointer is **dangling**. A shell must null its own copy; no ABI can make a use-after-free safe. `close` on a null pointer is `BAD_ARGUMENT`, and `close` twice on the same pointer is undefined — that is a statement about C and not a gap in this library.
 
@@ -233,21 +237,15 @@ Test: `calls_after_close_return_a_typed_error`
 
 ## 9. A Rust panic never crosses the boundary
 
-Every entry point is wrapped in `catch_unwind`. A caught panic becomes an error response carrying `ERROR_CODE_INTERNAL` and a **diagnostic id**, returns `PANICKED` (-4), and **poisons the handle**: every later call returns `PANICKED` with the same diagnostic id, so the shell restarts the core deliberately rather than carrying on over state nobody can vouch for.
+Every entry point catches unwinding panics. A panic while dispatching or encoding a request or event poisons the handle, returns `PANICKED` (-4), and normally supplies an `ERROR_CODE_INTERNAL` envelope. The first diagnostic ID stays with the handle. The shell must restart the core even if reporting the failure also panics and no envelope could be returned.
 
-_Why:_ unwinding into C is undefined behaviour. And the poison is not belt-and-braces — a panic means an invariant this library believed did not hold, and the next call would be running on state that violates it.
-
-The **first** panic is the one filed. A later one is a symptom of running on poisoned state, and overwriting would lose the cause.
-
-A panic in `centraid_open` returns `PANICKED` and hands back **no handle**: there is nothing to poison, and a handle the caller never received cannot be restarted.
+A panic during `centraid_open` returns `PANICKED` without publishing a handle. A panic during `centraid_close` returns `PANICKED` and consumes the handle. The void `centraid_free` has no error channel. Never retry a release. These guards cannot recover from process aborts or invalid caller pointers.
 
 **A damaged vault is its own status.** `centraid_open` returns `VAULT_DAMAGED` (-6) when the vault file fails its quick check or has a page SQLite cannot read, writes no handle and leaves the file untouched, so a shell can offer a restore instead of dead-ending on `BAD_ARGUMENT` (-1). Only `open` returns it; `call` carries the same fact as `ERROR_CODE_VAULT_DAMAGED`. The table grew by one code at the end and every other code keeps its value. Test: `a_damaged_vault_at_open_is_vault_damaged_through_the_abi`.
 
 **The fault door.** A shell that cannot make this library panic cannot test its own handling of it. The `debug-fault` cargo feature makes an `act` on app `debug`, action `panic` (`DEBUG_FAULT_APP`, `DEBUG_FAULT_ACTION`) panic inside `Handle::call`; it rides an existing request rather than a sixth symbol, because clause 10 says five symbols and means it, and a shell that needed a sixth to test the fifth would have a sixth in production. It is absent from every release profile, exports nothing, and a default build answers that act as one on an app it does not carry ([#1020](https://github.com/srikanth235/centraid/issues/1020) wave 3, lane E finding 4).
 
-Its first run found that `centraid_next_event` did **not** check the poison: the queue was empty, so it answered `TIMEOUT` (-5), which is a normal answer — a shell whose core had panicked would have polled a dead core once a second forever. Fixed in `crates/core`'s `next_event`; a poisoned handle refuses at every entry point, which is what the paragraph above claims.
-
-Tests: `a_rust_panic_never_crosses_the_boundary`, `a_real_panic_inside_call_poisons_the_handle_through_the_abi` (needs `--features debug-fault`), `the_fault_door_is_absent_from_a_default_build`
+The unit tests `a_panicking_open_diagnostic_leaves_the_handle_untouched` and `guarded_operation_contains_panics_while_releasing_the_payload` cover diagnostic failures. The contract tests cover sticky poison on requests and events in `a_rust_panic_never_crosses_the_boundary` and `a_real_panic_inside_call_poisons_the_handle_through_the_abi` (requires `--features debug-fault`). The default build runs `the_fault_door_is_absent_from_a_default_build`.
 
 ## 10. Exactly five symbols are exported
 

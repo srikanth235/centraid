@@ -42,6 +42,34 @@ fn page(handle: &Handle, key: &str) -> String {
 }
 
 #[test]
+fn a_month_cell_uses_the_day_suggestion_instead_of_reserving_midnight() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "month-create");
+    let calendar = open(&handle, "calendar", true);
+    tap(&handle, calendar.instance, "key/view/menu/month");
+    let create = wire::RoomCanvasEvent {
+        selector_id: "cal/grid".into(),
+        kind: Some(wire::room_canvas_event::Kind::CalendarCreate(
+            wire::RoomCalendarCreateAt {
+                day: "2026-12-31".into(),
+                ..Default::default()
+            },
+        )),
+    };
+    let response = crate::room_support::room_call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: calendar.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Canvas(create)),
+            }),
+        }),
+    );
+    let editor = first(response);
+    assert!(format!("{:?}", editor.room).contains("2026-12-31T09:00"));
+}
+
+#[test]
 fn an_explicit_calendar_slot_survives_the_route_into_the_editor() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "slot");

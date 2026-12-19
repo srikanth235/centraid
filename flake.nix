@@ -98,6 +98,7 @@
               # Bun and Node run the static-site bundle and smoke scripts.
               pkgs.bun
               pkgs.nodejs_24
+              pkgs.python311
 
               pkgs.git
               pkgs.curl

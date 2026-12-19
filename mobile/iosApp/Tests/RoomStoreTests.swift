@@ -812,6 +812,20 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: final), old)
     }
 
+    func testCancelledWorkerDoesNotHashAnInstalledModel() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("installed model".utf8).write(to: file)
+        let worker = BlockingIO("test-digest")
+        XCTAssertNotNil(ChatModelDownloader.sha256(of: file))
+        let task = Task { @MainActor in
+            await worker.run { ChatModelDownloader.sha256(of: file) }
+        }
+        task.cancel()
+        let digest = await task.value
+        XCTAssertNil(digest)
+    }
+
     func testModelWaitRejectsCancellationBeforeStartingTransfer() async {
         let asset = ChatAsset(
             vision: false, url: "https://models.example/model.bin", fileName: "cancel-fixture.bin",

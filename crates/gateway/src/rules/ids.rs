@@ -186,7 +186,7 @@ hex_id!(
 
 hex_id!(
     /// A PAIRING SECRET: 16 random bytes `pair` prints into the QR, good for
-    /// one vault, once, for 24 hours. The gateway keeps only [`SecretHash`].
+    /// one vault, once, for one hour. The gateway keeps only [`SecretHash`].
     Secret,
     16,
     secret

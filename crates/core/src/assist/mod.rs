@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::exec::SlotValue;
@@ -31,10 +30,10 @@ use centraid_assist::suggest::suggest_in;
 use centraid_assist::turn::{CommitOutcome, TurnEngine, TurnEvent, TurnOutcome};
 
 use crate::error::{CoreError, Result};
+use crate::events::EventQueue;
 use crate::handle::HandleState as Handle;
 
 const MAX_SESSIONS: usize = 8;
-const EVENT_PATIENCE: Duration = Duration::from_secs(3);
 
 const VALID_SCOPES: [&str; 8] = [
     "reminders",
@@ -76,19 +75,21 @@ pub(crate) struct Slot {
     pub(crate) last_chips: Mutex<Vec<Chip>>,
     pub(crate) last_pending_wire: Mutex<Option<wire::AssistPending>>,
     pub(crate) last_tz: Mutex<String>,
-    pub(crate) cancel: Mutex<CancelFlag>,
-    pub(crate) running: AtomicBool,
+    active: Mutex<Option<CancelFlag>>,
     pub(crate) thread: Mutex<Option<String>>,
     pub(crate) last_attachments: Mutex<Vec<store::AttachmentRef>>,
     pub(crate) last_saved: AtomicBool,
     last_ordinal: AtomicI64,
 }
 
-struct Running<'a>(&'a AtomicBool);
+struct Running {
+    slot: Arc<Slot>,
+    cancel: CancelFlag,
+}
 
-impl Drop for Running<'_> {
+impl Drop for Running {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        *locked(&self.slot.active) = None;
     }
 }
 
@@ -98,9 +99,25 @@ struct Sessions {
     slots: BTreeMap<u64, Arc<Slot>>,
 }
 
+struct ModelLoad {
+    owner: std::sync::Weak<Hub>,
+    request: wire::AssistLoadRequest,
+    delivering: Option<wire::AssistStatus>,
+}
+
+pub(crate) struct LoadDelivery<'a>(&'a Hub);
+
+impl Drop for LoadDelivery<'_> {
+    fn drop(&mut self) {
+        *locked(&self.0.loading) = None;
+    }
+}
+
 /// Handle-owned assistant sessions, model host slot, and bundle file state.
 pub struct Hub {
     host: Mutex<Arc<ModelHost>>,
+    loading: Mutex<Option<ModelLoad>>,
+    warming: Mutex<()>,
     sessions: Mutex<Sessions>,
     pub(crate) files: files::State,
     mock: AtomicBool,
@@ -117,6 +134,8 @@ impl Hub {
     pub fn new() -> Self {
         Self {
             host: Mutex::new(Arc::new(ModelHost::without_engine())),
+            loading: Mutex::new(None),
+            warming: Mutex::new(()),
             sessions: Mutex::new(Sessions::default()),
             files: files::State::with_manifest(dev_manifest::wanted()),
             mock: AtomicBool::new(mock_wanted()),
@@ -161,7 +180,7 @@ impl Hub {
         locked(&self.sessions)
             .slots
             .values()
-            .any(|slot| slot.running.load(Ordering::SeqCst))
+            .any(|slot| locked(&slot.active).is_some())
     }
 
     pub fn use_host(&self, host: Arc<ModelHost>) {
@@ -179,8 +198,16 @@ impl Hub {
         thread: Option<String>,
         initial_chips: Vec<Chip>,
         last_ordinal: Option<i64>,
-    ) -> u64 {
+    ) -> Result<u64> {
         let mut sessions = locked(&self.sessions);
+        if sessions.slots.len() == MAX_SESSIONS {
+            let idle = sessions
+                .slots
+                .iter()
+                .find_map(|(id, slot)| locked(&slot.active).is_none().then_some(*id))
+                .ok_or_else(|| invalid("all chats are busy"))?;
+            sessions.slots.remove(&idle);
+        }
         sessions.last += 1;
         let id = sessions.last;
         sessions.slots.insert(
@@ -190,28 +217,41 @@ impl Hub {
                 last_chips: Mutex::new(initial_chips),
                 last_pending_wire: Mutex::new(None),
                 last_tz: Mutex::new("UTC".to_owned()),
-                cancel: Mutex::new(CancelFlag::new()),
-                running: AtomicBool::new(false),
+                active: Mutex::new(None),
                 last_saved: AtomicBool::new(thread.is_some()),
                 last_ordinal: AtomicI64::new(last_ordinal.unwrap_or(-1)),
                 thread: Mutex::new(thread),
                 last_attachments: Mutex::new(Vec::new()),
             }),
         );
-        while sessions.slots.len() > MAX_SESSIONS {
-            let idle = sessions
-                .slots
-                .iter()
-                .find(|(_, slot)| !slot.running.load(Ordering::SeqCst))
-                .map(|(id, _)| *id);
-            match idle {
-                Some(oldest) => {
-                    sessions.slots.remove(&oldest);
-                }
-                None => break,
+        Ok(id)
+    }
+
+    fn reserve(&self, id: u64) -> Result<Option<Running>> {
+        let sessions = locked(&self.sessions);
+        let slot = sessions
+            .slots
+            .get(&id)
+            .ok_or_else(|| invalid("no such chat"))?;
+        let mut active = locked(&slot.active);
+        if active.is_some() {
+            return Ok(None);
+        }
+        let cancel = CancelFlag::new();
+        *active = Some(cancel.clone());
+        Ok(Some(Running {
+            slot: Arc::clone(slot),
+            cancel,
+        }))
+    }
+
+    pub(crate) fn cancel_all(&self) {
+        *locked(&self.loading) = None;
+        for slot in locked(&self.sessions).slots.values() {
+            if let Some(cancel) = locked(&slot.active).as_ref() {
+                cancel.cancel();
             }
         }
-        id
     }
 
     pub(crate) fn slot(&self, id: u64) -> Option<Arc<Slot>> {
@@ -231,8 +271,24 @@ fn mock_wanted() -> bool {
 
 impl Handle {
     #[must_use]
-    pub const fn assist(&self) -> &Hub {
+    pub fn assist(&self) -> &Hub {
         &self.assist
+    }
+
+    pub(crate) fn begin_load_delivery(
+        &self,
+        status: &wire::AssistStatus,
+    ) -> Option<LoadDelivery<'_>> {
+        let foreground = self.foreground_if_shelved();
+        let owner = foreground.as_deref().unwrap_or(self);
+        let mut loading = locked(&self.assist.loading);
+        let current = loading.as_mut()?;
+        if owner.is_closed() || !current.owner.ptr_eq(&Arc::downgrade(&owner.assist)) {
+            *loading = None;
+            return None;
+        }
+        current.delivering = Some(*status);
+        Some(LoadDelivery(&self.assist))
     }
 }
 
@@ -324,22 +380,20 @@ fn response(kind: wire::assist_response::Kind) -> wire::AssistResponse {
     wire::AssistResponse { kind: Some(kind) }
 }
 
-fn emit(handle: &Handle, session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) {
-    let event = wire::Event {
+fn assist_event(session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) -> wire::Event {
+    wire::Event {
         kind: Some(wire::event::Kind::Assist(wire::AssistEvent {
             session_id,
             turn_id,
             kind: Some(kind),
         })),
-    };
-    let queue = handle.events();
-    let started = Instant::now();
-    while !queue.push(event.clone()) {
-        if handle.is_closed() || started.elapsed() > EVENT_PATIENCE {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+fn emit(handle: &Handle, session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) {
+    handle
+        .events()
+        .respond(assist_event(session_id, turn_id, kind));
 }
 
 fn file_bytes(path: &str) -> u64 {
@@ -349,11 +403,7 @@ fn file_bytes(path: &str) -> u64 {
     std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
-fn status_response(
-    host: &ModelHost,
-    model_path: &str,
-    projector_path: &str,
-) -> wire::AssistResponse {
+fn model_status(host: &ModelHost, model_path: &str, projector_path: &str) -> wire::AssistStatus {
     let model_bytes = file_bytes(model_path);
     let projector_bytes = file_bytes(projector_path);
     let engine = host.engine();
@@ -375,12 +425,12 @@ fn status_response(
     } else {
         wire::AssistVisionState::Absent
     };
-    response(wire::assist_response::Kind::Status(wire::AssistStatus {
+    wire::AssistStatus {
         state: state as i32,
         model_bytes,
         vision: vision as i32,
         projector_bytes,
-    }))
+    }
 }
 
 fn refusal_response(
@@ -389,14 +439,12 @@ fn refusal_response(
     turn_id: u64,
     reason: wire::AssistRefusalReason,
     detail: String,
-    saved: Option<&store::Saved>,
-    emit_event: bool,
 ) -> wire::AssistResponse {
     let refusal = wire::AssistRefusal {
         reason: reason as i32,
         detail,
     };
-    if emit_event {
+    if reason != wire::AssistRefusalReason::Busy {
         emit(
             handle,
             session_id,
@@ -406,8 +454,7 @@ fn refusal_response(
     }
     response(wire::assist_response::Kind::Sent(wire::AssistSent {
         outcome: Some(wire::assist_sent::Outcome::Refused(refusal)),
-        thread_id: saved.map_or_else(String::new, |s| s.thread_id.clone()),
-        thread_title: saved.map_or_else(String::new, |s| s.title.clone()),
+        ..Default::default()
     }))
 }
 
@@ -441,38 +488,21 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
     };
     let hub = &handle.assist;
     match kind {
-        K::Status(asked) => Ok(status_response(
+        K::Status(asked) => Ok(response(wire::assist_response::Kind::Status(model_status(
             &hub.host(),
             &asked.model_path,
             &asked.projector_path,
-        )),
+        )))),
         K::Load(asked) if asked.detach => load_detached(handle, asked),
-        K::Load(asked) => {
-            let host = hub.host();
-            let paths = BundlePaths {
-                base_path: PathBuf::from(&asked.model_path),
-                mmproj_path: (!asked.projector_path.is_empty())
-                    .then(|| PathBuf::from(&asked.projector_path)),
-                adapter_path: (!asked.adapter_path.is_empty())
-                    .then(|| PathBuf::from(&asked.adapter_path)),
-                kv_cache_dir: (!asked.cache_dir.is_empty())
-                    .then(|| PathBuf::from(&asked.cache_dir)),
-            };
-            let loaded = hub.files.load(&host, paths).map_err(invalid)?;
-            Ok(status_response(
-                &host,
-                &loaded.base_path.to_string_lossy(),
-                loaded
-                    .mmproj_path
-                    .as_deref()
-                    .and_then(Path::to_str)
-                    .unwrap_or_default(),
-            ))
-        }
+        K::Load(asked) => Ok(response(wire::assist_response::Kind::Status(load_model(
+            hub, asked,
+        )?))),
         K::Unload(_) => {
             let host = hub.host();
             host.unload();
-            Ok(status_response(&host, "", ""))
+            Ok(response(wire::assist_response::Kind::Status(model_status(
+                &host, "", "",
+            ))))
         }
         K::Start(asked) if !asked.thread_id.is_empty() => {
             let reopened =
@@ -487,7 +517,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 Some(asked.thread_id.clone()),
                 initial_chips,
                 reopened.last_assistant_ordinal,
-            );
+            )?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -502,7 +532,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 scope_app: scope.clone(),
                 ..SessionState::default()
             };
-            let session_id = hub.start_with(state, None, Vec::new(), None);
+            let session_id = hub.start_with(state, None, Vec::new(), None)?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -511,8 +541,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 },
             )))
         }
-        K::Send(asked) if asked.detach => send_detached(handle, asked),
-        K::Send(asked) => send(handle, asked, false),
+        K::Send(asked) => send(handle, asked),
         K::ChipTap(asked) => chip_tap(handle, asked),
         K::Confirm(asked) => confirm(handle, asked),
         K::Dismiss(asked) => dismiss(handle, asked),
@@ -527,12 +556,17 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let facts = files::Facts::of(asked.facts.as_ref());
             let intent =
                 wire::AssistIntent::try_from(asked.intent).unwrap_or(wire::AssistIntent::Status);
-            let mut plan = hub.files.plan(
-                &asked.models_dir,
-                &facts,
-                intent,
-                files::Data::of(asked.mobile_data),
-            );
+            let mut plan = hub
+                .files
+                .plan(
+                    &asked.models_dir,
+                    &facts,
+                    intent,
+                    files::Data::of(asked.mobile_data),
+                )
+                .map_err(|error| CoreError::Unavailable {
+                    reason: format!("cannot inspect the model directory: {error}"),
+                })?;
             plan.busy = hub.turn_running();
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
@@ -552,8 +586,10 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Cancel(asked) => {
-            if let Some(slot) = hub.slot(asked.session_id) {
-                locked(&slot.cancel).cancel();
+            if let Some(slot) = hub.slot(asked.session_id)
+                && let Some(cancel) = locked(&slot.active).as_ref()
+            {
+                cancel.cancel();
             }
             Ok(response(wire::assist_response::Kind::Ack(
                 wire::AssistAck {},
@@ -596,66 +632,191 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
     }
 }
 
-/// A room's send: checked here, run on the core's own thread, told only through events.
-fn send_detached(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::AssistResponse> {
-    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
-    if handle.assist.slot(session_id).is_none() {
-        return Err(invalid("no such chat"));
-    }
+fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::AssistResponse> {
     if !asked.regenerate && asked.text.trim().is_empty() {
         return Err(invalid("a message with no text"));
     }
     attach::validate(&asked.attachments)?;
-    let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
-    let asked = asked.clone();
-    std::thread::spawn(move || {
-        if let Err(error) = send(&owned, &asked, true) {
-            emit(
-                &owned,
+    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
+    let running = handle.assist.reserve(session_id)?;
+    if handle.is_closed() {
+        return Err(CoreError::Closed);
+    }
+    let busy = wire::AssistRefusalReason::Busy;
+    if !asked.detach {
+        let Some(running) = running else {
+            return Ok(refusal_response(
+                handle,
                 session_id,
                 turn_id,
-                wire::assist_event::Kind::Failed(wire::AssistRefusal {
-                    reason: wire::AssistRefusalReason::Unspecified as i32,
-                    detail: error.to_string(),
-                }),
-            );
+                busy,
+                String::new(),
+            ));
+        };
+        let reply = run_turn(handle, asked, &running)?;
+        return Ok(reply.finish(&handle.events(), asked, running));
+    }
+
+    if let Some(running) = running {
+        let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
+        let asked = asked.clone();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_turn(&owned, &asked, &running)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(CoreError::Invariant {
+                        context: "chat turn panicked".to_owned(),
+                    })
+                })
+                .unwrap_or_else(|error| {
+                    Reply::refused(wire::AssistRefusalReason::Unspecified, error.to_string())
+                });
+                let queue = owned.events();
+                drop(owned);
+                reply.finish(&queue, &asked, running);
+            })
+            .map_err(|error| CoreError::Invariant {
+                context: format!("cannot start a chat turn: {error}"),
+            })?;
+    } else {
+        let failed = wire::assist_event::Kind::Failed(wire::AssistRefusal {
+            reason: busy as i32,
+            detail: String::new(),
+        });
+        // A busy retry owns no worker. Never acknowledge it without a queued refusal.
+        if !handle
+            .events()
+            .push(assist_event(session_id, turn_id, failed))
+        {
+            return Err(invalid("a turn is still running in that chat"));
         }
-    });
+    }
     Ok(response(wire::assist_response::Kind::Sent(
         wire::AssistSent::default(),
     )))
 }
 
-fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wire::AssistResponse> {
-    let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
-    let asked = wire::AssistLoadRequest {
-        detach: false,
-        ..asked.clone()
-    };
-    std::thread::spawn(move || {
-        let status = match answer(
-            &owned,
-            &wire::AssistRequest {
-                kind: Some(wire::assist_request::Kind::Load(asked.clone())),
-            },
-        ) {
-            Ok(wire::AssistResponse {
-                kind: Some(wire::assist_response::Kind::Status(status)),
-            }) => status,
-            _ => match status_response(&owned.assist.host(), &asked.model_path, "").kind {
-                Some(wire::assist_response::Kind::Status(status)) => status,
-                _ => wire::AssistStatus::default(),
-            },
-        };
-        let ready = status.state == wire::AssistModelState::Ready as i32;
-        emit(&owned, 0, 0, wire::assist_event::Kind::Loaded(status));
-        if ready && let Some(engine) = owned.assist.host().engine() {
-            engine.warm_prefix(
-                centraid_assist::state::static_system_prefix(),
-                centraid_assist::model::LoraMode::On,
-            );
+struct Reply {
+    outcome: wire::assist_sent::Outcome,
+    saved: Option<store::Saved>,
+}
+
+impl Reply {
+    fn refused(reason: wire::AssistRefusalReason, detail: String) -> Self {
+        Self {
+            outcome: wire::assist_sent::Outcome::Refused(wire::AssistRefusal {
+                reason: reason as i32,
+                detail,
+            }),
+            saved: None,
         }
-    });
+    }
+
+    fn finish(
+        self,
+        queue: &EventQueue,
+        asked: &wire::AssistSendRequest,
+        running: Running,
+    ) -> wire::AssistResponse {
+        use wire::assist_event::Kind;
+        use wire::assist_sent::Outcome;
+
+        let (session, turn) = (asked.session_id, asked.turn_id);
+        if let Some(saved) = &self.saved {
+            let event = Kind::Saved(wire::AssistSaved {
+                thread_id: saved.thread_id.clone(),
+                thread_title: saved.title.clone(),
+                assistant_ordinal: saved.assistant_ordinal,
+            });
+            let event = assist_event(session, turn, event);
+            if asked.detach {
+                queue.publish_when_ready(event, || {});
+            } else {
+                queue.respond(event);
+            }
+        }
+        let terminal = match &self.outcome {
+            Outcome::Answered(answer) => Kind::Answer(answer.clone()),
+            Outcome::Refused(refusal) => Kind::Failed(refusal.clone()),
+        };
+        let terminal = assist_event(session, turn, terminal);
+        if asked.detach {
+            queue.publish_when_ready(terminal, move || drop(running));
+        } else {
+            drop(running);
+            queue.respond(terminal);
+        }
+        let (thread_id, thread_title) = self
+            .saved
+            .map(|s| (s.thread_id, s.title))
+            .unwrap_or_default();
+        response(wire::assist_response::Kind::Sent(wire::AssistSent {
+            outcome: Some(self.outcome),
+            thread_id,
+            thread_title,
+        }))
+    }
+}
+
+fn load_model(hub: &Hub, asked: &wire::AssistLoadRequest) -> Result<wire::AssistStatus> {
+    let host = hub.host();
+    let paths = BundlePaths {
+        base_path: PathBuf::from(&asked.model_path),
+        mmproj_path: (!asked.projector_path.is_empty())
+            .then(|| PathBuf::from(&asked.projector_path)),
+        adapter_path: (!asked.adapter_path.is_empty()).then(|| PathBuf::from(&asked.adapter_path)),
+        kv_cache_dir: (!asked.cache_dir.is_empty()).then(|| PathBuf::from(&asked.cache_dir)),
+    };
+    let loaded = hub.files.load(&host, paths).map_err(invalid)?;
+    Ok(model_status(
+        &host,
+        &loaded.base_path.to_string_lossy(),
+        loaded
+            .mmproj_path
+            .as_deref()
+            .and_then(Path::to_str)
+            .unwrap_or_default(),
+    ))
+}
+
+fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wire::AssistResponse> {
+    let foreground = handle.foreground_if_shelved();
+    let owner = foreground.as_deref().unwrap_or(handle);
+    if let Some(diagnostic_id) = owner.poisoned_as() {
+        return Err(CoreError::Poisoned { diagnostic_id });
+    }
+    let mut loading = locked(&handle.assist.loading);
+    if handle.is_closed() || owner.is_closed() {
+        return Err(CoreError::Closed);
+    }
+    // Loaded is broadcast without a request id. Only identical loads can share a completion.
+    let target = Arc::downgrade(&owner.assist);
+    if let Some(current) = loading.as_ref() {
+        if !current.owner.ptr_eq(&target) || current.request != *asked {
+            return Err(invalid("a different model is already loading"));
+        }
+        // A room asking during dispatch could have missed the broadcast already.
+        if let Some(status) = current.delivering {
+            return Ok(response(wire::assist_response::Kind::Status(status)));
+        }
+    } else {
+        let hub = Arc::clone(&owner.assist);
+        let queue = handle.events();
+        let owner_queue = owner.events();
+        let request = asked.clone();
+        std::thread::Builder::new()
+            .spawn(move || finish_load(&hub, &owner_queue, &queue, &request))
+            .map_err(|error| CoreError::Invariant {
+                context: format!("cannot start a model load: {error}"),
+            })?;
+        *loading = Some(ModelLoad {
+            owner: target,
+            request: asked.clone(),
+            delivering: None,
+        });
+    }
     Ok(response(wire::assist_response::Kind::Status(
         wire::AssistStatus {
             state: wire::AssistModelState::Loading as i32,
@@ -664,37 +825,50 @@ fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wir
     )))
 }
 
-fn send(
-    handle: &Handle,
-    asked: &wire::AssistSendRequest,
-    detached: bool,
-) -> Result<wire::AssistResponse> {
-    let hub = &handle.assist;
-    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
-    let slot = hub
-        .slot(session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if !asked.regenerate && asked.text.trim().is_empty() {
-        return Err(invalid("a message with no text"));
+fn finish_load(
+    hub: &Hub,
+    owner_queue: &EventQueue,
+    queue: &EventQueue,
+    asked: &wire::AssistLoadRequest,
+) {
+    if queue.is_closed() {
+        return;
     }
-    attach::validate(&asked.attachments)?;
-    if slot.running.swap(true, Ordering::SeqCst) {
-        return Ok(refusal_response(
-            handle,
-            session_id,
-            turn_id,
-            wire::AssistRefusalReason::Busy,
+    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if owner_queue.is_closed() {
+            return wire::AssistStatus::default();
+        }
+        load_model(hub, asked).unwrap_or_else(|_| model_status(&hub.host(), &asked.model_path, ""))
+    }))
+    .unwrap_or_default();
+    let ready = status.state() == wire::AssistModelState::Ready;
+    queue.publish_when_ready(
+        assist_event(0, 0, wire::assist_event::Kind::Loaded(status)),
+        || {},
+    );
+    if ready
+        && !queue.is_closed()
+        && !owner_queue.is_closed()
+        && let Ok(_warming) = hub.warming.try_lock()
+        && let Some(engine) = hub.host().engine()
+    {
+        engine.warm_prefix(
+            centraid_assist::state::static_system_prefix(),
+            centraid_assist::model::LoraMode::On,
+        );
+    }
+}
+
+fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running) -> Result<Reply> {
+    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
+    let slot = &running.slot;
+    let mut state = locked(&slot.state);
+    if running.cancel.is_cancelled() {
+        return Ok(Reply::refused(
+            wire::AssistRefusalReason::Cancelled,
             String::new(),
-            None,
-            detached,
         ));
     }
-    let running = Running(&slot.running);
-    let cancel = CancelFlag::new();
-    *locked(&slot.cancel) = cancel.clone();
-
-    let mut state = locked(&slot.state);
-
     let text = if asked.regenerate && asked.text.trim().is_empty() {
         state
             .recent_turns
@@ -711,16 +885,10 @@ fn send(
     };
     *locked(&slot.last_tz) = tz.clone();
 
-    let Some(model) = hub.engine() else {
-        drop(running);
-        return Ok(refusal_response(
-            handle,
-            session_id,
-            turn_id,
+    let Some(model) = handle.assist.engine() else {
+        return Ok(Reply::refused(
             wire::AssistRefusalReason::ModelAbsent,
             String::new(),
-            None,
-            true,
         ));
     };
 
@@ -728,15 +896,9 @@ fn send(
         attach::ResolvedAttachments::default()
     } else {
         if attach::carries_image(&asked.attachments) && !model.has_vision() {
-            drop(running);
-            return Ok(refusal_response(
-                handle,
-                session_id,
-                turn_id,
+            return Ok(Reply::refused(
                 wire::AssistRefusalReason::VisionAbsent,
                 String::new(),
-                None,
-                true,
             ));
         }
         match attach::resolve(handle, &asked.attachments)? {
@@ -753,16 +915,7 @@ fn send(
                         wire::AssistRefusalReason::AttachmentTooLarge
                     }
                 };
-                drop(running);
-                return Ok(refusal_response(
-                    handle,
-                    session_id,
-                    turn_id,
-                    reason,
-                    String::new(),
-                    None,
-                    true,
-                ));
+                return Ok(Reply::refused(reason, String::new()));
             }
         }
     };
@@ -803,7 +956,7 @@ fn send(
         ocr_lines,
         vision,
         &tz,
-        cancel,
+        running.cancel.clone(),
         &mut |event| match event {
             TurnEvent::Activity { app, op } => {
                 read_ran = true;
@@ -897,15 +1050,9 @@ fn send(
             if let Some(new_state) = branch {
                 if saved.is_none() {
                     *locked(&slot.last_pending_wire) = None;
-                    drop(running);
-                    return Ok(refusal_response(
-                        handle,
-                        session_id,
-                        turn_id,
+                    return Ok(Reply::refused(
                         wire::AssistRefusalReason::QueryFailed,
                         String::new(),
-                        None,
-                        true,
                     ));
                 }
                 *state = new_state;
@@ -919,16 +1066,6 @@ fn send(
                 slot.last_ordinal
                     .store(s.assistant_ordinal, Ordering::SeqCst);
                 *locked(&slot.thread) = Some(s.thread_id.clone());
-                emit(
-                    handle,
-                    session_id,
-                    turn_id,
-                    wire::assist_event::Kind::Saved(wire::AssistSaved {
-                        thread_id: s.thread_id.clone(),
-                        thread_title: s.title.clone(),
-                        assistant_ordinal: s.assistant_ordinal,
-                    }),
-                );
             }
             let found_nothing = read_ran
                 && cards.is_empty()
@@ -947,23 +1084,10 @@ fn send(
                 guide: guide.as_ref().map(guide_to_wire),
                 found_nothing,
             };
-            // The turn is over before its answer is seen: a follow-up sent at once is not "busy".
-            drop(running);
-            emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Answer(Box::new(wire_answer.clone())),
-            );
-            Ok(response(wire::assist_response::Kind::Sent(
-                wire::AssistSent {
-                    outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
-                    thread_id: saved
-                        .as_ref()
-                        .map_or_else(String::new, |s| s.thread_id.clone()),
-                    thread_title: saved.as_ref().map_or_else(String::new, |s| s.title.clone()),
-                },
-            )))
+            Ok(Reply {
+                outcome: wire::assist_sent::Outcome::Answered(Box::new(wire_answer)),
+                saved,
+            })
         }
         Ok(TurnOutcome::Refused { reason, detail }) => {
             let wire_reason = match reason.as_str() {
@@ -971,16 +1095,7 @@ fn send(
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
-            drop(running);
-            Ok(refusal_response(
-                handle,
-                session_id,
-                turn_id,
-                wire_reason,
-                detail,
-                None,
-                true,
-            ))
+            Ok(Reply::refused(wire_reason, detail))
         }
         Err(err) => {
             let (reason, detail) = match err {
@@ -994,10 +1109,7 @@ fn send(
                 }
                 ModelError::Engine(msg) => (wire::AssistRefusalReason::ModelFailed, msg),
             };
-            drop(running);
-            Ok(refusal_response(
-                handle, session_id, turn_id, reason, detail, None, true,
-            ))
+            Ok(Reply::refused(reason, detail))
         }
     }
 }
@@ -1005,24 +1117,17 @@ fn send(
 /// 0-ms Rust execution of `AssistChipTapRequest` (Proposal pill edits or quick-tap chips) without
 /// touching the LLM.
 fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire::AssistResponse> {
-    let hub = &handle.assist;
     let (session_id, turn_id) = (asked.session_id, asked.turn_id);
-    let slot = hub
-        .slot(session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.swap(true, Ordering::SeqCst) {
+    let Some(running) = handle.assist.reserve(session_id)? else {
         return Ok(refusal_response(
             handle,
             session_id,
             turn_id,
             wire::AssistRefusalReason::Busy,
             String::new(),
-            None,
-            false,
         ));
-    }
-
-    let running = Running(&slot.running);
+    };
+    let slot = Arc::clone(&running.slot);
     let tz = if asked.tz.is_empty() {
         locked(&slot.last_tz).clone()
     } else {
@@ -1080,8 +1185,6 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
             turn_id,
             wire::AssistRefusalReason::NoToolFits,
             detail,
-            None,
-            true,
         ));
     };
     *locked(&slot.last_chips) = chips.clone();
@@ -1179,14 +1282,11 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
 }
 
 fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::AssistResponse> {
-    let slot = handle
+    let running = handle
         .assist
-        .slot(asked.session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.swap(true, Ordering::SeqCst) {
-        return Err(invalid("a turn is still running in that chat"));
-    }
-    let _running = Running(&slot.running);
+        .reserve(asked.session_id)?
+        .ok_or_else(|| invalid("a turn is still running in that chat"))?;
+    let slot = &running.slot;
     let (proposal, working_sets) = {
         let state = locked(&slot.state);
         let prop = match state.pending_proposal.as_ref() {
@@ -1317,14 +1417,11 @@ fn settled_steps(
 }
 
 fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::AssistResponse> {
-    let slot = handle
+    let running = handle
         .assist
-        .slot(asked.session_id)
-        .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.swap(true, Ordering::SeqCst) {
-        return Err(invalid("a turn is still running in that chat"));
-    }
-    let _running = Running(&slot.running);
+        .reserve(asked.session_id)?
+        .ok_or_else(|| invalid("a turn is still running in that chat"))?;
+    let slot = &running.slot;
     let dismissed = {
         let mut state = locked(&slot.state);
         if state
@@ -1376,6 +1473,7 @@ mod tests {
     use centraid_assist::exec::{ActCall, QueryCall};
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
+    use std::time::Duration;
 
     use super::*;
 
@@ -1387,6 +1485,157 @@ mod tests {
             .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
             .expect("vault founded");
         (dir, handle)
+    }
+
+    #[test]
+    fn a_stall_combines_only_adjacent_fragments_from_one_turn() {
+        let queue = EventQueue::new();
+        for _ in 0..crate::events::EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        let token = |session, turn, text: &str| {
+            assist_event(
+                session,
+                turn,
+                wire::assist_event::Kind::Token(wire::AssistToken {
+                    text: text.to_owned(),
+                }),
+            )
+        };
+        for _ in 0..=crate::events::EVENT_QUEUE_CAP {
+            queue.respond(token(1, 1, "a"));
+        }
+        queue.respond(token(2, 1, "b"));
+        queue.respond(token(2, 2, "c"));
+        queue.close();
+        let mut emitted = Vec::new();
+        loop {
+            match queue.next(Duration::ZERO) {
+                crate::events::Next::Closed => break,
+                crate::events::Next::Event(event) => {
+                    if matches!(event.kind, Some(wire::event::Kind::Assist(_))) {
+                        emitted.push(event);
+                    }
+                }
+                other => panic!("unexpected event queue state {other:?}"),
+            }
+        }
+        assert_eq!(
+            emitted,
+            [
+                token(1, 1, &"a".repeat(crate::events::EVENT_QUEUE_CAP + 1)),
+                token(2, 1, "b"),
+                token(2, 2, "c"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_chat_hub_admits_another_session_only_after_a_turn_finishes() {
+        let hub = Hub::new();
+        let start = || hub.start_with(SessionState::default(), None, Vec::new(), None);
+        let mut running = Vec::new();
+        for _ in 0..MAX_SESSIONS {
+            let id = start().expect("session available");
+            running.push(hub.reserve(id).expect("known session").expect("idle"));
+        }
+        assert!(start().is_err());
+        drop(running.pop());
+        let id = start().expect("one session is now idle");
+        assert!(hub.reserve(id).expect("known session").is_some());
+        assert_eq!(locked(&hub.sessions).slots.len(), MAX_SESSIONS);
+    }
+
+    #[test]
+    fn detached_loads_share_one_completion_during_a_queue_stall() {
+        let (_dir, handle) = open_test_core();
+        let queue = handle.events();
+        for _ in queue.depth()..crate::events::EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        let mut request = wire::AssistLoadRequest {
+            detach: true,
+            ..Default::default()
+        };
+        let started = load_detached(&handle, &request).expect("admitted");
+        queue.wait_for_stall();
+        assert_eq!(
+            load_detached(&handle, &request).expect("same load"),
+            started
+        );
+        request.model_path = "different".to_owned();
+        assert!(load_detached(&handle, &request).is_err());
+
+        loop {
+            let event = handle
+                .next_event(Duration::from_secs(10))
+                .expect("queue open")
+                .expect("loaded");
+            if let Some(wire::event::Kind::Assist(event)) = event.kind {
+                let Some(wire::assist_event::Kind::Loaded(status)) = event.kind else {
+                    panic!("expected a model status");
+                };
+                assert_eq!(status.state(), wire::AssistModelState::Absent);
+                break;
+            }
+        }
+        assert!(locked(&handle.assist.loading).is_none());
+        for _ in queue.depth()..crate::events::EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        load_detached(&handle, &request).expect("next load");
+        queue.wait_for_stall();
+        handle.close();
+        assert!(locked(&handle.assist.loading).is_none());
+        assert!(matches!(
+            load_detached(&handle, &request),
+            Err(CoreError::Closed)
+        ));
+    }
+
+    #[test]
+    fn a_detached_send_can_be_stopped_before_the_worker_reads_its_session() {
+        let (_dir, handle) = open_test_core();
+        let session_id = handle
+            .assist
+            .start_with(SessionState::default(), None, Vec::new(), None)
+            .expect("session");
+        let slot = handle.assist.slot(session_id).expect("a live session");
+        let paused = locked(&slot.state);
+        let asked = wire::AssistSendRequest {
+            session_id,
+            turn_id: 1,
+            detach: true,
+            text: "hello".to_owned(),
+            ..Default::default()
+        };
+        send(&handle, &asked).expect("send accepted");
+        assert!(handle.assist.turn_running());
+        answer(
+            &handle,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Cancel(
+                    wire::AssistCancelRequest { session_id },
+                )),
+            },
+        )
+        .expect("stop accepted");
+        drop(paused);
+        loop {
+            let event = handle
+                .next_event(Duration::from_secs(10))
+                .expect("queue open")
+                .expect("terminal event");
+            if let Some(wire::event::Kind::Assist(event)) = event.kind {
+                assert_eq!(event.turn_id, asked.turn_id);
+                let Some(wire::assist_event::Kind::Failed(refusal)) = event.kind else {
+                    panic!("expected a cancellation");
+                };
+                assert_eq!(refusal.reason(), wire::AssistRefusalReason::Cancelled);
+                break;
+            }
+        }
+        assert!(!handle.assist.turn_running());
     }
 
     #[test]

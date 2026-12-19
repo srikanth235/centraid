@@ -51,24 +51,25 @@ jobs:
             echo "ios=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          changed="$(mktemp)"
+          trap 'rm -f -- "$changed"' EXIT
+          git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" > "$changed"
           android=false
           ios=false
-          while IFS= read -r path; do
-            [ -n "$path" ] || continue
+          while IFS= read -r -d '' path; do
             case "$path" in
               crates/core/*|crates/core-ffi/*|crates/screens/*|crates/api-proto/*|contracts/*|design/*|.github/workflows/gate.yml|.github/actions/*)
                 android=true
                 ios=true
                 ;;
-              mobile/androidApp/*|mobile/core/*|mobile/gradle/*|mobile/scripts/android*)
+              mobile/androidApp/*|mobile/core/*|mobile/gradle/*|mobile/gradlew*|mobile/*.gradle.kts|mobile/gradle.properties|mobile/settings-gradle.lockfile|mobile/scripts/android*)
                 android=true
                 ;;
-              mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/select-xcode.sh)
+              mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/*swift*|mobile/scripts/select-xcode.sh)
                 ios=true
                 ;;
             esac
-          done <<< "$changed"
+          done < "$changed"
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "ios=$ios" >> "$GITHUB_OUTPUT"
 
@@ -87,8 +88,6 @@ jobs:
           cargo-cache: gate
           cargo-cache-save-pr: "true"
       - uses: ./.github/actions/gate-tools
-      - name: Pre-commit hygiene over tracked files
-        run: sh .githooks/pre-commit --all
       - run: cargo xtask gate --profile pr
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()

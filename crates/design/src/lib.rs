@@ -36,11 +36,9 @@ pub mod tokens;
 /// O-identity).
 pub const BRAND: &str = "#141414";
 
-/// The eight party hues, in the order the wheel indexes them
-///. INK is not among them.
-pub const IDENTITY_HUE_KEYS: [&str; 8] = [
-    "rose", "amber", "ochre", "forest", "teal", "slate", "indigo", "violet",
-];
+mod palette;
+pub use palette::IDENTITY_HUE_KEYS;
+use palette::{LIST_IDS, WHEEL_HUES};
 
 /// `var(--c-` — halved in v0 so the design-token gate reads no CSS
 /// (`identity.ts:64`). Kept whole here: Rust has no such gate, and splitting a
@@ -134,18 +132,6 @@ pub fn party_color(party_id: &str) -> String {
     party_hue_value(identity_hue_key(party_id))
 }
 
-/// The OKLCH hue angle of each wheel key (OKLCH, as the party wheel was drawn).
-const WHEEL_HUES: [(&str, f64); 8] = [
-    ("rose", 0.0),
-    ("amber", 28.0),
-    ("ochre", 70.0),
-    ("forest", 150.0),
-    ("teal", 210.0),
-    ("slate", 255.0),
-    ("indigo", 290.0),
-    ("violet", 320.0),
-];
-
 /// Below this OKLab chroma a colour is a grey: it has no hue to name.
 const GREY_CHROMA: f64 = 0.03;
 
@@ -195,19 +181,6 @@ fn oklch_of_hex(hex: &str) -> Option<(f64, f64)> {
     Some((chroma, c.atan2(a).to_degrees().rem_euclid(360.0)))
 }
 
-/// The eight list colours (`[list]` in `design/tokens.toml`), with the OKLCH hue angle each is
-/// nearest to. Graphite is the grey: it has no angle and takes every colour with no hue.
-const LIST_KEYS: [&str; 8] = [
-    "blue",
-    "mustard",
-    "violet",
-    "petrol",
-    "indigo",
-    "graphite",
-    "raspberry",
-    "orchid",
-];
-
 /// Where a hue angle lands among the coloured list hues. Red (about 29) is nearer raspberry than
 /// anything, and a green (about 145) sits between mustard and petrol, so the angles are placed to
 /// send it to petrol: there are no red, amber or green lists (#1173).
@@ -234,12 +207,12 @@ const LIST_ANGLES: [(&str, f64); 7] = [
 /// - anything else: the id's own place.
 #[must_use]
 pub fn list_color_key(list_id: &str, stored: Option<&str>) -> &'static str {
-    let own = || LIST_KEYS[(identity_hash(list_id.trim()) % LIST_KEYS.len() as u64) as usize];
+    let own = || LIST_IDS[(identity_hash(list_id.trim()) % LIST_IDS.len() as u64) as usize];
     let stored = stored.unwrap_or("").trim();
     if stored.is_empty() {
         return own();
     }
-    if let Some(key) = LIST_KEYS.iter().find(|key| **key == stored) {
+    if let Some(key) = LIST_IDS.iter().find(|key| **key == stored) {
         return key;
     }
     if let Some(wheel) = stored
@@ -634,7 +607,7 @@ mod tests {
         }
         for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
             let key = list_color_key(id, None);
-            assert!(LIST_KEYS.contains(&key));
+            assert!(LIST_IDS.contains(&key));
             assert_eq!(list_color_key(id, Some("  ")), key, "stable by id");
             assert_eq!(list_color_key(id, Some("var(--c-not-a-hue)")), key);
         }

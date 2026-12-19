@@ -10,8 +10,7 @@ struct VaultDamagedView: View {
     @ScaledMetric(relativeTo: .body) private var bodySize = CentraidScale.rowSize
 
     var body: some View {
-        ZStack {
-            Surface.page.ignoresSafeArea()
+        GeometryReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
                     CentraidIconView(iconKey: "AlertCircle", tint: StateColor.amber.text, size: 32)
@@ -19,7 +18,7 @@ struct VaultDamagedView: View {
                         .background(StateColor.amber.tint, in: Circle())
                         .accessibilityHidden(true)
                     Text(KitWords.VAULT_DAMAGED_TITLE)
-                        .font(.system(size: titleSize, weight: .bold))
+                        .font(.system(size: titleSize, weight: .semibold))
                         .foregroundStyle(Color(CentraidAsset.textInk))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("vault-damaged-title")
@@ -38,8 +37,9 @@ struct VaultDamagedView: View {
                 }
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
-                .frame(maxWidth: .infinity, minHeight: 600)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
         }
+        .background(Surface.page.ignoresSafeArea())
     }
 }

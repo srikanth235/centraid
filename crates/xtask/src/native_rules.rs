@@ -1,10 +1,9 @@
 //! Structural checks over the native shells.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::rules::{RuleReport, relative, source_files};
+use crate::rules::{RuleReport, SourceScan, relative};
 
 /// Every native rule, in a stable order.
 pub fn all(root: &Path) -> Vec<RuleReport> {
@@ -25,24 +24,13 @@ pub fn all(root: &Path) -> Vec<RuleReport> {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Files under `root/dir` with any of `extensions`, sorted.
-fn files(root: &Path, dir: &str, extensions: &[&str]) -> Vec<PathBuf> {
-    let base = root.join(dir);
-    let mut out: Vec<PathBuf> = extensions
-        .iter()
-        .flat_map(|extension| source_files(&base, extension))
-        .collect();
-    out.sort();
-    out
-}
-
 /// The iOS app's hand-written Swift: the shell (`Sources`, without protoc's
 /// `Generated/`), the widget extension (`Widgets`) and the code both targets
 /// share (`Shared`).
-fn swift_sources(root: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = ["Sources", "Widgets", "Shared"]
+fn swift_sources(root: &Path, scan: &mut SourceScan) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = ["Sources", "Widgets", "Shared", "ShareExtension"]
         .iter()
-        .flat_map(|dir| files(root, &format!("mobile/iosApp/{dir}"), &["swift"]))
+        .flat_map(|dir| scan.files(&root.join(format!("mobile/iosApp/{dir}")), &["swift"]))
         .filter(|path| !relative(root, path).contains("/Sources/Generated/"))
         .collect();
     out.sort();
@@ -50,12 +38,8 @@ fn swift_sources(root: &Path) -> Vec<PathBuf> {
 }
 
 /// The Compose shell's production Kotlin.
-fn compose_sources(root: &Path) -> Vec<PathBuf> {
-    files(root, "mobile/androidApp/src/main", &["kt"])
-}
-
-fn read(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+fn compose_sources(root: &Path, scan: &mut SourceScan) -> Vec<PathBuf> {
+    scan.files(&root.join("mobile/androidApp/src/main"), &["kt"])
 }
 
 /// The text with every `//` line comment cut, line by line. Crude on purpose
@@ -112,11 +96,12 @@ fn quoted(line: &str) -> Vec<&str> {
 /// variable without the flag (a value set there would replace the repo's and build a core that
 /// cannot take a snapshot).
 pub fn sqlite_page_flag(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "sqlite-page-flag";
     const FLAG: &str = "SQLITE_ENABLE_DBPAGE_VTAB";
     const VARIABLE: &str = "LIBSQLITE3_FLAGS";
     let mut findings = Vec::new();
-    let config = read(&root.join(".cargo/config.toml"));
+    let config = scan.read(&root.join(".cargo/config.toml"));
     let configured = config.lines().any(|line| {
         let line = line.trim();
         !line.starts_with('#') && line.starts_with(VARIABLE) && line.contains(FLAG)
@@ -136,12 +121,15 @@ pub fn sqlite_page_flag(root: &Path) -> RuleReport {
         ),
         ("deploy", &["sh", "yml", "yaml", "nix"][..]),
     ] {
-        scanned.extend(files(root, dir, extensions));
+        scanned.extend(scan.files(&root.join(dir), extensions));
     }
-    scanned.push(root.join("flake.nix"));
+    let flake = root.join("flake.nix");
+    if scan.exists(&flake) {
+        scanned.push(flake);
+    }
     for file in scanned.iter().skip(1) {
         let rel = relative(root, file);
-        for (number, line) in read(file).lines().enumerate() {
+        for (number, line) in scan.read(file).lines().enumerate() {
             let trimmed = line.trim_start();
             if trimmed.starts_with('#') || trimmed.starts_with("//") {
                 continue;
@@ -154,7 +142,7 @@ pub fn sqlite_page_flag(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, scanned.len(), findings)
+    scan.applied(NAME, scanned.len(), findings)
 }
 
 // ---------------------------------------------------------------------------
@@ -163,10 +151,10 @@ pub fn sqlite_page_flag(root: &Path) -> RuleReport {
 
 /// Every screen id the Rust registries register (`Registry::with(ID, …)`),
 /// resolved through the `const ID: &str = "…"` in the same file.
-fn registered_screen_ids(root: &Path) -> BTreeSet<String> {
+fn registered_screen_ids(root: &Path, scan: &mut SourceScan) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
-    for file in source_files(&root.join("crates/screens/src"), "rs") {
-        let source = read(&file);
+    for file in scan.files(&root.join("crates/screens/src"), &["rs"]) {
+        let source = scan.read(&file);
         let mut consts = std::collections::BTreeMap::new();
         for line in source.lines() {
             let trimmed = line
@@ -206,13 +194,14 @@ fn registered_screen_ids(root: &Path) -> BTreeSet<String> {
 /// (docs/screens.md "Conventions"). Was `ShellRoutingStatedOnceSpec`, whose
 /// constants were the KMP module's.
 pub fn native_spells_no_screen_id(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "native-spells-no-screen-id";
-    let ids = registered_screen_ids(root);
+    let ids = registered_screen_ids(root, &mut scan);
     if ids.is_empty() {
-        return RuleReport::pending(NAME, "no Rust screen registry under crates/screens/src");
+        return scan.pending(NAME, "no Rust screen registry under crates/screens/src");
     }
-    let mut sources = swift_sources(root);
-    sources.extend(compose_sources(root));
+    let mut sources = swift_sources(root, &mut scan);
+    sources.extend(compose_sources(root, &mut scan));
     let mut findings = Vec::new();
     if !ids.contains("backup.home") {
         findings.push(format!(
@@ -222,7 +211,7 @@ pub fn native_spells_no_screen_id(root: &Path) -> RuleReport {
     }
     for file in &sources {
         let rel = relative(root, file);
-        for (line, text) in code_lines(&read(file)) {
+        for (line, text) in code_lines(&scan.read(file)) {
             for literal in quoted(text) {
                 if ids.contains(literal) {
                     findings.push(format!(
@@ -232,7 +221,7 @@ pub fn native_spells_no_screen_id(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, sources.len(), findings)
+    scan.applied(NAME, sources.len(), findings)
         .with_note(format!(" ({} registered screen id(s))", ids.len()))
 }
 
@@ -243,23 +232,24 @@ pub fn native_spells_no_screen_id(root: &Path) -> RuleReport {
 /// `ShellCommandsExistSpec`, which held the KMP module's command literals to
 /// the same registry.
 pub fn native_names_no_command(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "native-names-no-command";
-    let registry = read(&root.join("contracts/schema/vault-commands.txt"));
+    let registry = scan.read(&root.join("contracts/schema/vault-commands.txt"));
     let commands: BTreeSet<&str> = registry
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
     if commands.is_empty() {
-        return RuleReport::pending(NAME, "no contracts/schema/vault-commands.txt");
+        return scan.pending(NAME, "no contracts/schema/vault-commands.txt");
     }
-    let mut sources = swift_sources(root);
-    sources.extend(compose_sources(root));
-    if let Ok(sets) = fs::read_dir(root.join("mobile/core/src")) {
-        for set in sets.flatten() {
-            let name = set.file_name().to_string_lossy().to_string();
-            if name.ends_with("Main") {
-                sources.extend(source_files(&set.path(), "kt"));
+    let mut sources = swift_sources(root, &mut scan);
+    sources.extend(compose_sources(root, &mut scan));
+    let binding = root.join("mobile/core/src");
+    if scan.exists(&binding) {
+        for set in scan.entries(&binding) {
+            if set.file_name().to_string_lossy().ends_with("Main") {
+                sources.extend(scan.files(&set.path(), &["kt"]));
             }
         }
     }
@@ -267,7 +257,7 @@ pub fn native_names_no_command(root: &Path) -> RuleReport {
     let mut findings = Vec::new();
     for file in &sources {
         let rel = relative(root, file);
-        for (line, text) in code_lines(&read(file)) {
+        for (line, text) in code_lines(&scan.read(file)) {
             for literal in quoted(text) {
                 if commands.contains(literal) {
                     findings.push(format!(
@@ -277,7 +267,7 @@ pub fn native_names_no_command(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, sources.len(), findings)
+    scan.applied(NAME, sources.len(), findings)
         .with_note(format!(" ({} registered command(s))", commands.len()))
 }
 
@@ -289,17 +279,18 @@ pub fn native_names_no_command(root: &Path) -> RuleReport {
 /// platform calls a performer must make are held once the shell performs
 /// `RollPage`.
 pub fn walker_platform_law(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "walker-platform-law";
-    let swift = swift_sources(root);
-    let compose = compose_sources(root);
+    let swift = swift_sources(root, &mut scan);
+    let compose = compose_sources(root, &mut scan);
     if swift.is_empty() && compose.is_empty() {
-        return RuleReport::pending(NAME, "no native shell sources");
+        return scan.pending(NAME, "no native shell sources");
     }
-    let code = |paths: &[PathBuf]| -> String {
+    let mut code = |paths: &[PathBuf]| -> String {
         paths
             .iter()
             .map(|path| {
-                read(path)
+                scan.read(path)
                     .lines()
                     .map(|line| line.find("//").map_or(line, |at| &line[..at]))
                     .filter(|line| !line.trim_start().starts_with('*'))
@@ -520,30 +511,32 @@ pub fn walker_platform_law(root: &Path) -> RuleReport {
             pending.join(" and ")
         )
     };
-    RuleReport::applied(NAME, swift.len() + compose.len(), findings).with_note(note)
+    scan.applied(NAME, swift.len() + compose.len(), findings)
+        .with_note(note)
 }
 
 /// `health-read-only` — both native shells' manifests, Info.plists, entitlements, and source files
 /// may request read access only and must never hold Health write permissions or write APIs.
 pub fn health_read_only(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "health-read-only";
-    let plists = files(root, "mobile/iosApp", &["plist", "entitlements"]);
-    let swift = swift_sources(root);
+    let plists = scan.files(&root.join("mobile/iosApp"), &["plist", "entitlements"]);
+    let swift = swift_sources(root, &mut scan);
     let manifest = root.join("mobile/androidApp/src/main/AndroidManifest.xml");
-    let kotlin = compose_sources(root);
+    let kotlin = compose_sources(root, &mut scan);
 
     let mut scanned = plists.len() + swift.len() + kotlin.len();
-    if manifest.is_file() {
+    if scan.exists(&manifest) {
         scanned += 1;
     }
     if scanned == 0 {
-        return RuleReport::pending(NAME, "no native Health manifests or sources");
+        return scan.pending(NAME, "no native Health manifests or sources");
     }
 
     let mut findings = Vec::new();
     for file in &plists {
         let rel = relative(root, file);
-        let text = read(file);
+        let text = scan.read(file);
         if text.contains("NSHealthUpdateUsageDescription") {
             findings.push(format!(
                 "{rel}: declares `NSHealthUpdateUsageDescription`; Health integration is read-only"
@@ -553,7 +546,7 @@ pub fn health_read_only(root: &Path) -> RuleReport {
 
     for file in &swift {
         let rel = relative(root, file);
-        let code = without_line_comments(&read(file));
+        let code = without_line_comments(&scan.read(file));
         if !(code.contains("import HealthKit") || code.contains("HKHealthStore")) {
             continue;
         }
@@ -581,8 +574,8 @@ pub fn health_read_only(root: &Path) -> RuleReport {
         }
     }
 
-    if manifest.is_file() {
-        let text = read(&manifest);
+    if scan.exists(&manifest) {
+        let text = scan.read(&manifest);
         if text.contains("android.permission.health.WRITE_") {
             findings.push(
                 "mobile/androidApp/src/main/AndroidManifest.xml: declares `android.permission.health.WRITE_*`; Health Connect is read-only"
@@ -593,7 +586,7 @@ pub fn health_read_only(root: &Path) -> RuleReport {
 
     for file in &kotlin {
         let rel = relative(root, file);
-        let code = without_line_comments(&read(file));
+        let code = without_line_comments(&scan.read(file));
         for forbidden in ["insertRecords(", "updateRecords(", "deleteRecords("] {
             if code.contains(forbidden) {
                 findings.push(format!(
@@ -603,7 +596,7 @@ pub fn health_read_only(root: &Path) -> RuleReport {
         }
     }
 
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 // ---------------------------------------------------------------------------
@@ -622,6 +615,7 @@ fn proto_message<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 /// status message carries a close or dismiss field, and neither shell's status line draws a close
 /// glyph. A line goes by a swipe and the accessibility "Dismiss" action, which no field is needed for.
 pub fn status_line_no_close_key(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "status-line-no-close-key";
     let mut scanned = 0;
     let mut findings = Vec::new();
@@ -632,7 +626,10 @@ pub fn status_line_no_close_key(root: &Path) -> RuleReport {
         let path = root
             .join("crates/api-proto/proto/centraid/core/v1")
             .join(file);
-        let text = read(&path);
+        if !scan.exists(&path) {
+            continue;
+        }
+        let text = scan.read(&path);
         let Some(body) = proto_message(&text, message) else {
             continue;
         };
@@ -652,9 +649,9 @@ pub fn status_line_no_close_key(root: &Path) -> RuleReport {
         }
     }
     let swift = root.join("mobile/iosApp/Sources/Kit/StatusLineView.swift");
-    if swift.is_file() {
+    if scan.exists(&swift) {
         scanned += 1;
-        let code = without_line_comments(&read(&swift));
+        let code = without_line_comments(&scan.read(&swift));
         for glyph in ["xmark", "\"Close\"", "\"close\""] {
             if code.contains(glyph) {
                 findings.push(format!(
@@ -664,9 +661,9 @@ pub fn status_line_no_close_key(root: &Path) -> RuleReport {
         }
     }
     let rooms = root.join("mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Rooms.kt");
-    if rooms.is_file() {
+    if scan.exists(&rooms) {
         scanned += 1;
-        let code = without_line_comments(&read(&rooms));
+        let code = without_line_comments(&scan.read(&rooms));
         for at in calls(&code, "fun StatusLine(") {
             let body = &code[at..code[at..].find("\n}\n").map_or(code.len(), |end| at + end)];
             for glyph in [
@@ -684,9 +681,9 @@ pub fn status_line_no_close_key(root: &Path) -> RuleReport {
         }
     }
     if scanned == 0 {
-        return RuleReport::pending(NAME, "no status line sources");
+        return scan.pending(NAME, "no status line sources");
     }
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 /// `one-keyboard-toolbar` — the toolbar above the keyboard is the kit's one glass capsule
@@ -694,19 +691,20 @@ pub fn status_line_no_close_key(root: &Path) -> RuleReport {
 /// No other keyboard accessory: no `.keyboard` toolbar placement, input accessory, `UIToolbar` or
 /// hand-built keyboard bar in Swift, and no second keyboard or IME bar composable in Kotlin.
 pub fn one_keyboard_toolbar(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "one-keyboard-toolbar";
     const SWIFT_HOME: &str = "mobile/iosApp/Sources/Kit/Controls.swift";
     const KOTLIN_HOME: &str =
         "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/NoteEditorCanvas.kt";
-    let swift = swift_sources(root);
-    let compose = compose_sources(root);
+    let swift = swift_sources(root, &mut scan);
+    let compose = compose_sources(root, &mut scan);
     if swift.is_empty() && compose.is_empty() {
-        return RuleReport::pending(NAME, "no native shell sources");
+        return scan.pending(NAME, "no native shell sources");
     }
     let mut findings = Vec::new();
     for file in &swift {
         let rel = relative(root, file);
-        let code = without_line_comments(&read(file));
+        let code = without_line_comments(&scan.read(file));
         for forbidden in [
             "placement: .keyboard",
             "inputAccessoryView",
@@ -743,7 +741,7 @@ pub fn one_keyboard_toolbar(root: &Path) -> RuleReport {
         if rel == KOTLIN_HOME {
             continue;
         }
-        let code = without_line_comments(&read(file));
+        let code = without_line_comments(&scan.read(file));
         for (number, line) in code.lines().enumerate() {
             let trimmed = line.trim_start();
             let Some(name) = trimmed
@@ -766,18 +764,19 @@ pub fn one_keyboard_toolbar(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, swift.len() + compose.len(), findings)
+    scan.applied(NAME, swift.len() + compose.len(), findings)
 }
 
 /// `form-save-gate` — Save is off until a field changes, in every structured form. The gate lives in
 /// `room/form.rs` (`explicit` ANDs `dirty`), so a screen cannot build its own explicit Save: the
 /// wire `RoomExplicitSave` is constructed in that one file and nowhere else in the screens crate.
 pub fn form_save_gate(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "form-save-gate";
     const HOME: &str = "crates/screens/src/room/form.rs";
-    let sources = files(root, "crates/screens/src", &["rs"]);
+    let sources = scan.files(&root.join("crates/screens/src"), &["rs"]);
     if sources.is_empty() {
-        return RuleReport::pending(NAME, "no screens sources");
+        return scan.pending(NAME, "no screens sources");
     }
     let mut findings = Vec::new();
     for file in &sources {
@@ -785,7 +784,7 @@ pub fn form_save_gate(root: &Path) -> RuleReport {
         if rel == HOME || rel.ends_with("/snapshot.rs") {
             continue;
         }
-        let code = without_line_comments(&read(file));
+        let code = without_line_comments(&scan.read(file));
         for (number, line) in code.lines().enumerate() {
             if line.contains("RoomExplicitSave {") {
                 findings.push(format!(
@@ -795,13 +794,14 @@ pub fn form_save_gate(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, sources.len(), findings)
+    scan.applied(NAME, sources.len(), findings)
 }
 
 /// `skeleton-is-neutral` — a loading placeholder is the neutral `skel` surface fill and wears no
 /// accent or hue: the kit's `RowSkeleton` and its bars (Swift and Compose) name the `skel` role
 /// and none of accent, tint, hue or an app colour.
 pub fn skeleton_is_neutral(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "skeleton-is-neutral";
     let sources = [
         (
@@ -817,11 +817,11 @@ pub fn skeleton_is_neutral(root: &Path) -> RuleReport {
     let mut findings = Vec::new();
     for (file, heads) in sources {
         let path = root.join(file);
-        if !path.is_file() {
+        if !scan.exists(&path) {
             continue;
         }
         scanned += 1;
-        let code = without_line_comments(&read(&path));
+        let code = without_line_comments(&scan.read(&path));
         let mut skel = false;
         for head in heads {
             let Some(at) = code.find(head) else {
@@ -849,9 +849,9 @@ pub fn skeleton_is_neutral(root: &Path) -> RuleReport {
         }
     }
     if scanned == 0 {
-        return RuleReport::pending(NAME, "no read-state sources");
+        return scan.pending(NAME, "no read-state sources");
     }
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 #[cfg(test)]

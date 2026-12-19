@@ -64,6 +64,7 @@ import centraid.core.v1.RoomChartSeries
 import centraid.core.v1.RoomTone
 import dev.centraid.design.KitWords
 import dev.centraid.android.R
+import dev.centraid.android.kit.listColor
 import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
@@ -79,7 +80,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private data class ChartDomain(
+internal data class ChartDomain(
     val xMin: Double,
     val xMax: Double,
     val yMin: Double,
@@ -615,9 +616,7 @@ private fun DrawScope.drawBarSeries(
     val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
     val singleUnstackedSeries = barSeries.size == 1 && barSeries.first().second.stack.isEmpty()
 
-    // Track positive/negative stack baselines per (slot, x).
-    val posBase = mutableMapOf<Pair<Int, Double>, Double>()
-    val negBase = mutableMapOf<Pair<Int, Double>, Double>()
+    val stacks = BarStacks()
     val activeBarBounds = mutableMapOf<Pair<Int, Double>, Pair<Float, Float>>()
 
     barSeries.forEach { (idx, series) ->
@@ -627,23 +626,8 @@ private fun DrawScope.drawBarSeries(
 
         series.points.forEach { pt ->
             val key = slot to pt.x
-            val startVal: Double
-            val endVal: Double
-            if (series.stack.isNotEmpty()) {
-                if (pt.y >= 0.0) {
-                    startVal = posBase[key] ?: 0.0
-                    endVal = startVal + pt.y
-                    posBase[key] = endVal
-                } else {
-                    startVal = negBase[key] ?: 0.0
-                    endVal = startVal + pt.y
-                    negBase[key] = endVal
-                }
-            } else {
-                startVal = 0.0
-                endVal = pt.y
-            }
-
+            val startVal = stacks.add(series, pt)
+            val endVal = startVal + pt.y
             val topY = min(yOf(startVal), yOf(endVal))
             val bottomY = max(yOf(startVal), yOf(endVal))
             val left = xOf(pt.x) + offsetFromCenter
@@ -769,14 +753,27 @@ private fun DrawScope.drawPointSeries(
     }
 }
 
-private fun computeDomain(chart: RoomChart): ChartDomain {
+private class BarStacks {
+    private val positive = mutableMapOf<Pair<String, Double>, Double>()
+    private val negative = mutableMapOf<Pair<String, Double>, Double>()
+
+    fun add(series: RoomChartSeries, point: RoomChartPoint): Double {
+        if (series.mark != RoomChartMark.ROOM_CHART_MARK_BAR || series.stack.isEmpty()) return 0.0
+        val totals = if (point.y >= 0.0) positive else negative
+        val key = series.stack to point.x
+        val start = totals[key] ?: 0.0
+        totals[key] = start + point.y
+        return start
+    }
+}
+
+internal fun computeDomain(chart: RoomChart): ChartDomain {
     val xs = mutableListOf<Double>()
     val ys = mutableListOf<Double>()
     var hasBars = false
     var anchorsZero = false
 
-    val stackedPos = mutableMapOf<Pair<String, Double>, Double>()
-    val stackedNeg = mutableMapOf<Pair<String, Double>, Double>()
+    val stacks = BarStacks()
 
     chart.series.forEach { series ->
         if (series.mark == RoomChartMark.ROOM_CHART_MARK_BAR) {
@@ -788,20 +785,7 @@ private fun computeDomain(chart: RoomChart): ChartDomain {
         }
         series.points.forEach { pt ->
             xs.add(pt.x)
-            if (series.mark == RoomChartMark.ROOM_CHART_MARK_BAR && series.stack.isNotEmpty()) {
-                val key = series.stack to pt.x
-                if (pt.y >= 0.0) {
-                    val sum = (stackedPos[key] ?: 0.0) + pt.y
-                    stackedPos[key] = sum
-                    ys.add(sum)
-                } else {
-                    val sum = (stackedNeg[key] ?: 0.0) + pt.y
-                    stackedNeg[key] = sum
-                    ys.add(sum)
-                }
-            } else {
-                ys.add(pt.y)
-            }
+            ys.add(stacks.add(series, pt) + pt.y)
             if (pt.y_high > pt.y_low) {
                 ys.add(pt.y_low)
                 ys.add(pt.y_high)
@@ -856,24 +840,10 @@ private fun computeDomain(chart: RoomChart): ChartDomain {
 
 private fun findActivePoint(chart: RoomChart, pointId: String): ActivePointHit? {
     if (pointId.isEmpty()) return null
-    val stackedPos = mutableMapOf<Pair<String, Double>, Double>()
-    val stackedNeg = mutableMapOf<Pair<String, Double>, Double>()
+    val stacks = BarStacks()
     chart.series.forEachIndexed { idx, series ->
         series.points.forEach { pt ->
-            val yDisp = if (series.mark == RoomChartMark.ROOM_CHART_MARK_BAR && series.stack.isNotEmpty()) {
-                val key = series.stack to pt.x
-                if (pt.y >= 0.0) {
-                    val sum = (stackedPos[key] ?: 0.0) + pt.y
-                    stackedPos[key] = sum
-                    sum
-                } else {
-                    val sum = (stackedNeg[key] ?: 0.0) + pt.y
-                    stackedNeg[key] = sum
-                    sum
-                }
-            } else {
-                pt.y
-            }
+            val yDisp = stacks.add(series, pt) + pt.y
             if (pt.id == pointId) {
                 return ActivePointHit(seriesIndex = idx, point = pt, yDisplay = yDisp)
             }
@@ -882,7 +852,7 @@ private fun findActivePoint(chart: RoomChart, pointId: String): ActivePointHit? 
     return null
 }
 
-private fun findNearestPoint(
+internal fun findNearestPoint(
     chart: RoomChart,
     domain: ChartDomain,
     touchX: Float,
@@ -897,12 +867,14 @@ private fun findNearestPoint(
     var bestId: String? = null
     var bestDx = Float.MAX_VALUE
     var bestDy = Float.MAX_VALUE
+    val stacks = BarStacks()
 
     chart.series.forEach { series ->
-        series.points.forEach { pt ->
-            if (pt.id.isEmpty()) return@forEach
+        series.points.forEach point@{ pt ->
+            val yDisplay = stacks.add(series, pt) + pt.y
+            if (pt.id.isEmpty()) return@point
             val px = insetPx + domain.xFraction(pt.x) * usableW
-            val py = vPadPx + (1f - domain.yFraction(pt.y)) * usableH
+            val py = vPadPx + (1f - domain.yFraction(yDisplay)) * usableH
             val dx = abs(px - touchX)
             val dy = abs(py - touchY)
             if (dx < bestDx - 1f || (abs(dx - bestDx) <= 1f && dy < bestDy)) {
@@ -931,15 +903,7 @@ private fun resolveRuleColor(tone: RoomTone): Color = when (tone) {
 }
 
 @Composable
-private fun resolveSeriesColor(hueKey: String, index: Int): Color = when (hueKey.lowercase()) {
-    "blue" -> centraidResource(R.color.centraid_list_blue)
-    "graphite" -> centraidResource(R.color.centraid_list_graphite)
-    "indigo" -> centraidResource(R.color.centraid_list_indigo)
-    "mustard" -> centraidResource(R.color.centraid_list_mustard)
-    "orchid" -> centraidResource(R.color.centraid_list_orchid)
-    "petrol" -> centraidResource(R.color.centraid_list_petrol)
-    "raspberry" -> centraidResource(R.color.centraid_list_raspberry)
-    "violet" -> centraidResource(R.color.centraid_list_violet)
+private fun resolveSeriesColor(hueKey: String, index: Int): Color = listColor(hueKey) ?: when (hueKey.lowercase()) {
     "calendar" -> appAccent("calendar").fill
     "docs" -> appAccent("docs").fill
     "health" -> appAccent("health").fill

@@ -362,27 +362,40 @@ fn remove_founding_leftovers(side: &Path) {
     }
 }
 
-/// **No plaintext copy of the vault stays beside it** (#1191, V16). An earlier build wrote a
-/// gzipped copy of the whole file, `locker_key` included, to `snapshots/` before a migration and
-/// never read or deleted it. Its files are removed at open, and the directory with them when
-/// nothing else is in it.
+/// Abandoned migration snapshots contain the entire plaintext vault, including Locker keys.
 fn remove_pre_migration_copies(path: &Path) {
     let Some(dir) = path.parent().map(|parent| parent.join("snapshots")) else {
         return;
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
+    let warn = |error: std::io::Error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(kind = ?error.kind(), "could not clean up a plaintext migration snapshot");
+        }
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("snapshot-") && name.ends_with(".db.gz")
-            || name.starts_with("snapshot.building")
-        {
-            let _ = std::fs::remove_file(entry.path());
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) => return warn(error),
+    };
+    for entry in entries {
+        let result = entry.and_then(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("snapshot-") && name.ends_with(".db.gz")
+                || name.starts_with("snapshot.building")
+            {
+                std::fs::remove_file(entry.path())?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            warn(error);
         }
     }
-    let _ = std::fs::remove_dir(&dir);
+    if let Err(error) = std::fs::remove_dir(&dir)
+        && error.kind() != std::io::ErrorKind::DirectoryNotEmpty
+    {
+        warn(error);
+    }
 }
 
 /// Flush a file's contents and length to the disk.
@@ -1167,14 +1180,8 @@ impl Vault {
     /// checkpoint that fails is an error rather than a `-wal` quietly left
     /// behind.
     ///
-    /// A last [`Self::close`] checkpoints too (#1080 returned the vault to
-    /// SQLite's checkpoint default), but it cannot say so when it fails, and a
-    /// process whose ARTIFACT IS THE FILE needs to know: trap #2 of
-    /// `.claude/skills/stack/sqlite/centraid.md` — "copying only `vault.db` without its
-    /// `-wal` and `-shm`" — is `seed-demo-vault` leaving rows in a `-wal` that
-    /// `mobile/scripts/demo-vault.sh` then dropped. So the log is checkpointed
-    /// `TRUNCATE` here, which folds every frame into the database, and the
-    /// connection is closed after it.
+    /// A caller distributing the database alone must know if checkpointing
+    /// failed. Otherwise the copy can silently omit commits still in the WAL.
     pub fn finish(self) -> Result<()> {
         drop(self.snapshot.borrow_mut().take());
         // The statistics first: the checkpoint folds what `PRAGMA optimize` wrote
@@ -1420,11 +1427,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// THE DURABILITY HALF, AND TRAP #2 (#1080). A last close folds the WAL
-    /// into the file, so the `.db` alone carries every committed row — a copy
-    /// of it without its sidecars is the whole vault, which is the copy
-    /// `.claude/skills/stack/sqlite/centraid.md` records going wrong while closes left
-    /// the `-wal` behind on purpose.
     #[test]
     fn a_last_close_folds_the_wal_into_the_file() {
         let dir = scratch();

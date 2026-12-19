@@ -44,7 +44,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -63,8 +63,8 @@ pub struct KeyInputs {
 /// Compute the key. Returns the hex digest and a human-readable breakdown, so a
 /// `--explain` run can show WHICH of the five inputs moved.
 pub fn key(root: &Path, inputs: &KeyInputs) -> Result<(String, Vec<(String, String)>)> {
-    let sources = tree_digest(&root.join("crates"), root, &[])?;
-    let contracts = tree_digest(&root.join("contracts"), root, &[])?;
+    let sources = tree_digest(&root.join("crates"), root)?;
+    let contracts = tree_digest(&root.join("contracts"), root)?;
     let toolchain = toolchain_channel(root)?;
     let graph = resolved_graph_digest(root)?;
     let build = format!(
@@ -113,47 +113,20 @@ pub fn run(root: &Path, inputs: &KeyInputs, explain: bool) -> Result<()> {
 /// length, and the bytes. The path is in the hash because moving a file is a
 /// change, and the length is in it because a concatenation of two files must not
 /// collide with a concatenation of two different ones.
-fn tree_digest(dir: &Path, root: &Path, excluded: &[&Path]) -> Result<String> {
-    let mut files = Vec::new();
-    collect(dir, root, excluded, &mut files)?;
-    files.sort();
+fn tree_digest(dir: &Path, root: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
-    for path in files {
-        let absolute = root.join(&path);
+    for absolute in crate::rules::required_files(dir, &[], &SKIP_DIRS)? {
+        let path = absolute.strip_prefix(root)?;
         let bytes = fs::read(&absolute).with_context(|| format!("read {}", path.display()))?;
-        hasher.update(path.to_string_lossy().replace('\\', "/").as_bytes());
+        let name = path
+            .to_str()
+            .with_context(|| format!("non-UTF-8 path {}", path.display()))?;
+        hasher.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
         hasher.update(b"\0");
-        hasher.update(bytes.len().to_le_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);
     }
     Ok(hex(&hasher.finalize()))
-}
-
-fn collect(dir: &Path, root: &Path, excluded: &[&Path], out: &mut Vec<PathBuf>) -> Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    let relative = dir.strip_prefix(root).unwrap_or(dir);
-    if excluded.contains(&relative) {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)
-        .with_context(|| format!("read {}", dir.display()))?
-        .flatten()
-    {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if path.is_dir() {
-            if SKIP_DIRS.contains(&name.as_ref()) {
-                continue;
-            }
-            collect(&path, root, excluded, out)?;
-        } else if path.is_file() {
-            out.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
-        }
-    }
-    Ok(())
 }
 
 fn toolchain_channel(root: &Path) -> Result<String> {

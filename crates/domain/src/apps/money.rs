@@ -1236,38 +1236,43 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
     TxnDetail::of,
 );
 
-/// The bank line ids this account already holds from statements.
-pub const STATEMENT_KNOWN: Read<KnownLine> = read(
+/// IDs already imported for this account, restricted to a batch from the current statement.
+pub const STATEMENT_KNOWN: Read<String> = read(
     ReadDecl {
         name: "money.statement_known",
-        shape: Shape::PagedList,
-        sql: "SELECT s.external_id AS external_id \
+        shape: Shape::BoundedChild,
+        sql: "SELECT DISTINCT s.external_id \
               FROM origin o INDEXED BY origin_one_per_home \
               CROSS JOIN source s INDEXED BY source_key ON s.origin_id = o.id \
               WHERE o.fills = :account AND o.system = 'statement' \
-                AND s.external_id > :after_external \
-              ORDER BY s.external_id ASC LIMIT :n",
-        params: ACCOUNT_PARAM,
+                AND s.external_id IN (:id0, :id1, :id2, :id3, :id4, :id5, :id6, :id7, \
+                                      :id8, :id9, :id10, :id11, :id12, :id13, :id14, :id15) LIMIT 17",
+        params: &[
+            param("account", ParamTy::Id),
+            param("id0", ParamTy::Text),
+            param("id1", ParamTy::Text),
+            param("id2", ParamTy::Text),
+            param("id3", ParamTy::Text),
+            param("id4", ParamTy::Text),
+            param("id5", ParamTy::Text),
+            param("id6", ParamTy::Text),
+            param("id7", ParamTy::Text),
+            param("id8", ParamTy::Text),
+            param("id9", ParamTy::Text),
+            param("id10", ParamTy::Text),
+            param("id11", ParamTy::Text),
+            param("id12", ParamTy::Text),
+            param("id13", ParamTy::Text),
+            param("id14", ParamTy::Text),
+            param("id15", ParamTy::Text),
+        ],
         reads: &["source"],
         across: &["origin"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("external_id", "after_external")],
+        bound: 16,
+        cursor: &[],
     },
-    KnownLine::of,
+    |row| row.get("external_id"),
 );
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KnownLine {
-    pub external_id: String,
-}
-
-impl KnownLine {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            external_id: row.get("external_id")?,
-        })
-    }
-}
 
 pub const TXN_SPLITS: Read<TxnSplit> = read(
     ReadDecl {

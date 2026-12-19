@@ -208,14 +208,14 @@ impl<S: State> Gateway<S> {
         }
     }
 
-    /// Configure the human-readable label `/v1/info` answers.
+    /// Configure the human-readable label `Info` answers.
     #[must_use]
     pub fn with_label(mut self, label: Option<String>) -> Self {
         self.label = label;
         self
     }
 
-    /// Update the human-readable label `/v1/info` answers.
+    /// Update the human-readable label `Info` answers.
     pub fn set_label(&mut self, label: Option<String>) {
         self.label = label;
     }
@@ -232,7 +232,7 @@ impl<S: State> Gateway<S> {
         self.id
     }
 
-    /// `GET /v1/info`. Answers before anything is paired.
+    /// `Info`. Answers before anything is paired.
     #[must_use]
     pub fn info(&self, now_ms: i64) -> Info {
         Info {
@@ -293,7 +293,7 @@ impl<S: State> Gateway<S> {
         })
     }
 
-    /// `POST /v1/nonce`: a nonce for `random`, **written nowhere** (R2): the
+    /// `Nonce`: a nonce for `random`, **written nowhere** (R2): the
     /// gateway recognises it later by its MAC. The only state it reads is the
     /// spent table's live size, and at [`MAX_LIVE_NONCES`] spent in the last
     /// five minutes the answer is `BUSY`. The route names no vault, so a
@@ -316,7 +316,7 @@ impl<S: State> Gateway<S> {
         })
     }
 
-    /// `POST /v1/pair`. The client generates the bearer token and signs its
+    /// `Pair`. The client generates the bearer token and signs its
     /// [`TokenHash`] into the request; the raw token never crosses the wire
     /// during grant.
     ///
@@ -414,7 +414,7 @@ impl<S: State> Gateway<S> {
         authorize(&self.state, vault, token, access)
     }
 
-    /// `GET /v1/v/{vault}/head`: the record as the phone signed it.
+    /// `Head`: the record as the phone signed it.
     ///
     /// # Errors
     ///
@@ -430,7 +430,7 @@ impl<S: State> Gateway<S> {
         Ok(view(&head, claim))
     }
 
-    /// `PUT /v1/v/{vault}/head`: the signed record, judged in the order of
+    /// `SetHead`: the signed record, judged in the order of
     /// E3 — signature, clock, generation, writes, compare-and-set on `prev`,
     /// and a manifest the gateway holds — then stored as signed and
     /// registered as a snapshot.
@@ -529,7 +529,7 @@ impl<S: State> Gateway<S> {
         })
     }
 
-    /// `GET /v1/v/{vault}/snapshots?after=&limit=`: one page, by name. A
+    /// `Snapshots`: one page, by name. A
     /// snapshot whose manifest is held for deletion stays in the list.
     ///
     /// # Errors
@@ -563,7 +563,7 @@ impl<S: State> Gateway<S> {
             .collect())
     }
 
-    /// `POST /v1/v/{vault}/exists`: the names this gateway does not hold. A
+    /// `Exists`: the names this gateway does not hold. A
     /// held or damaged name is not live — the phone must send it again.
     ///
     /// # Errors
@@ -643,7 +643,7 @@ impl<S: State> Gateway<S> {
         })
     }
 
-    /// `GET` and `HEAD /v1/v/{vault}/o/{name}`: the object to serve.
+    /// `Get` and `HeadObject`: the object to serve.
     ///
     /// A held object is still served until the purge takes its bytes: that
     /// is what the hold is for — a restore that began from a snapshot keeps
@@ -668,7 +668,7 @@ impl<S: State> Gateway<S> {
             .ok_or(Refusal::NotFound { name: Some(*name) })?)
     }
 
-    /// `GET /v1/v/{vault}/objects?after=&limit=`: one page of what is not
+    /// `Objects`: one page of what is not
     /// held for deletion, sorted by name. `limit` above [`LIST_LIMIT`] is
     /// clamped.
     ///
@@ -695,7 +695,7 @@ impl<S: State> Gateway<S> {
             .collect())
     }
 
-    /// `GET /v1/v/{vault}/held?after=&limit=`: one page of what is held for
+    /// `Held`: one page of what is held for
     /// deletion, by name, with the dates the phone shows.
     ///
     /// # Errors
@@ -735,7 +735,7 @@ impl<S: State> Gateway<S> {
         Ok(out)
     }
 
-    /// `POST /v1/v/{vault}/fetch`: the objects to stream back, in the order
+    /// `Fetch`: the objects to stream back, in the order
     /// asked, each once. A name [`Self::object`] would not serve is left out
     /// — the phone sees which came back — and the whole answer must fit one
     /// bundle.
@@ -774,7 +774,7 @@ impl<S: State> Gateway<S> {
         Ok(plan)
     }
 
-    /// `POST /v1/v/{vault}/delete`: the vault key's signed request to hold
+    /// `Delete`: the vault key's signed request to hold
     /// each name for [`GRACE_MS`]. Nothing is removed: the bytes are served,
     /// the name is listed in `held` and a snapshot stays in its list, until
     /// the purge sweep passes the date. The head's manifest is refused
@@ -873,7 +873,7 @@ impl<S: State> Gateway<S> {
         })
     }
 
-    /// `POST /v1/v/{vault}/check`: the vault key's signed request that the gateway hash one
+    /// `Check`: the vault key's signed request that the gateway hash one
     /// stored object against its recorded digest (decision 34). A mismatch (or a file gone)
     /// marks the name damaged, so a signed delete frees it at once; a match changes nothing.
     /// The check is signed under its own context, bound to this gateway, the vault and the
@@ -943,7 +943,7 @@ impl<S: State> Gateway<S> {
         Ok(answer)
     }
 
-    /// `POST /v1/v/{vault}/undo`: the vault key's signed request to lift the
+    /// `Undo`: the vault key's signed request to lift the
     /// holds of `names`, or of every hold when `names` is null. The objects
     /// are live again. Undo never moves the head and never reverses a
     /// takeover.
@@ -1206,7 +1206,7 @@ impl<S: State> Gateway<S> {
         }
     }
 
-    /// `POST /v1/v/{vault}/revoke`: the calling token revokes ITSELF.
+    /// `Revoke`: the calling token revokes ITSELF.
     ///
     /// A phone that forgets a gateway, or a member who forgets one on the
     /// phone, ends the token's life at the gateway too. Any token of the

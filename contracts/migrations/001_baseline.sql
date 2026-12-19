@@ -78,11 +78,6 @@ CREATE TABLE person_date_kind (
   single INTEGER NOT NULL CHECK (single IN (0,1))
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE relation_inverse (
-  code    TEXT PRIMARY KEY CHECK (length(trim(code)) > 0),
-  inverse TEXT NOT NULL CHECK (length(trim(inverse)) > 0)
-) STRICT, WITHOUT ROWID;
-
 -- via_child: the reminder must name a dated child row (a person's date, a Locker date field) when 1, and none when 0.
 CREATE TABLE reminder_target (
   kind      TEXT NOT NULL REFERENCES entity_kind(code) ON DELETE NO ACTION,
@@ -494,9 +489,29 @@ CREATE TRIGGER source_never_moves_to_the_owner BEFORE UPDATE OF entity_id ON sou
 CREATE TABLE source_fingerprint (
   source_id   BLOB NOT NULL REFERENCES source(id) ON DELETE CASCADE CHECK (length(source_id) = 16),
   fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32),
+  origin_id   BLOB CHECK (origin_id IS NULL OR length(origin_id) = 16),
+  device_id   TEXT,
   PRIMARY KEY (source_id, fingerprint)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, source_id);
+CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, origin_id, device_id, source_id)
+  WHERE device_id IS NOT NULL;
+CREATE TRIGGER fingerprint_from_source AFTER INSERT ON source_fingerprint
+  BEGIN
+    UPDATE source_fingerprint
+       SET (origin_id, device_id) = (SELECT origin_id, device_id FROM source
+                                    WHERE id = new.source_id AND entity_id IS NULL)
+     WHERE source_id = new.source_id AND fingerprint = new.fingerprint;
+  END;
+CREATE TRIGGER fingerprint_follows_source AFTER UPDATE OF entity_id, origin_id, device_id ON source
+  WHEN new.entity_id IS NULL
+  BEGIN
+    UPDATE source_fingerprint SET origin_id = new.origin_id, device_id = new.device_id
+     WHERE source_id = new.id;
+  END;
+CREATE TRIGGER fingerprint_matches_source BEFORE UPDATE OF source_id, origin_id, device_id ON source_fingerprint
+  WHEN (new.origin_id, new.device_id) IS NOT
+       (SELECT origin_id, device_id FROM source WHERE id = new.source_id AND entity_id IS NULL)
+  BEGIN SELECT RAISE(ABORT, 'fingerprint must match its tombstone'); END;
 
 -- Every record's history: one row per commit that changed an entity, holding its state as it was
 -- BEFORE that commit. `state` is canonical JSON of the title, the kind row and its owned children
@@ -1666,8 +1681,8 @@ INSERT INTO vocab (domain, code) VALUES
   ('palette','indigo'), ('palette','graphite'), ('palette','raspberry'), ('palette','orchid'),
   ('palette','rose'), ('palette','amber'), ('palette','ochre'), ('palette','forest'), ('palette','teal'),
   ('palette','slate'),
-  ('arrival_via','vcard'), ('arrival_via','csv'), ('arrival_via','upload'), ('arrival_via','picker'),
-  ('arrival_via','markdown'), ('arrival_via','scan'), ('arrival_via','share'), ('arrival_via','ics'),
+  ('arrival_via','picker'), ('arrival_via','vcard'), ('arrival_via','markdown'), ('arrival_via','csv'),
+  ('arrival_via','scan'), ('arrival_via','upload'), ('arrival_via','share'), ('arrival_via','ics'),
   ('arrival_via','apple_health'),
   ('contact_point_kind','phone'), ('contact_point_kind','email'), ('contact_point_kind','address'),
   ('contact_point_kind','url'), ('contact_point_kind','handle'), ('contact_point_kind','social'), ('contact_point_kind','im'),
@@ -1710,10 +1725,10 @@ INSERT INTO arrival_via_kind (via, entity_kind) VALUES
 INSERT INTO origin_system (code, fills_kind, can_retire, on_device) VALUES
   ('contacts',        NULL,       1, 1),
   ('calendar',        'calendar', 1, 1),
+  ('phone_reminders', 'task_list', 1, 1),
   ('files',           'folder',   1, 1),
   ('health',          NULL,       1, 1),
   ('camera_roll',     NULL,       1, 1),
-  ('phone_reminders', 'task_list', 1, 1),
   ('statement',       'account',  0, 0);
 
 INSERT INTO source_shape (system, entity_kind) VALUES
@@ -1724,42 +1739,37 @@ INSERT INTO derivative_variant (code, has_out) VALUES
   ('thumb',1), ('preview',1), ('poster',1), ('text',0), ('caption',0), ('phash',0), ('thumbhash',0);
 
 INSERT INTO person_date_kind (code, single) VALUES ('birthday', 1), ('anniversary', 0), ('other', 0);
-INSERT INTO relation_inverse (code, inverse) VALUES
-  ('parent', 'child'), ('child', 'parent'),
-  ('manager', 'report'), ('report', 'manager'),
-  ('mentor', 'mentee'), ('mentee', 'mentor'),
-  ('partner', 'partner'), ('spouse', 'spouse'), ('sibling', 'sibling'), ('friend', 'friend');
 INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1);
 
 INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES
   ('steps',               'total',   0, 'count',       0,    NULL),
-  ('active_energy_kcal',  'total',   0, 'kcal',        0,    NULL),
-  ('exercise_min',        'total',   0, 'min',         0,    NULL),
   ('sleep_min',           'total',   0, 'min',         0,    NULL),
   ('sleep_core_min',      'total',   0, 'min',         0,    NULL),
   ('sleep_deep_min',      'total',   0, 'min',         0,    NULL),
   ('sleep_rem_min',       'total',   0, 'min',         0,    NULL),
   ('sleep_awake_min',     'total',   0, 'min',         0,    NULL),
   ('sleep_in_bed_min',    'total',   0, 'min',         0,    NULL),
-  ('resting_hr_bpm',      'total',   0, 'bpm',         0,    NULL),
-  ('lowest_hr_bpm',       'total',   0, 'bpm',         0,    NULL),
-  ('highest_hr_bpm',      'total',   0, 'bpm',         0,    NULL),
+  ('active_energy_kcal',  'total',   0, 'kcal',        0,    NULL),
+  ('basal_energy_kcal',   'total',   0, 'kcal',        0,    NULL),
+  ('exercise_min',        'total',   0, 'min',         0,    NULL),
   ('stand_hours',         'total',   0, 'hr',          0,    NULL),
   ('flights_climbed',     'total',   0, 'count',       0,    NULL),
   ('distance_walk_run_m', 'total',   0, 'm',           0,    NULL),
-  ('basal_energy_kcal',   'total',   0, 'kcal',        0,    NULL),
-  ('weight_kg',           'reading', 0, 'kg',          NULL, NULL),
-  ('blood_pressure',      'reading', 1, 'mmHg',        NULL, NULL),
-  ('glucose_mmol',        'reading', 0, 'mmol/L',      NULL, NULL),
-  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL),
+  ('resting_hr_bpm',      'total',   0, 'bpm',         0,    NULL),
+  ('lowest_hr_bpm',       'total',   0, 'bpm',         0,    NULL),
+  ('highest_hr_bpm',      'total',   0, 'bpm',         0,    NULL),
   ('hrv_sdnn_ms',         'reading', 0, 'ms',          0,    NULL),
   ('spo2_pct',            'reading', 0, '%',           0,    100),
   ('respiratory_rate_bpm','reading', 0, 'breaths/min', 0,    NULL),
   ('vo2_max',             'reading', 0, 'mL/kg/min',   0,    NULL),
+  ('weight_kg',           'reading', 0, 'kg',          NULL, NULL),
   ('height_cm',           'reading', 0, 'cm',          0,    NULL),
   ('bmi',                 'reading', 0, 'kg/m2',       0,    NULL),
   ('body_fat_pct',        'reading', 0, '%',           0,    100),
-  ('lean_body_mass_kg',   'reading', 0, 'kg',          0,    NULL);
+  ('lean_body_mass_kg',   'reading', 0, 'kg',          0,    NULL),
+  ('blood_pressure',      'reading', 1, 'mmHg',        NULL, NULL),
+  ('glucose_mmol',        'reading', 0, 'mmol/L',      NULL, NULL),
+  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL);
 
 -- `*` is any linkable kind.
 INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) VALUES

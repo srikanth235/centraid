@@ -69,7 +69,7 @@ internal class SealedEntries(
             GCMParameterSpec(TAG_BITS, bytes, 0, NONCE_BYTES),
         )
         cipher.updateAAD(logicalName.encodeToByteArray())
-        return cipher.doFinal(bytes, NONCE_BYTES, bytes.size - NONCE_BYTES).decodeToString()
+        return cipher.doFinal(bytes, NONCE_BYTES, bytes.size - NONCE_BYTES).decodeToString(throwOnInvalidSequence = true)
     }
 
     public companion object {

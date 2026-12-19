@@ -1,5 +1,5 @@
 import sys
 
-from .cli import main
+from adapter_train.cli import main
 
 sys.exit(main())

@@ -1,143 +1,62 @@
+<img align="right" src="design/icon/centraid-mark.svg" alt="" width="76" height="76">
+
 # Centraid
 
-**Personal software. Your data. Your devices.**
+**Nine personal apps share one private vault on your phone.**
 
-Centraid is a personal, local-first **superapp**: one shell wrapping many first-party apps over one **vault** — a shared personal ontology where your people, money, documents and plans live once. In v0 that vault lives on your **phone**, which is its sole authority and sole writer, and a machine you control — your laptop, a VPS, a NAS — runs a **gateway** that holds an encrypted backup it cannot read. Recovery requires your 24 words and access to the gateway backup. There is no account, no subscription and no Centraid-operated service ([#1029](https://github.com/srikanth235/centraid/issues/1029), [scope amendment 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795), [#1080](https://github.com/srikanth235/centraid/issues/1080)).
+Centraid is a local-first app for iOS and Android. Create, edit and search your records offline, without an account or subscription. You choose which phone apps to connect and where to keep an encrypted backup. You can export your data in open formats.
 
-[Docs](https://centraid.dev/docs/) · [Agents map](AGENTS.md) · [Contributing](CONTRIBUTING.md)
+[Build for iOS](mobile/README.md#the-ios-hand-off) · [Build for Android](mobile/README.md#building-the-android-app) · [Set up backup](#back-up-to-a-device-you-control) · [Contribute](CONTRIBUTING.md)
 
-## Maintainer and support (F4)
+## How the apps fit together
 
-Centraid is **solo-maintained**. Coding agents do much of the implementation; review and release confidence are the scarce resources.
+Open a friend’s page in **People** to find the photos you tagged them in, events they attended and payments you linked to them. Each item opens in its own app.
 
-| Expectation | Reality |
+| App | What you can do |
 | --- | --- |
-| Issue response | Best-effort; no SLA. Bugs with clear repro and security reports jump the queue. |
-| Feature requests | Prefer a focused [proposal](.github/ISSUE_TEMPLATE/proposal.yml); large unsolicited PRs may close. |
-| Fastest support | Read the repository guides, then file a **bug**. Report security issues privately, not as public issues. |
-| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) — one focused change, linked issue, test evidence. |
+| Calendar and Reminders | See tasks alongside events and check them off from either app. |
+| Notes and Docs | Link a packing list to a trip on your calendar, or scan and file a travel document. |
+| Photos and People | Tag friends by hand and revisit photos by date or place. |
+| Money | Import statements, attach receipts and keep your corrections when you import again. |
+| Health | Track workouts and compare daily measurements with your usual range. |
+| Locker | Protect passwords and private files behind your phone’s unlock check. |
 
-## What it does
+**Chat runs on your phone.** After downloading the model, you can ask about your records and open the items behind an answer. Chat previews proposed changes and waits for your confirmation. Stored Locker secrets stay out of the model.
 
-- **First-party apps** — declarations for the first-party apps live in [`crates/domain`](crates/domain). An app holds no database of its own and reads and writes the vault through typed commands.
-- **The phone is the vault** — the Rust core on your phone holds `vault.db` and is its only writer. It works fully offline because there is nothing to be offline _from_.
-- **Backed up to hardware you own** — pair one gateway by scanning its QR code. The phone encrypts records and files before sending them over QUIC. Backups run while the app is open and when the operating system grants background time. After a force-quit, reopen Centraid to resume.
-- **Recoverable with 24 words** — the phrase derives your keys. A new phone also needs a reachable gateway holding the backup. Keep the recovery QR for a LAN-only gateway. Records restore first, then previews and originals follow.
-- **Nothing hosted** — no account, no subscription, no Centraid-operated service, no sharing plane. See the [scope amendment of 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795).
+## Build from source
 
-## How it works (30 seconds)
+Centraid is **pre-v0**. Start with the [pinned Rust toolchain](rust-toolchain.toml) and the [mobile prerequisites](mobile/README.md#the-toolchain). Both platforms use the same Rust core. Build it for your target before building the native app.
 
-```
-   phone (SwiftUI/Compose)
-   core via core-ffi
- ┌───────────────────────── the vault, and its only writer ─────────────────────┐
- │  vault: vault.db, the one writable connection, typed commands,            │
- │         custody, and the backup plane — snapshot, tree, state, staging        │
- │  apps: photos · notes · docs · people · locker · calendar · reminders · money │
- │        · health                                                              │
- │  blobs: the content store       identity: 24 words → every key               │
- └──────────────────────────────────────────────────────────────────────────────┘
-        │  uploads sealed parts: it DIALS, and accepts nothing
-        │  iroh QUIC, authenticated by the gateway identity pinned at pairing
-        ▼
- ┌──────── centraid-gateway, on a machine you control (laptop, VPS, NAS) ───────┐
- │  a blind store: sealed parts under names it cannot invert, the head under a  │
- │  compare-and-set, the writer epoch, purge and scrub                          │
- └──────────────────────────────────────────────────────────────────────────────┘
-```
+- **[iOS](mobile/README.md#the-ios-hand-off)** uses SwiftUI. Follow the macOS and Xcode instructions to generate the project and run it in Simulator.
+- **[Android](mobile/README.md#building-the-android-app)** uses Jetpack Compose. Follow the Android SDK and Gradle instructions to [install a debug build](mobile/README.md#android-end-to-end).
 
-- **Apps are crates**: a read plane of queries as pure folds over paged reads, and an action table whose writes are the vault's typed commands. An app crate holds no SQL and no connection; SQL is confined to the vault, ontology and search crates and the app kit by a gate rule.
-- **The gateway is a protocol, not a program**: [`crates/gateway`](crates/gateway)'s `rules` hold every decision with no I/O, with a conformance suite that runs in memory and over the wire, and the server is one adapter over them.
-- **The phone opens nothing**: `no-listening-socket` is a structural gate rule, and it refuses a listener or an accept anywhere but the gateway's one serve file.
+## Back up to a device you control
 
-## Get started
+Your phone is the only device that writes to the vault. For an optional backup, pair it with one **gateway** running on a laptop, NAS or VPS you control. The phone encrypts your records and files before sending them, so the gateway can store the backup without reading it.
 
-Prereqs: a Rust toolchain (the version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml)); [Bun](https://bun.sh) for the docs and home static sites; a JDK and the Android SDK or Xcode for the mobile shells ([mobile/README.md](mobile/README.md)).
+From a checkout on the backup device, start the gateway with a persistent data directory.
 
 ```sh
-# the gateway: mints its identity, listens on 8443, and prints a pairing QR
-cargo run -p centraid-gateway --bin centraid-gateway -- serve --data-dir ./gw-data
-
-# another QR, beside a running serve
-cargo run -p centraid-gateway --bin centraid-gateway -- pair --data-dir ./gw-data
+cargo run --locked -p centraid-gateway --bin centraid-gateway -- \
+  serve --data-dir "$HOME/centraid-gateway"
 ```
 
-Scan the QR from a phone build, then compare the safety number the phone shows with the `safety` line `serve` prints once it pairs. A QR admits one phone's vault, once, within a day, so a second phone needs a second `pair`.
+1. On your phone, open **Backup → Add backup device**. Enter the pairing code or scan the QR code printed on first startup.
+2. Check that the safety numbers on your phone and in the terminal match.
+3. Review the status on your phone. Records can be backed up while photos and files are still waiting to transfer. Use **Check my backup** to verify the copy.
 
-## Layout
+**To recover after losing your phone, you need your 24-word recovery key and access to the gateway holding your backup.** Keep the key somewhere safe outside your phone. For a LAN-only gateway, keep the recovery QR code too. On a new phone, your records open first, followed by photo previews and original files.
 
-| Path | What it is |
-| --- | --- |
-| `crates/` | The Rust core: the identity model, the vault and its backup plane, the ontology, the gateway protocol and its one deployment, the byte plane, the domain app plane, the five-symbol C ABI, the protobuf schema workspace and the `xtask` gate. |
-| `contracts/` | The layer every language reads: the DDL of a new vault and the list of its commands, the migration ladder, the screen fixtures, the crypto vectors and the query-plan allowlist. |
-| `mobile/` | The C ABI binding, the Jetpack Compose shell, the SwiftUI shell, and the Maestro flows. **The only shell.** |
-| `scripts/` | The static landing site, blank docs route, gateway installer, and small maintenance scripts. |
-| `design/` | The design source: `tokens.toml` (every value), `icons.toml`, the fonts and the mockups. `cargo xtask design` generates the shells' tables, the sites' sheet and the dark mockups from it, and the gate fails on drift. |
-| `copy/` | `chat.json`, the assistant's turn sentences; no code reads it yet. |
-| `deploy/` | The container images, the OS service units and the installer. |
+See the [gateway guide](crates/gateway/README.md#the-cli) for pairing again, network options and service installation.
 
-## Gateway install
+## Working on Centraid
 
-The gateway is the `centraid-gateway` binary, on any machine you control; [deploy/README.md](deploy/README.md) is the whole story.
-
-- **VPS / Linux:** [`deploy/vps/install.sh`](deploy/vps/install.sh) verifies the release's `SHA256SUMS` and the binary's identity stamp before installing, and never installs an OS service silently (`--with-service` prints the commands; `--yes` writes the unit; enabling is left to you). From a checkout, run `scripts/install-gateway.sh`. A remote bootstrap must set `CENTRAID_REF` to a full 40-character commit SHA; it refuses branch and tag names.
-- **Service units:** `centraid-gateway install` writes a systemd user unit or a macOS LaunchAgent and never enables it (`--dry-run` writes nothing). No credential goes in any unit: the gateway is blind, and its data directory holds nothing that opens a vault.
-- **Docker:** run on the host's network and mount durable storage at the data directory — a bare run loses the gateway's identity with the container, and every paired phone then refuses its replacement. The phone dials the addresses the pairing QR lists, which a container's own network would not make reachable.
-
-**Connecting to the gateway.** The phone authenticates the gateway by its paired identity. It prefers a direct connection and can use a relay. On the public relay, records and previews can transfer while originals wait for a direct path. Use `--relay off` for LAN-only operation.
-
-## Build / check
-
-The tree is gated by **one command**, and it is the entrypoint CI runs:
+Start with the [contributing guide](CONTRIBUTING.md) and [project decisions](AGENTS.md#skills). Run the [local checks](crates/xtask/README.md) from the repository root.
 
 ```sh
-cargo xtask gate --profile local      # the edit-run loop
-cargo xtask gate --profile pr         # what every pull request satisfies
-cargo xtask gate --profile nightly    # pr + backup volume tests
-cargo xtask gate --profile mobile-jvm # the Kotlin JVM suites and the generated-artifact drift check
-cargo xtask rules                     # the structural rules alone
-cargo xtask repo-root                 # which tree the path-based rules will scan
+cargo xtask gate --profile local
 ```
 
-**Give every worktree its own `CARGO_TARGET_DIR`** — sharing one silently hands generated Rust between them (`.claude/skills/stack/rust/centraid.md`, Pitfalls).
+[Vault](crates/vault/README.md) · [On-device assistant](crates/assist/README.md) · [Shared contracts](contracts/README.md) · [Design boards](design/mockups/README.md)
 
-The product's binaries:
-
-```sh
-# a gateway
-cargo run -p centraid-gateway --bin centraid-gateway -- serve    --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- pair     --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- pairings --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- scrub    --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- health   --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- install  --data-dir ./gw-data --dry-run
-
-# the operator's binary
-cargo run -p centraid -- doctor --data-dir ./gw-data --json   # read-only, lock-free
-```
-
-The vault itself has no CLI: it lives on the phone, and every verb that used to reach it — `seat`, `pair`, `backup`, `export`, `recover`, `native-host` — went with the seat plane.
-
-The full verb table, with what each one's state is in this build, is [`crates/centraid/README.md`](crates/centraid/README.md#subcommands).
-
-The shells:
-
-```sh
-cd mobile && ./gradlew mobileJvm                    # the shared module's JVM suites + the drift check
-cd mobile && ANDROID_HOME=… ./gradlew -Pcentraid.android=true :androidApp:assembleDebug
-bun install
-```
-
-iOS needs an Apple toolchain and is an owner hand-off — the exact commands are in [`mobile/README.md`](mobile/README.md).
-
-The retired TypeScript test and lint toolchain is not part of this checkout. For Rust changes, use `cargo fmt --all -- --check`, the relevant crate tests and `cargo xtask gate --profile local`; the pre-push CI entrypoint is `cargo xtask gate --profile pr`. Documentation-site changes use `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. Mobile changes also run `cargo xtask gate --profile mobile-jvm`.
-
-## Documentation
-
-The public [docs route](https://centraid.dev/docs/) is blank. Its build and hosting entrypoint remains in [`scripts/docs-site`](scripts/docs-site/).
-
-[AGENTS.md](AGENTS.md) maps the durable docs agents and humans use to orient in this repo.
-
-## License
-
-[MIT](LICENSE).
+[Report a bug](https://github.com/srikanth235/centraid/issues/new?template=bug.yml) · [Propose a feature](https://github.com/srikanth235/centraid/issues/new?template=proposal.yml) · [Report a security issue privately](CONTRIBUTING.md#security) · [MIT license](LICENSE)

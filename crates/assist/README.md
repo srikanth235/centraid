@@ -1,43 +1,25 @@
-# `centraid-assist` — the on-device assistant plane (v0)
+# `centraid-assist`
 
-Centraid is local-first and visual-first: the assistant runs on the phone (`Qwen3.5-0.8B` via [`crates/assist-llama`](../assist-llama/src/lib.rs)) over a unified `(base, mmproj, adapter)` bundle pinned in [`model.json`](model.json). Every write previews inside a real SQLite `SAVEPOINT` and parks behind a confirm card until the member taps `[Confirm]`.
+Centraid Chat runs on the phone. This crate turns a member’s request into a reply, a link to an app or a proposal. The [inference backend](../assist-llama/src/lib.rs) runs the model. The [core](../core/src/assist/door.rs) supplies vault access and validates actions.
 
-This crate is the pure-Rust compiler and runtime plane. It holds no SQLite connection and no llama.cpp bindings:
-- The vault integration lives in [`crates/core/src/assist/mod.rs`](../core/src/assist/mod.rs) (`Request::Assist`, [`assist.proto`](../api-proto/proto/centraid/core/v1/assist.proto)).
-- The inference backend implements [`Model`](src/model.rs) in [`crates/assist-llama`](../assist-llama/src/lib.rs).
-- The full architecture specification is [`docs/SPEC.md`](docs/SPEC.md).
+## Following a turn
 
-## Modules
+1. The [schema](src/schema.rs) and [grammar](src/gbnf.rs) constrain the model to SQL `SELECT` reads, typed `do(...)` writes and session commands. [Escaping](src/escape.rs) protects prompt boundaries around retrieved text and OCR.
+2. The [parser](src/parse.rs) reads the statement. Rust validates its fields, resolves references and evaluates [dates](src/temporal.rs) against the vault clock. Some actions [hand off to an app](../../contracts/assist/README.md). See the [runtime specification](docs/SPEC.md).
+3. The [turn handler](src/turn.rs) manages proposals and [session state](src/state.rs). **Every write needs a preview and a confirmation tap**, including reversible edits. The core runs a preview against the vault in a savepoint and checks the action again at confirmation.
 
-| Module | Responsibility |
-| --- | --- |
-| [`manifest`](src/manifest.rs) | Build-derived catalog (`ActionCard`, `ReadCard`, `GuideCard`), `PROTOCOL_HASH` (invariant dialect & meta-protocol), and `CATALOG_HASH` (compile-time domain schema from `crates/domain`). |
-| [`schema`](src/schema.rs) | Logical SQL view schema (`AssistSchema`) derived from `crates/domain` [`KINDS`](../domain/src/chat.rs), action micro-cards (`op(req:type, ?opt:enum)`), `CREATE VIEW` prefix rendering, and zero-retrain `EXTRA_TOOLS:` extensions. |
-| [`ast`](src/ast.rs), [`parse`](src/parse.rs) | Typed AST (`Statement`: `Select`, `Do`, `More`, `Open`, `Chat`, `Undo`, `Cancel`), recursive-descent parser, and schema/provenance validator (`validate_statement`). |
-| [`gbnf`](src/gbnf.rs) | Dynamic constrained-decode GBNF compiler (`compile_gbnf`) locked to `AssistSchema` columns, temporal grammar, `lex`-extracted numbers/phones/emails, and `do(op(...))` action signatures. |
-| [`lex`](src/lex.rs), [`temporal`](src/temporal.rs) | Deterministic post-decode number/phone/email provenance extractor (`LexedTurn`) and closed English temporal grammar (`TemporalSpec` + clock-exact evaluator `EvaluatedTemporal`). |
-| [`math`](src/math.rs), [`check`](src/check.rs) | Exact decimal arithmetic (`percent(a, b)` and arithmetic expressions) and typed `CheckError` mapping so raw validator errors never reach the member. |
-| [`exec`](src/exec.rs), [`ground`](src/ground.rs) | Lowered execution IR (`QueryCall`, `ActionStep`, `SlotValue`) passed across `VaultDoor` and bounded hint/entity types (`CeixHit`, `AmbiguousGroup`, `ScreenFocus`). |
-| [`prompt`](src/prompt.rs), [`escape`](src/escape.rs) | Static prefix + bounded dynamic prompt rendering (`TODAY`, `PREV`, `FOCUS`, `PENDING`, `UNDO`, `HINTS`, `EXTRA_ACTIONS`, `OCR`), protected by zero-width special-token escaping (`vault_text`). |
-| [`state`](src/state.rs) | `O(1)` `SESSION_STATE`: unified active `Proposal`, last undo, paginated working sets `@s*` (predicates, sort, count, keyset cursor, up to 1,000 IDs), `FOCUS` entity, previous statement, 2-turn image retention, and last-2-turns window. |
-| [`turn`](src/turn.rs) | Turn pipeline (`VaultDoor` trait, `TurnOutcome`, decision-margin checks, `ref(...)`/`about(...)` entity resolution, relaxation ladder on empty reads, relative `shift=interval` resolution, and `SAVEPOINT` previews). |
-| [`bundle`](src/bundle.rs) | Unified bundle manifest (`ModelManifest`, `BundleSpec`, `AssetPin`, `AdapterLineage`, `GgufLineageHeader`) and pure digest-diff planner (`plan_bundle_transition`). |
-| [`model`](src/model.rs), [`host`](src/host.rs) | Engine-agnostic `Model` trait (KV-Cartridge static prefix, dynamic `lora_scale`, grammar, alternate branching, cancel polling) and `ModelHost` lifecycle slot. |
-| [`result`](src/result.rs), [`suggest`](src/suggest.rs) | Result cards (`Card`), headers, and deterministic starter suggestions. |
+Stored Locker secrets stay out of model input and transcripts. Recognized text-only secret requests return a [Locker guide](../../.agents/skills/assistant/SKILL.md) before inference. A guide directs the member to Locker. It does not save a password.
 
-## Security and Runtime Invariants
+## Model and verification
 
-| Invariant | Enforcement |
-| --- | --- |
-| No SQL in `crates/assist` | `sql-confinement` scans this crate; model-emitted SQL views parse into [`ast::Statement`](src/ast.rs) and cross `VaultDoor` as typed [`exec::QueryCall`](src/exec.rs). |
-| No writes without member confirmation | `act` runs real domain handlers inside `SAVEPOINT assist_preview` to capture diffs, validation errors, pre-image digests, and undo actions, then rolls back until `AssistConfirmRequest`. |
-| Locker isolation | Locker secrets never enter `CEIX`, prompts, or chat transcripts; all Locker requests route to `open("locker.wall")`. |
-| Prompt-injection confinement | `tests/suite/injection.rs` and `tests/suite/model_record.rs` verify `escape::vault_text` breaks every special token of every pinned bundle in [`model.json`](model.json). |
-| Cadence-agnostic bundle pinning | `tests/suite/model_record.rs` verifies `protocol_hash == PROTOCOL_HASH`, commit-pinned Hugging Face URLs, valid SHA-256 digests, and `AdapterLineage` consistency. |
+The [pinned bundle](model.json) identifies the base model, vision projector and adapter. [Bundle validation](src/bundle.rs) checks assets and lineage. A catalogue-only difference is informational by default and fails `assist-drift --strict`. Protocol and adapter base mismatches are errors in either mode.
 
-## Commands
+Run from the repository root.
 
-- `cargo xtask assist-drift` — compare live `PROTOCOL_HASH` and `CATALOG_HASH` against [`model.json`](model.json).
-- `cargo xtask model-pin --url ... --file ... [--mmproj-url ... --mmproj-file ...] [--adapter-url ... --adapter-file ...]` — compute digests, tokenizer special tokens, and embedded GGUF lineage, validate against `PROTOCOL_HASH`, and write [`model.json`](model.json).
-- `cargo test -p centraid-assist -- suite::model_record` — run the model-record suite.
-- `cargo test -p centraid-assist -- suite::injection` — run the prompt-injection suite.
+```sh
+cargo test --locked -p centraid-assist
+cargo xtask assist-drift
+cargo xtask model-pin --help
+```
+
+Before changing a pin, follow the [model policy](../../.agents/skills/assistant/model.md) and [evaluation guide](../assist-eval/README.md). A compatible bundle still needs behavioral testing.

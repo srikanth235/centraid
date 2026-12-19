@@ -18,6 +18,7 @@ catalog! {
     plain done = ("Done", "Done");
     plain endpoint_prompt = ("Type the 8-character code your backup device shows with “centraid-gateway pair”.", "Type the 8-character code your backup device shows with “centraid-gateway pair”.");
     plain failed_title = ("Your vault was not made", "Your vault was not made");
+    plain read_key_failed = ("Couldn’t check for a recovery key on this phone. Try again.", "Couldn’t check for a recovery key on this phone. Try again.");
     plain keep_failed = ("Couldn’t keep your recovery key on this phone. Try again.", "Couldn’t keep your recovery key on this phone. Try again.");
     plain made_title = ("Your vault is ready", "Your vault is ready");
     plain making_body = ("This takes a moment.", "This takes a moment.");

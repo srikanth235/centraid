@@ -17,7 +17,7 @@
 # Usage:
 #   install.sh --version v1.2.3 [--prefix /usr/local] [--data-dir DIR]
 #              [--with-service] [--yes]
-#   install.sh --local ./centraid-x86_64-unknown-linux-gnu.tar.gz [--sums ./SHA256SUMS] …
+#   install.sh --local ./centraid-x86_64-unknown-linux-gnu.tar.gz --sums ./SHA256SUMS …
 #
 # `--local` installs an artifact already on disk, so a smoke run exercises THIS
 # script and not a second copy of its logic.
@@ -47,6 +47,12 @@ die() {
 
 say() { echo "install.sh: $*" >&2; }
 
+show_command() {
+  printf 'install.sh:  ' >&2
+  printf ' %q' "$@" >&2
+  printf '\n' >&2
+}
+
 sha256_of() {
   file="$1"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -71,6 +77,8 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument $1 (--help)" ;;
   esac
 done
+[ -n "$prefix" ] || die "--prefix needs a directory"
+if [[ "$prefix" != /* ]]; then prefix="$PWD/$prefix"; fi
 
 # THE TRIPLE IS THE ARTIFACT NAME. The same rule v0's native matrix follows —
 # `centraid-tunnel-native.${platform}-${arch}.node`, where the name IS the key
@@ -90,17 +98,16 @@ triple="${arch}-${os}"
 say "host triple ${triple}"
 
 work="$(mktemp -d)"
-# shellcheck disable=SC2064
-trap "rm -rf '${work}'" EXIT
+trap 'rm -rf -- "$work"' EXIT
 
 tarball="centraid-${triple}.tar.gz"
 
 if [ -n "$local_tarball" ]; then
   [ -f "$local_tarball" ] || die "no tarball at ${local_tarball}"
-  cp "$local_tarball" "${work}/${tarball}"
+  cp -- "$local_tarball" "${work}/${tarball}"
   if [ -n "$local_sums" ]; then
     [ -f "$local_sums" ] || die "no SHA256SUMS at ${local_sums}"
-    cp "$local_sums" "${work}/SHA256SUMS"
+    cp -- "$local_sums" "${work}/SHA256SUMS"
   else
     die "--local needs --sums: an unverified tarball is the thing this script exists to refuse"
   fi
@@ -175,11 +182,12 @@ if [ -n "$identity_expected" ]; then
       | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" \
       | head -1
   }
+  expected_json="$(<"$identity_expected")"
   for field in gitSha digest schemaVersion; do
-    want="$(field_of "$field" "$(cat "$identity_expected")")"
+    want="$(field_of "$field" "$expected_json")"
     got="$(field_of "$field" "$reported")"
     if [ -z "$want" ] && [ -z "$got" ]; then
-      want="$(number_of "$field" "$(cat "$identity_expected")")"
+      want="$(number_of "$field" "$expected_json")"
       got="$(number_of "$field" "$reported")"
     fi
     [ -n "$want" ] || die "the release identity file states no ${field}"
@@ -190,27 +198,49 @@ if [ -n "$identity_expected" ]; then
   say "identity ok (gitSha, digest, schemaVersion all match the release)"
 fi
 
-install -d "${prefix}/bin"
-install -m 0755 "${work}/centraid" "${prefix}/bin/centraid"
-say "installed ${prefix}/bin/centraid — $("${prefix}/bin/centraid" --version)"
+install -d -- "${prefix}/bin"
+install -m 0755 -- "${work}/centraid" "${prefix}/bin/centraid"
+installed_version="$("${prefix}/bin/centraid" --version)"
+say "installed ${prefix}/bin/centraid — ${installed_version}"
 
 # THE GATEWAY, when this release's tarball carries it. Covered by the same
 # SHA256SUMS line as the tarball it came out of.
 gateway=""
 if [ -f "${work}/centraid-gateway" ]; then
-  install -m 0755 "${work}/centraid-gateway" "${prefix}/bin/centraid-gateway"
+  install -m 0755 -- "${work}/centraid-gateway" "${prefix}/bin/centraid-gateway"
   gateway="${prefix}/bin/centraid-gateway"
   say "installed ${gateway}"
 fi
 
-# Symbols, when the release published them. Kept beside the binary so a crash
-# report from a member is readable at all; never required, because a stripped
-# binary still runs.
-if [ -f "${work}/centraid.debug" ]; then
-  install -d "${prefix}/lib/debug"
-  install -m 0644 "${work}/centraid.debug" "${prefix}/lib/debug/centraid.debug"
-  say "installed ${prefix}/lib/debug/centraid.debug"
-fi
+install_symbols() {
+  local name src dest path special
+  case "$os" in
+    unknown-linux-gnu) name="$1.dwp" ;;
+    apple-darwin) name="$1.dSYM" ;;
+  esac
+  src="$work/$name"
+  dest="$prefix/lib/debug/$name"
+  if [ ! -e "$src" ] && [ ! -L "$src" ]; then return 0; fi
+  for path in "$src" "$prefix/lib" "$prefix/lib/debug" "$dest"; do
+    [ ! -L "$path" ] || die "refusing a symlink in the debug symbol path: $path"
+  done
+  if [ "$os" = apple-darwin ]; then
+    [ -d "$src" ] || die "expected a debug symbol bundle at $src"
+    install -d -- "$dest"
+    # A recursive copy must not follow links inside a previous installation.
+    special="$(find "$src" "$dest" ! -type d ! -type f -print | sed -n '1p')"
+    [ -z "$special" ] || die "unexpected entry in debug symbol bundle: $special"
+    cp -RP -- "$src/." "$dest/"
+  else
+    [ -f "$src" ] || die "expected a debug symbol file at $src"
+    [ ! -e "$dest" ] || [ -f "$dest" ] || die "expected a file at $dest"
+    install -d -- "$prefix/lib/debug"
+    install -m 0644 -- "$src" "$dest"
+  fi
+  say "installed $dest"
+}
+install_symbols centraid
+if [ -n "$gateway" ]; then install_symbols centraid-gateway; fi
 
 if [ -z "$data_dir" ]; then
   data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/centraid-gateway"
@@ -227,21 +257,22 @@ fi
 if [ "$with_service" -eq 0 ]; then
   say ""
   say "NO SERVICE was installed. That is the default."
-  say "To run the gateway now:   ${gateway} serve --data-dir ${data_dir}"
+  say "To run the gateway now:"
+  show_command "$gateway" serve "--data-dir=$data_dir"
   say "To install a unit:        install.sh … --with-service"
   exit 0
 fi
 
-service_cmd=("${gateway}" install --data-dir "${data_dir}")
+service_cmd=("$gateway" install "--data-dir=$data_dir")
 enable_cmd="systemctl --user enable --now dev.centraid.gateway"
 
 if [ "$assume_yes" -eq 0 ]; then
   say ""
   say "--with-service without --yes: the unit was NOT written and nothing was enabled."
   say "Read the unit first:"
-  say "  ${service_cmd[*]} --dry-run"
+  show_command "${service_cmd[@]}" --dry-run
   say "Then, if you agree with it:"
-  say "  ${service_cmd[*]}"
+  show_command "${service_cmd[@]}"
   say "  ${enable_cmd}"
   say "  loginctl enable-linger \"\$USER\"   # on a box nobody logs in to"
   exit 0

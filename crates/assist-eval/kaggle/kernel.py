@@ -1,192 +1,140 @@
-"""The Kaggle kernel that SCORES a model: nothing trains here.
-
-It fetches the stock base GGUF by its pinned URL and sha256, an optional adapter, and the val split of one data version
-by tag and by the hash its manifest records; builds `assist-eval` with CUDA llama.cpp; replays the reference calls (the
-precondition: the set must replay to 100% or nothing is scored); scores; writes the report. The first intended run is
-the baseline: the stock model, no adapter.
-
-Input: the private dataset `centraid-assist-eval-input` (make_bundle.sh): `src.tar.gz` (the repository at one commit),
-`kit.json`, and an adapter file when the kit names one by `input`. The data version is private: the kernel reads it from
-the Hugging Face dataset with a Kaggle secret `HF_TOKEN` (attach it to the kernel by hand; it is read here and never
-written to any file or log).
-Output (/kaggle/working): report.json, summary.txt, shard-*.sessions.jsonl and shard-*.config.json, kit.json, run.log,
-log-*.txt. A shard that stops runs again with the same output directory: `--resume` skips what its file holds.
-"""
-import glob
+"""Run the committed CUDA evaluator on the private validation split. No training or promotion."""
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.parse
 import urllib.request
 
-OUT = "/kaggle/working"
-BUILD = "/kaggle/temp/build"
-DATA = "/kaggle/temp/data"
-VAL = "data/val.jsonl.zst"
+DATASET = "https://huggingface.co/datasets/srikanth235/centraid-assist-data/resolve"
+INPUTS = "val.inputs.jsonl.zst"
+GOLD = "val.jsonl.zst"
+RUSTUP = {
+    "url": "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init",
+    "sha256": "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13",
+}
 
 
-def say(*parts):
-    line = " ".join(str(p) for p in parts)
-    print(line, flush=True)
-    try:
-        with open(os.path.join(OUT, "run.log"), "a") as log:
-            log.write(line + "\n")
-    except OSError:
-        pass
+def require_gpu() -> None:
+    result = subprocess.run(["nvidia-smi", "-L"], check=True, stdout=subprocess.PIPE, encoding="utf-8")
+    if not any(line.startswith("GPU ") for line in result.stdout.splitlines()):
+        sys.exit("nvidia-smi did not list a GPU")
 
 
-def sh(command, **kw):
-    say("$", command)
-    subprocess.run(command, shell=True, check=True, **kw)
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
-def blake3_bytes(data):
-    import blake3  # pip install blake3: the hash the manifest uses
-
-    return blake3.blake3(data).hexdigest()
-
-
-def check_manifest_pin(manifest, pin):
-    """The val file the kit pins is the one the manifest at the tag describes. Returns None, or what is wrong."""
-    entry = (manifest.get("files") or {}).get(VAL)
-    if entry is None:
-        return f"the manifest has no {VAL}"
-    if entry.get("blake3") != pin:
-        return f"the manifest's {VAL} is blake3 {entry.get('blake3')}, the kit pins {pin}"
-    return None
-
-
-def fetch(url, dest, token=None):
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
-    with urllib.request.urlopen(request) as reply, open(dest, "wb") as out:
+def fetch(url: str, dest: Path, token: str | None = None) -> None:
+    request = urllib.request.Request(url)
+    if token:
+        # A redirect to a signed download URL must not carry the dataset credential.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=120) as reply, dest.open("wb") as out:
         shutil.copyfileobj(reply, out)
 
 
-def fetch_checked(spec, dest, inp):
-    """A model or an adapter: by URL or from the input dataset, and always by sha256."""
-    if "url" in spec:
-        if not os.path.exists(dest):
-            fetch(spec["url"], dest)
-    else:
-        shutil.copy(os.path.join(inp, spec["input"]), dest)
-    got = sha256_file(dest)
-    if got != spec["sha256"]:
-        sys.exit(f"{os.path.basename(dest)} is not the file the kit pins: sha256 {got}, wanted {spec['sha256']}")
-    say(os.path.basename(dest), "sha256", got)
+def verify(path: Path, digest: str) -> None:
+    with path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            sys.exit(f"{path.name} does not match its pinned SHA-256")
 
 
-def hf_token():
+def download(spec: dict, dest: Path) -> Path:
+    fetch(spec["url"], dest)
+    verify(dest, spec["sha256"])
+    return dest
+
+
+def build_evaluator(archive: Path, build: Path) -> Path:
+    subprocess.run(["tar", "-xzf", archive, "-C", build], check=True)
+    if not shutil.which("cargo"):
+        installer = download(RUSTUP, build / "rustup-init")
+        installer.chmod(0o700)
+        subprocess.run([installer, "-y", "--profile", "minimal"], cwd=build, check=True)
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "-p", "centraid-assist-eval", "--features", "cuda", "--bin", "assist-eval"],
+        cwd=build, check=True,
+    )
+    return build / "target/release/assist-eval"
+
+
+def hf_token() -> str:
+    from kaggle_secrets import UserSecretsClient
+
     try:
-        from kaggle_secrets import UserSecretsClient
-
         return UserSecretsClient().get_secret("HF_TOKEN")
-    except Exception as error:  # noqa: BLE001 - say why, never the token
-        sys.exit(f"no Kaggle secret HF_TOKEN attached to this kernel ({type(error).__name__}): the data version is private")
+    except Exception as error:  # The secret client may quote credentials in an error.
+        sys.exit(f"Cannot read the Kaggle secret HF_TOKEN ({type(error).__name__})")
 
 
-def fetch_val(data):
-    """val of the data version at the tag, checked against its manifest and the kit's pin; plain JSONL and the worlds."""
+def unpack_checked(source: Path, expected: str) -> Path:
+    import blake3
     import zstandard
 
-    base = f"https://huggingface.co/datasets/{data['repo']}/resolve/{data['tag']}"
+    with source.open("rb") as compressed:
+        if hashlib.file_digest(compressed, blake3.blake3).hexdigest() != expected:
+            sys.exit(f"{source.name} does not match its pinned BLAKE3 digest")
+        compressed.seek(0)
+        dest = source.with_suffix("")
+        with zstandard.ZstdDecompressor().stream_reader(compressed) as reader, dest.open("wb") as output:
+            shutil.copyfileobj(reader, output)
+    return dest
+
+
+def evaluate(inp: Path, work: Path, out: Path) -> None:
+    kit = json.loads((inp / "kit.json").read_text(encoding="utf-8"))
+    archive = inp / "src.tar.gz"
+    verify(archive, kit["source_sha256"])
+    build = work / "build"
+    build.mkdir()
+    binary = build_evaluator(archive, build)
+    model = json.loads((build / "crates/assist/model.json").read_text(encoding="utf-8"))["current"]
+    base = download(model["base"], work / "base.gguf")
+    projector = download(model["mmproj"], work / "mmproj.gguf")
+    predictions = work / "predictions.jsonl"
+    predict = [binary, "predict", "--model", base, "--mmproj", projector, "--out", predictions]
+    if adapter := kit.get("adapter"):
+        if "url" in adapter:
+            weights = download(adapter, work / "adapter.gguf")
+        else:
+            weights = inp / "adapter.gguf"
+            verify(weights, adapter["sha256"])
+        predict.extend(["--adapter", weights])
+
+    url = f"{DATASET}/{urllib.parse.quote(kit['tag'], safe='')}"
     token = hf_token()
-    os.makedirs(os.path.join(DATA, "worlds"), exist_ok=True)
-    manifest_path = os.path.join(DATA, "manifest.json")
-    fetch(f"{base}/manifest.json", manifest_path, token)
-    manifest = json.load(open(manifest_path))
-    wrong = check_manifest_pin(manifest, data["blake3"])
-    if wrong:
-        sys.exit(wrong)
-    raw = os.path.join(DATA, "val.jsonl.zst")
-    fetch(f"{base}/{VAL}", raw, token)
-    blob = open(raw, "rb").read()
-    if blake3_bytes(blob) != data["blake3"]:
-        sys.exit("the downloaded val file does not match the hash its manifest records")
-    say("val", data["tag"], "blake3", data["blake3"], "sha256", hashlib.sha256(blob).hexdigest())
-    text = zstandard.ZstdDecompressor().stream_reader(open(raw, "rb")).read().decode()
-    val = os.path.join(DATA, "val.jsonl")
-    open(val, "w").write(text)
-    worlds = sorted({json.loads(line)["world"] for line in text.splitlines() if line.strip()})
-    for world in worlds:
-        fetch(f"{base}/worlds/val/{world}.json", os.path.join(DATA, "worlds", f"{world}.json"), token)
-    say("val sessions", sum(1 for line in text.splitlines() if line.strip()), "worlds", len(worlds))
-    return val, os.path.join(DATA, "worlds")
+    manifest = work / "manifest.json"
+    fetch(f"{url}/manifest.json", manifest, token)
+    digests = json.loads(manifest.read_text(encoding="utf-8"))["file_blake3"]
+    for name in (INPUTS, GOLD):
+        if digests.get(name) != kit["file_blake3"][name]:
+            sys.exit(f"Dataset manifest does not match the pin for {name}")
+
+    def validation_file(name: str) -> Path:
+        path = work / name
+        fetch(f"{url}/{name}", path, token)
+        return unpack_checked(path, digests[name])
+
+    # Gold does not enter the workspace until blind predictions have finished.
+    subprocess.run([*predict, "--inputs", validation_file(INPUTS)], check=True)
+    subprocess.run(
+        [binary, "score", "--pred", predictions, "--gold", validation_file(GOLD), "--out", out / "report.json"],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    shutil.copyfile(inp / "kit.json", out / "kit.json")
 
 
-def find_input():
-    hits = glob.glob("/kaggle/input/**/kit.json", recursive=True)
-    if not hits:
-        sys.exit("no kit.json under /kaggle/input: attach the dataset centraid-assist-eval-input to this kernel")
-    return os.path.dirname(hits[0])
-
-
-def main():
-    inp = find_input()
-    kit = json.load(open(os.path.join(inp, "kit.json")))
-    shutil.copy(os.path.join(inp, "kit.json"), OUT)
-    say("kit", json.dumps(kit))
-    os.environ["PATH"] = "/usr/local/cuda/bin:" + os.path.expanduser("~/.cargo/bin") + ":" + os.environ["PATH"]
-    for tool in ("nvidia-smi -L", "nvcc --version", "cmake --version"):
-        sh(tool)
-    # a stopped run's files, put beside the input as a dataset, are picked up by --resume
-    for old in glob.glob(os.path.join(inp, "shard-*.sessions.jsonl")) + glob.glob(os.path.join(inp, "shard-*.config.json")):
-        shutil.copy(old, OUT)
-    gpus = len(subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.strip().splitlines())
-
-    gguf = os.path.join(OUT, "model.gguf")
-    fetch_checked(kit["model"], gguf, inp)
-    adapter = None
-    if kit.get("adapter"):
-        adapter = os.path.join(OUT, "adapter.gguf")
-        fetch_checked(kit["adapter"], adapter, inp)
-
-    val, worlds = fetch_val(kit["data"])
-
-    if not os.path.exists(os.path.join(BUILD, "target/release/assist-eval")):
-        os.makedirs(BUILD, exist_ok=True)
-        sh(f"tar -xzf {inp}/src.tar.gz -C {BUILD}")
-        if not shutil.which("cargo"):
-            sh("curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal")
-            os.environ["PATH"] = os.path.expanduser("~/.cargo/bin") + ":" + os.environ["PATH"]
-        sh("cargo build --release -p centraid-assist-eval --features cuda --bin assist-eval", cwd=BUILD)
-    binary = os.path.join(BUILD, "target/release/assist-eval")
-    tools = ["--tools", kit["tools"]]
-    grammar = ["--grammar", kit["grammar"]] if kit.get("grammar") else []  # absent: the phone's
-
-    # THE PRECONDITION: the reference calls replay to 100% through the same runner and judge, or nothing is scored
-    code = subprocess.run([binary, "replay", "--set", val, "--worlds", worlds, *tools]).returncode
-    if code != 0:
-        sys.exit("the reference calls do not replay to the gold (listed above): no model was asked")
-
-    shards = int(kit.get("shards", max(1, gpus)))
-    procs = []
-    for k in range(shards):
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(k % max(1, gpus)))
-        cmd = [binary, "--model", gguf, *tools, *grammar, "--gpu-layers", "999", "--threads", "2", "--resume",
-               "--shard", f"{k}/{shards}", "--set", val, "--worlds", worlds, "--out", os.path.join(OUT, f"shard-{k}")]
-        if adapter:
-            cmd += ["--adapter", adapter]
-        say("$", " ".join(cmd))
-        procs.append(subprocess.Popen(cmd, env=env, stdout=open(os.path.join(OUT, f"log-{k}.txt"), "a"), stderr=subprocess.STDOUT))
-    codes = [p.wait() for p in procs]
-    say("shard exit codes", codes)
-    if any(codes):
-        sys.exit(f"a shard failed: see log-*.txt ({codes})")
-
-    # the report: every shard's sessions scored as one, under the settings their .config.json files agree on
-    files = sorted(glob.glob(os.path.join(OUT, "shard-*.sessions.jsonl")))
-    sh(f"{binary} --rescore {' '.join(files)} --set {val} --worlds {worlds} --out {OUT}/report > {OUT}/summary.txt")
-    print(open(os.path.join(OUT, "summary.txt")).read())
+def main() -> None:
+    kits = list(Path("/kaggle/input").rglob("kit.json"))
+    if len(kits) != 1:
+        sys.exit("Attach exactly one private centraid-assist-eval-input kit")
+    os.environ["PATH"] = f"/usr/local/cuda/bin:{Path.home()}/.cargo/bin:{os.environ['PATH']}"
+    require_gpu()
+    scratch = Path("/kaggle/temp")
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        evaluate(kits[0].parent, Path(tmp), Path("/kaggle/working"))
 
 
 if __name__ == "__main__":

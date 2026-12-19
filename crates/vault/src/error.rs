@@ -237,6 +237,17 @@ impl From<rusqlite::Error> for VaultError {
     }
 }
 
+impl From<crate::bytes::BlobError> for VaultError {
+    fn from(error: crate::bytes::BlobError) -> Self {
+        match error {
+            crate::bytes::BlobError::Io { source, .. } => source.into(),
+            error => Self::Invariant {
+                context: format!("the content store could not verify the claimed bytes: {error}"),
+            },
+        }
+    }
+}
+
 /// A FILE WRITE THAT RAN OUT OF DISK IS THE SAME REFUSAL (#1047).
 ///
 /// SQLite is not the only writer of vault bytes: the snapshot's gzip is a Rust

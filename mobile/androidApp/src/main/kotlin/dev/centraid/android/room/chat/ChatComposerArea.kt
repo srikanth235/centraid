@@ -36,7 +36,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import centraid.core.v1.RoomChatChangeState
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatMessage
 import dev.centraid.android.kit.ChatDictation
@@ -102,8 +101,7 @@ internal fun ChatComposerArea(
             if (granted) listen() else endVoice(true)
         }
     }
-    val pending = last?.change?.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED ||
-        last?.change?.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT
+    val pending = last?.change?.let(::changeDraw) == ChatChangeDraw.CARD
     LaunchedEffect(last?.key, last?.streaming, composer.error, voice, waiting, pending) {
         if (!voice) return@LaunchedEffect
         if (pending || composer.error.isNotEmpty() || composer.attachments.isNotEmpty()) {

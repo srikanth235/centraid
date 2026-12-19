@@ -87,7 +87,7 @@ fn amount_entry(minor: i64, exponent: u32) -> String {
     if minor == 0 {
         return String::new();
     }
-    let text = crate::kit::money::amount_text(minor, exponent);
+    let text = centraid_domain::money::amount_text(minor, exponent);
     match text.split_once('.') {
         Some((whole, fraction)) if fraction.bytes().all(|b| b == b'0') => whole.to_owned(),
         _ => text,
@@ -291,6 +291,14 @@ impl Field {
     #[must_use]
     pub fn note(mut self, note: &str) -> Self {
         self.0.note = note.to_owned();
+        self
+    }
+
+    #[must_use]
+    pub fn money_entry(mut self, entry: &str) -> Self {
+        if let Some(I::Money(money)) = &mut self.0.input {
+            entry.clone_into(&mut money.entry);
+        }
         self
     }
 

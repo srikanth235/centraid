@@ -20,7 +20,7 @@
 //! of day, amount, name and ordinal — so the file still imports, and a repeat of
 //! it is still recognised.
 
-use crate::commands::txn_portable::exponent as minor_units;
+use centraid_ontology::money::minor_units;
 
 use super::amount::{self, AmountError};
 use super::date::{self, Shape};
@@ -432,10 +432,7 @@ fn printed_day(value: &str) -> Option<String> {
 }
 
 fn finish(builder: Builder) -> OfxStatement {
-    let exponent = builder
-        .currency
-        .as_deref()
-        .map_or(2, |currency| minor_units(currency) as u8);
+    let exponent = builder.currency.as_deref().map_or(2, minor_units);
     let mut ordinals = Ordinals::default();
     let rows = builder
         .txns

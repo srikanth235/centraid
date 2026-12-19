@@ -19,11 +19,17 @@ struct NotificationOutboxStore: Sendable {
         self.fileURL = fileURL
     }
 
-    func read() -> [NotificationOutbox.Press] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [] }
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-              envelope.v == Self.supportedVersion else { return [] }
-        return envelope.items
+    func read() -> [NotificationOutbox.Press]? {
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let envelope = try JSONDecoder().decode(Envelope.self, from: data)
+            guard envelope.v == Self.supportedVersion else { return nil }
+            return envelope.items
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
+        } catch {
+            return nil
+        }
     }
 
     @discardableResult
@@ -128,7 +134,7 @@ enum NotificationOutbox {
 
     }
 
-    private static let lock = NSLock()
+    private static let io = BlockingIO("notification-outbox")
 
     private static var defaultStore: NotificationOutboxStore? {
         guard let base = try? FileManager.default.url(
@@ -147,7 +153,7 @@ enum NotificationOutbox {
         ownerVaultId: String = "",
         atMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         store: NotificationOutboxStore? = nil
-    ) -> Press? {
+    ) async -> Press? {
         let id = UUID().uuidString
         let press = Press(
             pressID: id,
@@ -160,42 +166,34 @@ enum NotificationOutbox {
             key: id,
             ownerVaultId: ownerVaultId
         )
-        let stored = mutate(in: store, nowMs: atMs) { presses in
-            presses.append(press)
-        }
-        guard stored else { return nil }
-        return press
+        let saved = await transaction(in: store, nowMs: atMs) { $0.append(press) }
+        return saved?.contains(press) == true ? press : nil
     }
 
-    static func remove(_ pressID: String, store: NotificationOutboxStore? = nil) {
-        _ = mutate(in: store) { $0.removeAll { $0.pressID == pressID } }
+    static func remove(_ pressID: String, store: NotificationOutboxStore? = nil) async {
+        _ = await transaction(in: store) { $0.removeAll { $0.pressID == pressID } }
     }
 
     static func pending(
         store: NotificationOutboxStore? = nil,
         nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    ) -> [Press] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let resolved = store ?? defaultStore else { return [] }
-        let stored = resolved.read()
-        let items = bounded(stored, nowMs: nowMs)
-        if items != stored { _ = resolved.write(items) }
-        return items
+    ) async -> [Press]? {
+        await transaction(in: store, nowMs: nowMs) { _ in }
     }
 
-    private static func mutate(
+    private static func transaction(
         in store: NotificationOutboxStore?,
         nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-        _ change: (inout [Press]) -> Void
-    ) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let resolved = store ?? defaultStore else { return false }
-        var presses = bounded(resolved.read(), nowMs: nowMs)
-        change(&presses)
-        let result = bounded(presses, nowMs: nowMs)
-        return resolved.write(result)
+        _ change: @Sendable (inout [Press]) -> Void
+    ) async -> [Press]? {
+        await io.run {
+            guard let resolved = store ?? defaultStore, let stored = resolved.read() else { return nil }
+            var presses = stored
+            change(&presses)
+            let result = bounded(presses, nowMs: nowMs)
+            guard result == stored || resolved.write(result) else { return nil }
+            return result
+        }
     }
 
     private static func bounded(_ presses: [Press], nowMs: Int64) -> [Press] {

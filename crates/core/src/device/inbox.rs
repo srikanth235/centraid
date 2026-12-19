@@ -126,28 +126,40 @@ pub trait Filer {
     fn exists(&self, id: &str) -> Result<bool, String>;
 }
 
-/// The items waiting, oldest first. A folder whose manifest does not read is not an item.
-#[must_use]
-pub fn list(inbox: &Path) -> Vec<Item> {
-    let Ok(read) = std::fs::read_dir(inbox) else {
-        return Vec::new();
+/// Only a completed, supported manifest publishes an item to the drain.
+pub fn list(inbox: &Path) -> std::io::Result<Vec<Item>> {
+    let read = match std::fs::read_dir(inbox) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let mut items: Vec<Item> = read
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| {
-            let uuid = entry.file_name().into_string().ok()?;
-            let text = std::fs::read_to_string(entry.path().join(MANIFEST)).ok()?;
-            let manifest: Manifest = serde_json::from_str(&text).ok()?;
-            (manifest.v == 1).then(|| Item {
+    let mut items = Vec::new();
+    for entry in read {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Ok(uuid) = entry.file_name().into_string() else {
+            continue;
+        };
+        let dir = entry.path();
+        let raw = match std::fs::read(dir.join(MANIFEST)) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if let Ok(manifest) = serde_json::from_slice::<Manifest>(&raw)
+            && manifest.v == 1
+        {
+            items.push(Item {
                 uuid,
-                dir: entry.path(),
+                dir,
                 manifest,
-            })
-        })
-        .collect();
+            });
+        }
+    }
     items.sort_by(|a, b| (a.manifest.received_at, &a.uuid).cmp(&(b.manifest.received_at, &b.uuid)));
-    items
+    Ok(items)
 }
 
 fn extension(name: &str) -> String {
@@ -760,7 +772,10 @@ pub fn drain(
 ) -> crate::error::Result<Report> {
     let seen = drained(inbox).map_err(|context| crate::error::CoreError::Invariant { context })?;
     let mut report = Report::default();
-    for item in list(inbox) {
+    let items = list(inbox).map_err(|error| crate::error::CoreError::Unavailable {
+        reason: format!("cannot read the share inbox: {error}"),
+    })?;
+    for item in items {
         check()?;
         let uuid = item.uuid.clone();
         if seen.contains(&uuid) {
@@ -768,7 +783,13 @@ pub fn drain(
             report.items.push((uuid, Fate::Already));
             continue;
         }
-        let head = read_head(&item.dir.join(PAYLOAD));
+        let head = match read_head(&item.dir.join(PAYLOAD)) {
+            Ok(head) => head,
+            Err(error) => {
+                report.items.push((uuid, Fate::Kept(error.to_string())));
+                continue;
+            }
+        };
         let route = route(&item.manifest, &head);
         if let Route::Later(why) = route {
             report.items.push((uuid, Fate::Kept(why.to_owned())));
@@ -793,15 +814,13 @@ pub fn drain(
     Ok(report)
 }
 
-fn read_head(payload: &Path) -> Vec<u8> {
+fn read_head(payload: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
-    let mut head = vec![0_u8; 512];
-    let Ok(mut file) = std::fs::File::open(payload) else {
-        return Vec::new();
-    };
-    let read = file.read(&mut head).unwrap_or(0);
-    head.truncate(read);
-    head
+    let mut head = Vec::new();
+    std::fs::File::open(payload)?
+        .take(512)
+        .read_to_end(&mut head)?;
+    Ok(head)
 }
 
 const CHUNK: usize = 64 * 1024;
@@ -824,7 +843,8 @@ impl Filer for CoreFiler<'_> {
     fn stage(&self, path: &Path, media_type: &str) -> Result<String, String> {
         use centraid_api_proto::core_v1 as wire;
         use std::io::Read as _;
-        let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
         let call = |kind: wire::stage_request::Kind| {
             self.handle
                 .call(&wire::Request {
@@ -851,40 +871,39 @@ impl Filer for CoreFiler<'_> {
         let Some(wire::stage_response::Kind::Begun(begun)) = begun.kind else {
             return Err("the stage door did not begin".to_owned());
         };
-        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut buffer = vec![0_u8; CHUNK];
-        let mut seq = 0_u64;
-        loop {
-            if self.cancellation.check().is_err() {
-                let _ = call(wire::stage_request::Kind::Abort(wire::StageAbort {
+        let mut stream = || {
+            let mut buffer = vec![0_u8; CHUNK];
+            let mut seq = 0_u64;
+            loop {
+                self.cancellation
+                    .check()
+                    .map_err(|error| error.to_string())?;
+                let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+                if read == 0 {
+                    break;
+                }
+                call(wire::stage_request::Kind::Chunk(wire::StageChunk {
                     staging_id: begun.staging_id.clone(),
-                }));
-                return Err("share-in drain cancelled".to_owned());
+                    seq,
+                    payload: buffer[..read].to_vec(),
+                }))?;
+                seq += 1;
             }
-            let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
-            if read == 0 {
-                break;
-            }
-            let sent = call(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            let ended = answer(call(wire::stage_request::Kind::End(wire::StageEnd {
                 staging_id: begun.staging_id.clone(),
-                seq,
-                payload: buffer[..read].to_vec(),
-            }));
-            if let Err(why) = sent {
-                let _ = call(wire::stage_request::Kind::Abort(wire::StageAbort {
-                    staging_id: begun.staging_id.clone(),
-                }));
-                return Err(why);
+            }))?)?;
+            match ended.kind {
+                Some(wire::stage_response::Kind::Handle(handle)) => Ok(handle.content_hash),
+                _ => Err("the stage door did not end".to_owned()),
             }
-            seq += 1;
+        };
+        let result = stream();
+        if result.is_err() {
+            let _ = call(wire::stage_request::Kind::Abort(wire::StageAbort {
+                staging_id: begun.staging_id,
+            }));
         }
-        let ended = answer(call(wire::stage_request::Kind::End(wire::StageEnd {
-            staging_id: begun.staging_id,
-        }))?)?;
-        match ended.kind {
-            Some(wire::stage_response::Kind::Handle(handle)) => Ok(handle.content_hash),
-            _ => Err("the stage door did not end".to_owned()),
-        }
+        result
     }
 
     fn exists(&self, id: &str) -> Result<bool, String> {

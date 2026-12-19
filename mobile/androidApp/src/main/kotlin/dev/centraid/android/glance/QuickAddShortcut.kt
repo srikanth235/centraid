@@ -15,7 +15,7 @@ internal object QuickAddShortcut {
     const val ID: String = "centraid.quick-add-reminder"
 
     fun refresh(context: Context, snapshot: GlanceSnapshot?) {
-        val url = snapshot?.quickAddUrl?.takeIf(::isOwnerBoundQuickAddUrl)
+        val url = snapshot?.quickAddUrl
         if (url == null) {
             ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(ID))
             return
@@ -33,11 +33,4 @@ internal object QuickAddShortcut {
         val others = ShortcutManagerCompat.getDynamicShortcuts(context).filterNot { it.id == ID }
         ShortcutManagerCompat.setDynamicShortcuts(context, others + shortcut)
     }
-
-    private fun isOwnerBoundQuickAddUrl(value: String): Boolean = runCatching {
-        val uri = Uri.parse(value)
-        uri.scheme == "centraid" && uri.host == "open" &&
-            uri.pathSegments == listOf("task", "new") &&
-            !uri.getQueryParameter("owner_vault_id").isNullOrBlank()
-    }.getOrDefault(false)
 }

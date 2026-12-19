@@ -17,6 +17,7 @@ import centraid.core.v1.ShellFact
 import centraid.core.v1.SnapshotRequest
 import centraid.core.v1.ViewState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -59,7 +60,7 @@ public class Screens(
     public val effects: Flow<EffectRequest> = pendingEffects.receiveAsFlow()
 
     /** Start applying the updates the core pushes. Call once, before [start]. */
-    public fun attach(): Job = scope.launch {
+    public fun attach(): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         core.events.collect { event -> event.screen?.let { apply(it) } }
     }
 

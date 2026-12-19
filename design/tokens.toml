@@ -12,7 +12,7 @@
 #   mobile/androidApp/src/main/res/values-night/colors.xml
 #   mobile/androidApp/src/main/res/font/*.ttf
 #   scripts/home-site/public/assets/centraid-tokens.css and fonts/
-#   design/mockups/tokens.css and XDark.dc.html (every dark screen, from its light one)
+#   design/mockups/tokens.css (light on :root, dark on [data-theme="dark"])
 #
 # `cargo xtask design --check` regenerates into memory and fails on any file
 # that differs; the gate's `design` step runs the same check. The model, the
@@ -33,6 +33,11 @@
 # ---------------------------------------------------------------------------
 # 1. The redesign
 # ---------------------------------------------------------------------------
+
+identity_hues = [
+  ["rose", 0.0], ["amber", 28.0], ["ochre", 70.0], ["forest", 150.0],
+  ["teal", 210.0], ["slate", 255.0], ["indigo", 290.0], ["violet", 320.0],
+]
 
 # Surfaces. Two page colours (pages of cards, plain lists) and white cards.
 # `line` is the 1px rule between rows inside a card; `border` is a card's edge.
@@ -190,7 +195,7 @@ orchid = "#D462B2"
 # else (the assistant's avatar in Chat, the app icon, the launch, Welcome's rows, Home's
 # setup card, a restore stage, a recovery-key group). A room is A teal Apps, B violet
 # Backups, C gold Chat, D rose Data, clockwise from the top
-# (`.claude/skills/product/rulings/courtyard.md`). An unlit room draws `surface.fill`
+# (`.agents/skills/product/rulings/courtyard.md`). An unlit room draws `surface.fill`
 # and a dashed outline `surface.border`. They do not change in dark.
 [brand]
 teal = "#00CEBE"

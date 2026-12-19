@@ -697,6 +697,16 @@ fn apply(connection: &Connection, row: &Row, now: i64) -> Result<()> {
 /// another's). A file whose `ready` is 0 (an interrupted rebuild) is never trusted as current.
 #[must_use]
 pub fn state_is_current(connection: &Connection, self_id: Option<&str>) -> bool {
+    // The physical version stays at one as the pre-v0 baseline changes.
+    let strict = connection.query_row(
+        "SELECT min(strict) FROM pragma_table_list
+          WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*'",
+        [],
+        |row| row.get::<_, bool>(0),
+    );
+    if !matches!(strict, Ok(true)) {
+        return false;
+    }
     let state: Option<(String, i64, i64)> = connection
         .query_row(
             "SELECT self_id, tokenizer, ready FROM index_state",

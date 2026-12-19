@@ -14,6 +14,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import centraid.core.v1.Room
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMark
@@ -31,6 +34,10 @@ import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomPhotoTileKind
+import centraid.core.v1.RoomPhotoShelf
+import centraid.core.v1.RoomPhotoShelves
+import centraid.core.v1.RoomPhotoViewer
+import centraid.core.v1.RoomPhotoVerb
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSearch
@@ -54,6 +61,40 @@ import org.robolectric.annotation.GraphicsMode
 class PhotoGridLazyTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val media = TemporaryFolder()
+
+    @Test
+    fun videoEditIsDisabledAndStarStillResponds() {
+        val tapped = mutableListOf<String>()
+        val viewer = RoomPhotoViewer(
+            toolbar = listOf(
+                RoomPhotoVerb(action = RoomAction(selector_id = "edit", label = "Edit", icon = "Edit", enabled = false)),
+                RoomPhotoVerb(action = RoomAction(selector_id = "star", label = "Star", icon = "Star", enabled = true)),
+            ),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(grid = RoomPhotoGrid(viewer = viewer), onTap = tapped::add, onChange = {}, onCanvas = {})
+            }
+        }
+        rule.onNodeWithTag("edit").assertIsNotEnabled()
+        rule.onNodeWithTag("star").assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(listOf("star"), tapped) }
+    }
+
+    @Test
+    fun shelfHonoursDisabledActions() {
+        val shelf = RoomPhotoShelf(
+            selector_id = "shelf",
+            title = "Places",
+            action = RoomAction(selector_id = "name", label = "Name this place", enabled = false),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomPhotoShelvesBlock(RoomPhotoShelves(shelves = listOf(shelf)), onTap = {})
+            }
+        }
+        rule.onNodeWithTag("name", useUnmergedTree = true).assertIsNotEnabled()
+    }
 
     @Test
     fun searchResolvesTopAndGroupedPhotoRowsInOneBatch() {

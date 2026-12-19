@@ -10,7 +10,7 @@ pub mod vision;
 pub mod weights;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
@@ -77,7 +77,32 @@ pub fn catalog_summary() -> CatalogSummary {
     }
 }
 
+fn check_split_files(repo_dir: &Path, payloads: &[&str]) -> Result<(), String> {
+    let inspect = |error: std::io::Error| format!("inspect {}: {error}", repo_dir.display());
+    if !repo_dir.symlink_metadata().map_err(inspect)?.is_dir() {
+        return Err(format!("{} must be a split directory", repo_dir.display()));
+    }
+    for entry in fs::read_dir(repo_dir).map_err(inspect)? {
+        let entry = entry.map_err(inspect)?;
+        let name = entry.file_name();
+        if !entry.file_type().map_err(inspect)?.is_file()
+            || !payloads.iter().any(|&allowed| name == allowed)
+        {
+            return Err(format!(
+                "isolation violation: unexpected entry {}",
+                entry.path().display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
+    check_split_files(
+        &input_dir.join(TRAIN_REPO_DIR),
+        &["train.jsonl.zst", "val.jsonl.zst"],
+    )?;
+    check_split_files(&input_dir.join(HELDOUT_REPO_DIR), &["test.jsonl.zst"])?;
     let schema = AssistSchema::compiled();
     let mut errors = Vec::new();
     let mut split_counts = BTreeMap::new();
@@ -219,6 +244,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dataset_grammar_must_advance_and_match_whole_characters() {
+        assert!(gbnf_accepts("root ::= \"München\" [α-ω]+", "Münchenβ"));
+        for grammar in [
+            "root ::= !",
+            "root ::= root",
+            "root ::= (\"x\"",
+            "root ::= \"x",
+        ] {
+            assert!(!gbnf_accepts(grammar, "x"), "{grammar}");
+        }
+    }
+
+    #[test]
     fn deterministic_byte_identical_rebuilds() {
         let schema = AssistSchema::compiled();
         let forbidden = BTreeSet::new();
@@ -246,5 +284,12 @@ mod tests {
         assert_eq!(report.locker_leak_count, 0);
         assert_eq!(report.invalid_stmt_count, 0);
         assert_eq!(report.gbnf_invalid_count, 0);
+        let extra = dir.path().join(TRAIN_REPO_DIR).join("notes.txt");
+        std::fs::write(&extra, "unlisted").expect("write unexpected file");
+        assert!(
+            verify_dataset(dir.path())
+                .expect_err("reject extra files")
+                .contains("isolation violation")
+        );
     }
 }

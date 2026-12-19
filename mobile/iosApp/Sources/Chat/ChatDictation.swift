@@ -1,6 +1,28 @@
 import AVFoundation
 import Observation
 import Speech
+import os
+
+// Each tap owns one speech request. Only this lock permits appends and the single endAudio call.
+// The engine's borrowed buffer stays on the callback thread for the duration of append.
+private struct DictationInput: Sendable {
+    private let live: OSAllocatedUnfairLock<SFSpeechAudioBufferRecognitionRequest?>
+
+    init(_ request: SFSpeechAudioBufferRecognitionRequest) {
+        live = OSAllocatedUnfairLock(uncheckedState: request)
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        live.withLockUnchecked { $0?.append(buffer) }
+    }
+
+    func finish() {
+        live.withLock { request in
+            request?.endAudio()
+            request = nil
+        }
+    }
+}
 
 /// Chat's dictation (`ChatDictation`): the phone's own speech recognition, into the draft. On-device
 /// recognition is required, never preferred: a question about the vault never leaves the phone, so
@@ -15,7 +37,7 @@ final class ChatDictation {
     private(set) var level: Float = 0
 
     @ObservationIgnored private var engine: AVAudioEngine?
-    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
+    @ObservationIgnored private var audio: DictationInput?
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
 
     @ObservationIgnored private var generation = 0
@@ -45,10 +67,10 @@ final class ChatDictation {
         guard listening else { return }
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
+        audio?.finish()
         task?.cancel()
         engine = nil
-        request = nil
+        audio = nil
         task = nil
         listening = false
         startedAt = nil
@@ -74,7 +96,7 @@ final class ChatDictation {
             onFinal?(nil)
             return
         }
-        nonisolated(unsafe) let tapped = request
+        let tapped = DictationInput(request)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable [weak self] buffer, _ in
             tapped.append(buffer)
             let level = Self.level(of: buffer)
@@ -85,12 +107,13 @@ final class ChatDictation {
         engine.prepare()
         do { try engine.start() } catch {
             input.removeTap(onBus: 0)
+            tapped.finish()
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             onFinal?(nil)
             return
         }
         self.engine = engine
-        self.request = request
+        audio = tapped
         transcript = ""
         startedAt = Date()
         listening = true
@@ -121,7 +144,7 @@ final class ChatDictation {
                         try? await Task.sleep(for: .milliseconds(1400))
                         guard !Task.isCancelled, let self, self.generation == token else { return }
                         self.engine?.pause()
-                        self.request?.endAudio()
+                        self.audio?.finish()
                         try? await Task.sleep(for: .seconds(5))
                         guard !Task.isCancelled, self.generation == token else { return }
                         self.stop()

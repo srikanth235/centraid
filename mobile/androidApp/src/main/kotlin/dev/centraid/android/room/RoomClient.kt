@@ -37,6 +37,7 @@ import dev.centraid.core.CoreOutcome
 import dev.centraid.core.ShellEffectAnswers
 import dev.centraid.design.KitWords
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -102,7 +103,7 @@ internal class RoomClient internal constructor(
 
     fun attach(): Job {
         val events = eventStream ?: return scope.launch {}
-        return scope.launch {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             events.collect { event ->
                 event.room?.let(::applyShown)
                 event.effect?.let(::performCoreEffect)

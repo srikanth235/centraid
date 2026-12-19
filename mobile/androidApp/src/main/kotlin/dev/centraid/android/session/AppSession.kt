@@ -27,6 +27,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -41,10 +42,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-
-private val WIDGET_REFRESH_TABLES = setOf(
-    "event", "task", "entity", "vault", "measurement", "workout", "reading", "shelf",
-)
 
 /**
  * THE PROCESS'S ONE CORE AND ITS SCREEN RUNTIME, WHOEVER ARRIVES FIRST (#1080; #1135).
@@ -79,7 +76,7 @@ internal object AppSession {
         /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
         val uiAsks = UiEffectAsks()
         @Volatile private var currentVaultOwnerId: String = ""
-        private val initialOwnerReady = CompletableDeferred<String>()
+        private val initialOwnerReady = CompletableDeferred<Unit>()
         private val foregroundChanges = Channel<Boolean>(Channel.UNLIMITED)
         private var foregroundState: Boolean? = null
 
@@ -89,21 +86,22 @@ internal object AppSession {
             }
         }
 
-        suspend fun awaitCurrentVaultOwnerId(): String = initialOwnerReady.await()
-        val activeVaultOwnerId: String get() = currentVaultOwnerId
-
-        fun noteCurrentVaultOwner(ownerVaultId: String) {
-            currentVaultOwnerId = ownerVaultId
-            initialOwnerReady.complete(ownerVaultId)
+        suspend fun awaitCurrentVaultOwnerId(): String {
+            initialOwnerReady.await()
+            return currentVaultOwnerId
         }
+
+        val activeVaultOwnerId: String get() = currentVaultOwnerId
 
         suspend fun environment() = AppSession.environment(context, screens)
 
         suspend fun refreshWidgets(refreshNotifications: Boolean) {
             val owner = if (refreshNotifications) {
-                Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }.orEmpty()
+                val current = Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }.orEmpty()
+                currentVaultOwnerId = current
+                initialOwnerReady.complete(Unit)
+                current
             } else currentVaultOwnerId
-            noteCurrentVaultOwner(owner)
             val validOwner = owner.takeIf(String::isNotEmpty)
             GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
             HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
@@ -272,7 +270,7 @@ internal object AppSession {
             val going = state.value
             state.value = null
             going?.let {
-                it.effects.closeLibraryReaders()
+                it.effects.close()
                 it.scope.cancel()
                 it.core.close()
             }
@@ -329,7 +327,6 @@ internal object AppSession {
         }
         damagedFlag.value = false
         if (restoring) restoreAskedFlag.value = true
-        core.startReader()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val screens = Screens(core, scope)
         screens.attach()
@@ -348,10 +345,27 @@ internal object AppSession {
             rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
         }
         rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
-        chatFacts.start()
         scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
         val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
         effects.start()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            core.events.collect { event ->
+                event.notify?.let { schedule ->
+                    if (schedule.owner_vault_id == open.activeVaultOwnerId) {
+                        Notify.applyAndReport(context, core, schedule) {
+                            effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+                when (event.change?.table) {
+                    "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
+                    "shelf" -> open.refreshWidgets(refreshNotifications = true)
+                }
+            }
+        }
+        // The event stream has no replay. Attach its session consumers before the first read.
+        core.startReader()
+        chatFacts.start()
         environment(context, screens)
         screens.start()
         LinkFacts.start(context, screens)
@@ -361,22 +375,6 @@ internal object AppSession {
             drainShareInbox(context, rooms)
             Notify.replayPresses(context, core)
             open.refreshWidgets(refreshNotifications = true)
-        }
-        scope.launch {
-            core.events.collect { event ->
-                event.notify?.let { schedule ->
-                    if (schedule.owner_vault_id == open.activeVaultOwnerId) {
-                        Notify.applyAndReport(context, core, schedule) {
-                            effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        open.refreshWidgets(refreshNotifications = false)
-                    }
-                }
-                val changedTable = event.change?.table
-                if (changedTable in WIDGET_REFRESH_TABLES) {
-                    open.refreshWidgets(refreshNotifications = changedTable == "shelf")
-                }
-            }
         }
         return open
     }

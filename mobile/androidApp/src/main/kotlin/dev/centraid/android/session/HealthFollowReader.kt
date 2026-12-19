@@ -86,8 +86,6 @@ internal object HealthFollowReader {
         "sleep_core_min", "sleep_deep_min", "sleep_rem_min", "sleep_awake_min", "sleep_in_bed_min",
     )
 
-    internal val allMetrics: Set<String> = metricRecordTypes.keys + setOf("stand_hours", "bmi")
-
     data class Result(val grant: FollowGrant, val inputJson: String)
 
     fun available(context: Context): Boolean =
@@ -100,7 +98,7 @@ internal object HealthFollowReader {
     }
 
     fun permissions(read: ShellStoreRead): Set<String> {
-        val chosen = read.chosen.toSet().ifEmpty { allMetrics }
+        val chosen = read.chosen.toSet()
         val types = linkedSetOf<String>()
         types += HealthPermission.getReadPermission(ExerciseSessionRecord::class)
         for (metric in chosen) {
@@ -117,7 +115,7 @@ internal object HealthFollowReader {
     }
 
     fun refusedTypes(read: ShellStoreRead, granted: Set<String>): List<String> {
-        val chosen = read.chosen.toSet().ifEmpty { allMetrics }
+        val chosen = read.chosen.toSet()
         return metricRecordTypes.filter { (name, recordClass) ->
             (name == "workouts" || name in chosen) && HealthPermission.getReadPermission(recordClass) !in granted
         }.keys.toList()
@@ -141,7 +139,7 @@ internal object HealthFollowReader {
         val from = now.minus(Duration.ofDays(read.days_back.toLong().coerceAtLeast(1)))
         val workoutFrom = if (read.workouts_since_ms > 0) Instant.ofEpochMilli(read.workouts_since_ms) else now.minus(Duration.ofDays(90))
         val zone = ZoneId.systemDefault()
-        val chosen = read.chosen.toSet().ifEmpty { allMetrics }
+        val chosen = read.chosen.toSet()
         val workouts = JSONArray()
         val gone = JSONArray()
         val readings = JSONArray()

@@ -52,24 +52,14 @@ pub fn ordered<'a>(x: &'a str, y: &'a str) -> (&'a str, &'a str) {
     if x <= y { (x, y) } else { (y, x) }
 }
 
-/// A sentence when an item of this kind is not an end a link joins (`entity_kind.linkable`).
-///
-/// # Errors
-/// A database error.
-pub fn end_refusal(connection: &Connection, title: &str, kind: Kind) -> Result<Option<String>> {
-    let linkable: Option<bool> = connection
-        .query_row(
-            "SELECT linkable FROM entity_kind WHERE code = ?1",
-            [kind.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok((linkable != Some(true)).then(|| {
+#[must_use]
+pub fn end_refusal(title: &str, kind: Kind) -> Option<String> {
+    (!kind.is_link_end()).then(|| {
         format!(
             "“{title}” cannot be linked: a {} is not something a link joins",
             kind.noun()
         )
-    }))
+    })
 }
 
 /// Link two items, whichever order they are given in. `true` when the link is new; a link that is

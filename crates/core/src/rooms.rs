@@ -16,10 +16,18 @@ pub struct LockerEarlierPreview {
     pub passkeys: Vec<LockerEarlierPasskeyPreview>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LockerCode {
     pub code: String,
     pub remaining_seconds: u32,
+}
+
+impl std::fmt::Debug for LockerCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LockerCode")
+            .field("remaining_seconds", &self.remaining_seconds)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

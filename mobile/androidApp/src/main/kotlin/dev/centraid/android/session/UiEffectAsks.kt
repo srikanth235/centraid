@@ -1,46 +1,26 @@
 package dev.centraid.android.session
 
 import android.net.Uri
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-
-/** Activity-result rendezvous owned by the process session, not by an Activity composition. */
-internal class PendingUiAsk<T> {
-    private val serial = Mutex()
-    private val lock = Any()
-    private var waiting: CompletableDeferred<T>? = null
-
-    suspend fun ask(launch: () -> Unit): T = serial.withLock {
-        val answer = CompletableDeferred<T>()
-        synchronized(lock) { waiting = answer }
-        try {
-            launch()
-            answer.await()
-        } finally {
-            synchronized(lock) {
-                if (waiting === answer) waiting = null
-            }
-        }
-    }
-
-    fun answer(value: T) {
-        synchronized(lock) {
-            waiting?.complete(value)
-            waiting = null
-        }
-    }
-}
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
+import dev.centraid.android.kit.DocumentPreviewDoor
+import dev.centraid.android.kit.ScanNextPageDoor
+import dev.centraid.android.screens.words.CodeScanDoor
 
 internal class UiEffectAsks {
-    val permission = PendingUiAsk<Boolean>()
-    val media = PendingUiAsk<Unit>()
-    val file = PendingUiAsk<Uri?>()
-    val files = PendingUiAsk<List<Uri>>()
-    val photos = PendingUiAsk<List<Uri>>()
-    val photo = PendingUiAsk<Uri?>()
-    val delete = PendingUiAsk<Int>()
-    val folder = PendingUiAsk<Uri?>()
-    val scan = PendingUiAsk<Boolean>()
-    val health = PendingUiAsk<Set<String>>()
+    val codeScan = CodeScanDoor()
+    val preview = DocumentPreviewDoor()
+    val scanNextPage = ScanNextPageDoor()
+    val permission = PendingUiAsk<String, Boolean>()
+    val media = PendingUiAsk<Array<String>, Map<String, Boolean>>()
+    val file = PendingUiAsk<Array<String>, Uri?>()
+    val files = PendingUiAsk<Array<String>, List<Uri>>()
+    val photos = PendingUiAsk<PickVisualMediaRequest, List<Uri>>()
+    val photo = PendingUiAsk<PickVisualMediaRequest, Uri?>()
+    val delete = PendingUiAsk<IntentSenderRequest, ActivityResult>()
+    val folder = PendingUiAsk<Uri?, Uri?>()
+    val scan = PendingUiAsk<Uri, Boolean>()
+    val health = PendingUiAsk<Set<String>, Set<String>>()
+    val save = PendingUiAsk<String, Uri?>()
 }

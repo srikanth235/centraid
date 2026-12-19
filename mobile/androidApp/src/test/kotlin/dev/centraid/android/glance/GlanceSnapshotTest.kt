@@ -29,6 +29,7 @@ class GlanceSnapshotTest {
               "title": "Today",
               "day": "2026-11-26",
               "summary": "1 event · 1 task",
+              "owner_vault_id": "vault/one",
               "quick_add_url": "centraid://open/task/new?owner_vault_id=vault%2Fone",
               "lines": [
                 {"text": "Lunch with Ana", "url": "centraid://open/event/e1", "kind": "event"},
@@ -45,6 +46,54 @@ class GlanceSnapshotTest {
         assertEquals(2, parsed.lines.size)
         assertEquals("centraid://open/event/e1", parsed.lines[0].url)
         assertEquals("task", parsed.lines[1].kind)
+    }
+
+    @Test
+    fun upNextUsesStartTimesAndDoesNotOpenExpiredItems() {
+        val snapshot = GlanceSnapshot.parse(
+            """
+            {
+              "v":1,"refresh_after_ms":3000,
+              "lines":[
+                {"text":"Holiday","all_day":true,"at_ms":0,"url":"centraid://open/event/holiday"},
+                {"text":"Past","at_ms":1000},
+                {"text":"Meeting","at_ms":2000,"time":"12:00","url":"centraid://open/event/meeting"}
+              ],
+              "tomorrow_label":"Tomorrow","tomorrow":[{"text":"Call","time":"10:00"}],
+              "reminders":[{"text":"Ship","time":"13:00"}],"reminder_count":6,"reminder_summary":"6 today"
+            }
+            """.trimIndent(),
+        )!!
+        assertEquals(listOf("Holiday", "Meeting"), snapshot.upcoming(1000L).map { it.text })
+        assertEquals("12:00", snapshot.next(1000L)?.time)
+        assertEquals("centraid://open/event/meeting", snapshot.next(1000L)?.url)
+        assertEquals(2000L, snapshot.nextRefresh(1000L))
+        assertEquals("Holiday", snapshot.next(2000L)?.text)
+        assertEquals(3000L, snapshot.nextRefresh(2000L))
+        assertEquals("Tomorrow", snapshot.tomorrowLabel)
+        assertEquals("Call", snapshot.tomorrow.single().text)
+        assertEquals("Ship", snapshot.reminders.single().text)
+        assertEquals(6, snapshot.reminderCount)
+        assertEquals("6 today", snapshot.reminderSummary)
+        assertNull(snapshot.next(3000L))
+        assertNull(snapshot.nextRefresh(3000L))
+        val context = RuntimeEnvironment.getApplication()
+        UpNextWidget.Draw.small(context, snapshot, now = 3000L)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(snapshot.lines.first().url), context, dev.centraid.android.MainActivity::class.java)
+        assertNull(
+            PendingIntent.getActivity(
+                context, GlanceWidgets.SLOT_UP_NEXT, intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+    }
+
+    @Test
+    fun quickAddRejectsOwnerMismatch() {
+        val snapshot = GlanceSnapshot.parse(
+            """{"v":1,"owner_vault_id":"vault-a","quick_add_url":"centraid://open/task/new?owner_vault_id=vault-b"}""",
+        )!!
+        assertNull(snapshot.quickAddUrl)
     }
 
     @Test
@@ -69,7 +118,7 @@ class GlanceSnapshotTest {
         val context = RuntimeEnvironment.getApplication()
         val url = "centraid://open/task/new?owner_vault_id=vault%2Fone"
         val snapshot = GlanceSnapshot.parse(
-            """{"v":1,"title":"Today","day":"","summary":"","quick_add_url":"$url","lines":[]}""",
+            """{"v":1,"title":"Today","day":"","summary":"","owner_vault_id":"vault/one","quick_add_url":"$url","lines":[]}""",
         )!!
 
         RemindersWidget.Draw.wide(context, snapshot, now = 0L)
@@ -89,7 +138,7 @@ class GlanceSnapshotTest {
         val context = RuntimeEnvironment.getApplication()
         val url = "centraid://open/task/new?owner_vault_id=vault%2Fone"
         val snapshot = GlanceSnapshot.parse(
-            """{"v":1,"title":"Today","quick_add_url":"$url","lines":[]}""",
+            """{"v":1,"title":"Today","owner_vault_id":"vault/one","quick_add_url":"$url","lines":[]}""",
         )!!
 
         QuickAddShortcut.refresh(context, snapshot)
@@ -104,13 +153,13 @@ class GlanceSnapshotTest {
     fun launcherQuickAddIsRemovedForMissingOrUnboundSnapshot() {
         val context = RuntimeEnvironment.getApplication()
         val bound = GlanceSnapshot.parse(
-            """{"v":1,"quick_add_url":"centraid://open/task/new?owner_vault_id=vault-a"}""",
+            """{"v":1,"owner_vault_id":"vault-a","quick_add_url":"centraid://open/task/new?owner_vault_id=vault-a"}""",
         )!!
         QuickAddShortcut.refresh(context, bound)
         assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).any { it.id == QuickAddShortcut.ID })
 
         val unbound = GlanceSnapshot.parse(
-            """{"v":1,"quick_add_url":"centraid://open/task/new"}""",
+            """{"v":1,"owner_vault_id":"vault-a","quick_add_url":"centraid://open/task/new"}""",
         )!!
         QuickAddShortcut.refresh(context, unbound)
         assertFalse(ShortcutManagerCompat.getDynamicShortcuts(context).any { it.id == QuickAddShortcut.ID })

@@ -1,12 +1,6 @@
-//! The words the code interprets: kinds, relations, flags, and the one fold
-//! that turns a member's label into a key.
-//!
-//! A word the code interprets is a `CHECK` in `contracts/migrations/001_baseline.sql`
-//! and an enum here, held equal by `tests/commitments.rs`; a word the member
-//! names is a label in `grouping` ([#1135](https://github.com/srikanth235/centraid/issues/1135)).
-//! No app roster appears in either.
-
 use unicode_normalization::UnicodeNormalization;
+
+pub use crate::lookups::{KIND_SPECS, Kind, Rel};
 
 /// Which host table holds a kind's own row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,12 +13,6 @@ pub enum KindGroup {
     Container,
 }
 
-/// Declarative ontology metadata for one entity [`Kind`].
-///
-/// Stated ONCE in [`KIND_SPECS`]; [`Kind::ALL`], [`Kind::LINK_ENDS`],
-/// [`Kind::MEMBER_ITEMS`], [`Kind::CONCEPTS`], [`Kind::CONTAINERS`],
-/// [`Kind::SEARCHABLE`], [`HOST_TABLES`], and every [`Kind`] predicate are
-/// derived from this single table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KindSpec {
     pub kind: Kind,
@@ -34,6 +22,9 @@ pub struct KindSpec {
     pub member_item: bool,
     /// Whether a general link (`links`) may end at this kind.
     pub link_end: bool,
+    pub may_be_top: bool,
+    pub may_be_named: bool,
+    pub may_be_unnamed: bool,
     /// Whether a member's delete goes through the trash rather than purging outright.
     pub has_trash: bool,
     /// Whether [`crate::index::text::text_of`] indexes this kind as its own row in `search`.
@@ -41,6 +32,29 @@ pub struct KindSpec {
 }
 
 impl KindSpec {
+    pub(crate) const fn new(
+        kind: Kind,
+        group: KindGroup,
+        link_end: bool,
+        may_be_top: bool,
+        may_be_named: bool,
+        may_be_unnamed: bool,
+    ) -> Self {
+        let member_item = !matches!(group, KindGroup::Concept);
+        Self {
+            kind,
+            name: kind.as_str(),
+            group,
+            member_item,
+            link_end,
+            may_be_top,
+            may_be_named,
+            may_be_unnamed,
+            has_trash: member_item,
+            searchable: member_item && !matches!(kind, Kind::Reading),
+        }
+    }
+
     #[must_use]
     pub const fn host_table(&self) -> &'static str {
         match self.group {
@@ -51,242 +65,8 @@ impl KindSpec {
     }
 }
 
-/// What an entity is: the rows of the `entity_kind` lookup, in the same order (`tests/lookups.rs`
-/// holds the two equal, attribute by attribute).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(usize)]
-pub enum Kind {
-    Person,
-    Place,
-    Event,
-    Task,
-    Workout,
-    Touch,
-    Reading,
-    Note,
-    Document,
-    Photo,
-    Account,
-    Txn,
-    Thread,
-    LockerItem,
-    Tag,
-    Category,
-    WorkoutKind,
-    TouchKind,
-    Relation,
-    Notebook,
-    Folder,
-    Album,
-    List,
-    TaskList,
-    Calendar,
-}
-
-const fn spec(
-    kind: Kind,
-    name: &'static str,
-    group: KindGroup,
-    member_item: bool,
-    link_end: bool,
-    has_trash: bool,
-    searchable: bool,
-) -> KindSpec {
-    KindSpec {
-        kind,
-        name,
-        group,
-        member_item,
-        link_end,
-        has_trash,
-        searchable,
-    }
-}
-
-/// The single declarative registry for all 25 entity kinds, in `entity_kind` order.
-/// `link_end` is `entity_kind.linkable`: a kind a hand-made link, a `[[title]]` and a wildcard edge
-/// may end at (a reading, a chat, a container and a label are not).
-pub const KIND_SPECS: [KindSpec; 25] = [
-    // Own host tables (items & threads).
-    spec(
-        Kind::Person,
-        "person",
-        KindGroup::Own,
-        true,
-        true,
-        true,
-        true,
-    ),
-    spec(Kind::Place, "place", KindGroup::Own, true, true, true, true),
-    spec(Kind::Event, "event", KindGroup::Own, true, true, true, true),
-    spec(Kind::Task, "task", KindGroup::Own, true, true, true, true),
-    spec(
-        Kind::Workout,
-        "workout",
-        KindGroup::Own,
-        true,
-        true,
-        true,
-        true,
-    ),
-    spec(Kind::Touch, "touch", KindGroup::Own, true, true, true, true),
-    // A reading is an item with a trash and nothing else (F1): not a link end, not in search.
-    spec(
-        Kind::Reading,
-        "reading",
-        KindGroup::Own,
-        true,
-        false,
-        true,
-        false,
-    ),
-    spec(Kind::Note, "note", KindGroup::Own, true, true, true, true),
-    spec(
-        Kind::Document,
-        "document",
-        KindGroup::Own,
-        true,
-        true,
-        true,
-        true,
-    ),
-    spec(Kind::Photo, "photo", KindGroup::Own, true, true, true, true),
-    spec(
-        Kind::Account,
-        "account",
-        KindGroup::Own,
-        true,
-        true,
-        true,
-        true,
-    ),
-    spec(Kind::Txn, "txn", KindGroup::Own, true, true, true, true),
-    // A chat has the same trash as every kind (L5).
-    spec(
-        Kind::Thread,
-        "thread",
-        KindGroup::Own,
-        true,
-        false,
-        true,
-        true,
-    ),
-    // A Locker item is an item like any other (K1): a link end.
-    spec(
-        Kind::LockerItem,
-        "locker_item",
-        KindGroup::Own,
-        true,
-        true,
-        true,
-        true,
-    ),
-    // Labels in `grouping`.
-    spec(
-        Kind::Tag,
-        "tag",
-        KindGroup::Concept,
-        false,
-        false,
-        false,
-        false,
-    ),
-    spec(
-        Kind::Category,
-        "category",
-        KindGroup::Concept,
-        false,
-        false,
-        false,
-        false,
-    ),
-    spec(
-        Kind::WorkoutKind,
-        "workout_kind",
-        KindGroup::Concept,
-        false,
-        false,
-        false,
-        false,
-    ),
-    spec(
-        Kind::TouchKind,
-        "touch_kind",
-        KindGroup::Concept,
-        false,
-        false,
-        false,
-        false,
-    ),
-    spec(
-        Kind::Relation,
-        "relation",
-        KindGroup::Concept,
-        false,
-        false,
-        false,
-        false,
-    ),
-    // Collections in `grouping`.
-    spec(
-        Kind::Notebook,
-        "notebook",
-        KindGroup::Container,
-        true,
-        false,
-        true,
-        true,
-    ),
-    spec(
-        Kind::Folder,
-        "folder",
-        KindGroup::Container,
-        true,
-        false,
-        true,
-        true,
-    ),
-    spec(
-        Kind::Album,
-        "album",
-        KindGroup::Container,
-        true,
-        false,
-        true,
-        true,
-    ),
-    spec(
-        Kind::List,
-        "list",
-        KindGroup::Container,
-        true,
-        false,
-        true,
-        true,
-    ),
-    spec(
-        Kind::TaskList,
-        "task_list",
-        KindGroup::Container,
-        true,
-        false,
-        true,
-        true,
-    ),
-    spec(
-        Kind::Calendar,
-        "calendar",
-        KindGroup::Container,
-        true,
-        false,
-        true,
-        true,
-    ),
-];
-
 #[derive(Clone, Copy)]
 enum KindFilter {
-    All,
     LinkEnd,
     MemberItem,
     Concept,
@@ -295,9 +75,20 @@ enum KindFilter {
 }
 
 impl KindFilter {
+    const fn count(self) -> usize {
+        let mut count = 0;
+        let mut i = 0;
+        while i < KIND_SPECS.len() {
+            if self.matches(&KIND_SPECS[i]) {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
     const fn matches(self, s: &KindSpec) -> bool {
         match self {
-            Self::All => true,
             Self::LinkEnd => s.link_end,
             Self::MemberItem => s.member_item,
             Self::Concept => matches!(s.group, KindGroup::Concept),
@@ -308,7 +99,7 @@ impl KindFilter {
 }
 
 const fn collect_kinds<const N: usize>(filter: KindFilter) -> [Kind; N] {
-    let mut out = [Kind::Person; N];
+    let mut out = [Kind::ALL[0]; N];
     let mut write = 0;
     let mut i = 0;
     while i < KIND_SPECS.len() {
@@ -367,43 +158,33 @@ const fn collect_host_tables() -> [&'static str; 14] {
 pub const HOST_TABLES: [&str; 14] = collect_host_tables();
 
 impl Kind {
-    /// Every kind, in the CHECK's order.
-    pub const ALL: [Self; 25] = collect_kinds(KindFilter::All);
-
     /// The kinds a general link (`links`) may end at: the linkable items defined by the model,
     /// including Locker items and the things items are about (#1185).
-    pub const LINK_ENDS: [Self; 12] = collect_kinds(KindFilter::LinkEnd);
+    pub const LINK_ENDS: [Self; KindFilter::LinkEnd.count()] = collect_kinds(KindFilter::LinkEnd);
 
     /// THE KINDS A MEMBER CAN ADD OR IMPORT, one definition for "the member holds something": every
     /// app's items and the containers they make (a workout, a place, an assistant thread, a notebook,
     /// folder, album, list, task list or calendar included). Not the concepts (a tag, a flag, a
     /// category, a kind of workout or activity, a relation). `person` and `calendar` are here, but the founding person and the default Calendar the
     /// vault is founded with never count (see [`crate::first_item`]).
-    pub const MEMBER_ITEMS: [Self; 20] = collect_kinds(KindFilter::MemberItem);
+    pub const MEMBER_ITEMS: [Self; KindFilter::MemberItem.count()] =
+        collect_kinds(KindFilter::MemberItem);
 
     /// Label kinds from `concept_kind`.
-    pub const CONCEPTS: [Self; 5] = collect_kinds(KindFilter::Concept);
+    pub const CONCEPTS: [Self; KindFilter::Concept.count()] = collect_kinds(KindFilter::Concept);
 
     /// Collection kinds from the `container_kind` vocabulary.
-    pub const CONTAINERS: [Self; 6] = collect_kinds(KindFilter::Container);
+    pub const CONTAINERS: [Self; KindFilter::Container.count()] =
+        collect_kinds(KindFilter::Container);
 
     /// The kinds [`crate::index::text::text_of`] indexes directly in `search`.
-    pub const SEARCHABLE: [Self; 19] = collect_kinds(KindFilter::Searchable);
+    pub const SEARCHABLE: [Self; KindFilter::Searchable.count()] =
+        collect_kinds(KindFilter::Searchable);
 
     /// This kind's declarative [`KindSpec`].
     #[must_use]
     pub const fn spec(self) -> &'static KindSpec {
         &KIND_SPECS[self as usize]
-    }
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        self.spec().name
-    }
-
-    #[must_use]
-    pub fn parse(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == word)
     }
 
     /// Whether a general link (`links`) may END at this kind ([`Self::LINK_ENDS`]).
@@ -450,51 +231,7 @@ impl Kind {
     }
 }
 
-/// How two entities are joined by an `edge`: the relations `edge_shape` holds. A hand-made link is
-/// the `link` table (A4), a note's `[[title]]` a `mention` (A5), an invitee an `event_guest` (A6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Rel {
-    Contains,
-    Tagged,
-    About,
-    Attached,
-    With,
-    Related,
-    Depicts,
-    Linked,
-}
-
 impl Rel {
-    pub const ALL: [Self; 8] = [
-        Self::Contains,
-        Self::Tagged,
-        Self::About,
-        Self::Attached,
-        Self::With,
-        Self::Related,
-        Self::Depicts,
-        Self::Linked,
-    ];
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Contains => "contains",
-            Self::Tagged => "tagged",
-            Self::About => "about",
-            Self::Attached => "attached",
-            Self::With => "with",
-            Self::Related => "related",
-            Self::Depicts => "depicts",
-            Self::Linked => "linked",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|rel| rel.as_str() == word)
-    }
-
     /// Whether the note at the edge's start is the one whose text the edge is part of (`about`):
     /// adding or removing one touches the note.
     #[must_use]

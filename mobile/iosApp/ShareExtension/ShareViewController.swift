@@ -5,15 +5,20 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class ShareViewController: UIViewController {
-    private var started = false
+    private let files = BlockingIO("share-inbox")
+    private var processing: Task<Void, Never>?
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !started else { return }
-        started = true
-        Task { [weak self] in
+        guard processing == nil else { return }
+        processing = Task { [weak self] in
             await self?.processSharedItems()
         }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        processing?.cancel()
     }
 
     private func processSharedItems() async {
@@ -22,21 +27,39 @@ final class ShareViewController: UIViewController {
         let providers = items.flatMap { $0.attachments ?? [] }
         let fromApp = items.first?.attributedTitle?.string ?? ""
 
-        guard let writer = try? ShareInboxWriter.defaultWriter() else {
+        let destination = try? await files.run { try ShareInboxWriter.defaultWriter() }
+        guard !Task.isCancelled else { return }
+        guard var writer = destination else {
             context.cancelRequest(withError: ShareInboxWriter.Failure.noContainer)
             return
         }
 
-        var savedCount = 0
         for provider in providers {
-            if Task.isCancelled { break }
-            if await saveProvider(provider, writer: writer, fromApp: fromApp) { savedCount += 1 }
+            if Task.isCancelled || writer.remainingBytes == 0 { break }
+            if let item = await saveProvider(provider, writer: writer, fromApp: fromApp) {
+                writer.record(item)
+            }
         }
 
-        if savedCount > 0 {
-            context.completeRequest(returningItems: nil)
+        guard !Task.isCancelled else { return }
+        let saved = writer.savedCount
+        let failed = providers.count - saved
+        if failed > 0 {
+            let alert = UIAlertController(title: nil, message: KitWords.shareInFailed(count: failed), preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: KitWords.DONE, style: .default) { [weak self] _ in
+                self?.finish(saved: saved)
+            })
+            present(alert, animated: true)
         } else {
-            context.cancelRequest(withError: ShareInboxWriter.Failure.emptyPayload)
+            finish(saved: saved)
+        }
+    }
+
+    private func finish(saved: Int) {
+        if saved > 0 {
+            extensionContext?.completeRequest(returningItems: nil)
+        } else {
+            extensionContext?.cancelRequest(withError: ShareInboxWriter.Failure.emptyPayload)
         }
     }
 
@@ -44,76 +67,74 @@ final class ShareViewController: UIViewController {
         _ provider: NSItemProvider,
         writer: ShareInboxWriter,
         fromApp: String
-    ) async -> Bool {
+    ) async -> ShareInboxWriter.WrittenItem? {
         let suggestedName = provider.suggestedName ?? ""
 
-        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            if let fileURL = await loadFileURL(from: provider) {
-                let uti = preferredUTI(for: fileURL, provider: provider)
-                if (try? writer.writeFile(
-                    at: fileURL,
-                    utiOrMime: uti,
-                    name: fileURL.lastPathComponent,
-                    fromApp: fromApp
-                )) != nil { return true }
-            }
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
+           let url = await loadURL(from: provider, type: .fileURL), url.isFileURL {
+            let uti = preferredUTI(for: url, provider: provider)
+            return try? await files.run { try writer.writeFile(at: url, utiOrMime: uti, fromApp: fromApp) }
         }
 
-        if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            let uti = specificTypeIdentifier(for: provider, conformingTo: .image) ?? UTType.image.identifier
-            if await copyFileRepresentation(provider, typeIdentifier: uti, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
-                return true
+        for type in [UTType.image, .movie, .pdf] where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+            guard !Task.isCancelled else { return nil }
+            let uti = specificTypeIdentifier(for: provider, conformingTo: type) ?? type.identifier
+            do {
+                if let item = try await copyFileRepresentation(provider, typeIdentifier: uti, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
+                    return item
+                }
+            } catch {
+                return nil
             }
-            if let data = await loadDataRepresentation(provider, typeIdentifier: uti) {
-                if (try? writer.writeData(
-                    data,
-                    kind: .file,
-                    utiOrMime: uti,
-                    name: filename(suggested: suggestedName, uti: uti, fallback: "image"),
-                    fromApp: fromApp
-                )) != nil { return true }
-            }
-        }
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-            let uti = specificTypeIdentifier(for: provider, conformingTo: .movie) ?? UTType.movie.identifier
-            if await copyFileRepresentation(provider, typeIdentifier: uti, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
-                return true
-            }
-        }
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
-            if await copyFileRepresentation(provider, typeIdentifier: UTType.pdf.identifier, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
-                return true
-            }
-        }
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            if let url = await loadURL(from: provider) {
-                if url.isFileURL {
-                    let uti = preferredUTI(for: url, provider: provider)
-                    if (try? writer.writeFile(
-                        at: url,
-                        utiOrMime: uti,
-                        name: url.lastPathComponent,
-                        fromApp: fromApp
-                    )) != nil { return true }
-                } else {
-                    if (try? writer.writeURL(url, name: suggestedName, fromApp: fromApp)) != nil { return true }
+            if type == .image, let data = await loadDataRepresentation(provider, typeIdentifier: uti) {
+                let name = filename(suggested: suggestedName, uti: uti, fallback: "image")
+                return try? await files.run {
+                    try writer.writeData(data, kind: .file, utiOrMime: uti, name: name, fromApp: fromApp)
                 }
             }
         }
 
-        if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            if let text = await loadText(from: provider), !text.isEmpty {
-                if (try? writer.writeText(text, name: suggestedName, fromApp: fromApp)) != nil { return true }
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+           let url = await loadURL(from: provider, type: .url) {
+            let uti = preferredUTI(for: url, provider: provider)
+            return try? await files.run {
+                if url.isFileURL { return try writer.writeFile(at: url, utiOrMime: uti, fromApp: fromApp) }
+                return try writer.writeURL(url, name: suggestedName, fromApp: fromApp)
             }
         }
 
-        if let fallbackType = provider.registeredTypeIdentifiers.first {
-            return await copyFileRepresentation(provider, typeIdentifier: fallbackType, suggestedName: suggestedName, writer: writer, fromApp: fromApp)
+        if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
+           let text = await loadText(from: provider) {
+            return try? await files.run {
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return try writer.writeText(text, name: suggestedName, fromApp: fromApp)
+            }
         }
-        return false
+
+        guard let fallbackType = provider.registeredTypeIdentifiers.first else { return nil }
+        return try? await copyFileRepresentation(provider, typeIdentifier: fallbackType, suggestedName: suggestedName, writer: writer, fromApp: fromApp)
+    }
+
+    // A provider can stop without calling back. Ending the stream releases the waiter even in that case.
+    private func load<Value: Sendable>(
+        _ start: (_ finish: @escaping @Sendable (Value?) -> Void, _ cancelled: @escaping @Sendable () -> Bool) -> Progress?
+    ) async -> Value? {
+        guard !Task.isCancelled else { return nil }
+        let values = AsyncStream<Value> { continuation in
+            let cancellation = Progress(totalUnitCount: 1)
+            let request = start({ value in
+                if let value { continuation.yield(value) }
+                continuation.finish()
+            }, { cancellation.isCancelled })
+            continuation.onTermination = { reason in
+                if case .cancelled = reason {
+                    cancellation.cancel()
+                    request?.cancel()
+                }
+            }
+        }
+        for await value in values { return Task.isCancelled ? nil : value }
+        return nil
     }
 
     private func copyFileRepresentation(
@@ -122,75 +143,51 @@ final class ShareViewController: UIViewController {
         suggestedName: String,
         writer: ShareInboxWriter,
         fromApp: String
-    ) async -> Bool {
-        await withCheckedContinuation { continuation in
+    ) async throws -> ShareInboxWriter.WrittenItem? {
+        let fallback = filename(suggested: suggestedName, uti: typeIdentifier, fallback: "shared")
+        let result: Result<ShareInboxWriter.WrittenItem, Error>? = await load { finish, cancelled in
             provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
-                guard let url else {
-                    continuation.resume(returning: false)
-                    return
-                }
-                let name = url.lastPathComponent.isEmpty
-                    ? self.filename(suggested: suggestedName, uti: typeIdentifier, fallback: "shared")
-                    : url.lastPathComponent
-                let mimeOrUTI = UTType(typeIdentifier)?.preferredMIMEType ?? typeIdentifier
-                let ok = (try? writer.writeFile(
-                    at: url,
-                    utiOrMime: mimeOrUTI,
-                    name: name,
-                    fromApp: fromApp
-                )) != nil
-                continuation.resume(returning: ok)
+                guard let url, !cancelled() else { finish(nil); return }
+                // This temporary URL is valid only inside the provider's background callback.
+                finish(Result {
+                    try writer.writeFile(
+                        at: url,
+                        utiOrMime: UTType(typeIdentifier)?.preferredMIMEType ?? typeIdentifier,
+                        name: url.lastPathComponent.isEmpty ? fallback : url.lastPathComponent,
+                        fromApp: fromApp,
+                        checkCancellation: { if cancelled() { throw CancellationError() } }
+                    )
+                })
             }
         }
+        return try result?.get()
     }
 
     private func loadDataRepresentation(_ provider: NSItemProvider, typeIdentifier: String) async -> Data? {
-        await withCheckedContinuation { continuation in
-            provider.loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, _ in
-                continuation.resume(returning: data)
-            }
+        await load { finish, _ in
+            provider.loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, _ in finish(data) }
         }
     }
 
-    private func loadFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
+    private func loadURL(from provider: NSItemProvider, type: UTType) async -> URL? {
+        await load { finish, _ in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
+                if let url = item as? URL { finish(url) }
+                else if let data = item as? Data { finish(URL(dataRepresentation: data, relativeTo: nil)) }
+                else if let string = item as? String { finish(URL(string: string)) }
+                else { finish(nil) }
             }
-        }
-    }
-
-    private func loadURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
-                if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else if let string = item as? String, let url = URL(string: string) {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
+            return nil
         }
     }
 
     private func loadText(from provider: NSItemProvider) async -> String? {
-        await withCheckedContinuation { continuation in
+        await load { finish, _ in
             provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
-                if let text = item as? String {
-                    continuation.resume(returning: text)
-                } else if let data = item as? Data, let text = String(data: data, encoding: .utf8) {
-                    continuation.resume(returning: text)
-                } else {
-                    continuation.resume(returning: nil)
-                }
+                if let data = item as? Data { finish(String(data: data, encoding: .utf8)) }
+                else { finish(item as? String) }
             }
+            return nil
         }
     }
 

@@ -247,26 +247,25 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // THE ROW'S TILE, as Rust names it: the vault's round initial, the state-amber fill
-            // (the recovery key), or the shell's ink.
-            when (row.tile) {
-                "initial" -> Box(
-                    Modifier.padding(end = 12.dp).size((32 * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp).clip(CircleShape).background(appAccent("").fill).clearAndSetSemantics { },
-                    contentAlignment = Alignment.Center,
-                ) { Text(row.initial, style = kitTextStyle(KitType.Row), color = appAccent("").onFill, fontWeight = FontWeight.Bold) }
-                "amber" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = StateColor.Amber.fill)
-                "neutral" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = appAccent("").fill)
-                // A ROW THAT MAKES SOMETHING: the shell's tint under the shell's glyph.
-                "add" -> Box(
-                    Modifier
-                        .padding(end = 12.dp)
-                        .size(32.dp)
-                        .clip(RoundedCornerShape((32 * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).dp))
-                        .background(appAccent("").wash(centraidDark()))
-                        .clearAndSetSemantics { },
-                    contentAlignment = Alignment.Center,
-                ) { CentraidIcon(iconKey = row.icon_key, tint = appAccent("").text, size = 16.dp) }
-                else -> if (row.icon_key.isNotEmpty()) KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp)
+            if (!stackValue) {
+                when (row.tile) {
+                    "initial" -> Box(
+                        Modifier.padding(end = 12.dp).size((32 * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp).clip(CircleShape).background(appAccent("").fill).clearAndSetSemantics { },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(row.initial, style = kitTextStyle(KitType.Row), color = appAccent("").onFill, fontWeight = FontWeight.Bold) }
+                    "amber" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = StateColor.Amber.fill)
+                    "neutral" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = Surface.meta)
+                    "add" -> Box(
+                        Modifier
+                            .padding(end = 12.dp)
+                            .size(32.dp)
+                            .clip(RoundedCornerShape((32 * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).dp))
+                            .background(appAccent("").wash(centraidDark()))
+                            .clearAndSetSemantics { },
+                        contentAlignment = Alignment.Center,
+                    ) { CentraidIcon(iconKey = row.icon_key, tint = appAccent("").text, size = 16.dp) }
+                    else -> if (row.icon_key.isNotEmpty()) KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp)
+                }
             }
             Column(Modifier.weight(1f)) {
                 KitText(row.title, KitType.Row, if (row.tile == "add") appAccent("").text else Surface.ink)
@@ -283,6 +282,6 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
                 CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp, modifier = Modifier.padding(start = 8.dp))
             }
         }
-        Spacer(Modifier.padding(start = 56.dp).fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
+        Spacer(Modifier.padding(start = if (stackValue) 12.dp else 56.dp).fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
     }
 }

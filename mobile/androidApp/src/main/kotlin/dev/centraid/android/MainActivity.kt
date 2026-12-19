@@ -21,7 +21,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -166,7 +167,8 @@ public class MainActivity : FragmentActivity() {
                 // THE PROCESS'S ONE SESSION, held for as long as this composition lives: opened here or
                 // by a background pass that got there first. Not cancellable while it opens, and
                 // released in `finally`, so a fast rotation still gives its hold back.
-                val reopens by AppSession.reopens.collectAsState()
+                val reopens by AppSession.reopens.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+                val damaged by AppSession.damaged.collectAsStateWithLifecycle()
                 val session by produceState<AppSession.Open?>(null, reopens) {
                     val opened = withContext(NonCancellable) { AppSession.acquire(applicationContext, devSeed) }
                     if (opened == null) return@produceState
@@ -215,14 +217,12 @@ public class MainActivity : FragmentActivity() {
                             },
                         ),
                 ) {
-                    val damaged by AppSession.damaged.collectAsState()
                     if (session != null) {
                         rust.Content(phoneDark = phoneDark)
                     } else if (damaged) {
                         VaultDamagedScreen(onRestore = AppSession::reopenForRestore)
                     }
                 }
-                val opened by AppSession.damaged.collectAsState()
                 val drawn = rust.firstRoomDrawn()
                 var late by remember { mutableStateOf(false) }
                 LaunchedEffect(session != null) {
@@ -231,7 +231,7 @@ public class MainActivity : FragmentActivity() {
                         late = true
                     }
                 }
-                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || opened)
+                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || damaged)
                 }
                 }
             }

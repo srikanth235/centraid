@@ -49,6 +49,43 @@ fn nothing_is_known_until_the_shell_has_listed_both_stores() {
 }
 
 #[test]
+fn a_partial_load_preserves_the_last_known_values_and_needs_a_retry() {
+    let secrets = VaultSecrets::new();
+    let ops = VaultSecrets::load_ops();
+    secrets.absorb(&ops, &[listing(&[]), refused()]);
+    assert!(!secrets.loaded());
+    secrets.absorb(&ops, &[refused(), listing(&[(SEED_KEY, SEED)])]);
+    assert!(!secrets.loaded());
+    assert_eq!(secrets.seed().as_deref(), Some(SEED));
+    secrets.absorb(&ops, &[listing(&[]), listing(&[(SEED_KEY, SEED)])]);
+    assert!(secrets.loaded());
+    secrets.absorb(&ops, &[listing(&[]), refused()]);
+    assert!(!secrets.loaded());
+    assert_eq!(secrets.seed().as_deref(), Some(SEED));
+    secrets.absorb(&ops, &[listing(&[]), listing(&[])]);
+    assert!(secrets.loaded());
+    assert_eq!(secrets.seed(), None);
+}
+
+#[test]
+fn short_or_damaged_lists_do_not_erase_a_seed_or_authorize_minting() {
+    let secrets = VaultSecrets::new();
+    let ops = VaultSecrets::load_ops();
+    let mut damaged = listing(&[(SEED_KEY, SEED)]);
+    damaged.entries[0].value = vec![0xff];
+    for answers in [
+        vec![listing(&[])],
+        vec![listing(&[]), damaged],
+        vec![listing(&[]), listing(&[(SEED_KEY, "damaged")])],
+    ] {
+        secrets.absorb(&ops, &[listing(&[]), listing(&[(SEED_KEY, SEED)])]);
+        secrets.absorb(&ops, &answers);
+        assert!(!secrets.loaded());
+        assert_eq!(secrets.seed().as_deref(), Some(SEED));
+    }
+}
+
+#[test]
 fn a_refused_load_leaves_it_unloaded() {
     let secrets = VaultSecrets::new();
     secrets.absorb(&VaultSecrets::load_ops(), &[refused(), refused()]);

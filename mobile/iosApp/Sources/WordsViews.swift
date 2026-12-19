@@ -661,14 +661,7 @@ struct WordsFrame<Content: View, Footer: View>: View {
     /// THE KEYBOARD NEVER COVERS A FOCUSED FIELD (the kit's rule, #1202): the footer sits above the
     /// keys and the scroll above the footer, and the field the member is in is scrolled to the
     /// middle of what is left, so neither the keys nor the footer's buttons are over it.
-    private func reveal(_ proxy: ScrollViewProxy) {
-        let id: AnyHashable = focusedID.map { AnyHashable($0) } ?? AnyHashable(WordsFocusTarget.id)
-        // After the keyboard's own layout pass has shrunk the scroll view.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
-        }
-    }
+    @State private var revealRequest = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -719,9 +712,21 @@ struct WordsFrame<Content: View, Footer: View>: View {
             .scrollDismissesKeyboard(dismissesKeyboard ? .interactively : .automatic)
             // A FIELD TAKEN WHILE THE KEYBOARD IS ALREADY UP sends no keyboard notification, so a
             // field asks for itself to be shown when it takes focus.
-            .environment(\.wordsReveal, { reveal(proxy) })
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in reveal(proxy) }
-            .onChange(of: focusedID) { _, id in if id != nil { reveal(proxy) } }
+            .environment(\.wordsReveal, { revealRequest &+= 1 })
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                revealRequest &+= 1
+            }
+            .onChange(of: focusedID) { _, id in
+                if id == nil { revealRequest = 0 } else { revealRequest &+= 1 }
+            }
+            .task(id: revealRequest) {
+                guard revealRequest != 0 else { return }
+                // Wait for the keyboard to shrink the scroll view.
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                let id = focusedID.map { AnyHashable($0) } ?? AnyHashable(WordsFocusTarget.id)
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            }
             }
             if !footerScrolls {
                 VStack(spacing: 12) {

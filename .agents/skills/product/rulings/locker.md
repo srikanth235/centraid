@@ -1,0 +1,18 @@
+# Locker
+
+The wall protects access to the item. Sealing protects individual values wherever they travel. A plain title may be found in search or on the other end of a link. That never authorizes reading a secret.
+
+## What must stay private?
+
+- The phone supplies biometrics with passcode fallback. No separate password. Only a real rejection counts as failed. Show failure count and time. Cancel a pending check on departure and ignore late replies. Shield the open surface from capture.
+- While locked, read nothing inside Locker. Wipe keys, revealed values and drafts on relock. By default lock on leaving the foreground. An optional one-minute grace period retains only the key. Always drop reveals and pending checks immediately. Keep the five-minute idle lock (2026-12-02, #1219).
+- The recovery key lets the phone derive the Locker key in memory. No plaintext on disk or in logs, indexes, previews, notifications, model input or gateway storage. Previous values remain sealed, masked and restorable. Reveal from history requires the same owner check. A one-time-code seed can be revealed for transfer. Passkey keys cannot be revealed, copied or exported (#1214, 2026-11-26).
+- Ordinary attachments stay visible in Docs or Photos and can be indexed. Explain this and offer a sealed file. Capturing inside Locker creates a sealed file. It has no derivative, always travels in sealed backup and is never freed from the phone.
+
+## What can a member do?
+
+- Save explicitly. Ask before discarding changes. No drafts. Changing item type retains unmatched fields. Generated passwords use secure device randomness, stay in the editor and carry no score.
+- Only show exact reuse when opened passwords actually match. Compare in memory while unlocked. Silence says nothing about strength, compromise or safety. The member marks compromise. Keep Last used without a reading history or recent shelf (#1219).
+- Plaintext export uses the OS save sheet after confirmation, a fresh owner check and a receipt before opening secrets. Require a passcode. No sharing.
+- A copy survives leaving the view and backgrounding until its original expiry. Clear only the latest owned copy, never newer clipboard content. Android may clear an expired copy on return. Explicit Lock or changing vault clears the owned copy immediately, including after restart (2026-11-22).
+- [Chat](../../assistant/SKILL.md) guides requests to Locker. The owner’s 2026-11-12 intent includes protected Reveal, help naming and filing, masked confirmation and sealing of a supplied value, or opening the editor when none is supplied. Direct masked editing in Chat remains (target).

@@ -136,16 +136,16 @@ struct ChatComposerView: View {
         case .ready:
             round(icon: "ArrowUp", tint: AppAccent("").onFill, fill: AppAccent("").fill, label: words.send, id: "chat-send", action: send)
         case .stop:
-            ZStack {
-                Circle().fill(AppAccent("").fill)
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(AppAccent("").onFill).frame(width: 12, height: 12)
+            Button(action: onStop) {
+                ZStack {
+                    Circle().fill(AppAccent("").fill)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(AppAccent("").onFill).frame(width: 12, height: 12)
+                }
+                .frame(width: 40, height: 40)
+                .contentShape(Circle())
             }
-            .frame(width: 40, height: 40)
-            .contentShape(Circle())
-            .onTapGesture(perform: onStop)
-            .accessibilityElement()
+            .buttonStyle(.plain)
             .accessibilityLabel(words.stop)
-            .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("chat-stop")
         }
     }

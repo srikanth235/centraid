@@ -45,24 +45,28 @@ struct UpNextView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetURL(smallDestination)
+    }
+
+    private var smallDestination: URL? {
+        guard family == .systemSmall, let line = entry.snapshot?.next(now: entry.date) else { return nil }
+        return URL(string: line.url)
     }
 
     @ViewBuilder
     private func small(_ snapshot: TodayGlanceSnapshot) -> some View {
         if let next = snapshot.next(now: entry.date) {
-            linked(next) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(next.time ?? "")
-                        .font(WidgetType.bigTime)
-                        .foregroundStyle(WidgetPalette.calendar)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text(next.text)
-                        .font(WidgetType.body)
-                        .foregroundStyle(WidgetPalette.ink)
-                        .lineLimit(2)
-                        .privacySensitive()
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(next.time ?? "")
+                    .font(WidgetType.bigTime)
+                    .foregroundStyle(WidgetPalette.calendar)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(next.text)
+                    .font(WidgetType.body)
+                    .foregroundStyle(WidgetPalette.ink)
+                    .lineLimit(2)
+                    .privacySensitive()
             }
             .padding(.top, 2)
         } else {

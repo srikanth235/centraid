@@ -31,9 +31,12 @@ const LABEL_MOST: usize = 200;
 /// not an object, so the typed catalog the screens build requests from can name each one.
 macro_rules! arrived_property {
     () => {
-        r#""arrived_via": {
+        concat!(
+            r#""arrived_via": {
           "type": "string",
-          "enum": ["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health"],
+          "enum": "#,
+            $crate::lookups::vocab_json!(arrival_via),
+            r#",
           "description": "How the item came in when the member did not type it. Omit it for a typed item."
         },
         "arrived_label": {
@@ -41,6 +44,7 @@ macro_rules! arrived_property {
           "maxLength": 200,
           "description": "The file or device it came from: a name, never content. Required with arrived_via."
         }"#
+        )
     };
 }
 pub(crate) use arrived_property;

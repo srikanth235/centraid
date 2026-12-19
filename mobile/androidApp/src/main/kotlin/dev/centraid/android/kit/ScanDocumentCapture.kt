@@ -106,8 +106,7 @@ internal class ScanNextPageDoor {
 internal suspend fun captureDocument(
     context: Context,
     core: CentraidCore,
-    asking: suspend (launch: () -> Unit) -> Boolean,
-    launch: (Uri) -> Unit,
+    capture: suspend (Uri) -> Boolean,
     askNextPage: suspend (pageCount: Int) -> ScanNextAction = { ScanNextAction.FINISH },
 ): ShellEffectResult {
     val directory = File(context.cacheDir, "shared-copies/scans")
@@ -121,10 +120,10 @@ internal suspend fun captureDocument(
         while (photos.size < MAX_SCAN_PAGES) {
             val photo = runCatching { File.createTempFile("scan-page-", ".jpg", directory) }.getOrNull()
                 ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
+            photos.add(photo)
             val photoUri = FileProvider.getUriForFile(context, context.packageName + ".photocopies", photo)
-            val captured = asking { launch(photoUri) }
-            if (!captured) {
-                photo.delete()
+            if (!capture(photoUri)) {
+                photos.removeAt(photos.lastIndex).delete()
                 if (photos.isEmpty()) {
                     return ShellEffectResult(
                         failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true),
@@ -132,7 +131,6 @@ internal suspend fun captureDocument(
                 }
                 break
             }
-            photos.add(photo)
             if (photos.size >= MAX_SCAN_PAGES) break
             when (askNextPage(photos.size)) {
                 ScanNextAction.ADD_PAGE -> continue

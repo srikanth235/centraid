@@ -1176,8 +1176,10 @@ macro_rules! part_schema {
     };
 }
 
-const ADD_SCHEMA: &str = concat!(
-    r#"{
+fn add_schema() -> &'static str {
+    status_schema!(
+        concat!(
+            r#"{
       "type": "object",
       "required": ["account_id", "posted_on", "amount_minor"],
       "additionalProperties": false,
@@ -1191,23 +1193,30 @@ const ADD_SCHEMA: &str = concat!(
         "check_number": { "type": ["string", "null"], "maxLength": 100 },
         "value_date": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "#,
-    crate::commands::mention::pins_property!(),
-    r#",
-        "status": { "enum": ["pending", "posted"] },
+            crate::commands::mention::pins_property!(),
+            r#",
+        "status": { "enum": "#,
+        ),
+        crate::lookups::TXN_INPUT_STATUS,
+        concat!(
+            r#" },
         "category_id": { "type": "string", "minLength": 1 },
         "splits": { "type": "array", "maxItems": 50, "items": "#,
-    part_schema!(),
-    r#" },
+            part_schema!(),
+            r#" },
         "original_amount_minor": { "type": "integer" },
         "original_currency": { "type": "string", "minLength": 3, "maxLength": 3 },
         "arrived_via": { "enum": ["csv"] },
         "arrived_label": { "type": "string", "maxLength": 200 }
       }
     }"#
-);
+        )
+    )
+}
 
-const EDIT_SCHEMA: &str = concat!(
-    r#"{
+fn edit_schema() -> &'static str {
+    status_schema!(
+        r#"{
       "type": "object",
       "required": ["id"],
       "additionalProperties": false,
@@ -1217,22 +1226,27 @@ const EDIT_SCHEMA: &str = concat!(
         "posted_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "amount_minor": { "type": "integer" },
         "account_id": { "type": "string", "minLength": 1 },
-        "status": { "enum": ["pending", "posted"] },
+        "status": { "enum": "#,
+        crate::lookups::TXN_INPUT_STATUS,
+        concat!(
+            r#" },
         "memo": { "type": ["string", "null"], "maxLength": 2000 },
         "check_number": { "type": ["string", "null"], "maxLength": 100 },
         "value_date": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "#,
-    crate::commands::mention::pins_property!(),
-    r#",
+            crate::commands::mention::pins_property!(),
+            r#",
         "original_amount_minor": { "type": ["integer", "null"] },
         "original_currency": { "type": ["string", "null"], "minLength": 3, "maxLength": 3 },
         "splits": { "type": "array", "maxItems": 50, "items": "#,
-    part_schema!(),
-    r#" },
+            part_schema!(),
+            r#" },
         "expected_rev": { "type": "integer", "minimum": 0 }
       }
     }"#
-);
+        )
+    )
+}
 
 const SPLIT_SCHEMA: &str = concat!(
     r#"{
@@ -1316,11 +1330,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
     confirm_match.risk = Risk::Medium;
 
     vec![
-        CommandDefinition::plain("txn.add", "txn", ADD_SCHEMA, Idempotency::Once, ADD, add),
+        CommandDefinition::plain("txn.add", "txn", add_schema(), Idempotency::Once, ADD, add),
         CommandDefinition::plain(
             "txn.edit",
             "txn",
-            EDIT_SCHEMA,
+            edit_schema(),
             Idempotency::Idempotent,
             EDIT,
             edit,

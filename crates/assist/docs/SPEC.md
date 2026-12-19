@@ -38,12 +38,13 @@ When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies 
 ## 4. Locker & Prompt-Injection Confinement
 
 - **Zero-Width Escaping** ([`escape.rs`](../src/escape.rs)): every vault string and OCR line is escaped before entering a prompt so no control or user-defined special token of the pinned base model survives.
-- **Locker Isolation**: Locker secrets never touch `CEIX`, prompts, or chat transcripts. All Locker reads, creates, and edits route via `open("locker.wall")` (or `open("locker.*")`).
+- **Locker isolation.** Stored Locker values stay out of prompts and transcripts. The [turn engine](../src/turn.rs) routes recognized text requests to `locker.create` or `locker.wall` without a pending write. See the [Chat handoff](../../../.agents/skills/assistant/SKILL.md#locker) for owner-checked Reveal on stored cards.
 
 ## 5. Cadence-Agnostic Bundles & Embedded Lineage
 
 [`crates/assist/model.json`](../model.json) pins `current` and `compatible: []` unified bundles `(base, mmproj, adapter)` indexed on disk by SHA-256 digest:
 
 - **One setup/update flow**: computes `digests(current) \ digests_on_disk`.
-- **Protocol vs Catalog Decoupling**: `PROTOCOL_HASH` hashes the invariant SQL+`do` protocol; `CATALOG_HASH` hashes the compile-time domain schema. `model-record` gates `PROTOCOL_HASH`; `cargo xtask assist-drift` reports `CATALOG_HASH` drift cleanly.
+- **Protocol and catalogue compatibility.** [The drift check](../../xtask/src/assist_drift.rs) rejects protocol mismatches and an adapter trained on a different base. Catalogue-only drift is informational by default and fails with `--strict`. The [lineage check](../src/bundle.rs) compares the recorded training hash with the GGUF header independently of the live catalogue.
 - **Dual-Stamped Lineage**: each adapter stamps `dataset_tag`, `dataset_sha256`, `heldout_tag`, `trained_catalog_hash`, `protocol_hash`, `base_sha256`, `git_commit`, and `seed` into both `model.json` and the `.gguf` header (`centraid.*` keys). `cargo xtask model-pin` and runtime load verify exact equality.
+- **Atomic Activation & OS Lifecycle**: free-space check -> resumable `.part` download -> SHA-256 verification -> text/tool + image self-test -> atomic bundle pointer flip -> retain prior working bundle across one cold reopen -> automatic fallback to prior bundle or `(base, mmproj)` at `lora_scale = 0.0`. Weights unload on background OS memory warning (`AssistUnloadRequest`), and cancellation is polled across `mtmd`, prefill, and decode.

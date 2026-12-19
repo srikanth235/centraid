@@ -319,6 +319,137 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
     PhotoTile::of,
 );
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct LibraryRank {
+    pub owner: String,
+    pub writes: i64,
+    pub newer: i64,
+    pub older: i64,
+    pub first: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct StripPhoto {
+    pub id: String,
+    pub at: i64,
+    pub rank: Option<LibraryRank>,
+}
+
+macro_rules! hidden_photos {
+    () => {
+        "WITH hidden(id) AS NOT MATERIALIZED ( \
+           SELECT id FROM entity INDEXED BY entity_by_updated WHERE kind='photo' AND deleted_at IS NOT NULL \
+           UNION ALL SELECT id FROM entity INDEXED BY entity_archived WHERE kind='photo' AND archived_at IS NOT NULL \
+           UNION ALL SELECT id FROM entity INDEXED BY entity_live_kind WHERE kind='photo' AND deleted_at IS NULL AND parent_id IS NOT NULL) "
+    };
+}
+
+// Keep the rank and both seeks in one SQLite snapshot. Only the anchor carries
+// the counts. The previous strip's ranks expire on any vault write.
+pub const LIBRARY_STRIP: Read<StripPhoto> = read(
+    ReadDecl {
+        name: "photos.library_strip",
+        shape: Shape::BoundedChild,
+        sql: concat!(
+            hidden_photos!(),
+            ", anchor AS NOT MATERIALIZED ( \
+                SELECT p.id, p.effective_at FROM photo p CROSS JOIN entity e ON e.id=p.id \
+                WHERE p.id=:id AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) \
+              SELECT a.id, a.effective_at, v.self_id, v.writes, \
+                     CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :newer ELSE \
+                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective \
+                         WHERE (p.effective_at,p.id) > (a.effective_at,a.id)) \
+                       - (SELECT count(*) FROM photo h WHERE h.id IN hidden \
+                           AND (h.effective_at,h.id) > (a.effective_at,a.id)) END AS newer, \
+                     CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :older ELSE \
+                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective \
+                         WHERE (p.effective_at,p.id) < (a.effective_at,a.id)) \
+                       - (SELECT count(*) FROM photo h WHERE h.id IN hidden \
+                           AND (h.effective_at,h.id) < (a.effective_at,a.id)) END AS older, \
+                     CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :first ELSE \
+                       (SELECT p.id FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
+                        WHERE (p.effective_at,p.id) >= (a.effective_at,a.id) AND e.parent_id IS NULL \
+                          AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                        ORDER BY p.effective_at DESC,p.id DESC LIMIT 1) END AS first_id \
+              FROM anchor a CROSS JOIN vault v ON v.id=1 \
+              UNION ALL SELECT id, effective_at, NULL,NULL,NULL,NULL,NULL FROM ( \
+                SELECT p.id, p.effective_at FROM photo p INDEXED BY photo_by_effective \
+                CROSS JOIN entity e ON e.id=p.id \
+                WHERE (p.effective_at,p.id) > (SELECT effective_at,id FROM anchor) \
+                  AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                ORDER BY p.effective_at ASC,p.id ASC \
+                LIMIT (SELECT CASE WHEN self_id=:owner AND writes=:writes AND :newer BETWEEN 0 AND 6 \
+                                   THEN :newer ELSE 7 END FROM vault WHERE id=1)) \
+              UNION ALL SELECT id, effective_at, NULL,NULL,NULL,NULL,NULL FROM ( \
+                SELECT p.id, p.effective_at FROM photo p INDEXED BY photo_by_effective \
+                CROSS JOIN entity e ON e.id=p.id \
+                WHERE (p.effective_at,p.id) < (SELECT effective_at,id FROM anchor) \
+                  AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                ORDER BY p.effective_at DESC,p.id DESC \
+                LIMIT (SELECT CASE WHEN self_id=:owner AND writes=:writes AND :older BETWEEN 0 AND 6 \
+                                   THEN :older ELSE 7 END FROM vault WHERE id=1)) LIMIT 16"
+        ),
+        params: &[
+            param("id", ParamTy::Id),
+            param("owner", ParamTy::OptId),
+            param("writes", ParamTy::Int),
+            param("newer", ParamTy::Int),
+            param("older", ParamTy::Int),
+            param("first", ParamTy::OptId),
+        ],
+        reads: &["photo", "entity", "vault"],
+        across: &[],
+        bound: 15,
+        cursor: &[],
+    },
+    |row| {
+        Ok(StripPhoto {
+            id: id(row, "id")?,
+            at: row.get("effective_at")?,
+            rank: match opt_id(row, "self_id")? {
+                Some(owner) => Some(LibraryRank {
+                    owner,
+                    writes: row.get("writes")?,
+                    newer: row.get("newer")?,
+                    older: row.get("older")?,
+                    first: id(row, "first_id")?,
+                }),
+                None => None,
+            },
+        })
+    },
+);
+
+// The displayed ID is current only for that vault revision. Resolve the ordinal
+// afresh after writes or for a direct jump outside the rendered strip.
+pub const LIBRARY_JUMP: Read<Option<String>> = read(
+    ReadDecl {
+        name: "photos.library_jump",
+        shape: Shape::BoundedChild,
+        sql: concat!(
+            hidden_photos!(),
+            "SELECT CASE WHEN self_id=:owner AND writes=:writes THEN :candidate ELSE \
+                       (SELECT p.id FROM photo p INDEXED BY photo_by_effective \
+                        WHERE p.effective_at >= -9223372036854775808 AND p.id NOT IN hidden \
+                        ORDER BY p.effective_at DESC,p.id DESC LIMIT 1 OFFSET :target) END AS id \
+              FROM vault v CROSS JOIN entity e ON e.id=:current \
+              WHERE v.id=1 AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL LIMIT 2"
+        ),
+        params: &[
+            param("current", ParamTy::Id),
+            param("owner", ParamTy::OptId),
+            param("writes", ParamTy::Int),
+            param("candidate", ParamTy::OptId),
+            param("target", ParamTy::Int),
+        ],
+        reads: &["photo", "entity", "vault"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| opt_id(row, "id"),
+);
+
 /// How many Library photos were taken from `from` up to `to` (milliseconds): one month's share of
 /// the scrubber's rail, an index range and never a scan of the library.
 pub const TAKEN_COUNT: Read<Count> = read(
@@ -885,12 +1016,29 @@ pub const ROLL_GONE: Read<RollGone> = read(
     RollGone::of,
 );
 
+pub const TRASH_KIND: Read<String> = read(
+    ReadDecl {
+        name: "photos.trash_kind",
+        shape: Shape::ByKey,
+        sql: "SELECT kind FROM entity WHERE id=:id AND deleted_at IS NOT NULL AND trashed_by IS NULL \
+              AND kind IN ('photo','album','place')",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("kind"),
+);
+
 pub const TRASH: Read<Trashed> = trash!("photos.trash", "'photo', 'album', 'place'");
 
 pub const READS: &[ReadDecl] = &[
     ROLL_GONE.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
+    LIBRARY_STRIP.decl,
+    LIBRARY_JUMP.decl,
     TAKEN_COUNT.decl,
     BY_TAKEN.decl,
     TAKEN_BETWEEN.decl,
@@ -917,6 +1065,7 @@ pub const READS: &[ReadDecl] = &[
     UNPLACED.decl,
     TRASHED_BY_ID.decl,
     TRASH_PHOTOS.decl,
+    TRASH_KIND.decl,
     TRASH.decl,
 ];
 

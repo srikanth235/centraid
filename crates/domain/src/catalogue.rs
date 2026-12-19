@@ -2,6 +2,8 @@
 //! (app-plane section 4). Each row's input is the vault command's own, typed; the registry test
 //! holds each field to the command's schema and each row to the rules of the catalogue.
 
+use centraid_vault::lookups;
+
 use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, req};
 
 pub const ACTIONS: &[ActionDecl] = &[
@@ -132,14 +134,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("display_name", Ty::NullableText),
             opt("enabled", Ty::Bool),
             mint("id"),
-            req("match", Ty::OneOf(&["is", "contains", "matches"])),
+            req("match", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
             opt("max", Ty::Int),
             opt("min", Ty::Int),
             opt("position", Ty::Num),
-            opt(
-                "scope",
-                Ty::OneOf(&["txn", "note", "document", "task", "event", "photo"]),
-            ),
+            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
             req("text", Ty::Text),
         ],
     )
@@ -163,14 +162,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("enabled", Ty::Bool),
             opt("expected_current", Ty::Object),
             req("id", Ty::Text),
-            opt("match", Ty::OneOf(&["is", "contains", "matches"])),
+            opt("match", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
             opt("max", Ty::Int),
             opt("min", Ty::Int),
             opt("position", Ty::Num),
-            opt(
-                "scope",
-                Ty::OneOf(&["txn", "note", "document", "task", "event", "photo"]),
-            ),
+            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
             opt("text", Ty::Text),
         ],
     )
@@ -191,10 +187,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("id", Ty::Text),
             opt("overwrite", Ty::Bool),
-            opt(
-                "scope",
-                Ty::OneOf(&["txn", "note", "document", "task", "event", "photo"]),
-            ),
+            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
         ],
     )
     .hand(Handoff::Open),
@@ -215,7 +208,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("original_currency", Ty::Text),
             req("posted_on", Ty::Text),
             opt("splits", Ty::List),
-            opt("status", Ty::OneOf(&["pending", "posted"])),
+            opt("status", Ty::OneOf(&lookups::TXN_INPUT_STATUS)),
             opt("title", Ty::Text),
             opt("value_date", Ty::NullableText),
         ],
@@ -261,7 +254,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("original_currency", Ty::NullableText),
             opt("posted_on", Ty::Text),
             opt("splits", Ty::List),
-            opt("status", Ty::OneOf(&["pending", "posted"])),
+            opt("status", Ty::OneOf(&lookups::TXN_INPUT_STATUS)),
             opt("title", Ty::Text),
             opt("value_date", Ty::NullableText),
         ],
@@ -360,17 +353,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("color", Ty::NullableText),
             opt("icon", Ty::NullableText),
             mint("id"),
-            req(
-                "kind",
-                Ty::OneOf(&[
-                    "notebook",
-                    "folder",
-                    "album",
-                    "list",
-                    "task_list",
-                    "calendar",
-                ]),
-            ),
+            req("kind", Ty::OneOf(&lookups::CONTAINER_KIND)),
             opt("parent", Ty::NullableText),
             opt("position", Ty::Num),
             req("title", Ty::Text),
@@ -863,22 +846,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "event.propose",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             opt("attachments", Ty::List),
-            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
+            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)),
             opt("busy", Ty::Bool),
             opt("calendar_id", Ty::Text),
             opt("conference_url", Ty::NullableText),
@@ -893,10 +863,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             req("starts", Ty::Text),
-            opt(
-                "status",
-                Ty::OneOf(&["confirmed", "tentative", "cancelled"]),
-            ),
+            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)),
             opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])),
             req("title", Ty::Text),
             opt("travel_min", Ty::Int),
@@ -920,22 +887,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "event.propose",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             opt("attachments", Ty::List),
-            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
+            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)),
             opt("busy", Ty::Bool),
             opt("calendar_id", Ty::Text),
             opt("conference_url", Ty::NullableText),
@@ -950,10 +904,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             req("starts", Ty::Text),
-            opt(
-                "status",
-                Ty::OneOf(&["confirmed", "tentative", "cancelled"]),
-            ),
+            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)),
             opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])),
             req("title", Ty::Text),
             opt("travel_min", Ty::Int),
@@ -991,14 +942,8 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("name", Ty::NullableText),
             opt("organizer", Ty::Bool),
             opt("person_id", Ty::Text),
-            opt(
-                "role",
-                Ty::OneOf(&["required", "optional", "non-participant"]),
-            ),
-            opt(
-                "status",
-                Ty::OneOf(&["needs-action", "accepted", "declined", "tentative"]),
-            ),
+            opt("role", Ty::OneOf(&lookups::GuestRole::CODES)),
+            opt("status", Ty::OneOf(&lookups::GuestStatus::CODES)),
         ],
     )
     .say_q("edit", &["event"], "guest"),
@@ -1008,7 +953,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "event.edit",
         &[
             opt("attachments", Ty::List),
-            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
+            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)),
             opt("busy", Ty::Bool),
             opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
@@ -1023,10 +968,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("starts", Ty::Text),
-            opt(
-                "status",
-                Ty::OneOf(&["confirmed", "tentative", "cancelled"]),
-            ),
+            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)),
             opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])),
             opt("title", Ty::Text),
             opt("travel_min", Ty::Int),
@@ -1076,7 +1018,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "event.split",
         &[
             opt("attachments", Ty::List),
-            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
+            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)),
             opt("busy", Ty::Bool),
             opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
@@ -1092,10 +1034,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("starts", Ty::Text),
-            opt(
-                "status",
-                Ty::OneOf(&["confirmed", "tentative", "cancelled"]),
-            ),
+            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)),
             opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])),
             opt("title", Ty::Text),
             opt("travel_min", Ty::Int),
@@ -1119,7 +1058,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("address", Ty::Text),
             req("id", Ty::Text),
             opt("person_id", Ty::Text),
-            req("status", Ty::OneOf(&["accepted", "declined", "tentative"])),
+            req("status", Ty::OneOf(&lookups::GUEST_RESPONSE)),
         ],
     )
     .say("respond", &["event"])
@@ -1186,7 +1125,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "task.add",
         &[
-            opt("anchor", Ty::OneOf(&["scheduled", "completion"])),
+            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
             opt("description", Ty::NullableText),
             opt("done_at", Ty::NullableText),
             opt("due", Ty::NullableText),
@@ -1305,7 +1244,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "organize",
         "task.organize",
         &[
-            opt("anchor", Ty::OneOf(&["scheduled", "completion"])),
+            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
             opt("position", Ty::Num),
@@ -1362,7 +1301,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "note.create",
         &[
             opt("body", Ty::Text),
-            opt("format", Ty::OneOf(&["markdown", "plain"])),
+            opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)),
             mint("id"),
             opt("journal_on", Ty::NullableText),
             opt("mood", Ty::NullableText),
@@ -1387,7 +1326,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("body", Ty::Text),
             opt("expected_rev", Ty::Int),
-            opt("format", Ty::OneOf(&["markdown", "plain"])),
+            opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)),
             req("id", Ty::Text),
             opt("journal_on", Ty::NullableText),
             opt("mood", Ty::NullableText),
@@ -1431,20 +1370,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "note.import",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             opt("dry_run", Ty::Bool),
             req("files", Ty::List),
         ],
@@ -1473,20 +1399,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "document.add",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             req("blob", Ty::Text),
             opt("expires_on", Ty::NullableText),
             opt("file_created_at", Ty::NullableText),
@@ -1576,20 +1489,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "photo.add",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             req("blob", Ty::Text),
             opt("burst", Ty::NullableText),
             opt("companion_blob", Ty::NullableText),
@@ -1999,20 +1899,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person.import_vcf",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             req("cards", Ty::Text),
             opt("dry_run", Ty::Bool),
             opt("merge", Ty::Bool),
@@ -2026,20 +1913,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person.import_csv",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             req("csv", Ty::Text),
             opt("dry_run", Ty::Bool),
             opt("merge", Ty::Bool),
@@ -2279,46 +2153,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         "locker.add_item",
         &[
             opt("arrived_label", Ty::Text),
-            opt(
-                "arrived_via",
-                Ty::OneOf(&[
-                    "picker",
-                    "vcard",
-                    "markdown",
-                    "csv",
-                    "scan",
-                    "upload",
-                    "share",
-                    "ics",
-                    "apple_health",
-                ]),
-            ),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             opt("compromised", Ty::Bool),
             opt("fields", Ty::List),
             mint_req("item_id"),
             opt("password_history", Ty::List),
             opt("reprompt", Ty::Bool),
             req("title", Ty::Text),
-            req(
-                "type",
-                Ty::OneOf(&[
-                    "login",
-                    "card",
-                    "note",
-                    "identity",
-                    "wifi",
-                    "password",
-                    "ssh_key",
-                    "api_credential",
-                    "passport",
-                    "bank_account",
-                    "driving_licence",
-                    "software_licence",
-                    "crypto_wallet",
-                    "membership",
-                    "document",
-                ]),
-            ),
+            req("type", Ty::OneOf(&lookups::LockerType::CODES)),
         ],
     )
     .pair("entity.trash")
@@ -2336,26 +2178,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("remove", Ty::List),
             opt("reprompt", Ty::Bool),
             opt("title", Ty::Text),
-            opt(
-                "type",
-                Ty::OneOf(&[
-                    "login",
-                    "card",
-                    "note",
-                    "identity",
-                    "wifi",
-                    "password",
-                    "ssh_key",
-                    "api_credential",
-                    "passport",
-                    "bank_account",
-                    "driving_licence",
-                    "software_licence",
-                    "crypto_wallet",
-                    "membership",
-                    "document",
-                ]),
-            ),
+            opt("type", Ty::OneOf(&lookups::LockerType::CODES)),
         ],
     )
     .owner()
@@ -2386,12 +2209,12 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("key_id", Ty::Text),
             opt(
                 "kind",
-                Ty::OneOf(&["text", "sealed", "url", "date", "otp", "file"]),
+                Ty::OneOf(&centraid_vault::commands::locker::FIELD_KINDS),
             ),
             opt("label", Ty::Text),
             opt(
                 "match_mode",
-                Ty::NullableOneOf(&["domain", "host", "starts_with", "exact", "regex", "never"]),
+                Ty::NullableOneOf(&centraid_vault::commands::locker::URL_MATCH_MODES),
             ),
             opt("position", Ty::Num),
             opt("section", Ty::Text),

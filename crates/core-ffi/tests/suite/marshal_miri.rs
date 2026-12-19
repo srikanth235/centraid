@@ -1,25 +1,5 @@
-//! The unsafe surface, under miri.
-//!
-//! `cargo miri test -p centraid-core-ffi --test marshal_miri`.
-//!
-//! Miri cannot run this crate's other tests: they open a vault, SQLite is a C
-//! library, and miri does not execute foreign code. So the unsafe surface is
-//! **confined** to `src/marshal.rs`'s four pointer functions — that confinement
-//! exists for this test, and this test is what makes it worth having.
-//!
-//! What miri checks here:
-//!
-//! - [`slice_of`] reconstructs a slice from a pointer and a length without
-//!   reading out of bounds, and refuses a null pointer with a non-zero length
-//!   *before* dereferencing it.
-//! - [`hand_over`] writes both out-pointers and transfers ownership with
-//!   `capacity == len`, which is the precondition [`reclaim`] relies on.
-//! - [`reclaim`] is `hand_over`'s exact inverse: no leak, no double free, no
-//!   capacity mismatch. A `Vec` rebuilt with a capacity the allocator did not
-//!   give it is undefined behaviour that happens to work, and miri is the only
-//!   thing that says so.
-//! - The empty-buffer corner: `hand_over` of an empty `Vec` must not hand back
-//!   a dangling non-null pointer.
+//! Exercise ABI marshalling without SQLite:
+//! `cargo +nightly miri test -p centraid-core-ffi --test suite -- marshal_miri::`.
 
 use centraid_core_ffi::marshal;
 
@@ -83,16 +63,14 @@ fn an_empty_buffer_is_still_a_real_allocation() {
         "an empty buffer still gets a pointer, so a caller need not special-case it"
     );
     assert_eq!(len, 0);
-    // SAFETY: the pair `hand_over` produced. This is the corner the `reserve_exact(1)`
-    // in `hand_over` exists for — without it, reclaiming a zero-capacity
-    // allocation is undefined.
+    // SAFETY: the pair `hand_over` produced for its one-byte sentinel.
     unsafe { marshal::reclaim(buf, len) };
 }
 
 #[test]
 fn a_null_handle_is_refused_before_any_dereference() {
     // SAFETY: null is refused before the reference is formed.
-    assert!(unsafe { marshal::handle_of(std::ptr::null_mut()) }.is_none());
+    assert!(unsafe { marshal::clone_handle(std::ptr::null_mut()) }.is_none());
 }
 
 /// Many round trips, so a leak shows as a leak rather than as noise.

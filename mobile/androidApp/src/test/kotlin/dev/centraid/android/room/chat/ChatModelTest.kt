@@ -3,6 +3,8 @@ package dev.centraid.android.room.chat
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomChatBanner
 import centraid.core.v1.RoomChatChange
+import centraid.core.v1.RoomChatChangeState
+import centraid.core.v1.RoomChatChangeStep
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatEdit
 import centraid.core.v1.RoomChatEnded
@@ -15,10 +17,14 @@ import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomChatVersions
 import centraid.core.v1.RoomChatWork
 import centraid.core.v1.RoomChip
+import java.io.File
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 class ChatModelTest {
     private val composer = RoomChatComposer(send_selector_id = "send", enabled = true, dictate_label = "Dictate")
@@ -79,7 +85,7 @@ class ChatModelTest {
     fun aProposalAndAnEndedAnswerAreTheirOwnParts() {
         val message = RoomChatMessage(
             text = "Done",
-            change = RoomChatChange(),
+            change = RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED),
             ended = RoomChatEnded(label = "Stopped"),
             chips = listOf(RoomChip(label = "Proposed")),
         )
@@ -157,4 +163,50 @@ class ChatModelTest {
         assertEquals(listOf(ChatPlus.PHOTO), plusEntries(composer.copy(attach_label = "Add photo"), canVoice = false))
         assertTrue(plusEntries(composer, canVoice = true).isEmpty())
     }
+}
+
+@RunWith(RobolectricTestRunner::class)
+class ChatPartsTest {
+    @Test
+    fun bothShellsDrawTheSameMessagePartsInOrder() {
+        val cases = JSONArray(File("../../contracts/screens/chat-parts.json").readText())
+        assertTrue(cases.length() > 0)
+        for (index in 0 until cases.length()) {
+            val fixture = cases.getJSONObject(index)
+            val fields = fixture.getJSONArray("fields").strings().toSet()
+            val message = RoomChatMessage(
+                mine = "mine" in fields,
+                text = if ("text" in fields) "Lunch" else "",
+                streaming = "streaming" in fields,
+                work = if ("work" in fields) RoomChatWork() else null,
+                edit = if ("edit" in fields) RoomChatEdit() else null,
+                versions = if ("versions" in fields) RoomChatVersions() else null,
+                chips = if ("chips" in fields) listOf(RoomChip(label = "Truncated")) else emptyList(),
+                items = if ("items" in fields) listOf(RoomChatItem()) else emptyList(),
+                change = when {
+                    "change" in fields -> RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED)
+                    "unspecified" in fields -> RoomChatChange()
+                    "dismissed" in fields -> RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DISMISSED)
+                    "done" in fields -> RoomChatChange(
+                        state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DONE,
+                        steps = listOf(RoomChatChangeStep(receipt = if ("receipt" in fields) "Saved" else "")),
+                    )
+                    else -> null
+                },
+                reply_chips = if ("replyChips" in fields) listOf(RoomAction()) else emptyList(),
+                ended = if ("ended" in fields) RoomChatEnded() else null,
+                actions = if ("actions" in fields) listOf(RoomAction()) else emptyList(),
+            )
+            val actual = chatParts(message).map {
+                when (it) {
+                    ChatPart.EDIT -> "editField"
+                    ChatPart.REPLY_CHIPS -> "replyChips"
+                    else -> it.name.lowercase()
+                }
+            }
+            assertEquals(fields.toString(), fixture.getJSONArray("parts").strings(), actual)
+        }
+    }
+
+    private fun JSONArray.strings() = List(length()) { getString(it) }
 }

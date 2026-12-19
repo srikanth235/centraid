@@ -18,7 +18,7 @@
 //! tokio runtime. A wake fires every timer that is due; a timer cancelled or
 //! owned by a closed screen simply is not there when the wake comes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -332,6 +332,31 @@ impl Runtime {
         event: wire::ScreenEvent,
         out: &mut wire::ScreenUpdate,
     ) {
+        // A refusal can advance a pass to another vault. Keep that chain off the stack.
+        let mut refused = VecDeque::new();
+        Self::dispatch_one(state, core, id, event, out, &mut refused);
+        while let Some(done) = refused.pop_front() {
+            Self::dispatch_one(
+                state,
+                core,
+                id,
+                wire::ScreenEvent {
+                    kind: Some(wire::screen_event::Kind::OffThreadDone(done)),
+                },
+                out,
+                &mut refused,
+            );
+        }
+    }
+
+    fn dispatch_one(
+        state: &mut State,
+        core: &dyn ScreenCtx,
+        id: u64,
+        event: wire::ScreenEvent,
+        out: &mut wire::ScreenUpdate,
+        refused: &mut VecDeque<wire::OffThreadDone>,
+    ) {
         let mut env = state.env.clone();
         env.units = state.units.as_ref().and_then(crate::kit::quantity::stored);
         env.show_details = state
@@ -429,8 +454,19 @@ impl Runtime {
         for (tag, work) in done.jobs {
             let job = state.next_job;
             state.next_job += 1;
-            state.jobs.insert(job, (id, tag));
-            core.off_thread(job, work);
+            match core.off_thread(job, work) {
+                Ok(()) => {
+                    state.jobs.insert(job, (id, tag));
+                }
+                Err(error) => refused.push_back(wire::OffThreadDone {
+                    tag,
+                    bytes: wire::VaultCalled {
+                        error: Some(error.to_wire()),
+                        response: Vec::new(),
+                    }
+                    .encode_to_vec(),
+                }),
+            }
         }
         for (effect, number) in effects.into_iter().zip(numbers) {
             if let Some(wire::effect::Kind::Announce(note)) = &effect.kind {
@@ -955,8 +991,65 @@ fn region_of(tag: &str) -> String {
 }
 
 #[cfg(test)]
-mod region_tests {
-    use super::region_of;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_worker_answers_the_screen_without_registering_a_pending_job() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Caller(Arc<AtomicBool>);
+        impl Screen for Caller {
+            fn update(&mut self, event: wire::ScreenEvent, ctx: &Ctx) -> Vec<wire::Effect> {
+                match event.kind {
+                    Some(wire::screen_event::Kind::Appeared(_)) => {
+                        ctx.off_thread("job", |_| panic!("a closed core cannot admit work"));
+                    }
+                    Some(wire::screen_event::Kind::OffThreadDone(done)) => {
+                        let called =
+                            wire::VaultCalled::decode(done.bytes.as_slice()).expect("refusal");
+                        assert_eq!(done.tag, "job");
+                        assert_eq!(called.error, Some(CoreError::Closed.to_wire()));
+                        self.0.store(true, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+                Vec::new()
+            }
+
+            fn view(&self, _: &Ctx) -> wire::ViewState {
+                wire::ViewState::default()
+            }
+        }
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let core =
+            centraid_core::Core::open(centraid_core::CoreConfig::new(root.path().join("vault.db")))
+                .expect("core");
+        core.close();
+        let answered = Arc::new(AtomicBool::new(false));
+        let answer = Arc::clone(&answered);
+        let registry = Registry::default().with("caller", move |_| {
+            Some(Box::new(Caller(Arc::clone(&answer))))
+        });
+        let runtime = Runtime::new(registry, Vec::new());
+        let mut state = runtime.lock();
+        runtime
+            .open(
+                &mut state,
+                &*core,
+                wire::Route {
+                    screen: "caller".to_owned(),
+                    ..Default::default()
+                },
+                true,
+                &mut wire::ScreenUpdate::default(),
+            )
+            .expect("screen");
+        assert!(answered.load(Ordering::Relaxed));
+        assert!(state.jobs.is_empty());
+    }
 
     #[test]
     fn a_region_is_the_two_letters_after_the_language() {

@@ -1,4 +1,4 @@
-//! `cargo xtask gate --profile <local|pr|nightly|release>`.
+//! `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>`.
 //!
 //! One step list per profile, each step named, timed, and buffered — output is
 //! printed only when the step fails, and every step prints exactly one line
@@ -26,6 +26,8 @@ use crate::ci;
 use crate::doc_links;
 use crate::rules;
 
+mod scripts;
+
 /// Everything a step needs to know about the run it is part of.
 pub struct Ctx {
     pub root: PathBuf,
@@ -36,12 +38,6 @@ pub struct Ctx {
     pub ci: bool,
     pub artifacts: PathBuf,
     /// The profile this run is.
-    ///
-    /// Read by [`run_tests`], which narrows to the crates a change touches on
-    /// the `local` profile and on no other (hand-off 6.5). It was once the same
-    /// step's `crates/sim` exclusion, and a `Ctx` that cannot say which profile
-    /// it is would make the next step that needs to do less locally a second
-    /// step with a second name, which is the shape D-1020-CL9 chose against.
     pub profile: Profile,
 }
 
@@ -86,9 +82,14 @@ pub fn steps(profile: Profile) -> Vec<Step> {
                     "--",
                     "-D",
                     "warnings",
+                    "-D",
+                    "unsafe_op_in_unsafe_fn",
+                    "-D",
+                    "clippy::undocumented_unsafe_blocks",
                 ],
             )
         }),
+        step("scripts", scripts::run),
         step("test", run_tests),
         step("rules", run_rules),
         step("doc-links", run_doc_links),
@@ -190,7 +191,7 @@ fn run_mobile_jvm(ctx: &Ctx) -> Result<Outcome> {
 /// profile reports a day late.
 fn run_design(ctx: &Ctx) -> Result<Outcome> {
     let emitted = crate::design_emit::emit(&ctx.root)?;
-    let drift = crate::design_emit::compare(&emitted, &ctx.root);
+    let drift = crate::design_emit::compare(&emitted, &ctx.root)?;
     if drift.is_empty() {
         // THE UNTRACKED HALF of the old clean-tree assertion: `git diff` reads
         // only files git already knows, and so does a byte comparison, so a
@@ -537,37 +538,6 @@ fn cargo_subcommand_available(root: &Path, subcommand: &str) -> bool {
 /// ran is in the step's line, because "the tests passed" means something
 /// different under a runner that reports per-test timings and one that does
 /// not.
-///
-/// **`local` runs the crates the change touches, plus their dependents; every
-/// other profile runs the whole workspace** (hand-off 6.5, the owner's ruling
-/// of 2026-10-15). `cargo xtask gate --profile local` took 290 to 500 s and
-/// this step was nearly all of it. [`select`] decides which
-/// crates, and the step says so loudly: a banner before its line naming every
-/// crate that ran and why, a `NARROWED` prefix on the line itself (which is the
-/// evidence row), and `selection.txt` beside the failure artifacts. What
-/// narrowing cannot see — a read it did not derive — is caught by `pr`, which CI
-/// runs on every pull request over the whole workspace.
-///
-/// **The narrowing is a nextest filter, not `-p`.** `cargo nextest run
-/// --workspace -E 'package(=a) | package(=b)'` builds the same units the
-/// `restore-drill` step and the whole-workspace run build; `-p a -p b` resolves
-/// features for those packages alone, which is a different feature set, and
-/// alternating the two measured 162 to 186 s of rebuild each way. Without
-/// nextest there is no way to narrow without that cost, so the step runs the
-/// whole workspace and says why.
-///
-/// **A narrowed run leaves the `restore_drill` binaries to the `restore-drill`
-/// step**, which runs them by name later in the same gate run: they are
-/// integration tests of `centraid-vault` and `centraid`, so a selection that
-/// reaches either would otherwise run both drills twice (about a minute and a
-/// half of CPU each time). `--lane test` keeps them, and `pr` and the
-/// whole-workspace fallback are unchanged.
-///
-/// **It used to EXCLUDE `crates/sim` in the `local` profile** (D-1020-CL9) and
-/// run it twice everywhere else — once here and once as a `sim` step — because
-/// the deterministic simulation was #1020's primary sync proof and cost ~29 s
-/// of the `local` loop. The simulation simulated SEATS, and there are none
-/// (#1029 §1, §6): the crate, the step and the exclusion all go.
 ///
 /// **nextest does not run doctests, so the doctests run after it** (#1047).
 /// `cargo test --workspace` runs every lib's doctests after its test binaries;
@@ -1084,7 +1054,7 @@ fn run_release_build(ctx: &Ctx) -> Result<Outcome> {
     // proves nothing here, so the release build's own outputs are searched for their names.
     let target =
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| ctx.root.join("target"), PathBuf::from);
-    let gaps = crate::dev_paths::source_gaps(&ctx.root);
+    let gaps = crate::dev_paths::source_gaps(&ctx.root)?;
     if !gaps.is_empty() {
         return Ok(Outcome::Failed(gaps.join("; ")));
     }
@@ -1220,7 +1190,7 @@ fn run_sites(ctx: &Ctx) -> Result<Outcome> {
         ctx,
         "sites",
         "sh",
-        &["-c", "bun run docs:build && bun run docs:smoke"],
+        &["-c", "bun run docs:bundle && bun run docs:smoke"],
     )
 }
 
@@ -1272,6 +1242,48 @@ mod tests {
     }
 
     #[test]
+    fn pre_commit_checks_literal_paths_in_staged_and_tracked_files() {
+        let repo = tempfile::tempdir().expect("fixture");
+        let run = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .current_dir(repo.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .expect("run fixture command")
+        };
+        assert!(run("git", &["init", "-q"]).status.success());
+        let hook = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.githooks/pre-commit");
+        for (name, allowed) in [
+            ("-test.txt", true),
+            ("two words.txt", true),
+            ("line\nbreak.txt", true),
+            ("日.txt", true),
+            ("日.swp", false),
+        ] {
+            std::fs::write(repo.path().join(name), "fixture").expect("file");
+            assert!(run("git", &["add", "-f", "--", name]).status.success());
+            for args in [&[hook][..], &[hook, "--all"][..]] {
+                let result = run("sh", args);
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert_eq!(
+                    result.status.success(),
+                    allowed,
+                    "{name} {args:?}: {stderr}"
+                );
+                if !allowed {
+                    assert!(
+                        stderr.contains(&format!("editor or OS junk refused: {name}")),
+                        "{stderr}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pre_commit_reports_a_scanner_failure_instead_of_treating_it_as_no_match() {
         let fixture = tempfile::tempdir().expect("fixture");
         let root = fixture.path().join("repo");
@@ -1286,7 +1298,7 @@ mod tests {
         .expect("copy hook");
         std::fs::write(
             bin.join("git"),
-            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\n' ;;\n  *) exit 2 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\000' ;;\n  'cat-file blob') cat \"$HOOK_ROOT/content.txt\" ;;\n  *) exit 2 ;;\nesac\n",
         )
         .expect("fake git");
         std::fs::write(bin.join("grep"), "#!/bin/sh\nexit 2\n").expect("failing grep");
@@ -1612,10 +1624,10 @@ INSTALL
     }
 
     #[test]
-    fn local_runs_five_core_steps_and_nightly_adds_heavy_sweeps() {
+    fn local_runs_the_core_steps_and_nightly_adds_heavy_sweeps() {
         assert_eq!(
             names(Profile::Local),
-            ["fmt", "clippy", "test", "rules", "doc-links"]
+            ["fmt", "clippy", "scripts", "test", "rules", "doc-links"]
         );
         let pr = names(Profile::Pr);
         assert!(pr.contains(&"design"), "{pr:?}");

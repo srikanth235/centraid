@@ -302,7 +302,8 @@ pub(super) fn message(
         )),
         _ => {}
     }
-    if msg.notice.as_deref() == Some("doc_truncated") {
+    if msg.notice.as_deref() == Some(centraid_vault::lookups::MessageNotice::DocTruncated.as_str())
+    {
         chips.push(blocks::chip(
             &words::notice_truncated(EN),
             wire::RoomTone::Seam,

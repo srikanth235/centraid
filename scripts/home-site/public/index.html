@@ -52,8 +52,6 @@
         } catch {
           /* storage blocked — follow system preference */
         }
-        const legacy = { night: "dark", paper: "light" };
-        if (legacy[theme]) theme = legacy[theme];
         if (theme === "light" || theme === "dark") {
           document.documentElement.dataset.theme = theme;
         }

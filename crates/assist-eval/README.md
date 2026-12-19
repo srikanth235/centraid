@@ -1,28 +1,25 @@
-# `centraid-assist-eval` (v0)
+# `centraid-assist-eval`
 
-Evaluation harness for Centraid Assist v0 across slices `S1`–`S12`, with paired statistical comparison (`z >= 2.0`) and zero-regression sensitive-action gates.
+Use the [evaluator](src/bin/assist-eval.rs) to compare two runs on the same frozen cases. Keep decoding settings fixed and training worlds separate. Training-data authors must never see validation or test answers.
 
-## Modules
+## Blind prediction and scoring
 
-- [`src/score.rs`](src/score.rs) — loads evaluation cases and prediction JSONL records, parses and scores exact-match and canonical statement-equivalence outcomes across slices `S1`–`S12` (SQL `SELECT`, scalar helpers, `do(...)` writes, schema mutations, V2A/VQA OCR turns, multi-turn `PREV`/`FOCUS` follow-ups, `more(...)`, `undo()`, `cancel()`, and Locker `open(...)` confinement), and classifies sensitive domains.
-- [`src/compare.rs`](src/compare.rs) — paired McNemar/z-score comparison (`DEFAULT_MIN_Z = 2.0`) between baseline and candidate reports, plus `SensitiveRegression` checks that block regressions on destructive or security-sensitive actions.
-- [`src/bin/assist-eval.rs`](src/bin/assist-eval.rs) — CLI entrypoint for scoring and comparing reports.
+[Prediction](src/bin/assist-eval.rs) requires the `engine` feature. Each input JSONL row supplies `id`, `prompt`, `grammar` and optionally base64 `image_png`. The reader refuses gold fields. Use feature-only inputs supplied by the independent evaluator. [Datagen](../datagen/README.md) emits labelled splits and its `eval-prep` rows include targets. Neither can be used directly for blind prediction. Keep gold with the independent evaluator.
 
-## Evaluation Rules
-
-- Counts and exact-match rates only — no wall-clock duration budgets.
-- Frozen, world-disjoint held-out sets (`assist-heldout@vN`) evaluated under deterministic decoding.
-- Candidate adapters must clear both overall paired significance (`z >= 2.0`) and sensitive-action gates before pinning in [`crates/assist/model.json`](../assist/model.json) via `cargo xtask model-pin`.
-
-Build with `--features engine` to generate predictions from the same GGUF decoder as the phone. Supply the independent evaluator's feature-only JSONL with one `id`, `prompt`, `grammar` and optional base64 `image_png` per row. Datagen emits the same format as `*.inputs.jsonl` for smoke tests. The blind reader rejects gold fields.
+Run from the repository root with local files. The first two runs differ only in the candidate adapter.
 
 ```sh
-assist-eval predict --inputs heldout.inputs.jsonl --model base.gguf --mmproj projector.gguf --out base.jsonl
-assist-eval predict --inputs heldout.inputs.jsonl --model base.gguf --mmproj projector.gguf --adapter candidate.gguf --out candidate.jsonl
-assist-eval score --gold heldout.gold.jsonl --pred base.jsonl --out base-report.json
-assist-eval score --gold heldout.gold.jsonl --pred candidate.jsonl --out candidate-report.json
-assist-eval compare --base base-report.json --cand candidate-report.json --promotion
+cargo build --locked -p centraid-assist-eval --features engine --bin assist-eval
+target/debug/assist-eval predict --inputs heldout.inputs.jsonl --model base.gguf --mmproj projector.gguf --out base.jsonl
+target/debug/assist-eval predict --inputs heldout.inputs.jsonl --model base.gguf --mmproj projector.gguf --adapter candidate.gguf --out candidate.jsonl
+target/debug/assist-eval score --gold heldout.gold.jsonl --pred base.jsonl --out base-report.json
+target/debug/assist-eval score --gold heldout.gold.jsonl --pred candidate.jsonl --out candidate-report.json
+target/debug/assist-eval compare --base base-report.json --cand candidate-report.json --promotion
 ```
+
+[Scoring](src/score.rs) and [comparison](src/compare.rs) also work without the engine. For promotion, use `--promotion` to require every evaluation slice and sensitive domain. A candidate needs a paired z-score of at least 2.0 and must pass the sensitive-action and Locker checks. Review the [promotion policy](../../.agents/skills/assistant/model.md) before changing the model pin.
+
+For owner-approved validation on Kaggle with an existing manifest and separate compressed inputs, build the private input from a clean checkout with Python 3.11 or later. Run `bash crates/assist-eval/kaggle/make_bundle.sh OUT_DIR KAGGLE_OWNER --tag TAG --val-blake3 GOLD_HASH --inputs-blake3 INPUTS_HASH` using the two compressed validation hashes from `manifest.file_blake3`. Add `--adapter FILE` for the candidate. The [scoring kernel](kaggle/kernel.py) needs `blake3`, `zstandard` and the private Kaggle secret `HF_TOKEN`. It uses the archived model pins, fetches gold only after blind prediction and retains only the kit metadata and report. Compare paired runs separately. Packaging never uploads or launches a job.
 
 ## Offline chat experiments
 
@@ -32,9 +29,9 @@ local worker with three CPU threads. It uses synthetic text and has no vault,
 adapter, tool router, image input or network dependency at runtime.
 
 ```sh
-python -B -m unittest discover -s crates/assist-eval -p test_chat_diagnostics.py
-cargo build -p centraid-assist-llama --features engine --bin assist-step
-python crates/assist-eval/chat_diagnostics.py --model /path/to/base.gguf > chat-results.jsonl
+python3 -B -m unittest discover -s crates/assist-eval -p test_chat_diagnostics.py
+cargo build --locked -p centraid-assist-llama --features engine --bin assist-step
+python3 crates/assist-eval/chat_diagnostics.py --model /path/to/base.gguf > chat-results.jsonl
 ```
 
 The default run compares a single corrected trip budget across 4,096, 8,192,

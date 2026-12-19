@@ -1,5 +1,5 @@
 //! `cargo xtask model-fake <update|needed>`: stage what a debug build needs to draw Chat's model
-//! boards on a real phone (`.claude/skills/assistant/debug-states.md`). Nothing is served: the
+//! boards on a real phone (`.agents/skills/assistant/debug-states.md`). Nothing is served: the
 //! phone's model states come from the files in its models directory read against the manifest
 //! the build carries, not from a fetch, so a staged directory (and, for a newer bundle than the
 //! one on the phone, a manifest the debug core reads) is the honest way to produce them.
@@ -144,7 +144,7 @@ pub fn run(root: &Path, condition: &str, out: Option<PathBuf>, bytes: u64) -> Re
     if let Some(script) = &staged.script {
         println!("debug chat script: {}", script.display());
     }
-    println!("next: .claude/skills/assistant/debug-states.md");
+    println!("next: .agents/skills/assistant/debug-states.md");
     Ok(())
 }
 

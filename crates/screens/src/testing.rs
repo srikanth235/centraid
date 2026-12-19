@@ -23,6 +23,7 @@ pub struct FakeShell {
     pub device: BTreeMap<String, String>,
     pub synced: BTreeMap<String, String>,
     pub synced_works: bool,
+    pub refuse_listing: Option<wire::SecretStore>,
     pub synchronizing: bool,
     pub restores_after_setup: bool,
     /// A device store that takes no write: every set and delete answers `ok: false`.
@@ -35,6 +36,7 @@ impl Default for FakeShell {
             device: BTreeMap::new(),
             synced: BTreeMap::new(),
             synced_works: true,
+            refuse_listing: None,
             synchronizing: true,
             restores_after_setup: true,
             refuse_device_writes: false,
@@ -51,8 +53,18 @@ impl FakeShell {
             .ops
             .iter()
             .map(|op| {
+                if matches!(Op::try_from(op.op), Ok(Op::List))
+                    && self
+                        .refuse_listing
+                        .is_some_and(|store| op.store == store as i32)
+                {
+                    return wire::SecretAnswer::default();
+                }
                 let synced_store = op.store == wire::SecretStore::Synced as i32;
-                if synced_store && !self.synced_works {
+                if synced_store
+                    && !self.synced_works
+                    && !matches!(Op::try_from(op.op), Ok(Op::List | Op::Get))
+                {
                     return wire::SecretAnswer::default();
                 }
                 if !synced_store

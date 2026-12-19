@@ -25,6 +25,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 SCHEMES = ("s3", "gs", "")  # "" = a local or mounted path
@@ -98,14 +100,14 @@ class Job:
     hf: str | None = None
     with_val: bool = True
     schedule: Schedule = field(default_factory=Schedule)
-    raw: dict = field(default_factory=dict, compare=False)
+    raw: dict[str, object] = field(default_factory=dict, compare=False)
 
     def digest(self) -> str:
         """sha256 of the job file as canonical JSON: what the run record names the run by."""
         return hashlib.sha256(json.dumps(self.raw, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _only(obj, allowed, where):
+def _only(obj: object, allowed: set[str], where: str) -> dict[str, object]:
     if not isinstance(obj, dict):
         raise ConfigError("%s must be an object" % where)
     extra = sorted(set(obj) - set(allowed))
@@ -114,7 +116,7 @@ def _only(obj, allowed, where):
     return obj
 
 
-def _location(value, where):
+def _location(value: object, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigError("%s must be a path, s3:// or gs:// location" % where)
     scheme = value.split("://", 1)[0] if "://" in value else ""
@@ -125,12 +127,14 @@ def _location(value, where):
     return value
 
 
-def targets_of(raw) -> tuple[str, ...]:
+def targets_of(raw: object) -> tuple[str, ...]:
     """The validated adapter targets. Embeddings and the head are refused with their reason; a name the converter cannot ship is refused."""
     if not isinstance(raw, (list, tuple)) or not raw:
         raise ConfigError("lora.targets must be a non-empty list")
     out = []
     for t in raw:
+        if not isinstance(t, str):
+            raise ConfigError("lora.targets must contain module names")
         if t in REFUSED:
             raise ConfigError("lora.targets: %s is never a target: %s" % (t, REFUSED[t]))
         if t not in SHIPPABLE:
@@ -140,16 +144,16 @@ def targets_of(raw) -> tuple[str, ...]:
     return tuple(out)
 
 
-def target_regex(targets) -> str:
+def target_regex(targets: Iterable[str]) -> str:
     """The peft `target_modules` regex (peft full-matches a string): these modules at `layers.N.<self_attn|linear_attn|mlp>.<module>`, which is
     the language model's path; the vision tower's blocks (`visual.blocks.N.attn.qkv`) never match, and neither do embeddings or the head."""
     names = "|".join(sorted(re.escape(t) for t in targets))
     return r".*layers\.\d+\.(self_attn|linear_attn|mlp)\.(%s)" % names
 
 
-def parse(obj: dict) -> Job:
+def parse(obj: object) -> Job:
     top = {"name", "base", "lora", "data", "checkpoints", "outputs", "train"}
-    _only(obj, top, "job")
+    obj = _only(obj, top, "job")
     missing = sorted(k for k in ("name", "base", "data", "checkpoints", "outputs") if k not in obj)
     if missing:
         raise ConfigError("job: missing %s" % ", ".join(missing))
@@ -160,7 +164,9 @@ def parse(obj: dict) -> Job:
     for k in ("model", "revision"):
         if k not in base:
             raise ConfigError("base.%s is required" % k)
-    if not SHA.match(str(base["revision"])):
+    if not isinstance(base["model"], str) or not base["model"].strip():
+        raise ConfigError("base.model must be a nonempty string")
+    if not isinstance(base["revision"], str) or not SHA.fullmatch(base["revision"]):
         raise ConfigError("base.revision must be a 40-character commit hash (a branch or tag moves under the run)")
     weights = base.get("weights", "hf")
     if weights not in WEIGHTS:
@@ -168,20 +174,22 @@ def parse(obj: dict) -> Job:
     gguf = base.get("gguf")
     if weights == "q4_0_dequantised" and not gguf:
         raise ConfigError("base.weights 'q4_0_dequantised' needs base.gguf (the phone's Q4_0 file)")
-    if weights == "hf" and gguf:
+    if weights == "hf" and "gguf" in base:
         raise ConfigError("base.gguf is only read with base.weights 'q4_0_dequantised'")
+    if gguf is not None:
+        gguf = _location(gguf, "base.gguf")
     lo = _only(obj.get("lora", {}), {"rank", "alpha", "dropout", "targets"}, "lora")
     rank, alpha, dropout = lo.get("rank", 16), lo.get("alpha", 32), lo.get("dropout", 0.0)
     if not (isinstance(rank, int) and not isinstance(rank, bool) and 1 <= rank <= 256):
         raise ConfigError("lora.rank must be an integer from 1 to 256")
     if not (isinstance(alpha, int) and not isinstance(alpha, bool) and alpha > 0):
         raise ConfigError("lora.alpha must be a positive integer")
-    if not (isinstance(dropout, (int, float)) and 0.0 <= dropout < 1.0):
+    if not (type(dropout) in (int, float) and 0.0 <= dropout < 1.0):
         raise ConfigError("lora.dropout must be in [0, 1)")
     lora = Lora(rank, alpha, float(dropout), targets_of(lo["targets"]) if "targets" in lo else DEFAULT_TARGETS)
     data = _only(obj["data"], {"train", "val", "train_sha256", "val_sha256", "hf", "with_val"}, "data")
     if "hf" in data:
-        from . import hf  # noqa: PLC0415 - hf imports this module's ConfigError
+        from adapter_train import hf  # noqa: PLC0415 - hf imports this module's ConfigError
 
         if "train" in data or "val" in data:
             raise ConfigError("data: give either hf or train/val locations, not both")
@@ -193,7 +201,7 @@ def parse(obj: dict) -> Job:
     elif "with_val" in data:
         raise ConfigError("data.with_val goes with data.hf")
     for k in ("train_sha256", "val_sha256"):
-        if data.get(k) is not None and not HEX64.match(str(data[k])):
+        if data.get(k) is not None and (not isinstance(data[k], str) or not HEX64.fullmatch(data[k])):
             raise ConfigError("data.%s must be 64 lowercase hex characters" % k)
     sched_keys = set(Schedule.__dataclass_fields__)
     sc = _only(obj.get("train", {}), sched_keys, "train")
@@ -202,15 +210,25 @@ def parse(obj: dict) -> Job:
         v = getattr(schedule, k)
         if not (isinstance(v, int) and not isinstance(v, bool) and v >= 1):
             raise ConfigError("train.%s must be a positive integer" % k)
-    if not (isinstance(schedule.lr, (int, float)) and schedule.lr > 0):
-        raise ConfigError("train.lr must be positive")
+    for k in ("warmup", "eval_every", "seed"):
+        v = getattr(schedule, k)
+        if type(v) is not int or v < 0:
+            raise ConfigError(f"train.{k} must be a nonnegative integer")
+    if schedule.seed >= 2**64:
+        raise ConfigError("train.seed must fit an unsigned 64-bit integer")
+    for k in ("lr", "grad_clip"):
+        v = getattr(schedule, k)
+        if type(v) not in (int, float) or not 0 < v <= sys.float_info.max:
+            raise ConfigError(f"train.{k} must be finite and positive")
     has_val = bool(data.get("val")) or ("hf" in data and data.get("with_val", True))
+    if data.get("val_sha256") and not has_val:
+        raise ConfigError("data.val_sha256 needs a validation split")
     if schedule.eval_every and not has_val:
         raise ConfigError("train.eval_every needs data.val")
     return Job(
-        name=name, base_model=str(base["model"]), base_revision=str(base["revision"]), base_weights=weights, base_gguf=gguf, lora=lora,
+        name=name, base_model=base["model"], base_revision=base["revision"], base_weights=weights, base_gguf=gguf, lora=lora,
         train=_location(data["train"], "data.train") if "train" in data else None,
-        val=_location(data["val"], "data.val") if data.get("val") else None,
+        val=_location(data["val"], "data.val") if "val" in data else None,
         hf=data.get("hf"), with_val=data.get("with_val", True),
         train_sha256=data.get("train_sha256"), val_sha256=data.get("val_sha256"),
         checkpoints=_location(obj["checkpoints"], "checkpoints"), outputs=_location(obj["outputs"], "outputs"),

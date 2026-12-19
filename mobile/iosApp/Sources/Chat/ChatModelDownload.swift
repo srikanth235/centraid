@@ -349,14 +349,20 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 
+    private static let verification = BlockingIO("model-verification")
+    @MainActor private var checks: [UUID: (fileName: String, task: Task<Bool, Never>)] = [:]
+
     @MainActor func startAndWait(_ asset: ChatAsset) async -> WaitResult {
         guard asset.isValid, asset.encoded != nil else { return .failed }
         guard !Task.isCancelled else { return .cancelled }
         let final = asset.directoryURL.appendingPathComponent(asset.fileName)
-        if await Task.detached(priority: .utility, operation: { Self.verified(final, asset: asset) }).value {
-            return .kept
-        }
-        guard !Task.isCancelled else { return .cancelled }
+        let id = UUID()
+        let check = Task { await Self.verification.run { Self.verified(final, asset: asset) } }
+        checks[id] = (asset.fileName, check)
+        let verified = await withTaskCancellationHandler(operation: { await check.value }, onCancel: { check.cancel() })
+        checks[id] = nil
+        guard !Task.isCancelled, !check.isCancelled else { return .cancelled }
+        if verified { return .kept }
         return await waitForTransfer(
             asset,
             startTransfer: { self.start(asset) },
@@ -436,6 +442,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
 
     /// Stop the transfer of `fileName`, keeping what arrived so the next start resumes it.
     @MainActor func pause(fileName: String) {
+        for check in checks.values where check.fileName == fileName { check.task.cancel() }
         if let (key, asset) = held.first(where: { $0.value.fileName == fileName }) {
             held[key] = nil
             pausedKeys.insert(key)
@@ -668,7 +675,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     }
 
     static func verified(_ url: URL, asset: ChatAsset) -> Bool {
-        guard asset.isValid,
+        guard !Task.isCancelled, asset.isValid,
               let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
               UInt64(size) == asset.bytes,
               let digest = sha256(of: url)
@@ -681,6 +688,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
+            guard !Task.isCancelled else { return nil }
             let read: Result<Data?, Swift.Error> = autoreleasepool {
                 Result { try handle.read(upToCount: 1 << 20) }
             }

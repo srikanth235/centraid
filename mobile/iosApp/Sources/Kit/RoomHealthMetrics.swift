@@ -149,13 +149,14 @@ private struct RoomHealthMetricCard: View {
             }
             .buttonStyle(.plain)
             .disabled(metric.selectorID.isEmpty)
+            .modifier(RoomOptionalA11y(label: metric.note.isEmpty ? "" : metric.a11YLabel))
             .accessibilityIdentifier(metric.selectorID)
             if !metric.note.isEmpty {
                 HStack(alignment: .center, spacing: 12) {
                     Text(metric.note)
                         .kitType(.meta)
                         .foregroundStyle(Surface.meta)
-                        .accessibilityHidden(true)
+                        .accessibilityHidden(!metric.a11YLabel.isEmpty)
                     Spacer(minLength: 4)
                     if metric.hasTake {
                         Button { onTap(metric.take.selectorID) } label: {

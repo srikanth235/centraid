@@ -1,7 +1,7 @@
 //! THE ONE MEASURE FORMATTER (#1185). A measured amount (a distance, a weight, a size on disk, a
 //! span of time) is a [`Quantity`], and it is worded here and nowhere else, in the member's ONE
 //! units switch ([`UnitsPref`]: metric or imperial, owner's ruling D13, never one switch per kind
-//! of measure). Money has its own typed amount ([`super::money::Amount`]); this is the rest.
+//! of measure). Money has its own typed amount ([`centraid_domain::money::Amount`]); this is the rest.
 //!
 //! A quantity holds its value in the family's canonical unit, so storage never depends on how it
 //! is shown:

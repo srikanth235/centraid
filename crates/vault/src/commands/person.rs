@@ -40,8 +40,9 @@ use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival, deserialize_patch,
     reminder,
 };
-use crate::error::{Result, VaultError};
+use crate::error::Result;
 use crate::links;
+use crate::lookups::PersonDateKind;
 use crate::model::{Kind, Rel, fold_label};
 
 const MAX_CADENCE_DAYS: i64 = 36_500;
@@ -587,9 +588,9 @@ fn remove_relation_pair(
         "DELETE FROM edge WHERE from_id = ?1 AND rel = 'related' AND to_id = ?2 AND label_id = ?3",
         rusqlite::params![person_bytes, target_bytes, label_bytes.as_slice()],
     )?;
-    let reciprocal_kind = reciprocal_relation(connection, &held.kind)?;
+    let reciprocal_kind = reciprocal_relation(&held.kind);
     if let Some(rec_label_id) =
-        crate::commands::tag::find_concept(connection, Kind::Relation, &reciprocal_kind)?
+        crate::commands::tag::find_concept(connection, Kind::Relation, reciprocal_kind)?
     {
         let rec_bytes = crate::id::parse_label_id_bytes(&rec_label_id)?;
         connection.execute(
@@ -639,11 +640,11 @@ fn put_relation_pair(
             )?,
         };
         let label = ensure_concept(ctx, Kind::Relation, kind)?;
-        let reciprocal_kind = reciprocal_relation(ctx.connection(), kind)?;
+        let reciprocal_kind = reciprocal_relation(kind);
         let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(kind.trim()) {
             label.clone()
         } else {
-            ensure_concept(ctx, Kind::Relation, &reciprocal_kind)?
+            ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
         };
         changed |= edge::put(
             ctx,
@@ -1614,15 +1615,7 @@ fn pre_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(hash) = ctx.optional_str("blob") else {
         return Ok(None);
     };
-    if ctx.blobs().is_none() {
-        return Ok(Some(
-            "this vault has nowhere to keep a file's bytes".to_owned(),
-        ));
-    }
-    let held = ctx
-        .blobs()
-        .is_some_and(|store| crate::blob::is_hash(hash) && store.has(hash).unwrap_or(false));
-    Ok((!held).then(|| "those bytes are not in this vault's store".to_owned()))
+    super::blob::bytes_refusal(ctx, hash)
 }
 
 /// Set a person's picture to bytes the store holds, or take it off (`blob` null). The picture a
@@ -1632,9 +1625,7 @@ fn set_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let hash = ctx.optional_str("blob");
     if let (Some(hash), Some(store)) = (hash, ctx.blobs()) {
-        let size = store.size(hash).map_err(|error| VaultError::Invariant {
-            context: format!("the content store lost a file between a check and a write: {error}"),
-        })?;
+        let size = store.size(hash)?;
         crate::blob::stage(
             ctx.connection(),
             hash,
@@ -1745,6 +1736,12 @@ fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // Relationships
 // ---------------------------------------------------------------------------
 
+pub(super) const RELATIVE_BY_NAME: &str = "SELECT e.id
+     FROM entity e INDEXED BY entity_by_title_nocase CROSS JOIN person p ON p.id = e.id
+    WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.form = ?1
+      AND e.title = ?2 COLLATE NOCASE
+    ORDER BY e.created_at, e.id LIMIT 1";
+
 /// The person a relationship names: the one given, else a live one of that name and form (two
 /// "Mum"s is how a vault grows a duplicate nobody meant).
 fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -1759,10 +1756,7 @@ fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(ctx
         .connection()
         .query_row(
-            "SELECT e.id FROM entity e JOIN person p ON p.id = e.id
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.form = ?1
-                AND e.title = ?2 COLLATE NOCASE
-              ORDER BY e.created_at, e.id LIMIT 1",
+            RELATIVE_BY_NAME,
             [form, ctx.required_str("name")?.trim()],
             |row| crate::id::get_id(row, 0),
         )
@@ -1796,13 +1790,20 @@ struct AddRelationshipInput {
     pet: Option<String>,
 }
 
-fn reciprocal_relation(connection: &Connection, kind: &str) -> Result<String> {
-    let key = kind.trim().to_ascii_lowercase();
-    let found: Option<String> = connection
-        .prepare_cached("SELECT inverse FROM relation_inverse WHERE code = ?1")?
-        .query_row([key.as_str()], |row| row.get(0))
-        .optional()?;
-    Ok(found.unwrap_or_else(|| kind.to_owned()))
+fn reciprocal_relation(kind: &str) -> &str {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "parent" => "child",
+        "child" => "parent",
+        "manager" => "report",
+        "report" => "manager",
+        "mentor" => "mentee",
+        "mentee" => "mentor",
+        "partner" => "partner",
+        "spouse" => "spouse",
+        "sibling" => "sibling",
+        "friend" => "friend",
+        _ => kind,
+    }
 }
 
 /// A `related` edge from the person to a relative, labelled by what the relative is to them,
@@ -1825,11 +1826,11 @@ fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?,
     };
     let label = ensure_concept(ctx, Kind::Relation, &input.kind)?;
-    let reciprocal_kind = reciprocal_relation(ctx.connection(), &input.kind)?;
+    let reciprocal_kind = reciprocal_relation(&input.kind);
     let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(input.kind.trim()) {
         label.clone()
     } else {
-        ensure_concept(ctx, Kind::Relation, &reciprocal_kind)?
+        ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
     };
     edge::put(
         ctx,
@@ -2355,13 +2356,13 @@ fn adds_of(known: &Known, person: &str, card: &Card) -> Adds {
                 let has_kind = known
                     .dates
                     .iter()
-                    .any(|(who, kind, _)| who == person && kind == date.kind);
+                    .any(|(who, kind, _)| who == person && kind == date.kind.as_str());
                 let same = known.dates.contains(&(
                     person.to_owned(),
-                    date.kind.to_owned(),
+                    date.kind.as_str().to_owned(),
                     date.date.clone(),
                 ));
-                !(same || (known.singles.contains(date.kind) && has_kind))
+                !(same || (known.singles.contains(date.kind.as_str()) && has_kind))
             })
             .map(|(index, _)| index)
             .collect(),
@@ -2426,7 +2427,7 @@ fn merge_repeats(cards: Vec<Card>) -> (Vec<Card>, usize) {
         first.org = first.org.take().or(card.org);
         first.role = first.role.take().or(card.role);
         for date in card.dates {
-            let single = date.kind == "birthday";
+            let single = date.kind == PersonDateKind::Birthday;
             let held = first
                 .dates
                 .iter()
@@ -2484,11 +2485,17 @@ fn write_dates(
         let date = &dates[index];
         let known: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM person_date_kind WHERE code = ?1)",
-            [date.kind],
+            [date.kind.as_str()],
             |row| row.get(0),
         )?;
         if known {
-            person_date::put(ctx, person, date.kind, date.label.as_deref(), &date.date)?;
+            person_date::put(
+                ctx,
+                person,
+                date.kind.as_str(),
+                date.label.as_deref(),
+                &date.date,
+            )?;
         }
     }
     Ok(())
@@ -2538,7 +2545,7 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                         let date = &card.dates[*index];
                         known.dates.insert((
                             person.clone(),
-                            date.kind.to_owned(),
+                            date.kind.as_str().to_owned(),
                             date.date.clone(),
                         ));
                     }
@@ -2846,11 +2853,7 @@ fn cards_of(
         card.dates = person_date::of_person(connection, &id)?
             .into_iter()
             .map(|date| CardDate {
-                kind: match date.kind.as_str() {
-                    "birthday" => "birthday",
-                    "anniversary" => "anniversary",
-                    _ => "other",
-                },
+                kind: PersonDateKind::parse(&date.kind).unwrap_or(PersonDateKind::Other),
                 date: date.date,
                 label: date.label,
             })
@@ -3446,4 +3449,23 @@ fn remove_org(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     ctx.touch(&input.id)?;
     ctx.mark_for_index(&input.id);
     with_rev(ctx, &input.id, json!({ "id": input.org_id }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reciprocal_relation;
+
+    #[test]
+    fn reciprocal_labels_round_trip_and_keep_custom_spelling() {
+        for (left, right) in [
+            ("parent", "child"),
+            ("manager", "report"),
+            ("mentor", "mentee"),
+        ] {
+            assert_eq!(reciprocal_relation(left), right);
+            assert_eq!(reciprocal_relation(right), left);
+        }
+        assert_eq!(reciprocal_relation("  PARTNER "), "partner");
+        assert_eq!(reciprocal_relation("  Co-Author "), "  Co-Author ");
+    }
 }

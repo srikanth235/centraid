@@ -22,7 +22,7 @@ class Refusal(Exception):
 
 
 def git(tree: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=False)
+    done = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, encoding="utf-8", check=False)
     if done.returncode:
         raise Refusal(f"git {' '.join(args)} in {tree} failed: {done.stderr.strip() or done.stdout.strip()}")
     return done.stdout.strip()
@@ -49,7 +49,7 @@ def ensure_tree(tree: Path, commit: str = LLAMA_CPP_COMMIT, repo: str = LLAMA_CP
         tree.parent.mkdir(parents=True, exist_ok=True)
         print(f"cloning {repo} to {tree} (blobless) at {commit[:9]}", flush=True)
         done = subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", repo, str(tree)], capture_output=True,
-                              text=True, check=False)
+                              encoding="utf-8", check=False)
         if done.returncode:
             raise Refusal(f"git clone {repo} failed: {done.stderr.strip()}")
         git(tree, "checkout", "--quiet", "--detach", commit)

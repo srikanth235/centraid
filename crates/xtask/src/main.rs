@@ -4,8 +4,7 @@
 //! Rule two of this repository is "never compromise on tooling", and v1 is
 //! three languages. Anything that has to hold across all of them cannot live in
 //! any one of them, so it lives here: `cargo xtask gate --profile <local|pr|
-//! nightly|release>` is the single command CI runs and the single command the
-//! local loop runs. A fifth profile, `mobile-jvm`, runs the Kotlin/Gradle JVM
+//! nightly>` covers the shared checks. The fourth profile, `mobile-jvm`, runs the Kotlin/Gradle JVM
 //! suites; it is not a superset of any other and is not charged to `pr`
 //! (#1020, D-1020-B2-3). No profile is failed for taking long: the wall-clock
 //! budgets were removed by the owner's ruling of 2026-11-04. See
@@ -70,7 +69,7 @@ enum Command {
     /// `too-large`, `full`, `moved-on`, `failed`, `damaged`, `restore-newer`, `restore-none`,
     /// `restore-older`, `restore-records`, `restore-photos`, `rolled-back`). Arguments after the
     /// condition go to the gateway; `--help` lists them. Test tooling, never built into the shipped gateway:
-    /// `.claude/skills/backup/harness.md`.
+    /// `.agents/skills/backup/harness.md`.
     #[command(trailing_var_arg = true, allow_hyphen_values = true)]
     BackupFake {
         /// The condition, then its options.
@@ -95,8 +94,8 @@ enum Command {
     },
     /// Generate every design artifact from `design/tokens.toml` (#1173): the
     /// iOS Swift tables and colour sets, the Android Kotlin tables and
-    /// resources, the kit's words, the fonts, the home site's token sheet and
-    /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
+    /// resources, the kit's words, the fonts, the home site's token sheet, the
+    /// boards' `tokens.css` and their part regions.
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
     /// custom property the sheet does not have.
@@ -115,8 +114,7 @@ enum Command {
         #[arg(long, requires = "check")]
         render: bool,
     },
-    /// Write the lists the gateway and the phone must agree on (#1191, L1): the `edge_shape` seed
-    /// the vault's trigger test holds against, generated from the schema. `--check` compares.
+    /// Generate vault lookups, the edge fixture and palette keys from SQL and design tokens.
     Lists {
         /// Compare instead of write.
         #[arg(long)]
@@ -238,6 +236,9 @@ enum DesignAction {
         /// Only these boards (`Calendar` or `Calendar.dc.html`).
         #[arg(long, num_args = 1.., value_name = "NAME")]
         only: Vec<String>,
+        /// Draw them in dark (`data-theme="dark"` on the board) to `<Name>.dark.png`.
+        #[arg(long)]
+        dark: bool,
     },
 }
 
@@ -247,8 +248,8 @@ fn run_design(
     check: bool,
     render: bool,
 ) -> anyhow::Result<()> {
-    if let Some(DesignAction::Render { only }) = action {
-        let written = design_render::render(root, &only)?;
+    if let Some(DesignAction::Render { only, dark }) = action {
+        let written = design_render::render(root, &only, dark)?;
         for path in &written {
             println!("{}", path.display());
         }
@@ -270,9 +271,9 @@ fn run_design(
 pub enum Profile {
     /// The edit-run loop: format, lint, test and structural rules.
     Local,
-    /// Full workspace checks, supply chain, release FFI and site builds.
+    /// Full workspace checks, supply chain and site builds.
     Pr,
-    /// `pr` plus the backup volume sweep.
+    /// PR checks plus release FFI, rendering, backup volume and drills.
     Nightly,
     /// The Kotlin/Gradle JVM suite: `:core:jvmTest` — a real ABI round trip
     /// against the real cdylib — and the generated-artifact

@@ -41,7 +41,7 @@ use super::enrollment::{Env, Job, Out, Progress, Refusal, Rekeyed, Restored, Run
 use super::keeper::{Absent, Keeper, KeeperSlot};
 use super::secrets::{VaultSecrets, WORDS};
 use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
-use crate::room::blocks::{ROOM_A, ROOM_B, ROOM_C, ROOM_D, courtyard, room_bar};
+use crate::room::blocks::{ROOM_A, ROOM_B, ROOM_C, ROOM_D, RoomProgress, courtyard, room_bar};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, custody as words, fill};
 
@@ -319,6 +319,10 @@ impl Enter {
             return;
         }
         self.loading = false;
+        if !self.secrets.loaded() {
+            self.notice = Notice::Refusal(Refusal::StoreUnavailable);
+            return;
+        }
         let owned = self.secrets.own_seeds();
         if self.secrets.seed().is_some() || !owned.is_empty() {
             self.purpose = Purpose::RestoreHeld;
@@ -770,7 +774,7 @@ impl Enter {
                 title: words::restore_key_label(locale),
                 badge: words::restore_key_opened(locale),
                 icon: "Key".to_owned(),
-                room: Some(room_bar(ROOM_A, true, false)),
+                room: Some(room_bar(ROOM_A, RoomProgress::Done)),
                 ..wire::WordsRestoreStep::default()
             },
             wire::WordsRestoreStep {
@@ -781,14 +785,14 @@ impl Enter {
                 active: true,
                 bar: true,
                 milli,
-                room: Some(room_bar(ROOM_B, false, true)),
+                room: Some(room_bar(ROOM_B, RoomProgress::Next)),
             },
             wire::WordsRestoreStep {
                 title: words::restore_previews_label(locale),
                 detail: words::restore_previews_detail(locale),
                 badge: words::restore_step_next(locale),
                 icon: "Grid".to_owned(),
-                room: Some(room_bar(ROOM_C, false, false)),
+                room: Some(room_bar(ROOM_C, RoomProgress::Pending)),
                 ..wire::WordsRestoreStep::default()
             },
             wire::WordsRestoreStep {
@@ -796,7 +800,7 @@ impl Enter {
                 detail: words::restore_originals_detail(locale),
                 badge: words::restore_step_then(locale),
                 icon: "Image".to_owned(),
-                room: Some(room_bar(ROOM_D, false, false)),
+                room: Some(room_bar(ROOM_D, RoomProgress::Pending)),
                 ..wire::WordsRestoreStep::default()
             },
         ]
@@ -853,6 +857,7 @@ impl Enter {
             Notice::DidNotCheck => words::restore_did_not_check(locale),
             Notice::Refusal(Refusal::NotAPhrase) => words::not_a_phrase(locale),
             Notice::Refusal(Refusal::DifferentWords) => words::different_words(locale),
+            Notice::Refusal(Refusal::StoreUnavailable) => words::read_key_failed(locale),
             Notice::Refusal(Refusal::StoreRefused) => words::keep_failed(locale),
             Notice::RekeyNone => words::rekey_none(locale),
             Notice::PhotoUnread => words::pair_photo_unread(locale),

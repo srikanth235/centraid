@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
-import dev.centraid.android.kit.BandSearchKey
+import centraid.core.v1.BackupHomeEvent
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import centraid.core.v1.NavEvent
 import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
@@ -127,9 +126,6 @@ internal class RustRoot {
         return nav.selected_tab.takeIf { selected -> nav.tabs.any { it.tab == selected } } ?: TAB
     }
 
-    private fun tabOf(instance: Long): String =
-        screens?.navigation?.value?.tabs?.firstOrNull { tab -> tab.entries.any { it.instance == instance } }?.tab ?: TAB
-
     fun push(route: Route) {
         // Backup is a band tab of its own; pushing it onto Home would lose the band.
         if (route.backup_home != null && route.backup_home!!.gateway_id.isEmpty()) {
@@ -143,10 +139,16 @@ internal class RustRoot {
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 
-    private fun pop(instance: Long) {
+    private fun pop(instance: Long, refreshBackup: Boolean = false) {
         val runtime = screens ?: return
-        val tab = tabOf(instance)
-        scope?.launch { runtime.navigate(NavEvent(popped = NavPopped(tab = tab, instance = instance))) }
+        val tab = runtime.navigation.value?.tabs?.firstOrNull { it.entries.lastOrNull()?.instance == instance } ?: return
+        scope?.launch {
+            runtime.navigate(NavEvent(popped = NavPopped(tab = tab.tab, instance = instance)))
+            if (refreshBackup) {
+                val backup = runtime.navigation.value?.tabs?.firstOrNull { it.tab == BACKUP_TAB }?.entries?.firstOrNull() ?: return@launch
+                runtime.send(backup.instance, ScreenEvent(backup_home = BackupHomeEvent(retry = BackupHomeEvent.Retry())))
+            }
+        }
     }
 
     private fun select(tab: String) {
@@ -156,7 +158,7 @@ internal class RustRoot {
 
     @Composable
     fun dark(phoneDark: Boolean): Boolean {
-        return when (rooms?.appearance?.collectAsState()?.value) {
+        return when (rooms?.appearance?.collectAsStateWithLifecycle()?.value) {
             RoomClient.APPEARANCE_DARK -> true
             RoomClient.APPEARANCE_LIGHT -> false
             else -> phoneDark
@@ -167,8 +169,8 @@ internal class RustRoot {
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
         val grid = shown[tab]?.room?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
         return grid.library && grid.viewer == null
     }
@@ -177,8 +179,8 @@ internal class RustRoot {
     @Composable
     fun firstRoomDrawn(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
         val room = shown[tab]?.room ?: return false
         return room.loading == null
     }
@@ -186,8 +188,8 @@ internal class RustRoot {
     @Composable
     fun onStage(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
         return shown[tab]?.room?.kind == RoomKind.ROOM_KIND_STAGE
     }
 
@@ -195,9 +197,9 @@ internal class RustRoot {
     @Composable
     fun onChat(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
-        val under by roomClient.underSheets.collectAsState()
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val shown by roomClient.tabs.collectAsStateWithLifecycle()
+        val under by roomClient.underSheets.collectAsStateWithLifecycle()
         return (under[tab] ?: shown[tab])?.room?.kind == RoomKind.ROOM_KIND_CHAT
     }
 
@@ -210,8 +212,8 @@ internal class RustRoot {
             return
         }
         Globals()
-        val navigation by runtime.navigation.collectAsState()
-        val views by runtime.views.collectAsState()
+        val navigation by runtime.navigation.collectAsStateWithLifecycle()
+        val views by runtime.views.collectAsStateWithLifecycle()
         val tab = activeTab().let { selected -> if (navigation?.tabs.orEmpty().any { it.tab == selected }) selected else TAB }
         val entries = navigation?.tabs?.firstOrNull { it.tab == tab }?.entries.orEmpty()
         val top = entries.lastOrNull()
@@ -233,7 +235,7 @@ internal class RustRoot {
         if (top.instance == root.instance) {
             Column(Modifier.fillMaxSize().background(Surface.page)) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
-                navigation?.band?.let { band -> HomeBand(band.tabs, ::select, searchKey = homeSearchKey()) }
+                navigation?.band?.let { band -> HomeBand(band.tabs, ::select) }
             }
         } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
             val under = entries[entries.size - 2]
@@ -255,22 +257,11 @@ internal class RustRoot {
     }
 
     @Composable
-    private fun homeSearchKey(): BandSearchKey? {
-        val roomClient = rooms ?: return null
-        val shown by roomClient.tabs.collectAsState()
-        val home = shown[TAB] ?: return null
-        val selector = home.room?.band?.search_selector_id.orEmpty().ifEmpty { return null }
-        return BandSearchKey(KitWords.SEARCH) {
-            select(TAB)
-            scope?.launch { roomClient.tap(home.instance, selector) }
-        }
-    }
-
-    @Composable
     private fun RoomHost(roomClient: RoomClient) {
-        val tabs by roomClient.tabs.collectAsState()
-        val active by roomClient.activeTab.collectAsState()
-        val unders by roomClient.underSheets.collectAsState()
+        // Keep rendering room changes through ON_STOP so secure content is covered immediately.
+        val tabs by roomClient.tabs.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+        val active by roomClient.activeTab.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+        val unders by roomClient.underSheets.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
         val top = tabs[active]
         val under = unders[active]?.takeIf { top?.room?.kind.drawsOver() }
         val shown = under ?: top
@@ -379,7 +370,7 @@ internal class RustRoot {
     private fun Globals() {
         val open = session ?: return
         HostScreenEffects(open, ::push)
-        val notices by open.rooms.notices.collectAsState()
+        val notices by open.rooms.notices.collectAsStateWithLifecycle()
         if (notices.isNotEmpty()) {
             AlertDialog(
                 onDismissRequest = open.rooms::dismissNotice,
@@ -447,6 +438,7 @@ internal class RustRoot {
             view.words_make != null -> VaultWordsScreen(
                 state = view.words_make!!,
                 onEvent = { send(ScreenEvent(words_make = it)) },
+                onDone = back,
             )
             view.words_enter != null -> WordsEnterPage(
                 state = view.words_enter!!,
@@ -456,6 +448,7 @@ internal class RustRoot {
             view.words_show != null -> WordsShowScreen(
                 state = view.words_show!!,
                 onEvent = { send(ScreenEvent(words_show = it)) },
+                onDone = { pop(instance, refreshBackup = true) },
             )
             view.pair_laptop != null -> PairLaptopPage(
                 state = view.pair_laptop!!,

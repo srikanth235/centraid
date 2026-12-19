@@ -501,7 +501,7 @@ fn a_word_an_edit_removed_is_not_current_but_remains_searchable_in_earlier_versi
 fn reopening_rebuilds_mismatched_index_versions_before_and_after_onboarding() {
     let head = centraid_vault::migrations::index_head_version();
     for founded in [false, true] {
-        for version in [0, head + 1] {
+        for version in [0, head, head + 1] {
             let dir = tempfile::tempdir().expect("directory");
             let path = dir.path().join("vault.db");
             let vault = Vault::create(&path).expect("unfounded vault");
@@ -516,11 +516,15 @@ fn reopening_rebuilds_mismatched_index_versions_before_and_after_onboarding() {
             let index = centraid_vault::index::index_file_for(&path);
             let stale = rusqlite::Connection::open(&index).expect("stale index");
             stale
-                .execute_batch("CREATE TABLE stale_sidecar_marker (id INTEGER)")
+                .execute_batch(if version == head {
+                    "CREATE TABLE stale_sidecar_marker (id INTEGER)"
+                } else {
+                    "CREATE TABLE stale_sidecar_marker (id INTEGER) STRICT"
+                })
                 .expect("sidecar marker");
             stale
                 .pragma_update(None, "user_version", version)
-                .expect("mismatched physical version");
+                .expect("physical version");
             drop(stale);
             let vault = Vault::open(&path).expect("reopen");
             vault

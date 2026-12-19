@@ -229,11 +229,11 @@ final class RoomStore: ObservableObject {
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
-                if Self.widgetSnapshotTables.contains(change.table) {
-                    if change.table == "vault", let self {
-                        self.clearWidgetSnapshots()
-                        await Notifications.launch(core: self.core)
-                    }
+                if change.table == "vault", let self {
+                    self.clearWidgetSnapshots()
+                    await Notifications.launch(core: self.core)
+                    await self.refreshWidgetSnapshots()
+                } else if change.table == "widget.snapshots" {
                     await self?.refreshWidgetSnapshots()
                 }
             }
@@ -612,10 +612,6 @@ final class RoomStore: ObservableObject {
         else { return nil }
         return answer.value
     }
-
-    private static let widgetSnapshotTables: Set<String> = [
-        "event", "task", "entity", "vault", "measurement", "workout", "reading",
-    ]
 
     func refreshWidgetSnapshots() async {
         widgetSyncGeneration &+= 1
@@ -1268,10 +1264,11 @@ final class RoomStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    private static let snapshots = BlockingIO("native-snapshots")
 
     private static func contactsSnapshot(
         askPermission: Bool,
-        core: (any ScreenCore)? = nil
+        core: any ScreenCore
     ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = CNContactStore()
         var status = CNContactStore.authorizationStatus(for: .contacts)
@@ -1288,43 +1285,14 @@ final class RoomStore: ObservableObject {
             limited = false
         }
         guard status == .authorized || limited else { return (followGrant(status), "") }
-        guard let result = await Task.detached(priority: .utility, operation: {
-            Self.contactsRecordsPayload()
-        }).value else { return (.unavailable, "") }
-
-        var records = result.records
-        if let core {
-            for index in records.indices {
-                guard let externalID = records[index]["external_id"] as? String,
-                      let avatar = result.avatars[externalID],
-                      !avatar.isEmpty else { continue }
-                let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
-                let begin = StageDoor.Begin(mediaType: mediaType)
-                if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
-                    var fields = records[index]["fields"] as? [String: Any] ?? [:]
-                    fields["avatar"] = handle.contentHash.lowercased()
-                    fields["avatar_size"] = Int64(handle.byteSize)
-                    records[index]["fields"] = fields
-                }
-            }
-        }
-        let payload: [String: Any] = [
-            "origin": ["ref": "contacts", "label": "Contacts"],
-            "records": records,
-            "complete": !limited,
-        ]
-        guard let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-              let inputJSON = String(data: payloadData, encoding: .utf8)
-        else { return (.unavailable, "") }
+        guard !Task.isCancelled else { return (.unavailable, "") }
+        guard let inputJSON = await Self.contactsRecordsJSON(core: core, complete: !limited, on: snapshots),
+              !Task.isCancelled else { return (.unavailable, "") }
         return (limited ? .limited : .granted, inputJSON)
     }
 
-    private struct ContactsRecordsPayload: @unchecked Sendable {
-        let records: [[String: Any]]
-        let avatars: [String: Data]
-    }
-
-    private nonisolated static func contactsRecordsPayload() -> ContactsRecordsPayload? {
+    private static func contactsRecordsJSON(core: any ScreenCore, complete: Bool, on worker: isolated BlockingIO) async -> String? {
+        guard !Task.isCancelled else { return nil }
         let store = CNContactStore()
         let baseKeys: [CNKeyDescriptor] = [
             CNContactIdentifierKey as CNKeyDescriptor,
@@ -1400,18 +1368,30 @@ final class RoomStore: ObservableObject {
         }
 
         var records: [[String: Any]] = []
-        var avatars: [String: Data] = [:]
         for contact in contacts {
             guard !Task.isCancelled else { return nil }
             let lists = listsByContactID[contact.identifier] ?? []
-            if let record = Self.contactRecord(contact, lists: lists) {
-                records.append(record)
-                if let avatar = Self.contactAvatarData(contact) {
-                    avatars[contact.identifier] = avatar
+            guard var record = Self.contactRecord(contact, lists: lists) else { continue }
+            if let avatar = Self.contactAvatarData(contact) {
+                let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
+                let begin = StageDoor.Begin(mediaType: mediaType)
+                if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
+                    var fields = record["fields"] as? [String: Any] ?? [:]
+                    fields["avatar"] = handle.contentHash.lowercased()
+                    fields["avatar_size"] = Int64(handle.byteSize)
+                    record["fields"] = fields
                 }
             }
+            records.append(record)
         }
-        return ContactsRecordsPayload(records: records, avatars: avatars)
+        let payload: [String: Any] = [
+            "origin": ["ref": "contacts", "label": "Contacts"],
+            "records": records,
+            "complete": complete,
+        ]
+        guard !Task.isCancelled, let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     private nonisolated static func contactAvatarData(_ contact: CNContact) -> Data? {
@@ -1441,13 +1421,14 @@ final class RoomStore: ObservableObject {
         }
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
         let timeZoneID = TimeZone.current.identifier
-        guard let inputJSON = await Task.detached(priority: .utility, operation: {
+        guard let inputJSON = await snapshots.run({
             Self.calendarRecordsJSON(daysBack: daysBack, daysOn: daysOn, timeZoneID: timeZoneID)
-        }).value else { return (.unavailable, "") }
+        }), !Task.isCancelled else { return (.unavailable, "") }
         return (.granted, inputJSON)
     }
 
     private nonisolated static func calendarRecordsJSON(daysBack: Int, daysOn: Int, timeZoneID: String) -> String? {
+        guard !Task.isCancelled else { return nil }
         let store = EKEventStore()
         let calendars = store.calendars(for: .event)
         let iso = ISO8601DateFormatter()
@@ -1498,6 +1479,7 @@ final class RoomStore: ObservableObject {
 
             var records: [[String: Any]] = []
             for event in oneOffs {
+                guard !Task.isCancelled else { return nil }
                 let externalID = event.eventIdentifier ?? event.calendarItemIdentifier
                 let fields = Self.calendarEventFields(
                     event,
@@ -1511,6 +1493,7 @@ final class RoomStore: ObservableObject {
             }
 
             for masterID in seriesOrder {
+                guard !Task.isCancelled else { return nil }
                 guard let occurrences = seriesBuckets[masterID], !occurrences.isEmpty else { continue }
                 let storedMaster = store.event(withIdentifier: masterID)
                 let master = storedMaster ?? occurrences.first(where: { !$0.isDetached }) ?? occurrences[0]
@@ -1526,6 +1509,7 @@ final class RoomStore: ObservableObject {
                 var seenKeys = Set<String>()
 
                 for occurrence in occurrences {
+                    guard !Task.isCancelled else { return nil }
                     let originalDate = occurrence.occurrenceDate ?? occurrence.startDate ?? master.startDate ?? from
                     let key = Self.seriesWallKey(
                         date: originalDate,
@@ -2918,8 +2902,12 @@ final class RoomStore: ObservableObject {
                 return
             }
             let asset = ChatAsset(download.transfer)
-            Task { [weak self] in
-                switch await ChatModelDownloader.shared.startAndWait(asset) {
+            let job = UUID()
+            coreEffectTasks[job] = Task { [weak self] in
+                defer { self?.coreEffectTasks[job] = nil }
+                let result = await ChatModelDownloader.shared.startAndWait(asset)
+                guard !Task.isCancelled else { return }
+                switch result {
                 case .kept:
                     self?.answer(effect, instance: instance, done: true)
                 case .failed:
@@ -3128,15 +3116,6 @@ final class RoomStore: ObservableObject {
         let scale: Double
     }
 
-    private static let allHealthTypes: Set<String> = [
-        "steps", "sleep_min", "sleep_core_min", "sleep_deep_min", "sleep_rem_min",
-        "sleep_awake_min", "sleep_in_bed_min", "active_energy_kcal", "basal_energy_kcal",
-        "exercise_min", "stand_hours", "flights_climbed", "distance_walk_run_m",
-        "resting_hr_bpm", "lowest_hr_bpm", "highest_hr_bpm", "hrv_sdnn_ms", "spo2_pct",
-        "respiratory_rate_bpm", "vo2_max", "weight_kg", "height_cm", "bmi", "body_fat_pct",
-        "lean_body_mass_kg", "blood_pressure", "glucose_mmol", "body_temp_c", "workouts",
-    ]
-
     private static let healthTotalSpecs: [HealthTotalSpec] = [
         HealthTotalSpec(code: "steps", identifier: .stepCount, unit: .count(), option: .cumulativeSum),
         HealthTotalSpec(code: "active_energy_kcal", identifier: .activeEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
@@ -3182,7 +3161,7 @@ final class RoomStore: ObservableObject {
         guard HKHealthStore.isHealthDataAvailable() else { return (.unavailable, "") }
         let health = HKHealthStore()
         let workoutType = HKObjectType.workoutType()
-        let allowed = chosen.isEmpty ? allHealthTypes : Set(chosen)
+        let allowed = Set(chosen)
 
         let selectedTotals = healthTotalSpecs.filter { allowed.contains($0.code) }
         let selectedReadings = healthReadingSpecs.filter { allowed.contains($0.code) }

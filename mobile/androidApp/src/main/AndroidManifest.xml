@@ -131,6 +131,8 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- An installed but unavailable Block Store cannot be treated as an empty store. -->
+        <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.apps.healthdata" />
         <intent>
             <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />

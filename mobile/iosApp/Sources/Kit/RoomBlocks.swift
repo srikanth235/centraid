@@ -212,7 +212,8 @@ private struct RoomInitialsMark: View {
     }
 
     var body: some View {
-        let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
+        let hue = KitHue.role(initials.hueKey).map { Theme.color($0, scheme) }
+            ?? KitHue.color(initials.hueKey, scheme: scheme)
         let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
         let letter: Color = KitHue.appId(initials.hueKey).map { AppAccent($0).text } ?? (hue == nil ? Surface.body : Surface.ink)
         Group {
@@ -1208,7 +1209,7 @@ extension EnvironmentValues {
     }
 }
 
-private struct RoomOptionalA11y: ViewModifier {
+struct RoomOptionalA11y: ViewModifier {
     let label: String
     func body(content: Content) -> some View {
         if label.isEmpty { content } else { content.accessibilityLabel(label) }
@@ -1311,7 +1312,13 @@ private struct RoomTrailingSwipe: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             .overlay {
                 if isOpen {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { setOpen(false) }
+                    Button {
+                        if !swiping { setOpen(false) }
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(KitWords.DISMISS)
                 }
             }
             .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
@@ -2129,10 +2136,10 @@ struct RoomProseBlock: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { onTap(prose.editSelectorID) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .modifier(KitEditProse(lines: prose.rich, label: KitWords.DOC_EDITOR_BODY) {
+            onTap(prose.editSelectorID)
+        })
+        .modifier(RoomOptionalA11y(label: prose.text.isEmpty ? KitWords.DOC_EDITOR_BODY : ""))
         .accessibilityIdentifier(prose.editSelectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
@@ -2204,7 +2211,7 @@ struct RoomMediaBlock: View {
                         .aspectRatio(ratio, contentMode: .fit)
                         .overlay {
                             CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
-                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb) }
+                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb, fitPicture: true) }
                         }
                 }
                 if !media.durationLabel.isEmpty {

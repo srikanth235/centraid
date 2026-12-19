@@ -139,8 +139,7 @@ impl Code {
         Self::ALL.into_iter().find(|code| code.as_str() == text)
     }
 
-    /// The HTTP status this code travels under. Only [`Code::Internal`] is a
-    /// 5xx other than the full disk's 507, which a proxy must not retry.
+    /// HTTP equivalent of this refusal. QUIC responses carry the refusal code.
     #[must_use]
     pub const fn status(self) -> u16 {
         match self {

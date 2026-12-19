@@ -12,94 +12,68 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments" / "adapter-train"))
+from adapter_train import config, dataset  # noqa: E402
+
+if TYPE_CHECKING:
+    import huggingface_hub
 
 DATA_REPO_DEFAULT = "srikanth235/centraid-assist-data"
 HELDOUT_REPO_DEFAULT = "srikanth235/centraid-assist-heldout"
 TRAIN_REPO_DIR = "train-repo"
 HELDOUT_REPO_DIR = "heldout-repo"
-MOVING_REFS = {"main", "master", "HEAD", "refs/heads/main", "refs/heads/master"}
-TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 TOKEN_ENV = "HF_TOKEN"
-
-REQUIRED_FILES = {
-    "data": ("manifest.json", "train.jsonl.zst", "val.jsonl.zst", "val.inputs.jsonl.zst"),
-    "heldout": ("manifest.json", "test.jsonl.zst", "test.inputs.jsonl.zst"),
-}
-FORBIDDEN_SUBSTRINGS = {
-    "data": ("test",),
-    "heldout": ("train", "val"),
-}
 
 
 class PublishError(ValueError):
-    """Raised when dataset validation, tag immutability, or split isolation fails."""
+    """A dataset or publication target failed validation."""
 
 
-def validate_tag(tag: str) -> str:
-    tag = (tag or "").strip()
-    if not tag or tag in MOVING_REFS or not TAG_RE.fullmatch(tag):
-        raise PublishError(f"tag must be an immutable version tag (got {tag!r})")
-    return tag
+class Destination(TypedDict):
+    repo_id: str
+    ref: str
+    folder: str
+    file_count: int
+    files: list[str]
+    manifest: dataset.Manifest
 
 
-def _blake3_file(path: Path) -> str | None:
+class Plan(TypedDict):
+    tag: str
+    version: str
+    protocol_hash: str
+    catalog_hash: str
+    split_counts: dict[str, int]
+    repos: dict[str, Destination]
+
+
+def _load_repo_manifest(repo_dir: Path, repo: str) -> dataset.Manifest:
+    expected = dataset.FILES[repo] | {"manifest.json"}
+    if repo_dir.is_symlink() or not repo_dir.is_dir():
+        raise PublishError(f"expected a regular directory at {repo_dir}")
+    files = list(repo_dir.iterdir())
+    if {p.name for p in files} != expected or any(p.is_symlink() or not p.is_file() for p in files):
+        raise PublishError(f"{repo_dir} must contain exactly the regular files {sorted(expected)}")
     try:
-        import blake3  # noqa: PLC0415
-    except ImportError:
-        return None
-    h = blake3.blake3()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        manifest = dataset.manifest((repo_dir / "manifest.json").read_bytes(), repo)
+        for name, digest in manifest["file_blake3"].items():
+            dataset.verify(repo_dir / name, digest)
+    except config.ConfigError as exc:
+        raise PublishError(f"{repo_dir}: {exc}") from exc
+    return manifest
 
 
-def _load_repo_manifest(repo_dir: Path, expected_repo: str, key: str) -> tuple[dict, list[str]]:
-    manifest_path = repo_dir / "manifest.json"
-    if not manifest_path.is_file():
-        raise PublishError(f"missing manifest.json in {repo_dir}")
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise PublishError(f"invalid {manifest_path}: {exc}") from exc
-
-    if manifest.get("repo") != expected_repo:
-        raise PublishError(
-            f"{manifest_path}: expected repo={expected_repo!r}, got {manifest.get('repo')!r}"
-        )
-    for field in ("version", "protocol_hash", "catalog_hash", "split_counts", "file_blake3"):
-        if not manifest.get(field):
-            raise PublishError(f"{manifest_path}: missing required field {field!r}")
-
-    for name in REQUIRED_FILES[key]:
-        if not (repo_dir / name).is_file():
-            raise PublishError(f"{repo_dir}: missing required file {name}")
-
-    files = sorted(
-        p.relative_to(repo_dir).as_posix() for p in repo_dir.rglob("*") if p.is_file()
-    )
-    for rel in files:
-        lower = rel.lower()
-        for forbidden in FORBIDDEN_SUBSTRINGS[key]:
-            if forbidden in lower:
-                raise PublishError(
-                    f"split isolation violation in {repo_dir}: unexpected file {rel}"
-                )
-
-    for name, expected in manifest["file_blake3"].items():
-        target = repo_dir / name
-        if not target.is_file():
-            raise PublishError(f"{manifest_path}: file_blake3 references missing file {name}")
-        actual = _blake3_file(target)
-        if actual is not None and actual != expected:
-            raise PublishError(
-                f"{repo_dir / name}: blake3 mismatch (expected {expected}, got {actual})"
-            )
-
-    return manifest, files
+def _destination(repo_id: str, tag: str, folder: Path, repo: str) -> Destination:
+    manifest = _load_repo_manifest(folder, repo)
+    files = sorted([*manifest["file_blake3"], "manifest.json"])
+    return {"repo_id": repo_id, "ref": f"hf://datasets/{repo_id}@{tag}", "folder": str(folder),
+            "file_count": len(files), "files": files, "manifest": manifest}
 
 
 def build_publish_plan(
@@ -107,79 +81,65 @@ def build_publish_plan(
     tag: str,
     data_repo: str = DATA_REPO_DEFAULT,
     heldout_repo: str = HELDOUT_REPO_DEFAULT,
-) -> dict:
-    tag = validate_tag(tag)
-    train_dir = in_dir / TRAIN_REPO_DIR
-    heldout_dir = in_dir / HELDOUT_REPO_DIR
-
-    train_manifest, train_files = _load_repo_manifest(train_dir, "train", "data")
-    heldout_manifest, heldout_files = _load_repo_manifest(heldout_dir, "heldout", "heldout")
-
-    for field in ("version", "protocol_hash", "catalog_hash", "master_seed"):
-        if train_manifest.get(field) != heldout_manifest.get(field):
-            raise PublishError(
-                f"train-repo and heldout-repo manifests disagree on {field!r}"
-            )
-
-    split_counts = {**train_manifest["split_counts"], **heldout_manifest["split_counts"]}
+) -> Plan:
+    if not dataset.valid_tag(tag):
+        raise PublishError("tag must be an immutable dataset version")
+    if not all(dataset.REPO_ID.fullmatch(repo) for repo in (data_repo, heldout_repo)):
+        raise PublishError("each dataset repository must be an owner/name")
+    if data_repo.casefold() == heldout_repo.casefold():
+        raise PublishError("training and held-out repositories must be distinct")
+    train = _destination(data_repo, tag, in_dir / TRAIN_REPO_DIR, "train")
+    heldout = _destination(heldout_repo, tag, in_dir / HELDOUT_REPO_DIR, "heldout")
+    first, second = train["manifest"], heldout["manifest"]
+    for field in ("version", "protocol_hash", "catalog_hash", "master_seed", "git_commit"):
+        if first[field] != second[field]:
+            raise PublishError(f"train-repo and heldout-repo manifests disagree on {field!r}")
     return {
-        "tag": tag,
-        "version": train_manifest["version"],
-        "protocol_hash": train_manifest["protocol_hash"],
-        "catalog_hash": train_manifest["catalog_hash"],
-        "split_counts": split_counts,
-        "repos": {
-            "data": {
-                "repo_id": data_repo,
-                "ref": f"hf://datasets/{data_repo}@{tag}",
-                "folder": str(train_dir),
-                "file_count": len(train_files),
-                "files": train_files,
-            },
-            "heldout": {
-                "repo_id": heldout_repo,
-                "ref": f"hf://datasets/{heldout_repo}@{tag}",
-                "folder": str(heldout_dir),
-                "file_count": len(heldout_files),
-                "files": heldout_files,
-            },
-        },
+        "tag": tag, "version": first["version"], "protocol_hash": first["protocol_hash"],
+        "catalog_hash": first["catalog_hash"],
+        "split_counts": {**first["split_counts"], **second["split_counts"]},
+        "repos": {"data": train, "heldout": heldout},
     }
 
 
-def _tag_exists(api, repo_id: str, tag: str) -> bool:
-    refs = api.list_repo_refs(repo_id=repo_id, repo_type="dataset")
-    return any(t.name == tag for t in getattr(refs, "tags", ()))
-
-
-def publish_to_hf(plan: dict, api=None) -> None:
-    token = os.environ.get(TOKEN_ENV, "").strip()
+def publish_to_hf(plan: Plan, api: huggingface_hub.HfApi | None = None) -> None:
     if api is None:
+        import huggingface_hub
+
+        token = os.environ.get(TOKEN_ENV, "").strip()
         if not token:
             raise PublishError(f"{TOKEN_ENV} environment variable is required to publish")
-        from huggingface_hub import HfApi
-
-        api = HfApi(token=token)
+        api = huggingface_hub.HfApi(token=token)
 
     tag = plan["tag"]
-    for key in ("data", "heldout"):
-        repo_id = plan["repos"][key]["repo_id"]
-        api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
-        if _tag_exists(api, repo_id, tag):
-            raise PublishError(
-                f"immutable tag {tag!r} already exists on {repo_id}; refusing to overwrite"
-            )
-
-    for key in ("data", "heldout"):
-        spec = plan["repos"][key]
+    targets = set()
+    for spec in plan["repos"].values():
         repo_id = spec["repo_id"]
-        api.upload_folder(
-            folder_path=spec["folder"],
-            repo_id=repo_id,
-            repo_type="dataset",
-            commit_message=f"publish {key} split {tag}",
-        )
-        api.create_tag(repo_id=repo_id, tag=tag, repo_type="dataset")
+        api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
+        info = api.dataset_info(repo_id)
+        if info.private is not True or info.id.casefold() != repo_id.casefold() or info.id.casefold() in targets:
+            raise PublishError("expected distinct, private repositories at their canonical names")
+        targets.add(info.id.casefold())
+        refs = api.list_repo_refs(repo_id=repo_id, repo_type="dataset")
+        if any(ref.name == tag for ref in [*refs.tags, *refs.branches]):
+            raise PublishError(f"immutable tag {tag!r} already exists or names a branch on {repo_id}")
+
+    # Hash the private snapshot that will be uploaded, even if the source changes after planning.
+    with tempfile.TemporaryDirectory() as tmp:
+        for key, spec in plan["repos"].items():
+            staged = Path(tmp) / key
+            staged.mkdir()
+            for name in spec["files"]:
+                shutil.copyfile(Path(spec["folder"]) / name, staged / name, follow_symlinks=False)
+            if _load_repo_manifest(staged, spec["manifest"]["repo"]) != spec["manifest"]:
+                raise PublishError(f"{key} manifest changed after validation")
+        for key, spec in plan["repos"].items():
+            repo_id = spec["repo_id"]
+            commit = api.upload_folder(
+                folder_path=Path(tmp) / key, repo_id=repo_id, repo_type="dataset",
+                allow_patterns=spec["files"], commit_message=f"publish {key} split {tag}",
+            )
+            api.create_tag(repo_id=repo_id, tag=tag, repo_type="dataset", revision=commit.oid)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -206,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not args.dry_run:
             publish_to_hf(plan)
-    except PublishError as exc:
+    except (PublishError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

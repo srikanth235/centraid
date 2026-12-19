@@ -163,15 +163,28 @@ impl ActiveExportDirectories {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Ok(entries) = std::fs::read_dir(staging) {
-            for entry in entries.flatten() {
+        let warn = |error: std::io::Error| {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(kind = ?error.kind(), "could not clean up a vault export");
+            }
+        };
+        let entries = match std::fs::read_dir(staging) {
+            Ok(entries) => entries,
+            Err(error) => return warn(error),
+        };
+        for entry in entries {
+            let result = entry.and_then(|entry| {
                 let name = entry.file_name();
-                let Some(name) = name.to_str() else {
-                    continue;
-                };
-                if name.starts_with("vault-export-") && !active.contains(name) {
-                    let _ = std::fs::remove_dir_all(entry.path());
+                if let Some(name) = name.to_str()
+                    && name.starts_with("vault-export-")
+                    && !active.contains(name)
+                {
+                    std::fs::remove_dir_all(entry.path())?;
                 }
+                Ok(())
+            });
+            if let Err(error) = result {
+                warn(error);
             }
         }
     }
@@ -261,6 +274,7 @@ pub struct HandleState {
     registry: Arc<Registry>,
     ui_thread_name: Option<String>,
     events: Arc<EventQueue>,
+    pub(crate) screen_jobs: Arc<tokio::sync::Semaphore>,
     closed: AtomicBool,
     /// Set by a caught panic. A poisoned handle answers every call with
     /// [`CoreError::Poisoned`] so the shell restarts the core **deliberately**
@@ -362,7 +376,7 @@ pub struct HandleState {
     /// THE ON-DEVICE CHAT'S SESSIONS AND ITS VIEW OF THE MODEL SLOT. In memory
     /// only; see [`crate::assist`]. `pub(crate)` because that module is where
     /// `Request::Assist` is answered.
-    pub(crate) assist: crate::assist::Hub,
+    pub(crate) assist: Arc<crate::assist::Hub>,
     /// THE SCREEN RUNTIME, once a shell-facing library has attached one
     /// (#1135, lane C2): see [`crate::screens`].
     screens: std::sync::OnceLock<Arc<dyn crate::screens::ScreenHost>>,
@@ -395,6 +409,14 @@ pub struct HandleState {
     files_tidied: AtomicBool,
     /// Whether a thread is writing the search rows a commit left owed.
     index_draining: AtomicBool,
+    #[cfg(test)]
+    progress: tests::Progress,
+}
+
+impl Drop for HandleState {
+    fn drop(&mut self) {
+        self.events.close();
+    }
 }
 
 pub(crate) struct LockerSession {
@@ -531,6 +553,7 @@ impl Core {
             registry,
             ui_thread_name,
             events: Arc::new(EventQueue::new()),
+            screen_jobs: Arc::new(tokio::sync::Semaphore::new(crate::screens::MAX_SCREEN_JOBS)),
             staging: crate::stage::Staging::default(),
             vault_exports: Mutex::new(std::collections::BTreeMap::new()),
             vault_export_cancellations: Mutex::new(std::collections::BTreeMap::new()),
@@ -555,7 +578,7 @@ impl Core {
             check_progress: crate::phone::check::Progress::default(),
             checking: AtomicBool::new(false),
             owned_bytes: Mutex::new(None),
-            assist: crate::assist::Hub::new(),
+            assist: Arc::new(crate::assist::Hub::new()),
             screens: std::sync::OnceLock::new(),
             rooms: std::sync::OnceLock::new(),
             search_runner: Arc::default(),
@@ -569,6 +592,8 @@ impl Core {
             last_used: AtomicU64::new(0),
             files_tidied: AtomicBool::new(false),
             index_draining: AtomicBool::new(false),
+            #[cfg(test)]
+            progress: tests::Progress::default(),
         });
         handle.start_trash_tidy();
         handle.start_index_drain();
@@ -883,6 +908,12 @@ impl HandleState {
                         }
                     }
                 }
+                #[cfg(test)]
+                if matches!(which, Tidy::Trash)
+                    && let Some(state) = weak.upgrade()
+                {
+                    state.progress.trash_finished.signal();
+                }
                 if matches!(which, Tidy::Index)
                     && let Some(state) = weak.upgrade()
                 {
@@ -1037,8 +1068,12 @@ impl HandleState {
             .map(std::ffi::OsString::from)
             .unwrap_or_default();
         name.push(".device");
-        let store = crate::device::DirStore::open(self.path.with_file_name(name))
-            .map_err(|detail| CoreError::Unavailable { reason: detail })?;
+        let store =
+            crate::device::DirStore::open(self.path.with_file_name(name)).map_err(|error| {
+                CoreError::Unavailable {
+                    reason: error.to_string(),
+                }
+            })?;
         let _ = self
             .device
             .set(Arc::new(crate::device::Checked::new(store)));
@@ -1183,6 +1218,8 @@ impl HandleState {
                     return Err(error.into());
                 }
                 forwarded.insert(request_id, front.clone());
+                #[cfg(test)]
+                self.progress.route_registered.signal();
             }
             let answer = front.call_registered(request, request_id, kind);
             self.finish_forwarded(request_id);
@@ -1200,6 +1237,8 @@ impl HandleState {
         // must not see an active parent session after its route disappears,
         // nor may a reused id replace the route before this cleanup ends.
         let mut forwarded = self.lock_forwarded();
+        #[cfg(test)]
+        self.progress.route_locked.signal();
         self.lock_session().settle(request_id);
         forwarded.remove(&request_id);
     }
@@ -1351,6 +1390,11 @@ impl HandleState {
             Some(K::Stage(stage)) if !stage.owner_vault_id.is_empty() => {
                 self.vaults.get()?.core_of(&stage.owner_vault_id)
             }
+            // The front delivers Loaded. A child's forwarding pump draining its own
+            // queue does not mean the rooms have received that status.
+            Some(K::Assist(wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Load(load)),
+            })) if load.detach => None,
             Some(K::Load(load)) => self.foreground_for_load(load),
             Some(_) => self.foreground_if_shelved(),
         }
@@ -1419,9 +1463,9 @@ impl HandleState {
         // both are handled with `&self` as the screens' door to the core, on
         // the shell's own event thread (never the UI thread), so a runtime
         // needs no reference to this handle that outlives a call.
-        let deadline = std::time::Instant::now() + timeout;
+        let started = std::time::Instant::now();
         loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = timeout.saturating_sub(started.elapsed());
             match self.events.next(left) {
                 Next::Event(event) => {
                     let host = self.screens.get();
@@ -1442,6 +1486,16 @@ impl HandleState {
                         // and on to the shell too, like a change: the stream is part of the ABI,
                         // and a shell with a runtime simply ignores it.
                         (Some(wire::event::Kind::Assist(assist)), host) => {
+                            let _delivery = if let Some(wire::assist_event::Kind::Loaded(status)) =
+                                &assist.kind
+                            {
+                                let Some(delivery) = self.begin_load_delivery(status) else {
+                                    continue;
+                                };
+                                Some(delivery)
+                            } else {
+                                None
+                            };
                             if let Some(rooms) = self.rooms.get() {
                                 rooms.assist(self, assist);
                             }
@@ -1463,6 +1517,16 @@ impl HandleState {
                         _ => return Ok(Some(event)),
                     }
                 }
+                Next::OutputOverflow => {
+                    let diagnostic_id = self.poison("event-overflow");
+                    self.events.close();
+                    return Err(CoreError::Poisoned { diagnostic_id });
+                }
+                Next::RefreshNotifications => match self.notification_update() {
+                    Ok(Some(event)) => return Ok(Some(event)),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error, "notification refresh failed"),
+                },
                 Next::Timeout => return Ok(None),
                 Next::Closed => return Err(CoreError::Closed),
             }
@@ -1477,6 +1541,8 @@ impl HandleState {
     /// somebody else already did.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.screen_jobs.close();
+        self.assist.cancel_all();
         // A chat door may outlive this handle through a parked native session.
         // Clear the shared session before teardown so retaining that door cannot
         // retain the Locker key after close.
@@ -4324,6 +4390,35 @@ fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[derive(Default)]
+    pub(super) struct Progress {
+        pub(super) trash_finished: Signal,
+        pub(super) route_locked: Signal,
+        pub(super) route_registered: Signal,
+    }
+
+    #[derive(Default)]
+    pub(super) struct Signal {
+        reached: Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Signal {
+        pub(super) fn signal(&self) {
+            *self.reached.lock().expect("progress lock") = true;
+            self.changed.notify_all();
+        }
+
+        fn wait(&self, message: &str) {
+            let reached = self.reached.lock().expect("progress lock");
+            let (reached, _) = self
+                .changed
+                .wait_timeout_while(reached, Duration::from_secs(10), |done| !*done)
+                .expect("progress lock");
+            assert!(*reached, "{message}");
+        }
+    }
+
     #[test]
     fn trash_tidy_releases_a_zero_progress_empty_cursor_instead_of_spinning() {
         let calls = std::cell::Cell::new(0);
@@ -5053,16 +5148,12 @@ mod tests {
         trashed_note(&scratch.handle, "note:doomed", true);
         let path = scratch.handle.path().to_path_buf();
         scratch.handle.close();
-        drop(scratch.handle.clone());
         let reopened = Core::open(CoreConfig::new(&path)).expect("reopens");
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while rows(&reopened, "note:doomed") != 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the launch pass never ran"
-            );
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        reopened
+            .progress
+            .trash_finished
+            .wait("the launch pass never finished");
+        assert_eq!(rows(&reopened, "note:doomed"), 0);
     }
 
     /// A file no row claims is swept at launch, and a file written since the
@@ -5519,6 +5610,72 @@ mod tests {
     }
 
     #[test]
+    fn a_shelf_load_stays_reserved_until_the_front_delivers_its_status() {
+        use centraid_assist::host::ModelHost;
+        use centraid_assist::model::{BundlePaths, EngineHandle, ModelError, ModelLoader};
+
+        struct StubLoader;
+        impl ModelLoader for StubLoader {
+            fn load(&self, _: &BundlePaths) -> std::result::Result<EngineHandle, ModelError> {
+                Err(ModelError::NoEngine)
+            }
+        }
+
+        let child = Scratch::founded();
+        child
+            .handle
+            .assist()
+            .use_host(Arc::new(ModelHost::new(Box::new(StubLoader))));
+        let shelf = Scratch::founded();
+        let front = &shelf.handle;
+        front.attach_vaults(Arc::new(Foreground(child.handle.clone())));
+        let load = |path: &str| {
+            front.call(&wire::Request {
+                kind: Some(wire::request::Kind::Assist(wire::AssistRequest {
+                    kind: Some(wire::assist_request::Kind::Load(wire::AssistLoadRequest {
+                        model_path: path.to_owned(),
+                        detach: true,
+                        ..Default::default()
+                    })),
+                })),
+            })
+        };
+        let path = child.dir.join("model");
+        std::fs::write(&path, b"model").expect("model file");
+        load(path.to_str().expect("path")).expect("first load");
+
+        let queue = front.events();
+        let Next::Event(loaded) = queue.next(Duration::from_secs(10)) else {
+            panic!("the status must reach the front without a child event pump");
+        };
+        let other = wire::Event {
+            kind: Some(wire::event::Kind::Assist(wire::AssistEvent::default())),
+        };
+        assert!(queue.push(other.clone()));
+        assert!(queue.push(loaded));
+        assert_eq!(front.next_event(Duration::ZERO).expect("open"), Some(other));
+        assert!(load("second").is_err(), "the first status is still queued");
+        let Some(wire::event::Kind::Assist(wire::AssistEvent {
+            kind: Some(wire::assist_event::Kind::Loaded(status)),
+            ..
+        })) = front
+            .next_event(Duration::ZERO)
+            .expect("open")
+            .expect("loaded")
+            .kind
+        else {
+            panic!("expected the model status");
+        };
+        assert_eq!(
+            status.state(),
+            wire::AssistModelState::Present,
+            "the child's loader was used"
+        );
+        load("second").expect("the prior load has been delivered");
+        front.close();
+    }
+
+    #[test]
     fn forwarded_completion_and_a_reused_id_keep_registration_and_cancellation_together() {
         let shelf = Scratch::founded();
         let original = Scratch::founded();
@@ -5539,23 +5696,17 @@ mod tests {
         let vault = next.handle.vault.lock().expect("the next vault lock");
         let completing = shelf.handle.clone();
         let completion = std::thread::spawn(move || completing.finish_forwarded(42));
-        let until = |condition: &dyn Fn() -> bool, message: &str| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while !condition() {
-                assert!(std::time::Instant::now() < deadline, "{message}");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
-        // Cleanup must hold the route lock while waiting to settle the
-        // session. Removing the route first exposes a cancellation gap.
-        until(
-            &|| {
-                matches!(
-                    shelf.handle.forwarded.try_lock(),
-                    Err(std::sync::TryLockError::WouldBlock)
-                )
-            },
-            "completion did not hold the route through settlement",
+        shelf
+            .handle
+            .progress
+            .route_locked
+            .wait("cleanup did not reach settlement");
+        assert!(
+            matches!(
+                shelf.handle.forwarded.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ),
+            "cleanup must hold the route through settlement"
         );
         let registering = shelf.handle.clone();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -5575,10 +5726,12 @@ mod tests {
         completion
             .join()
             .expect("completion finishes before registration proceeds");
-        until(
-            &|| next.handle.lock_session().is_in_flight(42),
-            "the next request was not registered",
-        );
+        shelf
+            .handle
+            .progress
+            .route_registered
+            .wait("the next route was not registered");
+        assert!(next.handle.lock_session().is_in_flight(42));
         assert_eq!(
             shelf
                 .handle
@@ -6340,6 +6493,21 @@ mod tests {
                 .expect("a timeout is Ok(None)"),
             None
         );
+    }
+
+    #[test]
+    fn exhausting_the_callback_reserve_reports_a_terminal_diagnostic() {
+        let scratch = Scratch::founded();
+        let events = scratch.handle.events();
+        for _ in 0..=2 * crate::events::EVENT_QUEUE_CAP {
+            events.respond(wire::Event::default());
+        }
+        let Err(CoreError::Poisoned { diagnostic_id }) = scratch.handle.next_event(Duration::MAX)
+        else {
+            panic!("an exhausted callback reserve must refuse the handle");
+        };
+        assert!(events.is_closed());
+        assert_eq!(scratch.handle.poisoned_as(), Some(diagnostic_id));
     }
 
     /// POISON OUTRANKS CLOSED. A poisoned handle that was then closed is still

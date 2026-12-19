@@ -66,26 +66,45 @@ pub(super) struct FieldIn {
     pub changed: Option<bool>,
 }
 
-/// The JSON schema of one field, spelled once for every command that takes fields.
-macro_rules! field_schema {
-    () => {
-        r#"{
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "field_id": { "type": "string", "minLength": 1, "maxLength": 96 },
+macro_rules! field_properties {
+    ($kinds:expr, [$($mode:literal),+]) => {
+        concat!(
+            r#""field_id": { "type": "string", "minLength": 1, "maxLength": 96 },
             "field_key": { "type": "string", "minLength": 1, "maxLength": 64 },
             "section": { "type": "string", "maxLength": 200 },
             "label": { "type": "string", "maxLength": 200 },
-            "kind": { "type": "string", "enum": ["text", "sealed", "url", "date", "otp", "file"] },
+            "kind": { "type": "string", "enum": "#,
+            stringify!($kinds),
+            r#" },
             "value": { "type": "string" },
-            "match_mode": { "type": ["string", "null"], "enum": ["domain", "host", "starts_with", "exact", "regex", "never", null] },
+            "match_mode": { "type": ["string", "null"], "enum": "#,
+            stringify!([$($mode,)+ null]),
+            r#" },
             "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
             "position": { "type": "number" },
             "key_id": { "type": "string", "minLength": 1 },
-            "changed": { "type": "boolean" }
+            "changed": { "type": "boolean" }"#
+        )
+    };
+}
+pub(super) use field_properties;
+
+/// The JSON schema of one field, spelled once for every command that takes fields.
+macro_rules! field_schema {
+    () => {
+        concat!(
+            r#"{
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "#,
+            $crate::commands::locker::schema::field_choices!(
+                $crate::commands::locker::fields::field_properties
+            ),
+            r#"
           }
         }"#
+        )
     };
 }
 pub(super) use field_schema;
@@ -136,6 +155,7 @@ pub(super) struct Plan {
     pub match_mode: Option<String>,
     pub position: f64,
     created_at: Option<i64>,
+    new_file_size: Option<i64>,
     pub write: Write,
 }
 
@@ -182,31 +202,34 @@ fn id_is_free(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<std::result::Result<
         .map_or(Ok(()), |error| Err(sentence_of(error))))
 }
 
-/// Whether `hash` is `lkf1` bytes the content store holds, and the sentence when it is not.
-fn file_refusal(ctx: &CommandCtx<'_, '_>, hash: &str) -> Result<Option<String>> {
+fn sealed_file_size(
+    ctx: &CommandCtx<'_, '_>,
+    hash: &str,
+) -> Result<std::result::Result<i64, String>> {
     let Some(store) = ctx.blobs() else {
-        return Ok(Some(
-            "this vault has nowhere to keep a file's bytes".to_owned(),
+        return Ok(Err(
+            "this vault has nowhere to keep a file's bytes".to_owned()
         ));
     };
-    if !crate::blob::is_hash(hash) || !store.has(hash).unwrap_or(false) {
-        return Ok(Some("those bytes are not in this vault's store".to_owned()));
+    let missing = || "those bytes are not in this vault's store".to_owned();
+    if !crate::blob::is_hash(hash) {
+        return Ok(Err(missing()));
     }
-    let size = store.size(hash).unwrap_or(0);
+    let Some(path) = store.path_of(hash)? else {
+        return Ok(Err(missing()));
+    };
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
     let mut head = [0_u8; sealed_file::HEADER_BYTES];
-    let read = store
-        .path_of(hash)
-        .ok()
-        .flatten()
-        .and_then(|path| std::fs::File::open(path).ok())
-        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head).ok());
-    if read.is_none() || !sealed_file::is_shaped_like_one(&head, size) {
-        return Ok(Some(
-            "a file is kept sealed: those bytes are not a file sealed under the Locker key"
-                .to_owned(),
-        ));
+    if size >= head.len() as u64 {
+        std::io::Read::read_exact(&mut file, &mut head)?;
+        if sealed_file::is_shaped_like_one(&head, size) {
+            return Ok(Ok(i64::try_from(size).unwrap_or(i64::MAX)));
+        }
     }
-    Ok(None)
+    Ok(Err(
+        "a file is kept sealed: those bytes are not a file sealed under the Locker key".to_owned(),
+    ))
 }
 
 /// Decide one field write. `Ok(Err(sentence))` is a refusal in the member's words.
@@ -349,6 +372,7 @@ pub(super) fn plan(
         match_mode: match_mode.clone(),
         position,
         created_at: found.as_ref().map(|row| row.created_at),
+        new_file_size: None,
         write: Write::Delete,
     };
 
@@ -404,8 +428,9 @@ pub(super) fn plan(
                 let blob = if kind == "file" {
                     match (input.blob.as_deref(), &found) {
                         (Some(hash), _) => {
-                            if let Some(sentence) = file_refusal(ctx, hash)? {
-                                refuse!("{sentence}");
+                            match sealed_file_size(ctx, hash)? {
+                                Ok(size) => plan.new_file_size = Some(size),
+                                Err(sentence) => refuse!("{sentence}"),
                             }
                             Some(hash.to_owned())
                         }
@@ -552,16 +577,8 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
                 .as_deref()
                 .map(|hex| crate::blob::require_hash("blob", hex))
                 .transpose()?;
-            if let Some(hash) = value_blob {
-                let size = ctx
-                    .blobs()
-                    .and_then(|store| store.size(hash).ok())
-                    .unwrap_or(0);
-                crate::blob::stage(
-                    ctx.connection(),
-                    hash,
-                    i64::try_from(size).unwrap_or(i64::MAX),
-                )?;
+            if let (Some(hash), Some(size)) = (value_blob, planned.new_file_size) {
+                crate::blob::stage(ctx.connection(), hash, size)?;
             }
             let item_type: String = ctx.connection().query_row(
                 "SELECT type FROM locker_item WHERE id = ?1",
@@ -676,25 +693,19 @@ pub(super) fn set_field() -> CommandDefinition {
     ];
     let mut definition = definition(
         "locker.set_field",
-        r#"{
+        concat!(
+            r#"{
           "type": "object",
           "required": ["item_id"],
           "additionalProperties": false,
           "properties": {
             "item_id": { "type": "string", "minLength": 1 },
-            "field_id": { "type": "string", "minLength": 1, "maxLength": 96 },
-            "field_key": { "type": "string", "minLength": 1, "maxLength": 64 },
-            "section": { "type": "string", "maxLength": 200 },
-            "label": { "type": "string", "maxLength": 200 },
-            "kind": { "type": "string", "enum": ["text", "sealed", "url", "date", "otp", "file"] },
-            "value": { "type": "string" },
-            "match_mode": { "type": ["string", "null"], "enum": ["domain", "host", "starts_with", "exact", "regex", "never", null] },
-            "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
-            "position": { "type": "number" },
-            "key_id": { "type": "string", "minLength": 1 },
-            "changed": { "type": "boolean" }
+            "#,
+            super::schema::field_choices!(field_properties),
+            r#"
           }
-        }"#,
+        }"#
+        ),
         Idempotency::Idempotent,
         PRE,
         NONE,

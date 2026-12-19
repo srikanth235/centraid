@@ -139,29 +139,29 @@ impl ActiveBundlePointer {
 }
 
 /// Scans `models_dir` for non-empty `<64-hex>.gguf` files and returns their SHA-256 digests.
-#[must_use]
-pub fn scan_digests(models_dir: &Path) -> BTreeSet<String> {
-    let Ok(entries) = fs::read_dir(models_dir) else {
-        return BTreeSet::new();
+///
+/// # Errors
+/// A failed enumeration cannot safely drive downloads or pruning.
+pub fn scan_digests(models_dir: &Path) -> std::io::Result<BTreeSet<String>> {
+    let entries = match fs::read_dir(models_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => return Err(error),
     };
     let mut digests = BTreeSet::new();
-    for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() == 0 {
-            continue;
-        }
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if let Some(stem) = name.strip_suffix(".gguf")
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".gguf"))
             && is_sha256_hex(stem)
         {
-            digests.insert(stem.to_owned());
+            let metadata = entry.metadata()?;
+            if metadata.is_file() && metadata.len() != 0 {
+                digests.insert(stem.to_owned());
+            }
         }
     }
-    digests
+    Ok(digests)
 }
 
 /// Reads `<models_dir>/active_bundle.json`, returning `None` if absent or malformed.
@@ -493,7 +493,9 @@ impl State {
     }
 
     /// Computes a pure digest-diff [`wire::AssistPlan`] for `target` against `models_dir`.
-    #[must_use]
+    ///
+    /// # Errors
+    /// The model directory could not be inspected.
     pub fn plan_for_spec(
         &self,
         target: &BundleSpec,
@@ -502,10 +504,10 @@ impl State {
         facts: &Facts,
         intent: wire::AssistIntent,
         data: Data,
-    ) -> wire::AssistPlan {
+    ) -> std::io::Result<wire::AssistPlan> {
         self.set_dir(models_dir);
         let dir = Path::new(models_dir);
-        let mut on_disk = scan_digests(dir);
+        let mut on_disk = scan_digests(dir)?;
         super::locked(&self.corrupt).retain(|path, stamp| {
             if file_stamp(path) != Some(*stamp) {
                 return false;
@@ -562,23 +564,23 @@ impl State {
         set_paths(&mut plan, selected.as_ref(), dir);
 
         if transition.fetch.is_empty() {
-            return plan;
+            return Ok(plan);
         }
         if facts.too_little_memory() {
             plan.refusal = wire::AssistPlanRefusal::NoMemory as i32;
-            return plan;
+            return Ok(plan);
         }
         if facts.too_little_space(transition.fetch_bytes) {
             plan.refusal = wire::AssistPlanRefusal::NoSpace as i32;
             plan.need_bytes = transition.fetch_bytes;
             plan.free_bytes = facts.free_bytes;
-            return plan;
+            return Ok(plan);
         }
         if !matches!(
             intent,
             wire::AssistIntent::Download | wire::AssistIntent::Update
         ) {
-            return plan;
+            return Ok(plan);
         }
         let allow = match data {
             Data::Allow => true,
@@ -588,7 +590,7 @@ impl State {
         let first = stand == wire::AssistStand::NeedsModel;
         if first && facts.network == Network::Cellular && !allow && data == Data::Keep {
             plan.refusal = wire::AssistPlanRefusal::AskMobileData as i32;
-            return plan;
+            return Ok(plan);
         }
         self.note_cellular(allow);
         let waits = !allow && matches!(facts.network, Network::Cellular | Network::Offline);
@@ -597,18 +599,20 @@ impl State {
             .iter()
             .map(|pin| file_of(pin, allow, waits))
             .collect();
-        plan
+        Ok(plan)
     }
 
     /// Computes a digest-diff plan against the committed `model.json`.
-    #[must_use]
+    ///
+    /// # Errors
+    /// The model directory could not be inspected.
     pub fn plan(
         &self,
         models_dir: &str,
         facts: &Facts,
         intent: wire::AssistIntent,
         data: Data,
-    ) -> wire::AssistPlan {
+    ) -> std::io::Result<wire::AssistPlan> {
         let (target, compatible) = self.bundles();
         self.plan_for_spec(&target, &compatible, models_dir, facts, intent, data)
     }
@@ -625,14 +629,16 @@ impl State {
         self.set_dir(models_dir);
         let (target, compatible) = self.bundles();
         let (target, compatible) = (&target, compatible.as_slice());
-        let mut plan = self.plan_for_spec(
-            target,
-            compatible,
-            models_dir,
-            facts,
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let mut plan = self
+            .plan_for_spec(
+                target,
+                compatible,
+                models_dir,
+                facts,
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .map_err(|error| error.to_string())?;
         if !ok || plan.offer != wire::AssistOffer::Unspecified as i32 {
             return Ok(plan);
         }
@@ -647,14 +653,16 @@ impl State {
             .unwrap_or_else(PoisonError::into_inner);
         let dir = Path::new(models_dir);
         let selected = activate_with_state(dir, target, compatible, host, Some(self))?;
-        plan = self.plan_for_spec(
-            target,
-            compatible,
-            models_dir,
-            facts,
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        plan = self
+            .plan_for_spec(
+                target,
+                compatible,
+                models_dir,
+                facts,
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .map_err(|error| error.to_string())?;
         set_paths(&mut plan, Some(&selected), dir);
         plan.reload = true;
         Ok(plan)
@@ -900,6 +908,18 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_model_inventory_cannot_trigger_a_download() {
+        let file = tempfile::NamedTempFile::new().expect("file in place of a directory");
+        let result = State::default().plan(
+            file.path().to_str().expect("test path"),
+            &wifi(),
+            wire::AssistIntent::Download,
+            Data::Keep,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn digest_diff_plan_quotes_only_missing_and_retains_prior_until_cold_reopen() {
         let dir = tempfile::tempdir().expect("tempdir");
         let base = write_asset(dir.path(), b"base-weights-v1");
@@ -932,18 +952,20 @@ mod tests {
         // Plan transition to b2: base and mmproj are already on disk -> only new_adapter is quoted!
         let b2 = make_bundle(base.clone(), mmproj.clone(), Some(new_adapter_pin.clone()));
         let state = State::default();
-        let plan = state.plan_for_spec(
-            &b2,
-            &[],
-            dir.path().to_str().unwrap(),
-            &Facts {
-                network: Network::Wifi,
-                free_bytes: 10_000_000_000,
-                memory_bytes: 6_000_000_000,
-            },
-            wire::AssistIntent::Update,
-            Data::Keep,
-        );
+        let plan = state
+            .plan_for_spec(
+                &b2,
+                &[],
+                dir.path().to_str().unwrap(),
+                &Facts {
+                    network: Network::Wifi,
+                    free_bytes: 10_000_000_000,
+                    memory_bytes: 6_000_000_000,
+                },
+                wire::AssistIntent::Update,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert_eq!(plan.offer, wire::AssistOffer::Bundle as i32);
         assert_eq!(plan.offer_bytes, new_adapter_pin.bytes);
         assert_eq!(plan.fetch.len(), 1);
@@ -959,14 +981,16 @@ mod tests {
         assert!(!active2.cold_reopened);
         assert!(active2.prior.is_some());
 
-        let before_reopen = state.plan_for_spec(
-            &b2,
-            &[],
-            dir.path().to_str().unwrap(),
-            &Facts::default(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let before_reopen = state
+            .plan_for_spec(
+                &b2,
+                &[],
+                dir.path().to_str().unwrap(),
+                &Facts::default(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert!(
             before_reopen.delete.is_empty(),
             "prior bundle digest is retained across cold reopen"
@@ -984,14 +1008,16 @@ mod tests {
                 active2.to_bundle_paths(dir.path(), None),
             )
             .expect("health-checked cold load");
-        let after_reopen = state.plan_for_spec(
-            &b2,
-            &[],
-            dir.path().to_str().unwrap(),
-            &Facts::default(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let after_reopen = state
+            .plan_for_spec(
+                &b2,
+                &[],
+                dir.path().to_str().unwrap(),
+                &Facts::default(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert_eq!(
             after_reopen.delete,
             vec![asset::digest_file_name(&old_adapter.sha256)]
@@ -1037,12 +1063,14 @@ mod tests {
             current: newer,
             compatible: vec![held],
         }));
-        let plan = state.plan(
-            dir.path().to_str().unwrap(),
-            &wifi(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let plan = state
+            .plan(
+                dir.path().to_str().unwrap(),
+                &wifi(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert_eq!(plan.stand, wire::AssistStand::UsePrevious as i32);
         assert_eq!(plan.offer, wire::AssistOffer::Bundle as i32);
         assert_eq!(plan.offer_bytes, 604_000_000, "only the base is new");
@@ -1058,12 +1086,14 @@ mod tests {
     fn a_model_the_release_cannot_use_is_an_update_needed_with_the_whole_bundle_to_fetch() {
         let dir = tempfile::tempdir().expect("tempdir");
         write_asset(dir.path(), b"a-retired-model");
-        let plan = State::default().plan(
-            dir.path().to_str().unwrap(),
-            &wifi(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let plan = State::default()
+            .plan(
+                dir.path().to_str().unwrap(),
+                &wifi(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
         assert!(plan.update_needed);
         let current = asset::current_bundle();
@@ -1077,12 +1107,14 @@ mod tests {
         );
 
         let empty = tempfile::tempdir().expect("tempdir");
-        let first = State::default().plan(
-            empty.path().to_str().unwrap(),
-            &wifi(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let first = State::default()
+            .plan(
+                empty.path().to_str().unwrap(),
+                &wifi(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert!(
             !first.update_needed,
             "an empty directory is a first download"
@@ -1115,12 +1147,14 @@ mod tests {
         let update = activate_bundle(dir.path(), &next, &[], &host).unwrap();
         assert!(update.prior.is_some());
         let state = State::default();
-        let plan = state.plan(
-            dir.path().to_str().unwrap(),
-            &Facts::default(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
+        let plan = state
+            .plan(
+                dir.path().to_str().unwrap(),
+                &Facts::default(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read model inventory");
         assert!(!plan.reload);
         assert!(read_active_pointer(dir.path()).unwrap().prior.is_some());
         fs::write(

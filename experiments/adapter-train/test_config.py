@@ -88,6 +88,12 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config.parse(job(train={"eval_every": 5}))  # no val set
 
+    def test_invalid_schedule_is_refused_even_with_validation_data(self):
+        for key, value in (("grad_clip", -1), ("lr", True), ("lr", float("inf")), ("grad_clip", float("nan")),
+                           ("seed", "abc"), ("seed", 2**64), ("warmup", -1), ("eval_every", -1), ("eval_every", 1.5)):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(config.ConfigError, key):
+                config.parse(job(data={"train": "train", "val": "val"}, train={key: value}))
+
     def test_the_digest_ignores_key_order(self):
         a = config.loads('{"name":"n","base":{"model":"m","revision":"%s"},"data":{"train":"x"},"checkpoints":"c","outputs":"o"}' % REV)
         b = config.loads('{"outputs":"o","checkpoints":"c","data":{"train":"x"},"base":{"revision":"%s","model":"m"},"name":"n"}' % REV)

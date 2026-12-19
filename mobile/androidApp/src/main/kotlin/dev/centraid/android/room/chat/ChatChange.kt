@@ -39,22 +39,19 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.rememberLargestText
 
-internal fun changeSettled(state: RoomChatChangeState): Boolean =
-    state != RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED &&
-        state != RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT
-
-/** A proposal is a card; once settled each step is one receipt line, and several share one card. */
 @Composable
 internal fun ChatChangeView(change: RoomChatChange, onTap: (String) -> Unit) {
-    if (!changeSettled(change.state)) {
-        ChatProposal(change, onTap)
-        return
+    when (changeDraw(change)) {
+        ChatChangeDraw.CARD -> return ChatProposal(change, onTap)
+        ChatChangeDraw.NOTHING -> return
+        ChatChangeDraw.RECEIPTS -> Unit
     }
+    val steps = change.steps.filter { it.receipt.isNotEmpty() }
     val lines: @Composable () -> Unit = {
-        change.steps.forEach { ChatReceipt(it, change.state, onTap) }
+        steps.forEach { ChatReceipt(it, change.state, onTap) }
         if (change.note.isNotEmpty()) Text(change.note, color = Surface.meta, fontSize = 13.sp)
     }
-    if (change.steps.size > 1) {
+    if (steps.size > 1) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface.card)
                 .border(1.dp, Surface.border, RoundedCornerShape(18.dp)).padding(14.dp),
@@ -87,11 +84,10 @@ private fun ChatReceipt(step: RoomChatChangeStep, state: RoomChatChangeState, on
         Column(Modifier.weight(1f)) {
             Text(
                 androidx.compose.ui.text.buildAnnotatedString {
-                    val said = step.receipt.ifEmpty { step.title }
                     pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold, color = Surface.ink))
-                    append(said)
+                    append(step.receipt)
                     pop()
-                    if (step.receipt.isNotEmpty() && step.title.isNotEmpty()) {
+                    if (step.title.isNotEmpty()) {
                         append(" ")
                         pushStyle(androidx.compose.ui.text.SpanStyle(color = Surface.meta))
                         append(step.title)

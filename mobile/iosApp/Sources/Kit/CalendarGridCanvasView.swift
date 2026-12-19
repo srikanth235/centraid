@@ -640,8 +640,8 @@ struct CalendarGridCanvasView: View {
                             ForEach(Array(dayLayout.allDayItems.prefix(2).enumerated()), id: \.offset) { _, item in
                                 compactEventPill(item: item)
                             }
-                            if dayLayout.allDayItems.count > 2 {
-                                Text("+\(dayLayout.allDayItems.count - 2)")
+                            if !dayLayout.day.moreLabel.isEmpty {
+                                Text(dayLayout.day.moreLabel)
                                     .kitType(.badge)
                                     .kitHeld()
                                     .foregroundStyle(Surface.meta)
@@ -991,7 +991,19 @@ struct CalendarGridCanvasView: View {
 
     private func monthCell(dayLayout: CalendarDayLayout) -> some View {
         let day = dayLayout.day
-        return VStack(spacing: 4) {
+        let create = { emitCreate(day: day.day, minute: 0, allDay: false) }
+        return Button { emitPickDay(day.day) } label: {
+            monthCellLabel(day)
+        }
+        .buttonStyle(.plain)
+        .highPriorityGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in create() })
+        .accessibilityLabel(day.a11YLabel.isEmpty ? day.label : day.a11YLabel)
+        .accessibilityAddTraits(day.selected ? .isSelected : [])
+        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day.day))) { create() }
+    }
+
+    private func monthCellLabel(_ day: Centraid_Core_V1_RoomCalendarDay) -> some View {
+        VStack(spacing: 4) {
             Text(day.numberLabel)
                 .kitType(.row)
                 .kitHeld()
@@ -1025,24 +1037,12 @@ struct CalendarGridCanvasView: View {
             minHeight: CalendarGridMath.monthCellNamesEvents(dynamicTypeSize) ? 96 : 56,
             alignment: .top
         )
-        .accessibilityLabel(day.a11YLabel.isEmpty ? day.label : day.a11YLabel)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Surface.line)
                 .frame(height: CentraidGeometry.hairline)
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            emitPickDay(day.day)
-        }
-        .onLongPressGesture(minimumDuration: 0.45) {
-            emitCreate(day: day.day, minute: 0, allDay: true)
-        }
-        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day.day))) {
-            emitCreate(day: day.day, minute: 0, allDay: true)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(day.selected ? [.isButton, .isSelected] : .isButton)
     }
 
     private func compactEventPill(item: Centraid_Core_V1_RoomCalendarItem) -> some View {

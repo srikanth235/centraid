@@ -1,30 +1,18 @@
-"""A data version on the private Hugging Face dataset repo, pinned to a revision: `hf://datasets/<owner>/<repo>@<revision>`.
-
-    hf://datasets/srikanth235/centraid-assist-data@v0
-
-One tag per data version (`cargo run -p centraid-datagen -- build --version v0`, published by `scripts/publish_dataset.py`). The data repo holds
-`manifest.json`, `train.jsonl.zst`, `val.jsonl.zst`, and `val.inputs.jsonl.zst` at the repo root.
-The test split lives in a second, held-out repo this module never names. **ONLY `train` AND `val` ARE EVER REQUESTED.**
-The test split is not in this repo and is never fetched (`FILES` has no other keys, and a test asserts the fetcher is never asked for it).
-
-The revision is pinned: a moving branch (`main`, `master`, `HEAD`) is refused. The token is read from `HF_TOKEN` (the platform's secret
-mechanism) inside `https_fetch` and nowhere else; it is never in the job file, a log line, an exception message or the run record.
-"""
+"""Fetch only training and optional validation files from one dataset commit."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Protocol, TypedDict
 
-from .config import ConfigError
+from adapter_train import config, dataset
 
-REF = re.compile(r"^hf://datasets/([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)@([A-Za-z0-9][\w./-]*)$")
-MOVING = {"main", "master", "HEAD", "refs/heads/main"}
 MANIFEST = "manifest.json"
 FILES = {"train": "train.jsonl.zst", "val": "val.jsonl.zst"}  # the test split is not here, on purpose
 TOKEN_ENV = "HF_TOKEN"
@@ -33,17 +21,29 @@ MAX_MANIFEST_KEPT = 1 << 16  # a manifest bigger than this is hashed, not copied
 
 
 def parse(ref: str) -> tuple[str, str]:
-    """`(repo, revision)` of a reference; ConfigError when it is not one or its revision moves."""
-    m = REF.match(ref or "")
-    if not m:
-        raise ConfigError("data.hf must look like hf://datasets/<owner>/<repo>@<revision>, got %r" % (ref,))
-    repo, revision = m.groups()
-    if revision in MOVING:
-        raise ConfigError("data.hf: revision %r moves; pin a data version's tag or commit" % revision)
+    if not isinstance(ref, str) or not ref.startswith("hf://datasets/"):
+        raise config.ConfigError("data.hf must look like hf://datasets/<owner>/<repo>@<revision>")
+    repo, _, revision = ref.removeprefix("hf://datasets/").partition("@")
+    if not dataset.REPO_ID.fullmatch(repo) or not (dataset.valid_tag(revision) or config.SHA.fullmatch(revision)):
+        raise config.ConfigError("data.hf needs a repository pinned to a tag or commit")
     return repo, revision
 
 
-def token(env=None, secrets_client=None) -> str:
+def _resolve_tag(repo: str, tag: str) -> str:
+    import huggingface_hub
+
+    refs = huggingface_hub.HfApi(token=token() or False).list_repo_refs(repo, repo_type="dataset")
+    for ref in refs.tags:
+        if ref.name == tag and config.SHA.fullmatch(ref.target_commit):
+            return ref.target_commit
+    raise config.ConfigError(f"{repo}@{tag} is not a dataset tag")
+
+
+class SecretClient(Protocol):
+    def get_secret_value(self, *, SecretId: str) -> Mapping[str, str]: ...
+
+
+def token(env: Mapping[str, str] | None = None, secrets_client: SecretClient | None = None) -> str:
     """The Hugging Face token, or "" when there is none. `HF_TOKEN` in the environment wins (Modal and GCP inject it as a secret); else, on AWS,
     the secret named by `HF_TOKEN_SECRET_ID` is read from Secrets Manager with the job's own role: SageMaker's `Environment` is shown in
     plain by DescribeTrainingJob, so the token itself is never put there. The only function that reads either; never logged."""
@@ -67,13 +67,16 @@ def token(env=None, secrets_client=None) -> str:
     return value
 
 
-def https_fetch(repo: str, revision: str, path: str, dest) -> None:
+Fetch = Callable[[str, str, str, Path], None]
+
+
+def https_fetch(repo: str, revision: str, path: str, dest: str | Path) -> None:
     """Download one file of a dataset repo at a revision. The token goes in a header and nowhere else."""
     url = "https://huggingface.co/datasets/%s/resolve/%s/%s" % (repo, urllib.parse.quote(revision, safe=""), path)
     request = urllib.request.Request(url)
     token_value = token()
     if token_value:
-        request.add_header("Authorization", "Bearer " + token_value)
+        request.add_unredirected_header("Authorization", "Bearer " + token_value)
     Path(dest).parent.mkdir(parents=True, exist_ok=True)
     try:
         with urllib.request.urlopen(request, timeout=120) as response, open(dest, "wb") as out:  # noqa: S310 - https, fixed host
@@ -85,11 +88,11 @@ def https_fetch(repo: str, revision: str, path: str, dest) -> None:
                                                                  "" if token_value else " (no %s or %s is set)" % (TOKEN_ENV, SECRET_ENV))) from None
 
 
-def local_fetch(root):
+def local_fetch(root: str | Path) -> Fetch:
     """A `fetch` over a directory in the repo's layout: the same code path, offline."""
     root = Path(root)
 
-    def fetch(repo, revision, path, dest):
+    def fetch(repo: str, revision: str, path: str, dest: Path) -> None:
         src = root / path
         if not src.is_file():
             raise OSError("no %s in %s" % (path, root))
@@ -99,44 +102,41 @@ def local_fetch(root):
     return fetch
 
 
-def _verify_blake3(path: Path, expected: str | None) -> None:
-    if not expected:
-        return
-    try:
-        import blake3  # noqa: PLC0415
-    except ImportError:
-        return
-    h = blake3.blake3()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    actual = h.hexdigest()
-    if actual != expected:
-        raise ConfigError("%s: blake3 mismatch (manifest %s, got %s)" % (path.name, expected, actual))
+class Source(TypedDict):
+    repo: str
+    revision: str
+    commit: str | None
+    manifest_sha256: str
+    manifest: dataset.Manifest | None
+    files: dict[str, str]
 
 
-def fetch_version(ref: str, dest, *, with_val: bool = True, fetch=https_fetch) -> dict:
-    """Fetch the manifest and the train (and val) file of the version `ref` names into `dest`.
+class Version(TypedDict):
+    paths: dict[str, Path]
+    source: Source
 
-    Returns `{"paths": {"train": Path, "val": Path}, "source": {...}}`; `source` is what the run record keeps: the repo, the revision, the
-    manifest's own sha256 and the manifest itself (its hashes are the version's), and the path each file was read from."""
+
+def fetch_version(ref: str, dest: str | Path, *, with_val: bool = True, fetch: Fetch | None = None) -> Version:
     repo, revision = parse(ref)
+    commit = revision if config.SHA.fullmatch(revision) else None
+    if fetch is None:
+        commit = commit or _resolve_tag(repo, revision)
+        fetch = https_fetch
     dest = Path(dest)
     manifest_path = dest / MANIFEST
-    fetch(repo, revision, MANIFEST, manifest_path)
+    fetch(repo, commit or revision, MANIFEST, manifest_path)
     raw = manifest_path.read_bytes()
-    try:
-        manifest = json.loads(raw)
-    except json.JSONDecodeError as e:
-        raise ConfigError("%s@%s: manifest.json is not JSON: %s" % (repo, revision, e)) from e
-    expected_hashes = manifest.get("file_blake3") if isinstance(manifest, dict) else None
+    manifest = dataset.manifest(raw, "train")
     paths = {}
     for key in ("train", "val") if with_val else ("train",):
         remote = FILES[key]
         paths[key] = dest / remote
-        fetch(repo, revision, remote, paths[key])
-        if isinstance(expected_hashes, dict):
-            _verify_blake3(paths[key], expected_hashes.get(remote))
-    source = {"repo": repo, "revision": revision, "manifest_sha256": hashlib.sha256(raw).hexdigest(),
-              "manifest": manifest if len(raw) <= MAX_MANIFEST_KEPT else None, "files": {k: FILES[k] for k in paths}}
+        fetch(repo, commit or revision, remote, paths[key])
+        dataset.verify(paths[key], manifest["file_blake3"][remote])
+    source: Source = {
+        "repo": repo, "revision": revision, "commit": commit,
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+        "manifest": manifest if len(raw) <= MAX_MANIFEST_KEPT else None,
+        "files": {key: FILES[key] for key in paths},
+    }
     return {"paths": paths, "source": source}

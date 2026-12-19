@@ -40,12 +40,23 @@ pub fn courtyard(lit: u32, coming: u32) -> wire::CourtyardMark {
     }
 }
 
-/// One room as a small bar: solid when `done`, dashed in its colour when it is `next`, neutral otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomProgress {
+    Done,
+    Next,
+    Pending,
+}
+
 #[must_use]
-pub fn room_bar(room: u32, done: bool, next: bool) -> wire::CourtyardMark {
+pub fn room_bar(room: u32, progress: RoomProgress) -> wire::CourtyardMark {
+    let (lit, coming) = match progress {
+        RoomProgress::Done => (room, 0),
+        RoomProgress::Next => (0, room),
+        RoomProgress::Pending => (0, 0),
+    };
     wire::CourtyardMark {
-        lit: if done { room } else { 0 },
-        coming: if next && !done { room } else { 0 },
+        lit,
+        coming,
         bar: true,
         room,
         ..wire::CourtyardMark::default()

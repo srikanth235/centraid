@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::rules::{RuleReport, source_files};
+use crate::rules::{RuleReport, SourceScan};
 
 const NAME: &str = "no-host-clock-in-ddl";
 
@@ -68,6 +68,7 @@ pub fn all(root: &Path) -> Vec<RuleReport> {
 /// (`verify_head` inside `head_state`, so every `state.head` a phone reads is already proved), and
 /// a `MOVED` is believed only where a claim is verified (`verify_claim`).
 pub fn phone_authority_needs_verify(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "phone-authority-needs-verify";
     const CLIENT: &str = "crates/gateway/src/client/mod.rs";
     const PHONE: &str = "crates/core/src/phone";
@@ -91,10 +92,8 @@ pub fn phone_authority_needs_verify(root: &Path) -> RuleReport {
             "{CLIENT} does not exist: this rule watches the wrong place"
         )),
     }
-    for file in source_files(&root.join(PHONE), "rs") {
-        let Ok(source) = fs::read_to_string(&file) else {
-            continue;
-        };
+    for file in scan.files(&root.join(PHONE), &["rs"]) {
+        let source = scan.read(&file);
         scanned += 1;
         let code: String = source
             .lines()
@@ -110,16 +109,17 @@ pub fn phone_authority_needs_verify(root: &Path) -> RuleReport {
             ));
         }
     }
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 /// Every ladder is a numbered series of `.sql` rungs, and the code that founds its file stamps an
 /// `application_id` and a `user_version`.
 pub fn every_database_has_an_application_id_and_ladder(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "every-database-has-an-id-and-a-ladder";
     let mut findings = Vec::new();
     for (ladder, founders, id) in LADDERS {
-        let rungs = source_files(&root.join(ladder), "sql");
+        let rungs = scan.files(&root.join(ladder), &["sql"]);
         if rungs.is_empty() {
             findings.push(format!("{ladder} holds no rung: a database without a ladder cannot say how far up it stands"));
         }
@@ -152,19 +152,18 @@ pub fn every_database_has_an_application_id_and_ladder(root: &Path) -> RuleRepor
             }
         }
     }
-    RuleReport::applied(NAME, LADDERS.len(), findings)
+    scan.applied(NAME, LADDERS.len(), findings)
 }
 
 /// No ladder holds a key-value state table.
 pub fn no_key_value_state_table(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "no-key-value-state-table";
     let mut findings = Vec::new();
     let mut scanned = 0;
     for dir in LADDER_DIRS {
-        for file in source_files(&root.join(dir), "sql") {
-            let Ok(source) = fs::read_to_string(&file) else {
-                continue;
-            };
+        for file in scan.files(&root.join(dir), &["sql"]) {
+            let source = scan.read(&file);
             scanned += 1;
             let shown = file
                 .strip_prefix(root)
@@ -187,7 +186,7 @@ pub fn no_key_value_state_table(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 /// `(table, its column names)` for every `CREATE TABLE` of a SQL source, comments excluded. A line
@@ -237,13 +236,12 @@ fn tables_in(source: &str) -> Vec<(String, Vec<String>)> {
 }
 
 pub fn no_host_clock_in_ddl(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     let mut findings = Vec::new();
     let mut scanned = 0;
     for dir in LADDER_DIRS {
-        for file in source_files(&root.join(dir), "sql") {
-            let Ok(source) = fs::read_to_string(&file) else {
-                continue;
-            };
+        for file in scan.files(&root.join(dir), &["sql"]) {
+            let source = scan.read(&file);
             scanned += 1;
             for (line, token) in host_clock_reads(&source) {
                 findings.push(format!(
@@ -253,7 +251,7 @@ pub fn no_host_clock_in_ddl(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 /// `(line, token)` for every host-clock read in a SQL source, comments excluded.

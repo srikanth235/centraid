@@ -167,6 +167,44 @@ pub struct Build<'a> {
     read_failed: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum LastPage {
+    Trim,
+    Keep,
+}
+
+fn unique_cursors() -> impl FnMut(&str) -> bool {
+    let mut seen = BTreeSet::new();
+    move |cursor| seen.insert(cursor.to_owned())
+}
+
+fn walk_pages<R>(
+    limit: usize,
+    last: LastPage,
+    mut accept_cursor: impl FnMut(&str) -> bool,
+    mut fetch: impl FnMut(Option<String>) -> Result<Answer<R>, super::door::Refused>,
+) -> Result<Answer<R>, super::door::Refused> {
+    let mut rows = Vec::new();
+    let mut next = None;
+    while rows.len() < limit {
+        let page = fetch(next)?;
+        next = page.next;
+        if let Some(cursor) = &next
+            && (page.rows.is_empty() || !accept_cursor(cursor))
+        {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        rows.extend(page.rows);
+        if next.is_none() {
+            break;
+        }
+    }
+    if matches!(last, LastPage::Trim) {
+        rows.truncate(limit);
+    }
+    Ok(Answer { rows, next })
+}
+
 impl<'a> Build<'a> {
     pub fn new(ui: &'a mut Ui, door: &'a dyn Door, depth: usize) -> Self {
         Self {
@@ -238,62 +276,46 @@ impl<'a> Build<'a> {
         args: &Args,
         loaded: usize,
     ) -> Result<Answer<R>, super::door::Refused> {
-        self.reads.record(&read.decl);
         let target = loaded.max(read.decl.bound);
-        let initial_limit = target.min(RELOAD_CAP);
-        let first = match self.reader() {
-            Ok(reader) => reader.reload(read, args, initial_limit),
-            Err(error) => {
-                self.read_failed = true;
-                return Err(error);
-            }
-        };
-        let mut answer = match first {
-            Ok(answer) => answer,
-            Err(error) => {
-                self.read_failed = true;
-                return Err(super::door::Refused(error.to_string()));
-            }
-        };
-        if answer.rows.is_empty() && answer.next.is_some() {
-            self.read_failed = true;
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
+        self.load_pages(
+            read,
+            args,
+            target,
+            LastPage::Keep,
+            Some(target.min(RELOAD_CAP)),
+        )
+    }
 
-        let mut seen_cursors = BTreeSet::new();
-        let mut rows = std::mem::take(&mut answer.rows);
-        while rows.len() < target {
-            let Some(cursor) = answer.next.take() else {
-                break;
-            };
-            if !seen_cursors.insert(cursor.clone()) {
-                self.read_failed = true;
-                return Err(super::door::Refused(shared::read_failed(EN)));
+    pub(super) fn pages<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+        limit: usize,
+        last: LastPage,
+    ) -> Result<Answer<R>, super::door::Refused> {
+        self.load_pages(read, args, limit, last, None)
+    }
+
+    fn load_pages<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+        limit: usize,
+        last: LastPage,
+        initial_limit: Option<usize>,
+    ) -> Result<Answer<R>, super::door::Refused> {
+        self.reads.record(&read.decl);
+        let reader = self.reader()?;
+        let result = walk_pages(limit, last, unique_cursors(), |cursor| {
+            match (cursor, initial_limit) {
+                (Some(cursor), _) => reader.run(read, &args.clone().after(cursor)),
+                (None, Some(count)) => reader.reload(read, args, count),
+                (None, None) => reader.run(read, args),
             }
-            let page = match self.reader() {
-                Ok(reader) => reader.run(read, &args.clone().after(cursor)),
-                Err(error) => {
-                    self.read_failed = true;
-                    return Err(error);
-                }
-            };
-            answer = match page {
-                Ok(page) => page,
-                Err(error) => {
-                    self.read_failed = true;
-                    return Err(super::door::Refused(error.to_string()));
-                }
-            };
-            if answer.rows.is_empty() && answer.next.is_some() {
-                self.read_failed = true;
-                return Err(super::door::Refused(shared::read_failed(EN)));
-            }
-            rows.append(&mut answer.rows);
-        }
-        Ok(Answer {
-            rows,
-            next: answer.next,
-        })
+            .map_err(|error| super::door::Refused(error.to_string()))
+        });
+        self.read_failed |= result.is_err();
+        result
     }
 
     /// Reload when a commit writes any of `tables`, for what the room read through the core's own
@@ -401,5 +423,49 @@ impl Registry {
     pub fn merge(mut self, other: Self) -> Self {
         self.factories.extend(other.factories);
         self
+    }
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_last_page_and_a_limit_inside_a_page() {
+        for (limit, last, expected) in [
+            (6, LastPage::Trim, vec![1, 2, 3]),
+            (1, LastPage::Trim, vec![1]),
+            (1, LastPage::Keep, vec![1, 2]),
+        ] {
+            let answer = walk_pages(limit, last, unique_cursors(), |after| {
+                Ok(if after.is_none() {
+                    Answer {
+                        rows: vec![1, 2],
+                        next: Some("second".to_owned()),
+                    }
+                } else {
+                    assert_eq!(after.as_deref(), Some("second"));
+                    Answer {
+                        rows: vec![3],
+                        next: None,
+                    }
+                })
+            })
+            .unwrap();
+            assert_eq!(answer.rows, expected);
+            assert_eq!(answer.next.is_some(), limit == 1);
+        }
+    }
+
+    #[test]
+    fn a_cursor_cannot_recur_even_after_an_intervening_page() {
+        let mut cursors = ["a", "b", "a"].into_iter();
+        let answer = walk_pages(5, LastPage::Keep, unique_cursors(), |_| {
+            Ok(Answer {
+                rows: vec![1],
+                next: cursors.next().map(str::to_owned),
+            })
+        });
+        assert!(answer.is_err());
     }
 }

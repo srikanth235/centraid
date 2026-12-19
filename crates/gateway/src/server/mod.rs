@@ -1,42 +1,8 @@
-//! THE GATEWAY A MEMBER RUNS (#1080).
+//! The gateway serves authenticated QUIC requests through [`rpc`]. The
+//! [`crate::rules::engine::Gateway`] owns authorization and state transitions.
 //!
-//! What is here is a certificate, a socket, a SQLite file, a directory of
-//! objects, two timers and the CLI's pieces — the things a rule cannot be.
-//! Every decision is [`crate::rules`]', reached through
-//! [`crate::rules::engine::Gateway`]; a handler that grows an `if` about what
-//! is allowed has put a rule in the wrong module.
-//!
-//! # THE DATA DIRECTORY IS THE WHOLE BACKUP
-//!
-//! | Path | What |
-//! | --- | --- |
-//! | `tls.key`, `tls.crt`, `gateway.id` | the identity, minted together at first `serve`, mode 0600 ([`tls`]) |
-//! | `nonce.key` | the key nonces are MAC'd under, minted with the identity, mode 0600; never leaves |
-//! | `state.db` (with `-wal`, `-shm`) | vaults, hashed tokens and secrets, heads, snapshots, the object index; `application_id` `CGW5` and a `user_version` ladder ([`state`]) |
-//! | `packs/<vault>/<pack>.pack` | append-only sealed object packfiles ([`store`]) |
-//! | `staging/` | packfiles being staged or compacted; emptied at start |
-//! | `serve.json` | the bound address, name and announced addresses `serve` last recorded, which `pair` and `health` read |
-//! | `sweeps.json` | when the purge and the scrub last finished ([`sweeps`]) |
-//!
-//! Plain files: copying the directory anywhere — a VPS, a NAS, a disk in a
-//! drawer — copies everything a gateway has. A stolen copy yields ciphertext
-//! under names nobody can invert, sizes, times and device labels.
-//!
-//! | Module | What it holds |
-//! | --- | --- |
-//! | [`tls`] | the certificate and gateway id, minted once |
-//! | [`state`], [`sql`] | `State` over SQLite, its statements as files |
-//! | [`store`] | objects as files: staged, verified, renamed |
-//! | [`http`] | axum over the rules |
-//! | [`serve`] | the one bind and accept loop, and the in-process Bonjour advertisement |
-//! | [`bonjour`] | who advertises: the system's `dns-sd` on macOS, [`serve`]'s advertisement elsewhere |
-//! | [`sweeps`] | purge hourly, scrub quarterly |
-//! | [`operator`] | `freeze`, `unfreeze`, `undo`, `purge-now`, `delete-vault`: the member's last word |
-//! | [`harness`] | a real gateway on an ephemeral port, for tests in any crate |
-//! | [`fake`] | the harness's gateway answering one named condition, for a person pairing a phone (`cargo xtask backup-fake`) |
-//! | [`addrs`] | the addresses the pairing QR lists |
-//! | [`report`] | what the terminal says: the payload, the safety number, `pairings` |
-//! | [`service`], [`qr`] | the unit files `install` writes, the terminal QR |
+//! Back up the entire data directory, including the endpoint identity and
+//! per-vault journals. See the [storage and recovery guide](../../README.md).
 
 pub mod addrs;
 pub mod bonjour;
@@ -293,7 +259,7 @@ pub struct Shared {
     /// process: the orphan sweep stands aside while any is.
     committing: std::sync::atomic::AtomicUsize,
     /// Detached bundle workers still streaming or committing completed frames
-    /// after an HTTP/2 stream reset.
+    /// after a QUIC stream reset.
     active_bundles: (Mutex<usize>, std::sync::Condvar),
     /// Non-empty when intact packs exist without matching catalog rows: all
     /// destructive sweeps and mutating RPCs stand aside until rebuilt.
@@ -427,7 +393,7 @@ impl Shared {
         })
     }
 
-    /// Override the gateway's human-readable label (`/v1/info` and `PairPayload`).
+    /// Override the gateway's human-readable label (`Info` and `PairPayload`).
     pub fn set_label(&self, label: String) {
         if let Ok(mut gateway) = self.gateway.lock() {
             gateway.set_label(Some(addrs::clean_gateway_name(Some(&label))));
@@ -481,7 +447,7 @@ impl Shared {
         &self.store
     }
 
-    /// The certificate and gateway id.
+    /// The endpoint key and gateway id.
     #[must_use]
     pub const fn identity(&self) -> &Identity {
         &self.identity
@@ -521,7 +487,7 @@ impl Shared {
     }
 
     /// The operator's `pair` verb: a fresh secret, good for one new vault for
-    /// a day. Its plaintext exists only in what this returns.
+    /// one hour. Its plaintext exists only in what this returns.
     ///
     /// # Errors
     ///

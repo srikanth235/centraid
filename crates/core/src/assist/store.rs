@@ -73,22 +73,31 @@ pub struct Reopened {
     pub last_card_count: usize,
 }
 
-/// Maps a wire refusal reason to its stored schema word, or `None` if unsaved.
-#[must_use]
-pub const fn refusal_word(reason: wire::AssistRefusalReason) -> Option<&'static str> {
+pub(crate) fn wire_reason(
+    reason: centraid_vault::lookups::MessageRefusal,
+) -> wire::AssistRefusalReason {
+    use centraid_vault::lookups::MessageRefusal as Stored;
     use wire::AssistRefusalReason as R;
-    Some(match reason {
-        R::NoToolFits => "no_tool_fits",
-        R::QueryFailed => "query_failed",
-        R::Unparsable => "unparsable",
-        R::ModelAbsent => "model_absent",
-        R::ModelFailed => "model_failed",
-        R::VisionAbsent => "vision_absent",
-        R::AttachmentUnsupported => "attachment_unsupported",
-        R::AttachmentUnreadable => "attachment_unreadable",
-        R::AttachmentTooLarge => "attachment_too_large",
-        R::Unspecified | R::Cancelled | R::Busy | R::TooLong => return None,
-    })
+    match reason {
+        Stored::NoToolFits => R::NoToolFits,
+        Stored::QueryFailed => R::QueryFailed,
+        Stored::Unparsable => R::Unparsable,
+        Stored::ModelAbsent => R::ModelAbsent,
+        Stored::ModelFailed => R::ModelFailed,
+        Stored::VisionAbsent => R::VisionAbsent,
+        Stored::AttachmentUnsupported => R::AttachmentUnsupported,
+        Stored::AttachmentUnreadable => R::AttachmentUnreadable,
+        Stored::AttachmentTooLarge => R::AttachmentTooLarge,
+    }
+}
+
+#[must_use]
+pub fn refusal_word(reason: wire::AssistRefusalReason) -> Option<&'static str> {
+    use centraid_vault::lookups::MessageRefusal;
+    MessageRefusal::ALL
+        .into_iter()
+        .find(|&stored| wire_reason(stored) == reason)
+        .map(MessageRefusal::as_str)
 }
 
 /// Encodes a [`TurnContextCheckpoint`] as base64 JSON for `thread.save_turn`.

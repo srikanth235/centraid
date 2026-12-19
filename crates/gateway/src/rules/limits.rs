@@ -5,7 +5,7 @@
 //! for a reason nobody can read in a log. The server and the client import
 //! these; neither has its own.
 
-/// The protocol version `GET /v1/info` answers. A gateway serves one protocol
+/// The protocol version `Info` answers. A gateway serves one protocol
 /// and no other (#1191, E13).
 pub const PROTOCOL: u32 = 3;
 

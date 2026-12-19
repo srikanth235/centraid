@@ -375,7 +375,8 @@ CREATE INDEX source_by_entity ON source(entity_id) WHERE entity_id IS NOT NULL;
 CREATE INDEX source_by_seen ON source(system, seen_at, id);
 
 -- index source_fingerprint_by_fp on source_fingerprint
-CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, source_id);
+CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, origin_id, device_id, source_id)
+  WHERE device_id IS NOT NULL;
 
 -- index source_gone on source
 CREATE INDEX source_gone ON source(gone_at, id) WHERE gone_at IS NOT NULL;
@@ -1168,12 +1169,6 @@ CREATE TABLE reading (
   FOREIGN KEY (metric, cadence, has_value2) REFERENCES health_metric(code, cadence, has_value2) ON DELETE NO ACTION
 ) STRICT;
 
--- table relation_inverse on relation_inverse
-CREATE TABLE relation_inverse (
-  code    TEXT PRIMARY KEY CHECK (length(trim(code)) > 0),
-  inverse TEXT NOT NULL CHECK (length(trim(inverse)) > 0)
-) STRICT, WITHOUT ROWID;
-
 -- table reminder on reminder
 CREATE TABLE reminder (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -1303,6 +1298,8 @@ CREATE TABLE source (
 CREATE TABLE source_fingerprint (
   source_id   BLOB NOT NULL REFERENCES source(id) ON DELETE CASCADE CHECK (length(source_id) = 16),
   fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32),
+  origin_id   BLOB CHECK (origin_id IS NULL OR length(origin_id) = 16),
+  device_id   TEXT,
   PRIMARY KEY (source_id, fingerprint)
 ) STRICT, WITHOUT ROWID;
 
@@ -1592,6 +1589,29 @@ CREATE TRIGGER event_with_occurrences_keeps_rule_and_timing BEFORE UPDATE OF rul
   WHEN (new.rule IS NULL OR new.timing IS NOT old.timing)
    AND EXISTS (SELECT 1 FROM occurrence WHERE series_id = old.id)
   BEGIN SELECT RAISE(ABORT, 'an event with occurrence exceptions cannot drop its repeat rule or change timing'); END;
+
+-- trigger fingerprint_follows_source on source
+CREATE TRIGGER fingerprint_follows_source AFTER UPDATE OF entity_id, origin_id, device_id ON source
+  WHEN new.entity_id IS NULL
+  BEGIN
+    UPDATE source_fingerprint SET origin_id = new.origin_id, device_id = new.device_id
+     WHERE source_id = new.id;
+  END;
+
+-- trigger fingerprint_from_source on source_fingerprint
+CREATE TRIGGER fingerprint_from_source AFTER INSERT ON source_fingerprint
+  BEGIN
+    UPDATE source_fingerprint
+       SET (origin_id, device_id) = (SELECT origin_id, device_id FROM source
+                                    WHERE id = new.source_id AND entity_id IS NULL)
+     WHERE source_id = new.source_id AND fingerprint = new.fingerprint;
+  END;
+
+-- trigger fingerprint_matches_source on source_fingerprint
+CREATE TRIGGER fingerprint_matches_source BEFORE UPDATE OF source_id, origin_id, device_id ON source_fingerprint
+  WHEN (new.origin_id, new.device_id) IS NOT
+       (SELECT origin_id, device_id FROM source WHERE id = new.source_id AND entity_id IS NULL)
+  BEGIN SELECT RAISE(ABORT, 'fingerprint must match its tombstone'); END;
 
 -- trigger locker_date_edit_clears_its_snooze on locker_item_field
 CREATE TRIGGER locker_date_edit_clears_its_snooze AFTER UPDATE OF value_text ON locker_item_field

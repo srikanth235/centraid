@@ -21,8 +21,11 @@ import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.effectAttempt
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** What a document's own bytes draw as: a picture file, or the first lines of its text. */
@@ -43,26 +46,37 @@ internal fun rememberDocPreview(thumb: RoomThumb?): DocPreview? {
     val type = thumb?.media_type.orEmpty()
     val lines = thumb?.text.orEmpty()
     if (lines.isNotEmpty()) return DocPreview.Lines(lines)
-    var preview by remember(hash, type) { mutableStateOf<DocPreview?>(null) }
-    LaunchedEffect(hash, type) {
+    var preview by remember(hash, type, resolver) { mutableStateOf<DocPreview?>(null) }
+    LaunchedEffect(hash, type, resolver) {
         if (hash.isEmpty()) return@LaunchedEffect
-        preview = runCatching {
-            val path = resolver.documentFile(hash) ?: return@runCatching null
-            withContext(Dispatchers.IO) {
-                when {
-                    type.startsWith("image/") -> DocPreview.Picture(path)
-                    type == "application/pdf" -> firstPdfPage(File(path), File(cache, "doc-preview-$hash.png"))?.let(DocPreview::Picture)
-                    type.startsWith("text/") -> File(path).inputStream().use { input ->
-                        val buffer = ByteArray(PREVIEW_TEXT_BYTES)
-                        val read = input.read(buffer).coerceAtLeast(0)
-                        DocPreview.Lines(String(buffer, 0, read, Charsets.UTF_8).lines().take(8).joinToString("\n"))
-                    }
-                    else -> null
-                }
-            }
-        }.getOrNull()
+        preview = loadDocPreview(hash, type, cache, resolver.documentFile)
     }
     return preview
+}
+
+internal suspend fun loadDocPreview(
+    hash: String,
+    type: String,
+    cache: File,
+    resolve: suspend (String) -> String?,
+): DocPreview? {
+    val result = effectAttempt {
+        val path = resolve(hash)
+        if (path == null) null else withContext(Dispatchers.IO) {
+            when {
+                type.startsWith("image/") -> DocPreview.Picture(path)
+                type == "application/pdf" -> firstPdfPage(File(path), File(cache, "doc-preview-$hash.png"))?.let(DocPreview::Picture)
+                type.startsWith("text/") -> File(path).inputStream().use { input ->
+                    val buffer = ByteArray(PREVIEW_TEXT_BYTES)
+                    val read = input.read(buffer).coerceAtLeast(0)
+                    DocPreview.Lines(String(buffer, 0, read, Charsets.UTF_8).lines().take(8).joinToString("\n"))
+                }
+                else -> null
+            }
+        }
+    }
+    currentCoroutineContext().ensureActive()
+    return result.getOrNull()
 }
 
 private fun firstPdfPage(source: File, target: File): String? {

@@ -96,9 +96,7 @@ use crate::time::{rrule, temporal};
 /// The vocabulary of `task.status`, held equal to the CHECK by a test.
 pub const STATUSES: [&str; 3] = ["open", "done", "cancelled"];
 
-/// The vocabulary of `task.anchor`, held equal to the CHECK by a test.
-pub const ANCHORS: [RecurrenceAnchor; 2] =
-    [RecurrenceAnchor::Scheduled, RecurrenceAnchor::Completion];
+pub const ANCHORS: [RecurrenceAnchor; RecurrenceAnchor::ALL.len()] = RecurrenceAnchor::ALL;
 
 /// The vocabulary of `task.due_timing`, held equal to the CHECK by a test.
 pub const TIMINGS: [&str; 3] = ["zoned", "floating", "all-day"];
@@ -1027,36 +1025,37 @@ pub struct Completion {
 }
 
 /// The zone a task's repeat rolls over in: its own, else the vault's, else UTC.
-fn zone_of(connection: &Connection, task: Option<&str>) -> Option<FireZone> {
-    let vault = vault_zone(connection).ok().flatten();
+fn zone_of(connection: &Connection, task: Option<&str>) -> Result<FireZone> {
+    let vault = vault_zone(connection)?;
     FireZone::resolve(task, vault.as_deref())
         .or_else(|_| FireZone::named("Etc/UTC"))
-        .ok()
+        .map_err(|_| VaultError::Invariant {
+            context: "the time zone database must include Etc/UTC".to_owned(),
+        })
 }
 
 /// The due one step on, in the form the task's due has, or none when the series has run out.
 fn next_due(
-    connection: &Connection,
+    zone: &FireZone,
     rule: &str,
     due: &Due,
     anchor: RecurrenceAnchor,
     now: &str,
 ) -> Option<String> {
-    let zone = zone_of(connection, due.zone.as_deref());
     let from_completion = anchor == RecurrenceAnchor::Completion;
     if due.timing != "floating" {
         let found = next_occurrence(&NextOccurrenceInput {
             rrule: rule,
             scheduled_start: &due.at,
             after: if from_completion { now } else { &due.at },
-            zone: zone.as_ref(),
+            zone: Some(zone),
             anchor,
         })?;
         return Some(temporal::canonical(&found));
     }
     // A wall clock repeats on the wall clock, never through a zone.
     let after = if from_completion {
-        let wall = zone.as_ref()?.zoned_parts(parse_instant_ms(now)?);
+        let wall = zone.zoned_parts(parse_instant_ms(now)?);
         wall_iso(wall, true)
     } else {
         due.at.clone()
@@ -1124,7 +1123,8 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
         return Ok(done);
     }
     let anchor = RecurrenceAnchor::from_stored(Some(&task.anchor));
-    let Some(next_due) = next_due(connection, rule, &due, anchor, &ctx.now) else {
+    let zone = zone_of(connection, due.zone.as_deref())?;
+    let Some(next_due) = next_due(&zone, rule, &due, anchor, &ctx.now) else {
         // A series that has run out stops here.
         return Ok(done);
     };
@@ -1367,7 +1367,9 @@ const ADD_SCHEMA: &str = concat!(
     "reminders": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
       "description": "Minutes before the due, each once. Omitted: a timed due alerts at its time." },
     "rule": { "type": ["string", "null"], "description": "An RFC 5545 recurrence rule." },
-    "anchor": { "type": "string", "enum": ["scheduled", "completion"] },
+    "anchor": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(task_anchor),
+    r#" },
     "parent_id": { "type": ["string", "null"], "description": "Its home: a task list or a parent task." },
     "position": { "type": "number" },
     "url": { "type": ["string", "null"], "maxLength": 2048, "description": "A link the task points at." },
@@ -1411,16 +1413,20 @@ const EDIT_SCHEMA: &str = concat!(
 }"#
 );
 
-const ORGANIZE_SCHEMA: &str = r#"{
+const ORGANIZE_SCHEMA: &str = concat!(
+    r#"{
   "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "position": { "type": "number" },
-    "anchor": { "type": "string", "enum": ["scheduled", "completion"] },
+    "anchor": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(task_anchor),
+    r#" },
     "zone": { "type": ["string", "null"] },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
-}"#;
+}"#
+);
 
 const BY_ID: &str = r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": { "id": { "type": "string", "minLength": 1 } } }"#;
@@ -1843,3 +1849,13 @@ pub const PHONE_REMINDERS: SystemMap = SystemMap {
     settle: nothing_to_settle,
     named: nothing_to_settle,
 };
+
+#[test]
+fn recurrence_uses_utc_for_an_unset_vault_zone_and_propagates_a_failed_read() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    assert!(matches!(zone_of(&db, None), Err(VaultError::Sqlite(_))));
+    db.execute_batch(crate::migrations::BASELINE_SQL)?;
+    assert_eq!(zone_of(&db, None)?.name(), "Etc/UTC");
+    assert_eq!(zone_of(&db, Some("Europe/Paris"))?.name(), "Europe/Paris");
+    Ok(())
+}

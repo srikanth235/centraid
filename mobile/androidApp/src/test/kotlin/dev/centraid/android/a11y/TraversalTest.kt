@@ -13,8 +13,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * THE ORDER A SCREEN READER MEETS FOUR FLOWS IN (#1202, S4): the semantics tree's order (what TalkBack starts from)
- * must read each screen the way a sighted member does: the page's name, what it says, then what it offers, the
- * primary act before the way out. TalkBack also sorts by bounds and honours traversal indices, which only a device
+ * must read each screen the way a sighted member does: the header, what the page says, then what it offers, the
+ * primary act before alternate actions. TalkBack also sorts by bounds and honours traversal indices, which only a device
  * shows; this holds the tree itself to the order.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -71,11 +71,12 @@ class TraversalTest {
     }
 
     @Test
-    fun thePairPageReadsTheTitleThenTheStepsThenTheDecision() {
+    fun thePairPageReadsTheCloseButtonThenTheTitleStepsAndActions() {
         val order = read(scene("pair.laptop"))
         assertReadsIn(
             "pair.laptop",
             order,
+            "Cancel",
             "Pair with your backup device",
             "On your backup device, run:",
             "centraid-gateway pair",
@@ -85,7 +86,6 @@ class TraversalTest {
             "Progress",
             "Pair",
             "Scan a QR code instead",
-            "Cancel",
         )
     }
 

@@ -17,7 +17,9 @@ enum Expr {
 
 #[must_use]
 pub fn gbnf_accepts(grammar_src: &str, input: &str) -> bool {
-    let rules = parse_gbnf(grammar_src);
+    let Some(rules) = parse_gbnf(grammar_src) else {
+        return false;
+    };
     let Some(root) = rules.get("root") else {
         return false;
     };
@@ -25,197 +27,128 @@ pub fn gbnf_accepts(grammar_src: &str, input: &str) -> bool {
     match_expr(root, &rules, input, 0, &mut memo).contains(&input.len())
 }
 
-fn parse_gbnf(src: &str) -> HashMap<String, Expr> {
+fn parse_gbnf(src: &str) -> Option<HashMap<String, Expr>> {
     let mut rules = HashMap::new();
-    for line in src.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    for line in src.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let (name, rhs) = line.split_once("::=")?;
+        let mut parser = GbnfParser { rest: rhs };
+        let expr = parser.parse_alt(0)?;
+        if !parser.rest.is_empty() || name.trim().is_empty() {
+            return None;
         }
-        let Some((name, rhs)) = line.split_once("::=") else {
-            continue;
-        };
-        let mut parser = GbnfParser {
-            src: rhs.as_bytes(),
-            pos: 0,
-        };
-        let expr = parser.parse_alt();
         rules.insert(name.trim().to_owned(), expr);
     }
-    rules
+    Some(rules)
 }
 
 struct GbnfParser<'a> {
-    src: &'a [u8],
-    pos: usize,
+    rest: &'a str,
 }
 
-impl<'a> GbnfParser<'a> {
-    fn skip_ws(&mut self) {
-        while self.pos < self.src.len() && self.src[self.pos].is_ascii_whitespace() {
-            self.pos += 1;
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.src.get(self.pos).copied()
-    }
-
-    fn parse_alt(&mut self) -> Expr {
-        let mut alts = vec![self.parse_seq()];
-        loop {
-            self.skip_ws();
-            if self.peek() == Some(b'|') {
-                self.pos += 1;
-                alts.push(self.parse_seq());
-            } else {
-                break;
-            }
-        }
-        if alts.len() == 1 {
-            alts.pop().unwrap()
-        } else {
-            Expr::Alt(alts)
-        }
-    }
-
-    fn parse_seq(&mut self) -> Expr {
-        let mut items = Vec::new();
-        loop {
-            self.skip_ws();
-            match self.peek() {
-                None | Some(b'|' | b')') => break,
-                _ => items.push(self.parse_postfix()),
-            }
-        }
-        if items.len() == 1 {
-            items.pop().unwrap()
-        } else {
-            Expr::Seq(items)
-        }
-    }
-
-    fn parse_postfix(&mut self) -> Expr {
-        let mut atom = self.parse_atom();
-        loop {
-            match self.peek() {
-                Some(b'?') => {
-                    self.pos += 1;
-                    atom = Expr::Opt(Box::new(atom));
-                }
-                Some(b'*') => {
-                    self.pos += 1;
-                    atom = Expr::Star(Box::new(atom));
-                }
-                Some(b'+') => {
-                    self.pos += 1;
-                    atom = Expr::Plus(Box::new(atom));
-                }
-                _ => break,
-            }
-        }
-        atom
-    }
-
-    fn parse_atom(&mut self) -> Expr {
-        self.skip_ws();
-        match self.peek() {
-            Some(b'"') => self.parse_lit(),
-            Some(b'[') => self.parse_char_class(),
-            Some(b'(') => {
-                self.pos += 1;
-                let inner = self.parse_alt();
-                self.skip_ws();
-                if self.peek() == Some(b')') {
-                    self.pos += 1;
-                }
-                inner
-            }
-            _ => {
-                let start = self.pos;
-                while let Some(b) = self.peek() {
-                    if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
-                        self.pos += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let name = std::str::from_utf8(&self.src[start..self.pos])
-                    .unwrap_or("")
-                    .to_owned();
-                Expr::Rule(name)
-            }
-        }
-    }
-
-    fn parse_lit(&mut self) -> Expr {
-        self.pos += 1;
-        let mut out = Vec::new();
-        while self.pos < self.src.len() {
-            let b = self.src[self.pos];
-            self.pos += 1;
-            if b == b'"' {
-                break;
-            }
-            if b == b'\\' && self.pos < self.src.len() {
-                let esc = self.src[self.pos];
-                self.pos += 1;
-                match esc {
-                    b'n' => out.push(b'\n'),
-                    b'r' => out.push(b'\r'),
-                    b't' => out.push(b'\t'),
-                    other => out.push(other),
-                }
-            } else {
-                out.push(b);
-            }
-        }
-        Expr::Lit(String::from_utf8_lossy(&out).into_owned())
-    }
-
-    fn parse_char_class(&mut self) -> Expr {
-        self.pos += 1;
-        let negated = if self.peek() == Some(b'^') {
-            self.pos += 1;
+impl GbnfParser<'_> {
+    fn take(&mut self, token: char) -> bool {
+        if let Some(rest) = self.rest.strip_prefix(token) {
+            self.rest = rest;
             true
         } else {
             false
-        };
-        let mut ranges = Vec::new();
-        while self.pos < self.src.len() && self.src[self.pos] != b']' {
-            let start_c = self.parse_class_char();
-            if self.peek() == Some(b'-')
-                && self.pos + 1 < self.src.len()
-                && self.src[self.pos + 1] != b']'
-            {
-                self.pos += 1;
-                let end_c = self.parse_class_char();
-                ranges.push((start_c, end_c));
-            } else {
-                ranges.push((start_c, start_c));
-            }
         }
-        if self.peek() == Some(b']') {
-            self.pos += 1;
-        }
-        Expr::CharClass { negated, ranges }
     }
 
-    fn parse_class_char(&mut self) -> char {
-        let b = self.src[self.pos];
-        self.pos += 1;
-        if b == b'\\' && self.pos < self.src.len() {
-            let esc = self.src[self.pos];
-            self.pos += 1;
-            match esc {
-                b'n' => '\n',
-                b'r' => '\r',
-                b't' => '\t',
-                other => other as char,
-            }
-        } else {
-            b as char
+    fn parse_alt(&mut self, depth: usize) -> Option<Expr> {
+        if depth > 64 {
+            return None;
         }
+        let first = self.parse_seq(depth)?;
+        if !self.take('|') {
+            return Some(first);
+        }
+        let mut alts = vec![first];
+        loop {
+            alts.push(self.parse_seq(depth)?);
+            if !self.take('|') {
+                return Some(Expr::Alt(alts));
+            }
+        }
+    }
+
+    fn parse_seq(&mut self, depth: usize) -> Option<Expr> {
+        let mut items = Vec::new();
+        loop {
+            self.rest = self.rest.trim_start();
+            if self.rest.is_empty() || self.rest.starts_with(['|', ')']) {
+                break;
+            }
+            let atom = self.parse_atom(depth)?;
+            items.push(if self.take('?') {
+                Expr::Opt(Box::new(atom))
+            } else if self.take('*') {
+                Expr::Star(Box::new(atom))
+            } else if self.take('+') {
+                Expr::Plus(Box::new(atom))
+            } else {
+                atom
+            });
+        }
+        match items.len() {
+            0 => None,
+            1 => items.pop(),
+            _ => Some(Expr::Seq(items)),
+        }
+    }
+
+    fn parse_atom(&mut self, depth: usize) -> Option<Expr> {
+        if self.take('"') {
+            let mut text = String::new();
+            while !self.take('"') {
+                text.push(self.character()?);
+            }
+            return Some(Expr::Lit(text));
+        }
+        if self.take('[') {
+            let negated = self.take('^');
+            let mut ranges = Vec::new();
+            while !self.take(']') {
+                let start = self.character()?;
+                let end = if !self.rest.starts_with("-]") && self.take('-') {
+                    self.character()?
+                } else {
+                    start
+                };
+                ranges.push((start, end));
+            }
+            return Some(Expr::CharClass { negated, ranges });
+        }
+        if self.take('(') {
+            let inner = self.parse_alt(depth + 1)?;
+            return self.take(')').then_some(inner);
+        }
+        let end = self
+            .rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_'))
+            .count();
+        if end == 0 {
+            return None;
+        }
+        let (name, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        Some(Expr::Rule(name.to_owned()))
+    }
+
+    fn character(&mut self) -> Option<char> {
+        let mut chars = self.rest.chars();
+        let value = match chars.next()? {
+            '\\' => match chars.next()? {
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                other => other,
+            },
+            other => other,
+        };
+        self.rest = chars.as_str();
+        Some(value)
     }
 }
 
@@ -252,6 +185,8 @@ fn match_expr(
         }
         Expr::Rule(name) => {
             if let Some(target) = rules.get(name) {
+                // A cycle that re-enters this rule at the same offset has consumed nothing.
+                memo.insert(key, Vec::new());
                 match_expr(target, rules, input, pos, memo)
             } else {
                 BTreeSet::new()

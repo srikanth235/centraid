@@ -127,7 +127,7 @@ class StorageTest(unittest.TestCase):
             storage.get_file(str(self.tmp / "missing"), self.tmp / "d")
 
     def test_a_prefix_is_not_a_sibling_with_the_same_start(self):
-        (self.tmp / "src.txt").write_text("x")
+        (self.tmp / "src.txt").write_text("x", encoding="utf-8")
         storage.put_file(self.tmp / "src.txt", "s3://bkt/ckpt-1/a")
         storage.put_file(self.tmp / "src.txt", "s3://bkt/ckpt-10/a")
         self.assertEqual(storage.files("s3://bkt/ckpt-1"), ["a"])

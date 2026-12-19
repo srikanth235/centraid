@@ -360,16 +360,14 @@ fn compact_bucket(
 
     let new_pack_id = PackId::random();
     let staged_path = store.staging_pack_path(&new_pack_id);
-    let file =
-        std::fs::File::create(&staged_path).map_err(crate::server::store::StageError::from)?;
+    let (file, mut staged_pack) = StagedPack::create(new_pack_id, staged_path)
+        .map_err(crate::server::store::StageError::from)?;
     let mut writer = std::io::BufWriter::with_capacity(IO_BUF_BYTES, file);
     let mut scratch = vec![0_u8; IO_BUF_BYTES];
     let mut remaps: Vec<(Name, PackLocation, PackLocation)> = Vec::new();
-    let mut out_offset = 0_u64;
+    let mut out_offset = staged_pack.len;
 
-    let copy_outcome = (|| -> std::io::Result<()> {
-        writer.write_all(PACK_MAGIC)?;
-        out_offset = PACK_MAGIC.len() as u64;
+    (|| -> std::io::Result<()> {
         for (candidate, rows) in &usable {
             let src_file = std::fs::File::open(store.pack_path(vault, &candidate.pack_id))?;
             for row in rows {
@@ -402,16 +400,10 @@ fn compact_bucket(
         writer.flush()?;
         writer.get_ref().sync_all()?;
         Ok(())
-    })();
-
-    if let Err(error) = copy_outcome {
-        drop(writer);
-        let _ = std::fs::remove_file(&staged_path);
-        return Err(crate::server::store::StageError::from(error).into());
-    }
+    })()
+    .map_err(crate::server::store::StageError::from)?;
     drop(writer);
-
-    let staged_pack = StagedPack::from_synced(new_pack_id, staged_path, out_offset);
+    staged_pack.len = out_offset;
     let _committing = shared.commit_guard();
     let promoted_id = store.promote_compacted_pack(staged_pack, vault)?;
 
@@ -624,7 +616,7 @@ pub fn scrub_once(shared: &Shared) -> Result<ScrubCounts, Fault> {
 /// failures are logged as counts and skipped so one transient failure does not
 /// block other vaults.
 pub async fn republish_discovery_once(
-    shared: &Shared,
+    shared: &Handle,
     pkarr: &pkarr::Client,
 ) -> Result<u64, Fault> {
     if shared.is_recovery_mode() {
@@ -634,8 +626,10 @@ pub async fn republish_discovery_once(
     let mut republished = 0_u64;
     let mut failed = 0_u64;
     loop {
-        let page =
-            shared.rules(|gateway| Ok(gateway.state.discovery_packets(after.as_ref(), PAGE)?))?;
+        let page = super::rpc::blocking(shared, move |gateway| {
+            Ok(gateway.state.discovery_packets(after.as_ref(), PAGE)?)
+        })
+        .await?;
         let done = page.len() < PAGE;
         if let Some(last) = page.last() {
             after = Some(last.vault);
@@ -673,7 +667,13 @@ pub async fn run_with_relay(
     relay: crate::server::serve::RelayConfig,
 ) {
     const TICK: Duration = Duration::from_secs(60);
-    let mut finished = match Finished::load_or_start(shared.data_dir(), shared.now()) {
+    let held = shared.clone();
+    let mut finished = match tokio::task::spawn_blocking(move || {
+        Finished::load_or_start(held.data_dir(), held.now())
+    })
+    .await
+    .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    {
         Ok(finished) => finished,
         Err(error) => {
             tracing::warn!(%error, "the sweeps cannot record their times; not sweeping");
@@ -722,7 +722,7 @@ pub async fn run_with_relay(
                     }
                 }
             }
-            record(&shared, &finished);
+            record(&shared, finished).await;
         }
         if due(schedule.scrub_every, finished.scrub_ms, shared.now()) {
             let held = shared.clone();
@@ -745,15 +745,19 @@ pub async fn run_with_relay(
                     failed_at(schedule.scrub_every, shared.now())
                 }
             };
-            record(&shared, &finished);
+            record(&shared, finished).await;
         }
     }
 }
 
 /// Keep the sweeps' times. A write that fails is logged and the times held
 /// in memory still pace this run.
-fn record(shared: &Shared, finished: &Finished) {
-    if let Err(error) = finished.save(shared.data_dir()) {
+async fn record(shared: &Handle, finished: Finished) {
+    let held = shared.clone();
+    if let Err(error) = tokio::task::spawn_blocking(move || finished.save(held.data_dir()))
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    {
         tracing::warn!(%error, "the sweeps could not record their times");
     }
 }
