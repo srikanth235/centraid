@@ -173,6 +173,36 @@ pub(super) fn app_words(app: &str) -> String {
     }
 }
 
+/// What the vault knows about a card's item that the title does not say: when a task is due, when
+/// and where an event is. Empty for a kind with nothing to add or an item that is gone.
+pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
+    use centraid_domain::apps::{calendar, reminders};
+    let args = Args::new().text("id", id);
+    match kind {
+        "task" => b
+            .run(&reminders::BY_ID, &args)
+            .ok()
+            .and_then(|page| page.rows.into_iter().next())
+            .filter(|task| task.status == "open")
+            .and_then(|task| task.due)
+            .map(|due| super::said::moment(EN, b.door, &due))
+            .unwrap_or_default(),
+        "event" => b
+            .run(&calendar::BY_ID, &args)
+            .ok()
+            .and_then(|page| page.rows.into_iter().next())
+            .map(|event| {
+                let when = super::said::moment(EN, b.door, &event.starts);
+                match event.location.filter(|place| !place.trim().is_empty()) {
+                    Some(place) => format!("{when} · {place}"),
+                    None => when,
+                }
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
 /// A vault item an answer named, as a card in its app's colour.
 pub(super) fn chat_item(
     sel: &mut Sel,
@@ -345,7 +375,12 @@ impl RoomScreen for ChatRootRoom {
                 self.assist.thread_title = Some(thread.title);
             }
         }
-        let title = self.assist.thread_title.clone().unwrap_or_default();
+        let title = self
+            .assist
+            .thread_title
+            .clone()
+            .or_else(|| self.assist.first_question_title())
+            .unwrap_or_default();
         let saved = self.assist.thread_id.clone();
         chat_frame(
             b,

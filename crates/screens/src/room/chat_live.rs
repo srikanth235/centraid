@@ -949,6 +949,11 @@ impl AssistChatState {
     }
 
     /// The composer: disabled while Chat is getting ready, absent while a question is edited in place.
+    pub(super) fn first_question_title(&self) -> Option<String> {
+        let title = centraid_vault::chat::title_of(&self.live_turns.first()?.question);
+        (!title.is_empty()).then_some(title)
+    }
+
     pub(super) fn composer(
         &mut self,
         sel: &mut Sel,
@@ -1132,7 +1137,14 @@ impl AssistChatState {
                 }),
                 ..wire::RoomChatMessage::default()
             });
-            out.push(self.answer_message(&mut b.sel, &turn, is_newest));
+            let details: Vec<String> = turn
+                .answer
+                .as_ref()
+                .map_or(turn.cards.as_slice(), |a| a.cards.as_slice())
+                .iter()
+                .map(|card| super::chat::card_detail(b, &card.entity, &card.id))
+                .collect();
+            out.push(self.answer_message(&mut b.sel, &turn, &details, is_newest));
         }
         out
     }
@@ -1141,6 +1153,7 @@ impl AssistChatState {
         &self,
         sel: &mut Sel,
         turn: &LiveTurn,
+        details: &[String],
         is_newest: bool,
     ) -> wire::RoomChatMessage {
         let id = turn.turn_id;
@@ -1160,7 +1173,7 @@ impl AssistChatState {
                 sel,
                 &format!("live/{id}/card/{idx}"),
                 &card.title,
-                &card.meta,
+                details.get(idx).map_or(card.meta.as_str(), String::as_str),
                 &card.entity,
                 &card.id,
             ));
@@ -2453,6 +2466,14 @@ pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<S
     })
 }
 
+pub(super) fn capitalised(title: &str) -> String {
+    let mut chars = title.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => title.to_owned(),
+    }
+}
+
 fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatChange {
     let total = change.pending.steps.len() + change.pending.more as usize;
     let words_of = if total > 1 {
@@ -2500,9 +2521,12 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 None if !step.summary.is_empty() => step.summary.clone(),
                 Some(one) if total > 1 && change.state == ChangeState::Proposed => fill(
                     &words::change_step(EN),
-                    &[("action", &one.heading), ("name", &step.title)],
+                    &[
+                        ("action", &one.heading),
+                        ("name", &capitalised(&step.title)),
+                    ],
                 ),
-                _ => step.title.clone(),
+                _ => capitalised(&step.title),
             },
             meta,
             changes: shown_changes(&step.changes),

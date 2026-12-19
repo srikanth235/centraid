@@ -217,9 +217,9 @@ fn settled_card(steps: &[reads::MessageStep]) -> wire::RoomChatChange {
                 words::deleted_card(EN)
             } else {
                 step.entity_title
-                    .clone()
+                    .as_deref()
                     .filter(|title| !title.is_empty())
-                    .unwrap_or_else(|| app_label.clone())
+                    .map_or_else(|| app_label.clone(), super::chat_live::capitalised)
             },
             meta: app_label.clone(),
             app_key: app_key.to_owned(),
@@ -371,11 +371,13 @@ pub(super) fn message(
             .unwrap_or("Untitled");
         let kind = card.entity_kind.as_deref().unwrap_or_default();
         let eid = card.entity_id.as_deref().unwrap_or_default();
-        let meta = match card.qualifier.as_deref() {
+        let qualifier = match card.qualifier.as_deref() {
             Some(q) if kind == "locker_item" && q.starts_with("reveal_") => String::new(),
             Some(q) if q != kind => q.to_owned(),
             _ => String::new(),
         };
+        let detail = super::chat::card_detail(b, kind, eid);
+        let meta = if detail.is_empty() { qualifier } else { detail };
         let mut item = chat_item(&mut b.sel, &card_id, title, &meta, kind, eid);
         if kind == "locker_item"
             && let Some(reveal) = reveal.as_deref_mut()

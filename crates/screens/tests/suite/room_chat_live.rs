@@ -1817,3 +1817,77 @@ fn a_change_undone_in_the_live_chat_reopens_as_undone() {
     assert_eq!(card.steps[0].receipt, "Undone");
     assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
 }
+
+#[test]
+fn the_title_chip_shows_as_soon_as_the_first_question_is_sent() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let room = shown.room.as_ref().expect("a room");
+    let composer = thread(room).composer.expect("the composer is drawn");
+    phone.seq += 1;
+    let _ = phone.event(
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: composer.text_selector_id.clone(),
+            seq: phone.seq,
+            value: Some(wire::room_change::Value::Text(
+                "  What did   I spend on eating out?  ".to_owned(),
+            )),
+        }),
+    );
+    let sent = phone.tap(shown.instance, &composer.send_selector_id);
+    let sending = sent.shown.into_iter().last().expect("the send redraws");
+    let header = sending.room.as_ref().unwrap().header.as_ref().unwrap();
+    assert_eq!(header.title, "What did I spend on eating out?");
+}
+
+#[test]
+fn a_proposed_title_wears_its_capital() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let done = phone.ask(&shown, "remind me to bring her a card");
+    let change = answer(&done).change.expect("a change card");
+    assert_eq!(change.steps[0].title, "Bring her a card");
+}
+
+#[test]
+fn a_reopened_source_card_says_when_a_task_is_due_and_when_an_event_is() {
+    use crate::room_support::{command, open};
+    use serde_json::json;
+    let phone = phone(false);
+    let task = command(
+        &phone.handle,
+        "task.add",
+        json!({"title": "Pay rent", "due": "2026-12-19"}),
+        "task",
+    );
+    let bare = command(
+        &phone.handle,
+        "task.add",
+        json!({"title": "Call Ana"}),
+        "bare",
+    );
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        json!({"turn":{"question":{"text":"What is due"},"answer":{"outcome":"answered","text":"Two.","cards":[
+            {"entity_id": task["id"]}, {"entity_id": bare["id"]}]}}}),
+        "turn",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let items = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .items;
+    assert_eq!(items[0].title, "Pay rent");
+    assert!(
+        items[0].meta.starts_with("Today") || items[0].meta.contains("Dec"),
+        "{:?}",
+        items[0].meta
+    );
+    assert_eq!(items[1].meta, "");
+}
