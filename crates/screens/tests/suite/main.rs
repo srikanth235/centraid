@@ -21,6 +21,7 @@ mod docs_file_import;
 mod golden_apps;
 mod golden_notes_docs;
 mod health_edit_form;
+mod health_vitals_period;
 mod hour_cycle;
 mod icon_keys;
 mod locale_tags;

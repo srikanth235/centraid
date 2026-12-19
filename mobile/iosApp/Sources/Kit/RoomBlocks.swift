@@ -481,19 +481,33 @@ struct RoomHeroBlock: View {
         return initials.round
     }
 
+    private var markBeside: Bool { hero.carded && !hero.leading && hero.hasMark }
+
     private var heroBody: some View {
+        HStack(alignment: .top, spacing: 14) {
+            if markBeside {
+                RoomMarkView(mark: hero.mark, onTap: onTap, size: 48)
+            }
+            heroText
+        }
+        .frame(maxWidth: .infinity, alignment: hero.leading ? .leading : .center)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 16)
+    }
+
+    private var heroText: some View {
         VStack(alignment: hero.leading || hero.carded ? .leading : .center, spacing: 10) {
             if hero.carded, !hero.noun.isEmpty {
                 Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
             }
-            if hero.hasMark {
+            if hero.hasMark, !markBeside {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 64 : 56)
             }
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
             }
             Text(hero.title)
-                .kitType(.hero)
+                .kitType(markBeside ? .key : .hero)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(hero.leading ? .leading : .center)
                 .accessibilityAddTraits(.isHeader)
@@ -517,9 +531,6 @@ struct RoomHeroBlock: View {
             }
             .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity, alignment: hero.leading ? .leading : .center)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 16)
     }
 }
 

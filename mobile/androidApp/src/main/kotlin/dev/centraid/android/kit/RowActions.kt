@@ -82,6 +82,16 @@ public data class KitRowAction(
     }
 }
 
+/**
+ * The long-press menu in the order the menu itself gives. An action of the same name takes its place in that order;
+ * one the menu leaves out stays first, except a red one, which goes last.
+ */
+internal fun menuOrdered(actions: List<KitRowAction>, labels: List<String>): List<KitRowAction> {
+    val (listed, extra) = actions.partition { it.label in labels }
+    val (last, first) = extra.partition { it.tone == KitRowAction.Tone.Red }
+    return first + listed.sortedBy { labels.indexOf(it.label) } + last
+}
+
 /** A row a long press lifts, to drag it to a new place. */
 public class RowLift(val onDrag: (Float) -> Unit, val onDrop: () -> Unit)
 
@@ -127,6 +137,7 @@ public fun KitSwipeRow(
     menuOnLongPress: Boolean = true,
     /** Long press and drag moves the row; long press alone still opens the menu. */
     lift: RowLift? = null,
+    menuActions: List<KitRowAction> = actions,
     content: @Composable () -> Unit,
 ) {
     if (actions.isEmpty()) {
@@ -185,7 +196,7 @@ public fun KitSwipeRow(
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
                 .background(LocalRowGround.current ?: Surface.card)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
-                .semantics { customActions = actions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
+                .semantics { customActions = menuActions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     enabled = swipeActions.isNotEmpty(),
@@ -237,7 +248,7 @@ public fun KitSwipeRow(
         ) {
             content()
             KitMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
-                actions.forEach { action ->
+                menuActions.forEach { action ->
                     KitMenuItem(
                         text = {
                             Text(

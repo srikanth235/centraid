@@ -57,7 +57,7 @@ public object CentraidCatalog {
         NativeApp(id = "calendar", name = "Calendar", desc = "Your events and invites.", iconKey = "Calendar", colorKey = "forest"),
         NativeApp(id = "reminders", name = "Reminders", desc = "Your tasks and lists.", iconKey = "Todo", colorKey = "pine"),
         NativeApp(id = "money", name = "Money", desc = "Spending, targets and cash flow.", iconKey = "Coin", colorKey = "indigo"),
-        NativeApp(id = "health", name = "Health", desc = "Daily totals and workouts from your phone.", iconKey = "Activity", colorKey = "olive"),
+        NativeApp(id = "health", name = "Health", desc = "Daily totals and workouts from your phone.", iconKey = "HeartFilled", colorKey = "olive"),
     )
 
     /** By id, for the header that names one app. */

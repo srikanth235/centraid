@@ -47,6 +47,18 @@ class KitSwipeRowTest {
         }
     }
 
+    @Test
+    fun theMenuKeepsItsOwnOrderAndTheSwipeKeepsIts() {
+        val swipes = listOf(
+            KitRowAction("star", "Star", KitRowAction.Tone.Amber) {},
+            KitRowAction("trash", "Move to trash", KitRowAction.Tone.Red) {},
+        )
+        val menu = listOf("Open", "Star", "Share", "Move to trash")
+        val all = swipes + menu.filter { it == "Open" || it == "Share" }.map { KitRowAction(it, it, menuOnly = true) {} }
+        assertEquals(menu, menuOrdered(all, menu).map { it.label })
+        assertEquals(listOf("Star", "Open", "Move to trash"), menuOrdered(swipes + KitRowAction("Open", "Open") {}, listOf("Open")).map { it.label })
+    }
+
     private fun swipeBy(fraction: Float, millis: Long) {
         rule.onNodeWithTag("swipe").performTouchInput {
             val y = centerY

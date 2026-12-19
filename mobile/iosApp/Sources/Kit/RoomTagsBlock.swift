@@ -115,36 +115,64 @@ struct RoomTagChip: View {
 struct KitWrapLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
+    var baselineAligned = false
+
+    private struct Item {
+        let size: CGSize
+        let baseline: CGFloat
+    }
+
+    private func item(_ subview: LayoutSubview) -> Item {
+        let size = subview.sizeThatFits(.unspecified)
+        let baseline = baselineAligned ? subview.dimensions(in: ProposedViewSize(size))[.firstTextBaseline] : 0
+        return Item(size: size, baseline: baseline)
+    }
+
+    private func lineSize(_ items: [Item]) -> (ascent: CGFloat, height: CGFloat) {
+        guard baselineAligned else { return (0, items.map(\.size.height).max() ?? 0) }
+        let ascent = items.map(\.baseline).max() ?? 0
+        let descent = items.map { $0.size.height - $0.baseline }.max() ?? 0
+        return (ascent, ascent + descent)
+    }
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [[(index: Int, item: Item)]] {
+        var rows: [[(index: Int, item: Item)]] = [[]]
+        var x: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let measured = item(subview)
+            if x > 0, x + measured.size.width > width {
+                rows.append([])
+                x = 0
+            }
+            rows[rows.count - 1].append((index, measured))
+            x += measured.size.width + spacing
+        }
+        return rows
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                y += lineHeight + lineSpacing
-                x = 0
-                lineHeight = 0
-            }
-            x += size.width + spacing
-            widest = max(widest, x - spacing)
-            lineHeight = max(lineHeight, size.height)
+        var widest: CGFloat = 0, height: CGFloat = 0
+        for (row, line) in lines(subviews, width: width).enumerated() {
+            if line.isEmpty { continue }
+            height += (row > 0 ? lineSpacing : 0) + lineSize(line.map(\.item)).height
+            widest = max(widest, line.map(\.item.size.width).reduce(0, +) + spacing * CGFloat(line.count - 1))
         }
-        return CGSize(width: proposal.width ?? widest, height: y + lineHeight)
+        return CGSize(width: proposal.width ?? widest, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                y += lineHeight + lineSpacing
-                x = bounds.minX
-                lineHeight = 0
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            if line.isEmpty { continue }
+            let measure = lineSize(line.map(\.item))
+            var x = bounds.minX
+            for (index, measured) in line {
+                let top = baselineAligned ? measure.ascent - measured.baseline : 0
+                subviews[index].place(at: CGPoint(x: x, y: y + top), proposal: ProposedViewSize(measured.size))
+                x += measured.size.width + spacing
             }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+            y += measure.height + lineSpacing
         }
     }
 }

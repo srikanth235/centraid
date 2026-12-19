@@ -103,6 +103,13 @@ internal object HealthFollowReader {
         return intent.resolveActivity(context.packageManager) != null
     }
 
+    suspend fun ask(permissions: Set<String>, request: suspend (Set<String>) -> Set<String>): Set<String>? =
+        try {
+            request(permissions)
+        } catch (_: android.content.ActivityNotFoundException) {
+            null
+        }
+
     suspend fun granted(context: Context): Set<String>? {
         if (!available(context)) return null
         return runCatching { HealthConnectClient.getOrCreate(context, HEALTH_CONNECT_PROVIDER).permissionController.getGrantedPermissions() }

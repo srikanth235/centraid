@@ -71,7 +71,7 @@ private struct RoomHealthMetricCard: View {
     }
 
     private var figure: some View {
-        KitWrapLayout(spacing: 4, lineSpacing: 2) { parts }
+        KitWrapLayout(spacing: 4, lineSpacing: 2, baselineAligned: true) { parts }
     }
 
     @ViewBuilder private var parts: some View {
@@ -85,7 +85,6 @@ private struct RoomHealthMetricCard: View {
                     Text(part.text)
                         .kitType(metric.wide ? .title : .section)
                         .kitStrong()
-                        .monospacedDigit()
                         .foregroundStyle(Surface.ink)
                 }
             }
@@ -93,7 +92,6 @@ private struct RoomHealthMetricCard: View {
             Text(metric.value)
                 .kitType(metric.wide ? .title : .section)
                 .kitStrong()
-                .monospacedDigit()
                 .foregroundStyle(Surface.ink)
         }
         if !metric.unit.isEmpty {

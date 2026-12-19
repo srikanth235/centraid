@@ -1,6 +1,9 @@
 package dev.centraid.android.health
 
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import dev.centraid.android.kit.AppMark
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -13,10 +16,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
@@ -45,29 +46,40 @@ public class HealthConnectRationaleActivity : ComponentActivity() {
                             .fillMaxSize()
                             .background(Surface.page)
                             .safeDrawingPadding()
-                            .padding(horizontal = 20.dp, vertical = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 20.dp),
                     ) {
-                        Spacer(Modifier.height(24.dp))
-                        AppMark("health", size = 64.dp)
-                        KitText(KitWords.HEALTH_CONNECT_RATIONALE_TITLE, KitType.Hero, Surface.ink)
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Surface.card, RoundedCornerShape(KitGeometry.RADIUS))
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            KitText(KitWords.FIRST_OPEN_HEALTH_CONNECT, KitType.Row, Surface.ink)
-                            KitText(KitWords.FOLLOW_HEALTH_NOTE, KitType.Row, Surface.meta)
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            Row(
+                                Modifier.padding(top = 24.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                AppMark("health", size = 44.dp, radius = 14.dp)
+                                KitText(
+                                    KitWords.HEALTH_CONNECT_RATIONALE_TITLE,
+                                    KitType.Title,
+                                    Surface.ink,
+                                    Modifier.weight(1f),
+                                )
+                            }
+                            Column(
+                                Modifier
+                                    .padding(top = 16.dp)
+                                    .fillMaxWidth()
+                                    .background(Surface.card, RoundedCornerShape(KitGeometry.RADIUS))
+                                    .border(1.dp, Surface.border, RoundedCornerShape(KitGeometry.RADIUS))
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                KitText(KitWords.FIRST_OPEN_HEALTH_CONNECT, KitType.Key, Surface.ink)
+                                KitText(KitWords.FOLLOW_HEALTH_NOTE, KitType.Row, Surface.body)
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
-                        // Small and trailing, as the board draws it.
                         InkButton(
                             label = KitWords.HEALTH_CONNECT_RATIONALE_CONTINUE,
                             testTag = "health-connect-rationale-continue",
-                            modifier = Modifier.align(Alignment.End).width(160.dp),
-                            onPress = ::returnToHealthMore,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 16.dp),
+                            onPress = ::returnToHealth,
                         )
                     }
                 }
@@ -75,11 +87,11 @@ public class HealthConnectRationaleActivity : ComponentActivity() {
         }
     }
 
-    private fun returnToHealthMore() {
+    private fun returnToHealth() {
         startActivity(
             Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("centraid://open/health/more"),
+                Uri.parse("centraid://open/health"),
                 this,
                 MainActivity::class.java,
             ).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
