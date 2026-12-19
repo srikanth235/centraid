@@ -188,7 +188,7 @@ struct RoomView: View {
     }
 
     /// CHAT'S SETTINGS PAGE draws the board's bar: a round back key, the title small and centred.
-    private var compactBar: Bool { room.kind == .pushedPage && room.key.hasPrefix("chat/") }
+    private var compactBar: Bool { room.kind == .pushedPage && (room.key.hasPrefix("chat/") || (room.hasHeader && room.header.small)) }
 
     private var heroFirst: Bool {
         guard case .ready(let ready)? = room.state, case .hero? = ready.blocks.first?.kind else { return false }
@@ -767,15 +767,22 @@ struct RoomView: View {
         VStack(alignment: .leading, spacing: 8) {
             if !room.footCaption.isEmpty {
                 Text(room.footCaption)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(room.footIntro ? .key : .meta)
+                    .foregroundStyle(room.footIntro ? Surface.ink : Surface.meta)
                     .accessibilityIdentifier("room-foot-caption")
+            }
+            if room.footIntro, !room.footNote.isEmpty {
+                Text(room.footNote)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.meta)
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("room-foot-note")
             }
             KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
                 callbacks.tap(room.foot.selectorID)
             }
             .disabled(!room.foot.enabled)
-            if !room.footNote.isEmpty {
+            if !room.footIntro, !room.footNote.isEmpty {
                 Text(room.footNote)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)

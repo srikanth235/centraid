@@ -327,60 +327,55 @@ impl RoomScreen for PhotoEditor {
         });
         let mut content = vec![
             crop,
-            blocks::choice_block(blocks::choice(
-                &mut b.sel,
-                "edit/ratio",
-                &words::edit_crop(EN),
-                wire::RoomChoiceStyle::Segmented,
-                false,
-                [
-                    ("original", Ratio::Original),
-                    ("square", Ratio::Square),
-                    ("three-two", Ratio::ThreeTwo),
-                ]
-                .into_iter()
-                .map(|(id, ratio)| blocks::option(id, &ratio.name(), self.plan.ratio == ratio))
-                .collect(),
-                "ratio",
-            )),
+            blocks::choice_block(wire::RoomChoice {
+                tinted: true,
+                ..blocks::choice(
+                    &mut b.sel,
+                    "edit/ratio",
+                    "",
+                    wire::RoomChoiceStyle::Segmented,
+                    false,
+                    [
+                        ("original", Ratio::Original),
+                        ("square", Ratio::Square),
+                        ("three-two", Ratio::ThreeTwo),
+                    ]
+                    .into_iter()
+                    .map(|(id, ratio)| blocks::option(id, &ratio.name(), self.plan.ratio == ratio))
+                    .collect(),
+                    "ratio",
+                )
+            }),
         ];
         let status = self.plan.status();
         if !status.is_empty() {
-            content.push(blocks::prose(&status));
+            content.push(blocks::strong(&status));
         }
         content.push(slider);
-        let mut tools = vec![
-            blocks::row(
+        let tools = vec![
+            blocks::action(
                 &mut b.sel,
                 "edit/rotate",
                 &words::edit_rotate(EN),
+                "Refresh",
                 Handler::Tag("rotate".to_owned()),
-            )
-            .mark(blocks::glyph_mark("Refresh", "photos"))
-            .into_block(),
-            blocks::row(
+            ),
+            blocks::action(
                 &mut b.sel,
                 "edit/flip",
                 &words::edit_flip(EN),
+                "Flip",
                 Handler::Tag("flip".to_owned()),
-            )
-            .into_block(),
-        ];
-        tools.push(
-            blocks::row(
+            ),
+            blocks::action(
                 &mut b.sel,
                 "edit/reset",
                 &words::edit_reset(EN),
+                "Reset",
                 Handler::Tag("reset".to_owned()),
-            )
-            .mark(blocks::glyph_mark("Reset", "photos"))
-            .into_block(),
-        );
-        content.push(
-            blocks::section(&mut b.sel, "edit/tools", "")
-                .blocks(tools)
-                .into_block(),
-        );
+            ),
+        ];
+        content.push(blocks::key_row(tools));
         content.push(blocks::prose(&words::edit_explanation(EN)));
         let local = capture_local(b.door, &photo);
         if !local.stamp.is_empty() {
@@ -390,7 +385,7 @@ impl RoomScreen for PhotoEditor {
             )));
         }
 
-        room(wire::RoomKind::Editor, &self.key())
+        let mut built = room(wire::RoomKind::Editor, &self.key())
             .title(&title)
             .back(&mut b.sel, &words::title(EN))
             .key(
@@ -402,7 +397,13 @@ impl RoomScreen for PhotoEditor {
                 Handler::Tag("save".to_owned()),
             )
             .ready(content)
-            .build()
+            .build();
+        if let Some(header) = built.header.as_mut() {
+            for key in &mut header.keys {
+                key.enabled = self.plan.edited();
+            }
+        }
+        built
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

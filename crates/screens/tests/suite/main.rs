@@ -43,6 +43,7 @@ mod person_edit_form;
 mod person_links;
 mod photo_delete_choice;
 mod photo_info_card;
+mod photo_picker_editor;
 mod photos_selection_album;
 mod promise_support;
 mod reminders_capture;

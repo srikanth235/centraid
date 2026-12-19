@@ -224,12 +224,14 @@ struct KitSegmented<Key: Hashable>: View {
     let selected: Key
     var identifier: String = ""
     var fills = false
+    var tinted = false
     /// The id a segment carries after the track's own: the label, lower-cased, unless the caller
     /// has a stabler word (a machine key).
     var segmentID: (Key, String) -> String = { _, label in label.lowercased() }
     let onSelect: (Key) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appAccent) private var accent
 
     private var stacked: Bool { fills && dynamicTypeSize >= Theme.reflowSize }
 
@@ -262,7 +264,7 @@ struct KitSegmented<Key: Hashable>: View {
             Text(label)
                 .kitType(.row)
                 .kitStrong(active)
-                .foregroundStyle(active ? Surface.ink : Surface.body)
+                .foregroundStyle(active ? (tinted ? accent.text : Surface.ink) : Surface.body)
                 .lineLimit(fills && !stacked ? 2 : 1)
                 .modifier(HoldWhenSharing(holds: !fills || stacked))
                 .multilineTextAlignment(.center)

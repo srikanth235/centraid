@@ -625,6 +625,15 @@ internal fun PhotoZoomBar(
     }
 }
 
+internal enum class PickerMark { None, Open, Chosen, Existing }
+
+internal fun pickerMark(picker: Boolean, selected: Boolean, existing: Boolean): PickerMark = when {
+    existing -> PickerMark.Existing
+    !picker -> PickerMark.None
+    selected -> PickerMark.Chosen
+    else -> PickerMark.Open
+}
+
 @Composable
 private fun PhotoTileCell(
     tile: RoomPhotoTile,
@@ -641,6 +650,7 @@ private fun PhotoTileCell(
     }
     val scrim = centraidColor("stage").copy(alpha = 0.72f)
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }
+    val mark = pickerMark(picker, tile.selected, tile.existing)
 
     Box(
         modifier
@@ -702,7 +712,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.existing) 36.dp else 6.dp)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected) 36.dp else 6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(Surface.card.copy(alpha = 0.8f))
@@ -713,21 +723,24 @@ private fun PhotoTileCell(
             }
         }
 
-        if (tile.existing) {
+        if (mark == PickerMark.Existing) {
             Box(Modifier.matchParentSize().background(Surface.page.copy(alpha = 0.55f)).testTag("${tile.selector_id}-existing"))
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .size(24.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
-                    .background(Surface.meta),
+                    .background(Color.White),
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Check", tint = Surface.page, size = 13.dp)
+                CentraidIcon("Check", tint = Surface.meta, size = 13.dp)
             }
         }
-        if (picker && !tile.selected && !tile.existing) {
+        if (mark == PickerMark.Chosen) {
+            Box(Modifier.matchParentSize().border(4.dp, accent.fill).testTag("${tile.selector_id}-frame"))
+        }
+        if (mark == PickerMark.Open) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)

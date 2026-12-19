@@ -133,6 +133,7 @@ public fun KitSegmented(
     selected: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    tinted: Boolean = false,
 ) {
     val track = RoundedCornerShape(12.dp)
     val chip = RoundedCornerShape(10.dp)
@@ -165,7 +166,7 @@ public fun KitSegmented(
                 Text(
                     label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal),
-                    color = if (lit) Surface.ink else Surface.body,
+                    color = if (lit) (if (tinted) appAccent().text else Surface.ink) else Surface.body,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,

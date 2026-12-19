@@ -179,6 +179,7 @@ pub fn choice(
             multiple: false,
             options,
             mark: None,
+            tinted: false,
         }),
     )
 }

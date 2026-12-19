@@ -125,6 +125,7 @@ import dev.centraid.android.R
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import centraid.core.v1.RoomShare
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomActions
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitProgressBar
@@ -945,6 +946,7 @@ internal fun RoomRowBlock(
     // A boxed row is a rounded block of its own, tinted by its hue.
     val ground = when (row.box_hue) {
         "" -> null
+        "card" -> Surface.card
         "neutral" -> if (LocalOnPlainPage.current) Surface.fill else Surface.card
         "amber" -> StateColor.Amber.tint
         else -> hueColor(row.box_hue).copy(alpha = 0.14f).compositeOver(Surface.page)
@@ -953,7 +955,7 @@ internal fun RoomRowBlock(
     val modifier = if (ground == null) {
         modifier
     } else {
-        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current) 24.dp else 16.dp)).background(ground)
+        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current && row.box_hue != "card") 24.dp else 16.dp)).background(ground)
     }
     CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
         if (swipeActions.isNotEmpty()) {
@@ -1048,6 +1050,36 @@ internal fun RoomActionsBlock(
                         Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
                     }
                 }
+            }
+        }
+        return
+    }
+    if (pills.keys && pills.actions.isNotEmpty()) {
+        val stacked = rememberLargestText()
+        val accent = appAccent()
+        val keyOf: @Composable (RoomAction, Modifier) -> Unit = { action, keyModifier ->
+            Row(
+                keyModifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Surface.card)
+                    .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                    .testTag(action.selector_id.ifEmpty { "key" }),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = accent.text, size = 18.dp)
+                KitText(action.label, KitType.Row, Surface.ink)
+            }
+        }
+        if (stacked) {
+            Column(pillModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pills.actions.forEach { keyOf(it, Modifier.fillMaxWidth()) }
+            }
+        } else {
+            Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pills.actions.forEach { keyOf(it, Modifier.weight(1f)) }
             }
         }
         return
@@ -1324,6 +1356,7 @@ internal fun RoomChoiceBlock(
                         },
                         testTag = "kit-segment",
                         pairs = LocalAppAccentId.current.removePrefix("app.") == "health",
+                        tinted = choice.tinted,
                         onPick = pick,
                     )
                 } else {
@@ -1331,6 +1364,7 @@ internal fun RoomChoiceBlock(
                         options = choice.options.map { it.id to it.label },
                         selected = selected,
                         onSelect = pick,
+                        tinted = choice.tinted,
                     )
                 }
             }
@@ -1789,6 +1823,23 @@ internal fun RoomProseBlock(
         Modifier
             .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
             .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
+    }
+    if (prose.lead.isNotEmpty()) {
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(28.dp).background(Surface.fill, CircleShape), contentAlignment = Alignment.Center) {
+                CentraidIcon(prose.lead, tint = Surface.meta, size = 14.dp)
+            }
+            KitText(prose.text, KitType.Row, Surface.meta, Modifier.weight(1f))
+        }
+        return
+    }
+    if (prose.strong) {
+        KitText(prose.text, KitType.Key, Surface.ink, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag))
+        return
     }
     if (prose.quiet) {
         KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag))

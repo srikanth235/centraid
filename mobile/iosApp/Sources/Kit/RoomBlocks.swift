@@ -543,6 +543,37 @@ struct RoomActionsBlock: View {
     private var asRound: Bool { pills.round && !pills.actions.isEmpty }
     @Environment(\.appAccent) private var tonalAccent
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isLargestText) private var largestText
+
+    private var keysBody: some View {
+        let layout = largestText ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            ForEach(pills.actions, id: \.selectorID) { action in
+                Button { onTap(action.selectorID) } label: {
+                    HStack(spacing: 6) {
+                        if !action.icon.isEmpty {
+                            CentraidIconView(iconKey: action.icon, tint: tonalAccent.text, size: 18)
+                        }
+                        Text(action.label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Surface.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.enabled)
+                .accessibilityLabel(action.label)
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
+    }
 
     /// ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
     private var roundBody: some View {
@@ -588,7 +619,9 @@ struct RoomActionsBlock: View {
     }
 
     var body: some View {
-        if asRound {
+        if pills.keys && !pills.actions.isEmpty {
+            keysBody
+        } else if asRound {
             roundBody
         } else if pills.toolbar && !pills.actions.isEmpty {
             toolbar
@@ -916,7 +949,7 @@ private struct RoomRowBox: ViewModifier {
         } else {
             content
                 .background(
-                    hueKey == "neutral" ? Surface.card
+                    hueKey == "neutral" || hueKey == "card" ? Surface.card
                         : hueKey == "amber" ? StateColor.amber.tint
                         : (KitHue.color(hueKey, scheme: scheme) ?? accent.fill).opacity(0.14)
                 )
@@ -1689,6 +1722,7 @@ struct RoomChoiceBlock: View {
                     selected: selectedID,
                     identifier: choice.selectorID,
                     fills: true,
+                    tinted: choice.tinted,
                     segmentID: { id, _ in id },
                     onSelect: { pick($0) }
                 )
@@ -2188,7 +2222,26 @@ struct RoomProseBlock: View {
     @Environment(\.proseCard) private var card
 
     var body: some View {
-        if prose.quiet {
+        if !prose.lead.isEmpty {
+            HStack(spacing: 10) {
+                CentraidIconView(iconKey: prose.lead, tint: Surface.meta, size: 14)
+                    .frame(width: 28, height: 28)
+                    .background(Surface.fill, in: Circle())
+                Text(prose.text)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.meta)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.vertical, 4)
+        } else if prose.strong {
+            Text(prose.text)
+                .kitType(.key)
+                .foregroundStyle(Surface.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 4)
+        } else if prose.quiet {
             Text(prose.text)
                 .kitType(.row)
                 .foregroundStyle(Surface.meta)

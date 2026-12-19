@@ -63,6 +63,8 @@ message Room {
   string foot_note = 63;
   // The page is drawn on the plain page colour, the chat canvas, not the card page's.
   bool plain_page = 64;
+  // The caption leads in bold and the note follows it, both above the foot button (the album picker's count).
+  bool foot_intro = 65;
 }
 
 message RoomActionBar {
@@ -112,6 +114,8 @@ message RoomHeader {
   // A sheet's small mark, drawn left of its left-aligned title with the dismiss key at the right
   // (Your courtyard). Absent on every other sheet, whose title is centred between its keys.
   CourtyardMark mark = 14;
+  // A sheet-sized title on a pushed page: a round back chip and the 20/600 rung, the line under it.
+  bool small = 15;
 }
 
 message RoomCrumb {
@@ -657,6 +661,8 @@ message RoomActions {
   // One icon toolbar: the glyphs evenly spaced on one bar, a set one (`primary`) in the accent, the
   // words kept for a screen reader.
   bool toolbar = 4;
+  // White keys of equal width in one row, each with its glyph in the app's tint, stacked at the largest text (the editor's Rotate, Flip, Reset).
+  bool keys = 5;
 }
 
 message RoomAction {
@@ -1031,6 +1037,8 @@ message RoomChoice {
   repeated RoomOption options = 5;
   // A tile leading a menu choice drawn as a row of its own (Settings' Lock Locker).
   RoomMark mark = 6;
+  // The chosen segment reads in the app's tint rather than ink (the editor's crop ratio).
+  bool tinted = 7;
 }
 
 enum RoomTextKind {
@@ -1284,6 +1292,10 @@ message RoomProse {
   bool centred = 7;
   // An empty section's line: the row type in the meta colour, as an attachments list's "No attachments".
   bool quiet = 8;
+  // A small round check chip before the line, in the meta colour (a picker's "Already in this album").
+  string lead = 9;
+  // The line in the row's semibold ink (the editor's summary of what changed).
+  bool strong = 10;
 }
 
 enum RoomRichLineKind {

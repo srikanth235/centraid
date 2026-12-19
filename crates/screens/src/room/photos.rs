@@ -2277,10 +2277,13 @@ impl RoomScreen for EditedCopyPage {
             Handler::Tag("choose".to_owned()),
         )
         .chevron()
+        .strong_title()
+        .boxed("card")
         .into_block();
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))
             .subtitle(&photo.title)
+            .small()
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![blocks::prose(&words::edited_copy_body(EN)), action])
             .build()
@@ -2786,7 +2789,7 @@ impl RoomScreen for AddPhotosToAlbum {
                     (
                         Handler::Tag("already".to_owned()),
                         format!("{label}, {}", words::picker_already(EN)),
-                        true,
+                        false,
                     )
                 } else {
                     (
@@ -2817,7 +2820,7 @@ impl RoomScreen for AddPhotosToAlbum {
                 String::new()
             };
             if any_already {
-                content.push(blocks::prose(&words::picker_already(EN)));
+                content.push(blocks::legend("Check", &words::picker_already(EN)));
             }
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
                 zoom: wire::RoomPhotoZoom::Unspecified as i32,
@@ -2836,7 +2839,9 @@ impl RoomScreen for AddPhotosToAlbum {
             }
         }
         let chosen = b.ui.picked_count() as u64;
-        let frame = room(wire::RoomKind::Sheet, &self.key()).title(&title);
+        let frame = room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .back(&mut b.sel, &shared::kit_cancel(EN));
         let frame = if chosen > 0 {
             let add = blocks::action(
                 &mut b.sel,
@@ -2848,6 +2853,7 @@ impl RoomScreen for AddPhotosToAlbum {
             frame
                 .foot(add)
                 .foot_text(&words::picker_chosen(EN, chosen), &words::picker_note(EN))
+                .foot_intro()
         } else {
             frame
         };

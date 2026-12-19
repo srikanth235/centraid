@@ -23,4 +23,11 @@ final class PhotoVideoTests: XCTestCase {
         XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: true, neighbours: 5))
         XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 1))
     }
+
+    func testAPickerTileIsFadedChosenOrOpen() {
+        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: true, existing: true), .existing)
+        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: true, existing: false), .chosen)
+        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: false, existing: false), .open)
+        XCTAssertEqual(PhotoGridMath.pickerMark(picker: false, selected: true, existing: false), .none)
+    }
 }

@@ -2,6 +2,12 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import dev.centraid.android.kit.kitCard
+import dev.centraid.design.CentraidScale
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -62,6 +68,8 @@ import kotlin.math.sin
 
 private data class CropBox(val x: Float, val y: Float, val w: Float, val h: Float)
 
+private val CROP_STAGE = Color(0xFF2E4F2A)
+
 private const val CROP_MIN_HEIGHT_DP = 240
 private const val CROP_ARM_DP = 18
 private const val STRAIGHTEN_LIMIT = 15
@@ -117,9 +125,9 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
         modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("block-photo-crop"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!crop.slider_only) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (!crop.slider_only) BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
             val widthPx = constraints.maxWidth.toFloat()
-            val inset = with(density) { KitGeometry.GUTTER.toPx() }
+            val inset = with(density) { 12.dp.toPx() }
             val minHeight = with(density) { CROP_MIN_HEIGHT_DP.dp.toPx() }
             // The controls under the canvas stay on screen.
             val tallest = with(density) { (LocalConfiguration.current.screenHeightDp * 0.45f).dp.toPx() }
@@ -169,6 +177,8 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                 Modifier
                     .fillMaxWidth()
                     .height(with(density) { heightPx.toDp() })
+                    .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
+                    .background(CROP_STAGE)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
@@ -229,20 +239,33 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
             }
         }
         if (!crop.slider_only && crop.hint.isNotEmpty()) {
-            KitText(crop.hint, KitType.Meta, Surface.meta, Modifier.padding(horizontal = KitGeometry.GUTTER))
+            Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
+                KitText(crop.hint, KitType.Meta, Surface.meta)
+            }
         }
         if (crop.straighten_label.isNotEmpty()) Column(
-            Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KitGeometry.GUTTER)
+                .kitCard()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            KitText(crop.straighten_label, KitType.Meta, Surface.body)
+            KitText(crop.straighten_label, KitType.Row, Surface.ink)
             Slider(
                 value = straighten,
                 onValueChange = { straighten = it.roundToInt().toFloat() },
                 onValueChangeFinished = { send(committed, straighten.roundToInt()) },
                 valueRange = -STRAIGHTEN_LIMIT.toFloat()..STRAIGHTEN_LIMIT.toFloat(),
                 steps = STRAIGHTEN_LIMIT * 2 - 1,
-                colors = SliderDefaults.colors(thumbColor = appAccent().fill),
+                thumb = {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .background(Surface.card, CircleShape)
+                            .border(1.dp, Surface.border, CircleShape),
+                    )
+                },
                 // Straighten has its zero in the middle, so the fill grows from there.
                 track = {
                     val fill = appAccent().fill

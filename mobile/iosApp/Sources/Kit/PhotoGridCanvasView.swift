@@ -83,7 +83,15 @@ struct PhotoFootKey: PreferenceKey {
     }
 }
 
+enum PickerMark { case none, open, chosen, existing }
+
 enum PhotoGridMath {
+    static func pickerMark(picker: Bool, selected: Bool, existing: Bool) -> PickerMark {
+        if existing { return .existing }
+        if !picker { return .none }
+        return selected ? .chosen : .open
+    }
+
     static func barsHidden(chromeHidden: Bool, detailsOpen: Bool, slideshow: Bool) -> Bool {
         chromeHidden && !detailsOpen && !slideshow
     }
@@ -640,7 +648,7 @@ private struct PhotoTileView: View {
 
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
 
-    private var ringed: Bool { picker && !tile.selected && !tile.existing }
+    private var mark: PickerMark { PhotoGridMath.pickerMark(picker: picker, selected: tile.selected, existing: tile.existing) }
 
     var body: some View {
         Button {
@@ -696,25 +704,25 @@ private struct PhotoTileView: View {
                 .padding(6)
             }
             .overlay(alignment: .topTrailing) {
-                if tile.existing {
+                if mark == .existing {
                     CentraidIconView(iconKey: "Check", tint: Surface.meta, size: 12)
                         .frame(width: 22, height: 22)
                         .background(Color.white, in: Circle())
                         .padding(6)
-                } else if picker, tile.selected {
+                } else if mark == .chosen {
                     CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
                         .frame(width: 22, height: 22)
                         .background(accent.fill, in: Circle())
                         .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
                         .padding(6)
-                } else if ringed {
+                } else if mark == .open {
                     Circle().strokeBorder(Color.white, lineWidth: 2)
                         .frame(width: 22, height: 22)
                         .padding(6)
                 }
             }
             .overlay {
-                if picker, tile.selected, !tile.existing {
+                if mark == .chosen {
                     Rectangle().strokeBorder(accent.fill, lineWidth: 4)
                 }
             }
