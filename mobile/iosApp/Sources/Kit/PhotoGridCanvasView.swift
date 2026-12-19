@@ -728,7 +728,7 @@ private struct PhotoViewerView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var zoomScale: CGFloat = 1
-    @State private var gestureScale: CGFloat = 1
+    @GestureState private var gestureScale: CGFloat = 1
     @State private var panOffset: CGSize = .zero
     @State private var dragStartOffset: CGSize = .zero
     @State private var dismissDrag: CGFloat = 0
@@ -811,10 +811,11 @@ private struct PhotoViewerView: View {
             .task(id: "\(callbacks.photoScope)|\(viewer.hasCurrent && viewer.current.kind == .video)|\(currentRef)") {
                 releaseVideo()
                 guard viewer.hasCurrent, viewer.current.kind == .video, !currentRef.isEmpty,
-                      let resolve = callbacks.videoPath,
-                      let path = await resolve(currentRef), !Task.isCancelled
+                      let resolve = callbacks.videoSource,
+                      let location = await resolve(currentRef),
+                      let item = await PhotoVideoModel.playerItem(for: location), !Task.isCancelled
                 else { return }
-                video = PhotoVideoModel(path: path)
+                video = PhotoVideoModel(item: item)
             }
             .onDisappear { releaseVideo() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -883,6 +884,7 @@ private struct PhotoViewerView: View {
             .scaleEffect(effectiveScale)
             .offset(panOffset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .contentShape(Rectangle())
             .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_PHOTO : alt)
             .accessibilityValue(position)
@@ -896,13 +898,12 @@ private struct PhotoViewerView: View {
             }
             .gesture(
                 MagnifyGesture()
-                    .onChanged { value in
-                        gestureScale = value.magnification
+                    .updating($gestureScale) { value, state, _ in
+                        state = value.magnification
                     }
                     .onEnded { value in
                         let next = PhotoGridMath.clampZoomScale(zoomScale * value.magnification)
                         zoomScale = next
-                        gestureScale = 1
                         panOffset = PhotoGridMath.clampPanOffset(panOffset, scale: next, viewport: size)
                         dragStartOffset = panOffset
                     }
@@ -1003,6 +1004,15 @@ private struct PhotoViewerView: View {
                     .accessibilityIdentifier(viewer.originalLoad.selectorID)
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
+            if !viewer.originalError.isEmpty {
+                Text(viewer.originalError)
+                    .kitType(.meta)
+                    .foregroundStyle(StateColor.red.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .accessibilityIdentifier("photo-viewer-original-error")
             }
             HStack(spacing: 12) {
                 if let lead = verbs.first {
@@ -1129,7 +1139,6 @@ private struct PhotoViewerView: View {
 
     private func resetZoom() {
         zoomScale = 1
-        gestureScale = 1
         panOffset = .zero
         dragStartOffset = .zero
     }

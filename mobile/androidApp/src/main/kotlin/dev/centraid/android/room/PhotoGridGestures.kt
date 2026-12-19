@@ -208,15 +208,17 @@ internal fun PhotoStrip(
     onPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val small = 48.dp
-    val large = 58.dp
+    val small = 22.dp
+    val smallHeight = 50.dp
+    val large = 56.dp
+    val largeHeight = 62.dp
     val gap = 4.dp
     val density = LocalDensity.current
     val smallPx = with(density) { small.toPx() }
     val largePx = with(density) { large.toPx() }
     val gapPx = with(density) { gap.toPx() }
     val currentAt = items.indexOfFirst { it.current }.coerceAtLeast(0)
-    BoxWithConstraints(modifier.height(large).testTag("photo-viewer-strip")) {
+    BoxWithConstraints(modifier.height(largeHeight).testTag("photo-viewer-strip")) {
         val viewportPx = with(density) { maxWidth.toPx() }
         val before = currentAt * (smallPx + gapPx)
         val shift = viewportPx / 2 - before - largePx / 2
@@ -256,7 +258,7 @@ internal fun PhotoStrip(
                 Box(
                     Modifier
                         .width(side)
-                        .height(if (item.current) large else 48.dp)
+                        .height(if (item.current) largeHeight else smallHeight)
                         .clip(RoundedCornerShape(6.dp))
                         .background(tint.copy(alpha = 0.28f))
                         .then(

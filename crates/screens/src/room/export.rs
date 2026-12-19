@@ -85,7 +85,7 @@ pub fn copy(text: &str, done_words: &str) -> Outcome {
 }
 
 pub fn download_original(e: &mut Event<'_>, blob: &str) -> Outcome {
-    fetch_original(e, blob)
+    fetch_original(e, blob).unwrap_or_else(|sentence| Outcome::refuse(&sentence))
 }
 
 pub fn ask(command: &str, input: Value, reason: &str) -> Outcome {
@@ -270,31 +270,31 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     None
 }
 
-fn fetch_original(e: &mut Event<'_>, blob: &str) -> Outcome {
+pub fn fetch_original(e: &mut Event<'_>, blob: &str) -> Result<Outcome, String> {
     let Some(content_hash) = decode_hash(blob) else {
-        return Outcome::refuse(&shared::original_unavailable(EN));
+        return Err(shared::original_unavailable(EN));
     };
-    let response = match e.door.call(&wire::Request {
-        kind: Some(wire::request::Kind::FetchOriginal(
-            wire::FetchOriginalRequest { content_hash },
-        )),
-    }) {
-        Ok(response) => response,
-        Err(_) => return Outcome::refuse(&shared::original_unavailable(EN)),
-    };
+    let response = e
+        .door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::FetchOriginal(
+                wire::FetchOriginalRequest { content_hash },
+            )),
+        })
+        .map_err(|_| shared::original_unavailable(EN))?;
     let Some(wire::response::Kind::FetchOriginal(fetched)) = response.kind else {
-        return Outcome::refuse(&shared::original_unavailable(EN));
+        return Err(shared::original_unavailable(EN));
     };
     match wire::FetchOutcome::try_from(fetched.outcome) {
         Ok(wire::FetchOutcome::Landed) if !fetched.path.is_empty() => {
-            Outcome::say(&shared::original_downloaded(EN))
+            Ok(Outcome::say(&shared::original_downloaded(EN)))
         }
-        Ok(wire::FetchOutcome::AlreadyHeld) => Outcome::say(&shared::original_already_here(EN)),
-        Ok(wire::FetchOutcome::Unreachable) => Outcome::refuse(&shared::original_unreachable(EN)),
-        Ok(wire::FetchOutcome::NotInBackup) => Outcome::refuse(&shared::original_not_in_backup(EN)),
-        Ok(wire::FetchOutcome::Untrusted) => Outcome::refuse(&shared::original_untrusted(EN)),
-        Ok(wire::FetchOutcome::Damaged) => Outcome::refuse(&shared::original_damaged(EN)),
-        _ => Outcome::refuse(&shared::original_unavailable(EN)),
+        Ok(wire::FetchOutcome::AlreadyHeld) => Ok(Outcome::say(&shared::original_already_here(EN))),
+        Ok(wire::FetchOutcome::Unreachable) => Err(shared::original_unreachable(EN)),
+        Ok(wire::FetchOutcome::NotInBackup) => Err(shared::original_not_in_backup(EN)),
+        Ok(wire::FetchOutcome::Untrusted) => Err(shared::original_untrusted(EN)),
+        Ok(wire::FetchOutcome::Damaged) => Err(shared::original_damaged(EN)),
+        _ => Err(shared::original_unavailable(EN)),
     }
 }
 

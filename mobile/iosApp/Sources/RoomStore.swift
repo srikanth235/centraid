@@ -393,8 +393,7 @@ final class RoomStore: ObservableObject {
 
     private static var photoDeleteSupported: Bool {
         #if os(iOS)
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        return photoDeleteCanProveAbsence(status)
+        true
         #else
         return false
         #endif
@@ -745,10 +744,10 @@ final class RoomStore: ObservableObject {
         return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : locations
     }
 
-    func photoVideoPath(_ reference: String, instance: UInt64) async -> String? {
+    func photoVideoSource(_ reference: String, instance: UInt64) async -> PhotoContentLocation? {
         await photoContentPaths(
             [reference], instance: instance, accepts: { $0.hasPrefix("video/") }, picture: false
-        )[reference]?.path
+        )[reference]
     }
 
     /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
@@ -3898,6 +3897,10 @@ final class RoomStore: ObservableObject {
         return controller
     }
 
+    /// Rooms the core has closed. A change line that was already on its way for one must not put it
+    /// back on the stack, where the core no longer answers it.
+    private var closedInstances: Set<UInt64> = []
+
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         #if DEBUG
         defer { resumeStateWaiters() }
@@ -3906,6 +3909,7 @@ final class RoomStore: ObservableObject {
         if shown.room.secure,
            let floor = secureRevisionFloorByInstance[shown.instance],
            shown.revision <= floor { return }
+        if shown.transition == .reload, closedInstances.contains(shown.instance) { return }
         if shown.revision > 0 {
             guard shown.revision > (roomRevisionByInstance[shown.instance] ?? 0) else { return }
             roomRevisionByInstance[shown.instance] = shown.revision
@@ -4007,23 +4011,24 @@ final class RoomStore: ObservableObject {
 
         case .pop:
             activeTab = tab
-            if sheet != nil {
-                sheet = nil
+            for open in [sheet, stage, drawer].compactMap({ $0 }) where open.instance != shown.instance {
+                closedInstances.insert(open.instance)
             }
-            if stage != nil {
-                stage = nil
-            }
-            if drawer != nil {
-                drawer = nil
-            }
+            sheet = nil
+            stage = nil
+            drawer = nil
             var stack = stacks[tab] ?? []
             let targetDepth = max(Int(shown.depth), 1)
             if stack.count > targetDepth {
+                closedInstances.formUnion(stack.dropFirst(targetDepth).map(\.instance))
                 stack = Array(stack.prefix(targetDepth))
             }
             if stack.isEmpty {
                 stack = [shown]
             } else {
+                if stack[stack.count - 1].instance != shown.instance {
+                    closedInstances.insert(stack[stack.count - 1].instance)
+                }
                 stack[stack.count - 1] = shown
             }
             stacks[tab] = stack
@@ -4033,6 +4038,7 @@ final class RoomStore: ObservableObject {
             sheet = nil
             stage = nil
             drawer = nil
+            closedInstances.formUnion((stacks[tab] ?? []).map(\.instance).filter { $0 != shown.instance })
             stacks[tab] = [shown]
         }
     }

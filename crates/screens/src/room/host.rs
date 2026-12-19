@@ -385,6 +385,9 @@ impl Door for CtxDoor<'_> {
 
     fn photo_delete_supported(&self) -> bool {
         self.runtime.photo_delete_supported.load(Ordering::Acquire)
+            && super::follow::status(self, "camera_roll").is_none_or(|status| {
+                status.blocked == wire::FollowGrant::Unspecified as i32 && !status.incomplete
+            })
     }
 
     fn first_weekday(&self) -> u32 {

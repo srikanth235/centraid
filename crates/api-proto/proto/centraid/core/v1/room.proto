@@ -1795,6 +1795,8 @@ message RoomPhotoViewer {
   string original_note = 18;
   RoomAction original_load = 19;
   uint32 slideshow_interval_ms = 20;
+  // Why the last "Load the original" did not bring it back, drawn as one red line under the key.
+  string original_error = 21;
 }
 
 // The panel under the photo when Info is open: the caption field, the capture line with its
@@ -2198,7 +2200,9 @@ message RoomOpen {
   // Core refuses a non-empty owner that does not match the active vault.
   string owner_vault_id = 7;
   // True only when this shell version can perform and confirm photo-library
-  // deletion. Empty/default is false so unknown platforms fail closed.
+  // deletion. Empty/default is false so unknown platforms fail closed. A fact of
+  // the build, not of the grant: the core reads the camera roll's access from its
+  // follow status, so a permission given mid-session counts at once.
   bool photo_delete_supported = 8;
   // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
   // Locker's wall words follow it. Empty keeps the last one told.

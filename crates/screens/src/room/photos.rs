@@ -36,6 +36,7 @@ pub const NEW_ALBUM: &str = "photos/albums/new";
 pub const NEW_PLACE: &str = "photos/places/new";
 pub const TRASH: &str = "photos/trash";
 const DELETE_CHOICE: &str = "photos/delete/";
+const ALBUMS_FOR: &str = "photos/albums-for/";
 const FREE_SPACE: &str = "photos/free-space";
 const ROLL_GONE: &str = "photos/roll-gone";
 const FREE_SPACE_BATCH: u64 = 100;
@@ -265,6 +266,11 @@ pub fn registry() -> Registry {
                     pending: None,
                 }));
             }
+            if let Some(ids) = key.strip_prefix(ALBUMS_FOR) {
+                return Some(Box::new(PickAlbumForPhoto {
+                    ids: ids.split(',').map(str::to_owned).collect(),
+                }));
+            }
             if let Some(id) = key.strip_prefix("photos/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -297,7 +303,7 @@ pub fn registry() -> Registry {
                 }
                 if let Some(id) = rest.strip_suffix("/albums") {
                     return Some(Box::new(PickAlbumForPhoto {
-                        photo_id: id.to_owned(),
+                        ids: vec![id.to_owned()],
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/place") {
@@ -310,6 +316,7 @@ pub fn registry() -> Registry {
                     gallery: gallery.clone(),
                     id: rest.to_owned(),
                     details_open: false,
+                    original_error: None,
                 }));
             }
             if let Some(rest) = key.strip_prefix("photos/album/") {
@@ -1209,6 +1216,12 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         ),
         blocks::menu_item(
             sel,
+            "selection/album",
+            &words::menu_add_to_album(EN),
+            Handler::Open(format!("{ALBUMS_FOR}{}", ids.join(","))),
+        ),
+        blocks::menu_item(
+            sel,
             "selection/star",
             &words::menu_star(EN),
             Handler::Act(Act::new(
@@ -1713,6 +1726,7 @@ struct PhotoViewer {
     gallery: Gallery,
     id: String,
     details_open: bool,
+    original_error: Option<String>,
 }
 
 impl RoomScreen for PhotoViewer {
@@ -2118,6 +2132,7 @@ impl RoomScreen for PhotoViewer {
             info: Some(info::build(b, &self.id, &photo, &local)),
             original_note,
             original_load,
+            original_error: self.original_error.clone().unwrap_or_default(),
             details_open: self.details_open,
             slideshow: false,
             slideshow_interval_ms: 0,
@@ -2257,6 +2272,7 @@ impl RoomScreen for PhotoViewer {
             }
             "send-copy" => send_copy(e, &self.id),
             "download" | "original:load" => {
+                self.original_error = None;
                 let reader = match e.door.reader() {
                     Ok(reader) => reader,
                     Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
@@ -2268,7 +2284,16 @@ impl RoomScreen for PhotoViewer {
                 let Some(photo) = photo else {
                     return Outcome::refuse(&words::not_found(EN));
                 };
-                super::export::download_original(e, &photo.blob)
+                if tag == "download" {
+                    return super::export::download_original(e, &photo.blob);
+                }
+                match super::export::fetch_original(e, &photo.blob) {
+                    Ok(outcome) => outcome,
+                    Err(sentence) => {
+                        self.original_error = Some(sentence);
+                        Outcome::default()
+                    }
+                }
             }
             "trash" => {
                 let mut out = delete_entry(e, std::slice::from_ref(&self.id), true);
@@ -2431,6 +2456,7 @@ impl RoomScreen for SlideshowStage {
                 info: None,
                 original_note: String::new(),
                 original_load: None,
+                original_error: String::new(),
             }),
             ..Default::default()
         });
@@ -2452,12 +2478,15 @@ impl RoomScreen for SlideshowStage {
 }
 
 struct PickAlbumForPhoto {
-    photo_id: String,
+    ids: Vec<String>,
 }
 
 impl RoomScreen for PickAlbumForPhoto {
     fn key(&self) -> String {
-        format!("photos/photo/{}/albums", self.photo_id)
+        match self.ids.as_slice() {
+            [id] => format!("photos/photo/{id}/albums"),
+            ids => format!("{ALBUMS_FOR}{}", ids.join(",")),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -2500,17 +2529,28 @@ impl RoomScreen for PickAlbumForPhoto {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(album_id) = tag.strip_prefix("add:") {
+        let Some(album_id) = tag.strip_prefix("add:") else {
+            return Outcome::default();
+        };
+        let mut last = None;
+        for id in &self.ids {
             let act = Act::new(
                 "edge.add",
-                json!({ "from": album_id, "rel": "contains", "to": self.photo_id }),
+                json!({ "from": album_id, "rel": "contains", "to": id }),
             );
-            return match e.door.act(&act) {
-                Ok(done) => committed_pop(done, &words::added_to_album(EN)),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
+            match e.door.act(&act) {
+                Ok(done) => last = Some(done),
+                Err(refused) => return Outcome::refuse(&refused.0),
+            }
         }
-        Outcome::default()
+        match last {
+            Some(done) if self.ids.len() == 1 => committed_pop(done, &words::added_to_album(EN)),
+            _ => {
+                let mut out = Outcome::say(&words::added_to_album(EN));
+                out.nav = super::screen::Nav::Pop;
+                out
+            }
+        }
     }
 }
 
@@ -2868,7 +2908,9 @@ impl RoomScreen for AddPhotosToAlbum {
                 viewer: None,
                 ..Default::default()
             }));
-            content.push(blocks::prose(&words::picker_note(EN)));
+            if b.ui.picked_count() == 0 {
+                content.push(blocks::prose(&words::picker_note(EN)));
+            }
         }
         let chosen = b.ui.picked_count() as u64;
         let frame = room(wire::RoomKind::Sheet, &self.key()).title(&title);

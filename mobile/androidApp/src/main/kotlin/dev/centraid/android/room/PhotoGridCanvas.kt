@@ -1047,6 +1047,15 @@ private fun PhotoViewerCanvas(
             }
         }
 
+        if (!viewer.slideshow && viewer.original_error.isNotEmpty()) {
+            KitText(
+                viewer.original_error,
+                KitType.Meta,
+                StateColor.Red.text,
+                Modifier.padding(horizontal = KitGeometry.GUTTER).testTag("photo-viewer-original-error"),
+            )
+        }
+
         if (!viewer.slideshow && detailsOpen) {
             FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
         }

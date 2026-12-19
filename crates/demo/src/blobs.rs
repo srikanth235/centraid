@@ -82,7 +82,16 @@ fn pdf(spec: &Value) -> Vec<u8> {
     body
 }
 
+const CLIP: &[u8] = include_bytes!("../assets/clip.mp4");
+
 pub fn make(spec: &Value) -> Result<Made, String> {
+    if spec.get("video").is_some() {
+        return Ok(Made {
+            bytes: CLIP.to_vec(),
+            media_type: "video/mp4",
+            dims: Some((160, 120)),
+        });
+    }
     if let Some(image) = spec.get("image") {
         let (bytes, dims) = gradient(image)?;
         return Ok(Made {
@@ -121,9 +130,24 @@ pub fn make(spec: &Value) -> Result<Made, String> {
             dims: None,
         });
     }
-    Err(format!("a $blob is image, pdf, text or fill: {spec}"))
+    Err(format!(
+        "a $blob is image, video, pdf, text or fill: {spec}"
+    ))
 }
 
 pub fn dims_json(dims: (u32, u32)) -> (Value, Value) {
     (json!(dims.0), json!(dims.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_blob_is_a_real_mp4_the_phone_can_decode() {
+        let made = make(&json!({ "video": {} })).expect("a video");
+        assert_eq!(made.media_type, "video/mp4");
+        assert_eq!(&made.bytes[4..8], b"ftyp");
+        assert!(made.bytes.windows(4).any(|box_type| box_type == b"moov"));
+    }
 }
