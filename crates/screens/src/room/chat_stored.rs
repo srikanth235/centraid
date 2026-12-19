@@ -210,7 +210,7 @@ fn settled_card(steps: &[reads::MessageStep]) -> wire::RoomChatChange {
         };
         let kind = step.entity_kind.as_deref().unwrap_or_default();
         let (app_key, app_label) = app_of_kind(kind);
-        let gone = step.entity_kind.is_none() || step.entity_deleted_at.is_some();
+        let gone = step.entity_kind.is_none() || (step.entity_deleted_at.is_some() && !undone);
         let words_of = step_words_of(verb, kind, "");
         card.steps.push(wire::RoomChatChangeStep {
             title: if gone {

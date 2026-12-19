@@ -86,7 +86,9 @@ struct RoomChatThreadBlock: View {
             }
         }
         .onChange(of: dictation.listening) { _, listening in if listening { reader.stop() } }
-        .onAppear { draft = thread.composer.draft.value }
+        .onAppear {
+            draft = ChatDraft.appear(remote: thread.composer.draft.value, acceptedSeq: thread.composer.draft.acceptedSeq, sync: &sync)
+        }
         .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
         .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }
     }
@@ -299,7 +301,10 @@ struct RoomChatThreadBlock: View {
                         && !composer.streaming && composer.attachments.isEmpty && !pending && composer.enabled
                 ),
                 dictation: dictation,
-                onSend: { onTap(composer.sendSelectorID) },
+                onSend: {
+                    onTap(composer.sendSelectorID)
+                    draft = ChatDraft.afterSend(draft: draft, streaming: composer.streaming)
+                },
                 onStop: { if !composer.stopSelectorID.isEmpty { onTap(composer.stopSelectorID) } },
                 onPhoto: { onTap(composer.attachSelectorID) },
                 onVoice: {

@@ -28,7 +28,13 @@ internal class ChatDictation(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
 
     val available: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        get() = offersMic(Build.VERSION.SDK_INT) { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }
+
+    companion object {
+        /** The mic is offered only where the on-device recogniser is guaranteed, never the networked one. */
+        internal fun offersMic(sdk: Int, onDeviceRecogniser: () -> Boolean): Boolean =
+            sdk >= Build.VERSION_CODES.S && onDeviceRecogniser()
+    }
 
     fun start(onText: (String) -> Unit, onFinal: ((String?) -> Unit)? = null) {
         if (listening || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !available) {

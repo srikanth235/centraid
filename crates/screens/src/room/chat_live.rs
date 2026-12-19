@@ -1523,6 +1523,10 @@ impl AssistChatState {
             if let Some(file) = &self.active_file {
                 self.done_bytes = self.done_bytes.saturating_add(file.bytes);
             }
+            if self.paused && !self.queue.is_empty() {
+                self.active_file = Some(self.queue.remove(0));
+                return Outcome::default();
+            }
             if !self.queue.is_empty() {
                 return self.download_next();
             }
@@ -2760,6 +2764,40 @@ mod tests {
             .unwrap();
         assert_eq!(*door.sends.borrow(), [true, true, false]);
         assert_eq!(state.live_turns.last().unwrap().question, "New question");
+    }
+
+    #[test]
+    fn pausing_between_two_files_holds_the_next_until_resume() {
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: wire::AssistPending::default(),
+        };
+        let file = |name: &str| wire::AssistFile {
+            file_name: name.to_owned(),
+            bytes: 10,
+            ..Default::default()
+        };
+        let fetched = |outcome: &Outcome| {
+            matches!(
+                outcome.effect,
+                Some((_, wire::shell_effect::Kind::ModelDownload(_)))
+            )
+        };
+        let mut state = AssistChatState::default();
+        assert!(fetched(
+            &state.start_download(vec![file("first.gguf"), file("second.gguf")])
+        ));
+        state.paused = true;
+        assert!(!fetched(&state.finished(&door, true)));
+        assert_eq!(state.phase(&door), Some(wire::RoomChatPhase::Paused));
+        assert_eq!(
+            state.active_file.as_ref().expect("held").file_name,
+            "second.gguf"
+        );
+        assert_eq!(state.done_bytes, 10);
+        assert!(fetched(&state.download_active()));
+        assert_eq!(state.phase(&door), Some(wire::RoomChatPhase::Downloading));
     }
 
     fn incomplete_pending() -> wire::AssistPending {

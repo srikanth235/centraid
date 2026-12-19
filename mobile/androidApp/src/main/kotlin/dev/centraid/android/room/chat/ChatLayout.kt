@@ -214,6 +214,6 @@ private fun ChatRoundKey(key: RoomKey, onTap: (String) -> Unit) {
         label = key.label,
         testTag = key.selector_id,
         enabled = key.enabled,
-        bordered = true,
+        bordered = false,
     ) { onTap(key.selector_id) }
 }
