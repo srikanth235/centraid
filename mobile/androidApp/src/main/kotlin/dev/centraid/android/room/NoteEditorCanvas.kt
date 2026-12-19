@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -353,6 +355,7 @@ internal fun NoteEditorCanvas(
                                 .semantics { heading() },
                         )
                     }
+                    NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
                     else KitText(editor.body, KitType.Row, Surface.ink)
@@ -380,6 +383,7 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
+                    NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
                         Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
@@ -644,7 +648,7 @@ private fun NoteFormattingBar(
     }
 }
 
-/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 44 dp icon keys just above the keyboard, ending with the key that hides it. The screen chooses the actions. */
+/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 48 dp icon keys just above the keyboard; the keys scroll sideways and the key that hides it stays pinned at the end. The screen chooses the actions. */
 @Composable
 internal fun KeyboardToolbar(
     actions: List<RoomAction>,
@@ -657,16 +661,24 @@ internal fun KeyboardToolbar(
         Row(
             Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
                 .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            actions.forEach { key(it) }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val width = maxWidth
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).widthIn(min = width),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions.forEach { key(it) }
+                }
+            }
             KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
         }
     }
 }
 
-/** One key of the keyboard toolbar: an 18 dp glyph in a 44 dp target, in the accent when `selected`. */
+/** One key of the keyboard toolbar: an 18 dp glyph in a 48 dp target, in the accent when `selected`. */
 @Composable
 internal fun KeyboardKey(
     iconKey: String,
@@ -679,7 +691,7 @@ internal fun KeyboardKey(
 ) {
     Box(
         Modifier
-            .size(KitGeometry.ROW_MIN)
+            .size(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onPress)
             .testTag(tag)
@@ -749,6 +761,19 @@ private fun NoteEditorContext(chips: List<RoomChip>) {
         FlowRow(Modifier.padding(horizontal = KitGeometry.GUTTER), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             context.forEach { dev.centraid.android.kit.StatusChipView(it) }
         }
+    }
+}
+
+@Composable
+private fun NoteByline(byline: String, starred: Boolean) {
+    if (byline.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().testTag("note-byline"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (starred) CentraidIcon("Star", tint = appAccent("notes").text, size = 14.dp)
+        KitText(byline, KitType.Meta, Surface.meta)
     }
 }
 

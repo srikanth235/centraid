@@ -13,6 +13,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -136,7 +138,12 @@ internal fun RoomTextField(
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val density = LocalDensity.current
-    val bottomInsetPx = with(density) { bringIntoViewBottomInset.toPx() }
+    val dockedList = text.suggest?.takeIf { suggestionListOpen(it) && !(field.preview != null && field.info_selector_id.isNotEmpty()) }
+    val dockPx = with(density) {
+        if (dockedList == null) 0f
+        else (minOf(SuggestionRowHeight * maxOf(dockedList.candidates.size, 1), SuggestionRowHeight * 3 + 24.dp) + 16.dp).toPx()
+    }
+    val bottomInsetPx = with(density) { bringIntoViewBottomInset.toPx() } + dockPx
     LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
         if (focused) {
             androidx.compose.runtime.withFrameNanos { }
@@ -222,6 +229,7 @@ internal fun RoomTextField(
             horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 28.dp else 8.dp),
         ) {
         if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
+        if (unit) Spacer(Modifier.weight(1f))
         field.preview?.let { glyph ->
             if (inlineCapture) {
                 Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
@@ -240,9 +248,10 @@ internal fun RoomTextField(
         }
         Box(
             modifier = Modifier
-                .then(if (unit) Modifier.width(88.dp) else Modifier.weight(1f))
+                .then(if (unit) Modifier.width(64.dp).clip(RoundedCornerShape(10.dp)).background(Surface.fill) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        unit -> 36.dp
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
                         quietNote -> 0.dp
@@ -255,6 +264,7 @@ internal fun RoomTextField(
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             contentAlignment = when {
+                unit -> Alignment.Center
                 rowMode -> Alignment.CenterEnd
                 inlineCapture || LocalLabelHidden.current || field.preview != null -> Alignment.CenterStart
                 else -> Alignment.TopStart
@@ -297,7 +307,7 @@ internal fun RoomTextField(
                 },
                 singleLine = !multiline,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
-                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else TextAlign.Unspecified),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
@@ -353,14 +363,19 @@ internal fun RoomTextField(
         }
         val suggest = text.suggest
         if (suggest != null && suggestionListOpen(suggest)) {
-            val reveal = remember { BringIntoViewRequester() }
-            LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
-            KitSuggestionList(
-                suggest = suggest,
-                tagPrefix = "${field.selector_id}-suggest",
-                onTap = onTap,
-                modifier = Modifier.bringIntoViewRequester(reveal),
-            )
+            if (inlineCapture) {
+                val reveal = remember { BringIntoViewRequester() }
+                LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
+                KitSuggestionList(
+                    suggest = suggest,
+                    tagPrefix = "${field.selector_id}-suggest",
+                    onTap = onTap,
+                    modifier = Modifier.bringIntoViewRequester(reveal),
+                )
+            } else {
+                DockedSuggestionList(suggest, "${field.selector_id}-suggest", onTap)
+                Spacer(Modifier.height(with(density) { dockPx.toDp() }))
+            }
         }
         if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
             KitText(

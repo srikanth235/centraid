@@ -66,6 +66,78 @@ pub fn phone_says(
     })
 }
 
+/// Entries the phone states that the person no longer holds, one "Add back" row each. Entries match on
+/// the normalised reach key, so a number spaced differently is the same number.
+pub fn still_has(
+    sel: &mut Sel,
+    entity_id: &str,
+    source: &centraid_domain::apps::entity::PhoneDifferenceRow,
+    held: &serde_json::Value,
+) -> Option<wire::RoomBlock> {
+    use centraid_vault::commands::contact_point::reach_key;
+    let stated: serde_json::Value = serde_json::from_str(&source.stated).ok()?;
+    let key_of = |item: &serde_json::Value| -> Option<(String, String, String)> {
+        let kind = item.get("kind")?.as_str()?;
+        let value = item.get("value")?.as_str()?;
+        let key = reach_key(kind, value);
+        (!key.is_empty()).then(|| (kind.to_owned(), key, value.trim().to_owned()))
+    };
+    let held: std::collections::BTreeSet<(String, String)> = held
+        .as_array()?
+        .iter()
+        .filter_map(key_of)
+        .map(|(kind, key, _)| (kind, key))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut fields = Vec::new();
+    for item in stated.get("points")?.as_array()? {
+        let Some((kind, key, value)) = key_of(item) else {
+            continue;
+        };
+        if held.contains(&(kind.clone(), key.clone())) || !seen.insert((kind.clone(), key.clone()))
+        {
+            continue;
+        }
+        fields.push(blocks::says_field(
+            sel,
+            &format!("phone-has/{}/{kind}:{key}", source.id),
+            "",
+            &value,
+            "",
+            Handler::Act(Act::new(
+                "follow.take_stated",
+                serde_json::json!({
+                    "entity": entity_id,
+                    "field": "points",
+                    "item_key": format!("{kind}:{key}"),
+                    "origin": source.origin_id,
+                }),
+            )),
+        ));
+    }
+    (!fields.is_empty()).then(|| {
+        blocks::says(
+            wire::RoomSaysSource::Phone,
+            &shared::phone_still_has(EN),
+            fields,
+            &shared::add_back(EN),
+        )
+    })
+}
+
+/// The followed contacts store is enrolled but its last answer blocked reading or only part was read.
+pub fn unchecked(door: &dyn Door, system: &str) -> bool {
+    status(door, system).is_some_and(|status| {
+        status.enrolled
+            && (matches!(
+                wire::FollowGrant::try_from(status.blocked).unwrap_or_default(),
+                wire::FollowGrant::Refused
+                    | wire::FollowGrant::Restricted
+                    | wire::FollowGrant::Unavailable
+            ) || status.incomplete)
+    })
+}
+
 fn comparable(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Array(values) => {

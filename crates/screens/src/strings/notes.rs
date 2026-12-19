@@ -31,6 +31,7 @@ catalog! {
     plain sort_title = ("Title", "Title");
 
     plain section_starred = ("Starred", "Starred");
+    plain section_notes = ("Notes", "Notes");
     plain section_notebooks = ("Notebooks", "Notebooks");
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");
@@ -59,7 +60,6 @@ catalog! {
     plain tag_not_found = ("This tag isn’t here.", "This tag isn’t here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
-    plain saved_edited = ("Saved · Edited {when}", "Saved · Edited {when}");
 
     plain history_subtitle = ("One version for each time you edit", "One version for each time you edit");
     plain history_started = ("Started the note", "Started the note");
@@ -89,7 +89,7 @@ catalog! {
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_rename = ("Rename", "Rename");
-    plain menu_merge = ("Merge into…", "Merge into…");
+    plain menu_merge = ("Merge", "Merge");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("History", "History");

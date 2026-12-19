@@ -45,7 +45,7 @@ room app_place key="docs"
   ready
     section #section/documents
       doc_cards
-        card #doc/01900000-0000-7000-8000-000000002043 "Voice memo" meta="MP3 · 4 KB" badge="MP3" sym="Music"
+        card #doc/01900000-0000-7000-8000-000000002043 "Voice memo" meta="Today · 4 KB" badge="MP3" sym="Music"
           menu #doc/01900000-0000-7000-8000-000000002043/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002043/menu/open
@@ -53,7 +53,7 @@ room app_place key="docs"
               item "Share" #doc/01900000-0000-7000-8000-000000002043/menu/share
               item "Select" #doc/01900000-0000-7000-8000-000000002043/menu/select
               item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002043/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002042 "Budget.xlsx" meta="XLSX · 2 KB" badge="XLSX" sym="Table"
+        card #doc/01900000-0000-7000-8000-000000002042 "Budget.xlsx" meta="Today · 2 KB" badge="XLSX" sym="Table"
           menu #doc/01900000-0000-7000-8000-000000002042/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002042/menu/open
@@ -61,7 +61,7 @@ room app_place key="docs"
               item "Share" #doc/01900000-0000-7000-8000-000000002042/menu/share
               item "Select" #doc/01900000-0000-7000-8000-000000002042/menu/select
               item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002042/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002041 "Boundary photo" meta="JPG · 120 KB" badge="JPG" sym="Image"
+        card #doc/01900000-0000-7000-8000-000000002041 "Boundary photo" meta="Today · 120 KB" badge="JPG" sym="Image"
           menu #doc/01900000-0000-7000-8000-000000002041/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002041/menu/open
@@ -69,7 +69,7 @@ room app_place key="docs"
               item "Share" #doc/01900000-0000-7000-8000-000000002041/menu/share
               item "Select" #doc/01900000-0000-7000-8000-000000002041/menu/select
               item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002041/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="PDF · 1 KB" badge="PDF" sym="FileText"
+        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1 KB" badge="PDF" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002040/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002040/menu/open
@@ -77,7 +77,7 @@ room app_place key="docs"
               item "Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
               item "Select" #doc/01900000-0000-7000-8000-000000002040/menu/select
               item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="TXT · 1 KB" badge="TXT" sym="FileText"
+        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1 KB" badge="TXT" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002030/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002030/menu/open

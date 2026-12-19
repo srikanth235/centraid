@@ -1,19 +1,26 @@
 import Foundation
+import PDFKit
 import QuickLook
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-/// THE DOCUMENT ITSELF, FULL SCREEN: Quick Look over the file the vault keeps.
-///
-/// The store names a file by its digest and Quick Look chooses a reader by the name's extension,
-/// so the viewer is handed a hard link under the document's own name: the same bytes, no copy,
-/// gone when the viewer closes. SwiftUI presents it (`quickLookPreview` at the app's root): a
-/// controller presented from UIKit beside the root's own sheet is dismissed when that sheet updates.
+/// THE DOCUMENT ITSELF, FULL SCREEN, inside Centraid: a PDF's pages, a picture, or the document's name
+/// when it has nothing to draw. The store names a file by its digest, so the viewer is handed a hard
+/// link under the document's own name (the same bytes, no copy), gone when the viewer closes. Sharing
+/// offers that named link.
 @MainActor
 final class DocumentPreview: ObservableObject {
     static let shared = DocumentPreview()
 
-    @Published var url: URL?
+    struct Showing: Identifiable {
+        let id = UUID()
+        let url: URL
+        let name: String
+        let mediaType: String
+    }
+
+    @Published var showing: Showing?
 
     private var folder: URL?
 
@@ -28,7 +35,8 @@ final class DocumentPreview: ObservableObject {
         let manager = FileManager.default
         try? manager.removeItem(at: Self.root)
         let folder = Self.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let named = folder.appendingPathComponent(Self.previewName(file.name, mediaType: file.mediaType))
+        let name = Self.previewName(file.name, mediaType: file.mediaType)
+        let named = folder.appendingPathComponent(name)
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             try manager.linkItem(at: URL(fileURLWithPath: file.path), to: named)
@@ -38,16 +46,15 @@ final class DocumentPreview: ObservableObject {
             return
         }
         self.folder = folder
-        url = named
+        showing = Showing(url: named, name: file.name, mediaType: file.mediaType)
         done(.done(Centraid_Core_V1_EffectDone()))
     }
 
-    /// The viewer's binding: Quick Look closing sets it to nil, and the link goes with it.
-    var binding: Binding<URL?> {
+    var binding: Binding<Showing?> {
         Binding(
-            get: { self.url },
+            get: { self.showing },
             set: { next in
-                self.url = next
+                self.showing = next
                 if next == nil, let folder = self.folder {
                     try? FileManager.default.removeItem(at: folder)
                     self.folder = nil
@@ -66,5 +73,235 @@ final class DocumentPreview: ObservableObject {
         if let current, current.conforms(to: wanted) { return base }
         guard let ext = wanted.preferredFilenameExtension else { return base }
         return "\(base).\(ext)"
+    }
+}
+
+struct DocumentViewer: View {
+    private enum Content {
+        case loading
+        case pages(PDFDocument)
+        case picture(UIImage)
+        case written(String, cut: Bool)
+        case quickLook(URL)
+        case message(String)
+    }
+
+    nonisolated static let writtenLimit = 256 * 1024
+
+    let showing: DocumentPreview.Showing
+    let close: () -> Void
+
+    @State private var page = 1
+    @State private var pages = 0
+    @State private var content = Content.loading
+
+    private var bare: String {
+        (showing.mediaType.split(separator: ";").first.map(String.init) ?? showing.mediaType)
+            .trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                ToolbarVerb(label: KitWords.DONE, identifier: "doc-preview-done", action: close)
+                VStack(spacing: 2) {
+                    Text(showing.name).kitType(.key).foregroundStyle(Surface.ink).lineLimit(1)
+                    if pages > 1 {
+                        Text(KitWords.pageOf(n: String(page), m: String(pages)))
+                            .kitType(.meta).foregroundStyle(Surface.meta)
+                            .accessibilityIdentifier("doc-preview-page")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+                ShareLink(item: showing.url) {
+                    CentraidIconView(iconKey: "Share", tint: Surface.ink, size: 18)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Surface.card))
+                        .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                }
+                .accessibilityLabel(KitWords.SHARE)
+                .accessibilityIdentifier("doc-preview-share")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            Group {
+                switch content {
+                case .loading:
+                    Color.clear
+                case .pages(let document):
+                    DocumentPDFView(document: document, page: $page)
+                case .picture(let image):
+                    ZoomableImage(image: image)
+                case .written(let text, let cut):
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(text).kitType(.row).foregroundStyle(Surface.ink)
+                            if cut {
+                                Text(KitWords.VIEWER_CUT).kitType(.meta).foregroundStyle(Surface.meta)
+                                    .accessibilityIdentifier("doc-preview-cut")
+                            }
+                        }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(20)
+                            .background(RoundedRectangle(cornerRadius: 22).fill(Surface.card))
+                            .padding(16)
+                            .textSelection(.enabled)
+                    }
+                    .accessibilityIdentifier("doc-preview-text")
+                case .quickLook(let url):
+                    QuickLookPage(url: url)
+                        .accessibilityIdentifier("doc-preview-quicklook")
+                case .message(let words):
+                    VStack(spacing: 12) {
+                        CentraidIconView(iconKey: "FileText", tint: Surface.meta, size: 48)
+                        Text(words).kitType(.row).foregroundStyle(Surface.body).multilineTextAlignment(.center)
+                    }
+                    .padding(32)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("doc-preview-message")
+                }
+            }
+        }
+        .background(Surface.page.ignoresSafeArea())
+        .accessibilityIdentifier("doc-preview")
+        .task { await load() }
+    }
+
+    private func load() async {
+        let url = showing.url
+        let kind = bare
+        if kind == "application/pdf" {
+            if let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 {
+                pages = document.pageCount
+                content = .pages(document)
+            } else {
+                content = .message(KitWords.VIEWER_UNREADABLE)
+            }
+        } else if kind.hasPrefix("image/") {
+            let side = await MainActor.run { Int(UIScreen.main.bounds.size.height * UIScreen.main.scale * 2) }
+            let image = await Task.detached(priority: .userInitiated) { Self.downsampled(url, side: side) }.value
+            content = image.map(Content.picture) ?? .message(KitWords.VIEWER_UNREADABLE)
+        } else if kind.hasPrefix("text/") {
+            let text = await Task.detached(priority: .userInitiated) { Self.written(url) }.value
+            content = text.map { .written($0.text, cut: $0.cut) } ?? .message(KitWords.VIEWER_UNREADABLE)
+        } else if QLPreviewController.canPreview(url as QLPreviewItem) {
+            content = .quickLook(url)
+        } else {
+            content = .message(KitWords.VIEWER_CANT_DRAW)
+        }
+    }
+
+    nonisolated private static func downsampled(_ url: URL, side: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: side,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+    }
+
+    nonisolated static func written(_ url: URL, limit: Int = writtenLimit) -> (text: String, cut: Bool)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard var data = try? handle.read(upToCount: limit + 1) ?? Data() else { return nil }
+        let cut = data.count > limit
+        if cut { data = data.prefix(limit) }
+        var trim = 0
+        while cut, trim < 4, String(data: data.dropLast(trim), encoding: .utf8) == nil { trim += 1 }
+        return (String(decoding: data.dropLast(cut ? trim : 0), as: UTF8.self), cut)
+    }
+}
+
+private struct ZoomableImage: View {
+    let image: UIImage
+    @State private var zoom: CGFloat = 1
+    @State private var settled: CGFloat = 1
+    @State private var pan = CGSize.zero
+    @State private var panned = CGSize.zero
+
+    var body: some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .padding(16)
+            .scaleEffect(zoom)
+            .offset(pan)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .accessibilityHidden(true)
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { zoom = min(max(settled * $0.magnification, 1), 6) }
+                    .onEnded { _ in
+                        settled = zoom
+                        if zoom == 1 { pan = .zero; panned = .zero }
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture()
+                    .onChanged { if zoom > 1 { pan = CGSize(width: panned.width + $0.translation.width, height: panned.height + $0.translation.height) } }
+                    .onEnded { _ in panned = pan }
+            )
+    }
+}
+
+private struct DocumentPDFView: UIViewRepresentable {
+    let document: PDFDocument
+    @Binding var page: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .clear
+        view.document = document
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.pageChanged),
+            name: .PDFViewPageChanged,
+            object: view
+        )
+        context.coordinator.view = view
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {}
+
+    final class Coordinator: NSObject {
+        let page: Binding<Int>
+        weak var view: PDFView?
+
+        init(page: Binding<Int>) { self.page = page }
+
+        @objc func pageChanged() {
+            guard let view, let current = view.currentPage, let document = view.document else { return }
+            page.wrappedValue = document.index(for: current) + 1
+        }
+    }
+}
+
+private struct QuickLookPage: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeCoordinator() -> Source { Source(url: url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+
+    final class Source: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as QLPreviewItem }
     }
 }

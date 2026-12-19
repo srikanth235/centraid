@@ -213,16 +213,6 @@ fn page_title(door: &dyn Door, instant: &str) -> String {
     )
 }
 
-/// What the editor's top line says of the last edit: the time today, else the day.
-pub(super) fn edited_when(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    if day == door.today() {
-        clock(door, instant)
-    } else {
-        civil::day_month(EN, &day)
-    }
-}
-
 fn day_and_month(door: &dyn Door, instant: &str) -> String {
     let day = local_day(door, instant);
     format!(
@@ -571,7 +561,7 @@ impl RoomScreen for HistoryPage {
             .enumerate()
             .map(|(at, (heading, rows))| {
                 blocks::section(&mut b.sel, &format!("section/day/{at}"), &heading)
-                    .style(wire::RoomSectionStyle::Day)
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(rows)
                     .into_block()
             })
@@ -788,7 +778,11 @@ impl RoomScreen for VersionPage {
                     ("section/legend", blocks::rich_prose("", vec![legend()])),
                     ("section/words", words),
                 ] {
-                    content.push(blocks::section(&mut b.sel, id, "").block(held).into_block());
+                    let mut section = blocks::section(&mut b.sel, id, "").block(held);
+                    if id == "section/words" {
+                        section = section.style(wire::RoomSectionStyle::Card);
+                    }
+                    content.push(section.into_block());
                 }
             }
             Kind::Doc => {

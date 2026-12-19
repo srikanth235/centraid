@@ -521,16 +521,6 @@ struct RoomHeroBlock: View {
         .frame(maxWidth: .infinity, alignment: hero.leading ? .leading : .center)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 16)
-        .background(alignment: .top) {
-            if heroRound {
-                LinearGradient(
-                    colors: [accent.tint ?? accent.wash(dark: scheme == .dark), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .accessibilityHidden(true)
-            }
-        }
     }
 }
 
@@ -683,7 +673,7 @@ struct RoomSectionBlock: View {
     private var heading: some View {
         HStack(spacing: 6) {
             if !section.icon.isEmpty {
-                CentraidIconView(iconKey: section.icon, tint: section.icon == "Star" ? StateColor.amber.text : headingInk(Surface.ink), size: min(headingIcon, 32))
+                CentraidIconView(iconKey: section.icon, tint: section.iconHueKey.isEmpty ? headingInk(Surface.ink) : AppAccent(section.iconHueKey).text, size: min(headingIcon, 32))
             }
             headingText
         }
@@ -1237,7 +1227,7 @@ struct RoomRowBlock: View {
                 Rectangle()
                     .fill(Surface.line)
                     .frame(height: CentraidGeometry.hairline)
-                    .padding(.leading, inCard == .no ? inset : 0)
+                    .padding(.horizontal, inCard == .no ? inset : 0)
             }
         }
         .contentShape(Rectangle())
@@ -2875,7 +2865,6 @@ private struct RoomDocCardView: View {
                     .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)
                 Text(card.title)
                     .kitType(.meta)
-                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                     .lineLimit(2)
                     .truncationMode(.tail)

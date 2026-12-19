@@ -45,6 +45,14 @@ impl centraid_core::device::widget::Words for English {
         format!("{count} today")
     }
 
+    fn overdue(&self, count: u64) -> String {
+        format!("{count} overdue")
+    }
+
+    fn starred(&self, count: u64) -> String {
+        format!("{count} starred")
+    }
+
     fn health_nothing_yet(&self) -> String {
         "Nothing yet today".to_owned()
     }

@@ -1128,7 +1128,8 @@ impl RoomScreen for NotesList {
                     .collect();
                 content.push(
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
-                        .style(wire::RoomSectionStyle::Eyebrow)
+                        .icon("Star")
+                        .icon_hue(NOTES)
                         .blocks(blocks_starred)
                         .into_block(),
                 );
@@ -1144,8 +1145,14 @@ impl RoomScreen for NotesList {
                         )
                     })
                     .collect();
+                let heading = if starred_rows.is_empty() {
+                    String::new()
+                } else {
+                    words::section_notes(EN)
+                };
                 let mut sec =
-                    blocks::section(&mut b.sel, "section/notes", "").blocks(blocks_regular);
+                    blocks::section(&mut b.sel, "section/notes", &heading).blocks(blocks_regular);
+
                 if answer.next.is_some() {
                     sec = sec.next_page(&mut b.sel, "section/notes/more");
                 }
@@ -2006,7 +2013,7 @@ impl RoomScreen for NoteEditor {
         let mut subtitle: Option<String> = None;
         let mut chips = Vec::new();
         let mut tags: Option<Box<wire::RoomTags>> = None;
-        let mut edited: Option<String> = None;
+        let mut byline = String::new();
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
         let mut base_rev = String::new();
@@ -2052,7 +2059,17 @@ impl RoomScreen for NoteEditor {
                 tags.chips
                     .retain(|tag| fold_label(&tag.label) != fold_label(&chip));
             }
-            edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
+            let edited = fill(
+                &words::row_edited(EN),
+                &[(
+                    "day",
+                    &super::said::day_in_line(EN, b.door, &note.updated_at),
+                )],
+            );
+            byline = match subtitle.as_deref().filter(|_| note.journal_on.is_none()) {
+                Some(book) => format!("{book} · {edited}"),
+                None => edited,
+            };
             let arrived_label = note.arrived_label;
 
             if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
@@ -2192,11 +2209,10 @@ impl RoomScreen for NoteEditor {
             focused: self.born_new || self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
                 phase: self.autosave_phase as i32,
-                label: match (self.autosave_phase, &edited) {
-                    (
-                        wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved,
-                        Some(when),
-                    ) => fill(&words::saved_edited(EN), &[("when", when)]),
+                label: match self.autosave_phase {
+                    wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved => {
+                        shared::autosave_saved(EN)
+                    }
                     _ => self.autosave_label.clone(),
                 },
                 refused: self.autosave_phase == wire::RoomAutosavePhase::Refused,
@@ -2218,6 +2234,7 @@ impl RoomScreen for NoteEditor {
             chips,
             tags,
             starred,
+            byline,
             missing_label,
             missing_action,
             missing_start,
@@ -2705,6 +2722,10 @@ impl RoomScreen for NoteLinkedSheet {
                         Handler::Open(super::home::route_for_entity(&kind, &to_id)),
                     )
                     .meta(&super::link_picker::kind_word(&kind))
+                    .mark(blocks::glyph_mark(
+                        super::search_view::kind_icon(&kind),
+                        super::search_view::app_of(&kind),
+                    ))
                     .remove_key(
                         &mut b.sel,
                         &format!("linked/{to_id}/remove"),
@@ -3251,9 +3272,8 @@ impl RoomScreen for MergeTagPick {
                     .into_block(),
             );
         }
-        room(wire::RoomKind::PushedPage, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::merge_tag_title(EN))
-            .back_from(b, &words::tags_title(EN))
             .ready(content)
             .build()
     }

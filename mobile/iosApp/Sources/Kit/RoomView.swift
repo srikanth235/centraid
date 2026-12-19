@@ -146,6 +146,24 @@ struct RoomView: View {
 
     private var room: Centraid_Core_V1_Room { shown.room }
 
+    private var hasRoundHero: Bool {
+        room.ready.blocks.prefix(2).contains { block in
+            guard case .hero(let hero)? = block.kind, hero.hasMark, case .initials(let initials)? = hero.mark.kind else { return false }
+            return initials.round
+        }
+    }
+
+    @ViewBuilder
+    private var roundHeroWash: some View {
+        if hasRoundHero {
+            let accent = AppAccent(room.hueKey)
+            LinearGradient(colors: [accent.tint ?? accent.wash(dark: scheme == .dark), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 420)
+                .ignoresSafeArea(edges: .top)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var plainGround: Bool { room.kind == .systemPlace || room.kind == .chat || room.plainPage }
 
     @State private var keyboardUp = false
@@ -195,14 +213,6 @@ struct RoomView: View {
         return header
     }
 
-    private var noteStarred: Bool {
-        guard case .ready(let ready)? = room.state else { return false }
-        return ready.blocks.contains {
-            if case .noteEditor(let editor)? = $0.kind { return editor.starred }
-            return false
-        }
-    }
-
     private var editorTitleBelow: Bool {
         room.kind == .editor && room.hasHeader && headerSave == nil && editorHeaderSave == nil && bandTypeSize >= Theme.reflowSize && !room.header.title.isEmpty
     }
@@ -231,7 +241,7 @@ struct RoomView: View {
                         .foregroundStyle(Surface.meta)
                         .padding(.horizontal, CentraidGeometry.pageMargin)
                 } else if !shownHeader.subtitle.isEmpty {
-                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap, starred: noteStarred)
+                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                 }
                 if chip {
                     RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
@@ -353,7 +363,7 @@ struct RoomView: View {
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !shownHeader.subtitle.isEmpty {
-                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap, starred: noteStarred)
+                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
             if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
@@ -376,6 +386,7 @@ struct RoomView: View {
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background(alignment: .top) { roundHeroWash }
         .overlay(alignment: .leading) { chatDrawerEdge }
         .environment(\.chatStatus, chatStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = room.kind == .chat }
@@ -1112,13 +1123,9 @@ private struct RoomCrumbBar: View {
 private struct RoomSubtitleBar: View {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
-    var starred = false
 
     var body: some View {
         HStack(spacing: 6) {
-            if starred {
-                CentraidIconView(iconKey: "Star", tint: Surface.meta, size: 12)
-            }
             Text(header.subtitle)
                 .kitType(.meta)
                 .kitHeld()

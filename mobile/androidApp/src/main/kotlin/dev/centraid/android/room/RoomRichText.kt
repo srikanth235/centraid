@@ -122,7 +122,7 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                 val glyph = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION) "User" else CentraidCatalog.byId[span.hue_key]?.iconKey.orEmpty()
                 val glyphWidth = if (glyph.isEmpty()) 0.dp else 20.dp
                 val measured = measure.measure(span.text, style.copy(fontWeight = FontWeight.SemiBold)).size.width
-                val width = with(density) { minOf(measured + (16.dp + glyphWidth).toPx(), maxWidth.toPx()).toSp() }
+                val width = with(density) { (minOf(measured + (16.dp + glyphWidth).toPx(), maxWidth.toPx()) / style.fontSize.toPx()).em }
                 val key = "rich-$index"
                 text.appendInlineContent(key, span.text)
                 inline[key] = InlineTextContent(Placeholder(width, 1.65.em, PlaceholderVerticalAlign.Center)) {

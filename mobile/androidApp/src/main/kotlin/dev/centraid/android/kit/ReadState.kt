@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -396,6 +397,7 @@ public fun OutlineButton(
         // 13 + 18 (the label's line) + 13 is the stack's 44; 9 + 18 + 9 is
         // the hugging button's 36.
         .padding(horizontal = if (inRow) 6.dp else 12.dp, vertical = if (stacked) 13.dp else 9.dp)
+        .wrapContentHeight(Alignment.CenterVertically)
         .testTag(testTag)
         .semantics {
             role = Role.Button

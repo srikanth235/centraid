@@ -1290,11 +1290,9 @@ struct CalendarGridCanvasView: View {
                                 ForEach(group.days, id: \.day) { day in
                                     yearCell(
                                         CalendarGridMath.yearCellLabel(day),
-                                        color: day.today ? Color.white : Surface.ink
+                                        color: day.today ? accent.fill : Surface.meta,
+                                        bold: day.today
                                     )
-                                    .background {
-                                        if day.today { Circle().fill(accent.fill).padding(-1) }
-                                    }
                                 }
                                 ForEach(0..<CalendarGridMath.trailingBlankCount(group), id: \.self) { blank in
                                     yearCell("", color: .clear).id("tail-\(blank)")
@@ -1318,9 +1316,9 @@ struct CalendarGridCanvasView: View {
 
     @ScaledMetric(relativeTo: .caption2) private var yearDigitSize: CGFloat = 9
 
-    private func yearCell(_ text: String, color: Color) -> some View {
+    private func yearCell(_ text: String, color: Color, bold: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: yearDigitSize, design: .monospaced))
+            .font(.system(size: yearDigitSize, weight: bold ? .bold : .regular, design: .monospaced))
             .foregroundStyle(color)
             .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: yearDigitSize * 1.6)

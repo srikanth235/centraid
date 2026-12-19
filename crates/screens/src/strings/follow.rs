@@ -53,6 +53,8 @@ catalog! {
         "Only part of {source} was readable, so this shows what was read."
     );
 
+    plain phone_unchecked = ("Couldn’t check what your phone says.", "Couldn’t check what your phone says.");
+
     plain store_contacts = ("Contacts", "Contacts");
     plain stop_folder_fallback = ("this folder", "this folder");
     plain folder_fallback = ("Folder", "Folder");

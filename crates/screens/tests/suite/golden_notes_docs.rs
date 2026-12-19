@@ -258,7 +258,7 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
     );
 
     let page = open(&handle, &format!("docs/doc/{id}"));
-    let editor = last(send(&handle, &page, tap("body/edit")));
+    let editor = last(send(&handle, &page, tap("header/menu/edit")));
     assert!(
         editor
             .room
@@ -286,7 +286,7 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
     let editor = last(send(
         &handle,
         &open(&handle, &format!("docs/doc/{id}")),
-        tap("body/edit"),
+        tap("header/menu/edit"),
     ));
     let revision = read(
         &handle,
@@ -409,7 +409,7 @@ fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_downl
     let page = rendered(&open(&here, &format!("docs/doc/{id}")));
     assert_eq!(
         bar_ids(&page),
-        ["bar/share", "bar/star", "bar/organize", "bar/trash"],
+        ["bar/share", "bar/star", "bar/move", "bar/trash"],
         "{page}"
     );
     assert!(page.contains("header/menu/share"), "{page}");
@@ -432,7 +432,7 @@ fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_downl
     );
     assert_eq!(
         bar_ids(&page),
-        ["bar/download", "bar/star", "bar/organize", "bar/trash"],
+        ["bar/download", "bar/star", "bar/move", "bar/trash"],
         "{page}"
     );
     assert!(
@@ -516,4 +516,134 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
     send(&handle, &shown, tap(&checkbox.toggle_selector_id));
     let reopened = open(&handle, &route);
     assert!(editor(&reopened).rich.iter().any(|line| line.done));
+}
+
+#[test]
+fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-tag");
+    let id = doc_with_bytes(&handle, "Packing list.txt", "doc-tag");
+    let page = rendered(&open(&handle, &format!("docs/doc/{id}")));
+    assert!(page.contains("item \"Tag\" #header/menu/tag"), "{page}");
+    assert!(page.contains("item \"Edit\" #header/menu/edit"), "{page}");
+    assert!(
+        !bar_ids(&page).contains(&"bar/organize".to_owned()),
+        "{page}"
+    );
+
+    let tiles = rendered(&open(&handle, "docs"));
+    let tile = tiles
+        .lines()
+        .find(|line| line.contains("Packing list.txt"))
+        .unwrap_or_else(|| panic!("{tiles}"));
+    assert!(tile.contains("meta=\"Today · 17 bytes\""), "{tile}");
+}
+
+fn byline_of(page: &str) -> Option<String> {
+    page.lines()
+        .find_map(|line| line.trim().strip_prefix("byline "))
+        .map(|rest| rest.trim_matches('"').to_owned())
+}
+
+#[test]
+fn a_note_says_where_it_lives_and_when_it_was_edited() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "notes-byline");
+    let created = send(
+        &handle,
+        &open(&handle, "notes/new"),
+        note_edit("Lisbon trip", "Flights", 1),
+    );
+    let key = created
+        .shown
+        .last()
+        .and_then(|shown| shown.room.as_ref())
+        .expect("note editor")
+        .key
+        .clone();
+    let page = rendered(&open(&handle, &key));
+    let line = byline_of(&page).unwrap_or_else(|| panic!("{page}"));
+    assert!(line.contains("Edited"), "{line}");
+    assert!(!line.starts_with(" ·"), "{line}");
+    assert!(!page.contains("Saved · Edited"), "{page}");
+
+    let journal = rendered(&open(&handle, "notes/new/journal/2026-01-05"));
+    let line = byline_of(&journal).unwrap_or_default();
+    assert!(!line.contains("Journal"), "{journal}");
+}
+
+#[test]
+fn notes_after_starred_are_headed_notes_and_alone_they_have_no_heading() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "notes-heading");
+    let first = command(
+        &handle,
+        "note.create",
+        json!({"title":"Lisbon trip","body":"Flights"}),
+        "note-1",
+    );
+    command(
+        &handle,
+        "note.create",
+        json!({"title":"Groceries","body":"Milk"}),
+        "note-2",
+    );
+    let alone = rendered(&open(&handle, "notes"));
+    assert!(alone.contains("section #section/notes"), "{alone}");
+    assert!(!alone.contains("section #section/starred"), "{alone}");
+    assert!(!alone.contains("\"Notes\" #section/notes"), "{alone}");
+
+    command(
+        &handle,
+        "flag.set",
+        json!({"flag":"starred","ids":[first["id"]]}),
+        "star-1",
+    );
+    let both = rendered(&open(&handle, "notes"));
+    assert!(both.contains("#section/starred"), "{both}");
+    assert!(
+        both.contains("\"Notes\" #section/notes") || both.contains("\"Notes\""),
+        "{both}"
+    );
+}
+
+#[test]
+fn a_long_text_document_shows_a_short_card_that_opens_the_viewer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-card");
+    let long_line = "word ".repeat(2000);
+    let id = "01900000-0000-7000-8000-000000000403";
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": id, "title": "Long.txt", "body_text": long_line, "media_type": "text/plain" }),
+        "doc-long",
+    );
+    let page = rendered(&open(&handle, &format!("docs/doc/{id}")));
+    let prose = page
+        .lines()
+        .find(|line| line.trim_start().starts_with("prose "))
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(prose.len() < 700, "{} {prose}", prose.len());
+    assert!(
+        prose.contains('…') && prose.contains("#body/open"),
+        "{prose}"
+    );
+
+    let short = "01900000-0000-7000-8000-000000000404";
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": short, "title": "Short.txt", "body_text": "Passport\nCharger", "media_type": "text/plain" }),
+        "doc-short",
+    );
+    let page = rendered(&open(&handle, &format!("docs/doc/{short}")));
+    let prose = page
+        .lines()
+        .find(|line| line.trim_start().starts_with("prose "))
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(
+        prose.contains("Passport\\nCharger") && !prose.contains('…'),
+        "{prose}"
+    );
 }

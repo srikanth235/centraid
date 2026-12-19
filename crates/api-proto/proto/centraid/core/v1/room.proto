@@ -936,6 +936,8 @@ message RoomSection {
   RoomAction trailing_after = 63;
   // A glyph before the heading.
   string icon = 64;
+  // The app whose colour draws the glyph before the heading; empty draws it in the heading's ink.
+  string icon_hue_key = 65;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -1977,7 +1979,7 @@ message RoomNoteEditor {
   bool body_only = 12;
   // Context chips precede the title.
   repeated RoomChip chips = 13;
-  // A star leads the line under the title.
+  // A star leads the byline under the title.
   bool starred = 14;
   // A bar above the formatting keys when the words link to a note that does not exist ("No note
   // called Packing list"), with the one key that makes it.
@@ -1993,6 +1995,9 @@ message RoomNoteEditor {
   // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
   // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
   repeated RoomAction toolbar = 20;
+  // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
+  // star when `starred`.
+  string byline = 21;
 }
 
 enum RoomChartMark {

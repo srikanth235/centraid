@@ -1639,6 +1639,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ],
             );
             out.line(depth + 1, "body", &[("", q(&editor.body))]);
+            if !editor.byline.is_empty() {
+                out.line(depth + 1, "byline", &[("", q(&editor.byline))]);
+            }
             rich_of(out, depth + 2, &editor.rich);
             if let Some(autosave) = &editor.autosave {
                 autosave_of(out, depth + 1, autosave);

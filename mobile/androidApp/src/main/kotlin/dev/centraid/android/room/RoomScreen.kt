@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import dev.centraid.android.kit.AppMark
@@ -49,6 +50,9 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import dev.centraid.android.theme.centraidDark
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -354,6 +358,10 @@ private fun RoomStandardLayout(
     val pull = remember(room.key, pullPx, reduced) {
         LockupPull(pullPx, enabled = !reduced && room.header_?.lockup != null) { !listState.canScrollBackward }
     }
+    val roundHero = room.ready?.blocks?.take(2)?.any { it.hero?.mark?.initials?.round == true } == true
+    val washTone = appAccent()
+    val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
+    val wash = washTone.tint ?: washTone.wash(centraidDark())
     CompositionLocalProvider(
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
@@ -366,6 +374,24 @@ private fun RoomStandardLayout(
             .fillMaxSize()
             .then(if (capturing) Modifier.onSizeChanged { captureHeightPx = it.height } else Modifier)
             .background(roomGround(room))
+            .then(
+                if (roundHero) {
+                    Modifier.drawBehind {
+                        val reach = 420.dp.toPx()
+                        val gone = if (listState.firstVisibleItemIndex > 0) reach else listState.firstVisibleItemScrollOffset.toFloat()
+                        val alpha = (1f - gone / reach).coerceIn(0f, 1f)
+                        if (alpha > 0f) {
+                            drawRect(
+                                Brush.verticalGradient(listOf(wash.copy(alpha = wash.alpha * alpha), Color.Transparent), startY = -statusTop, endY = reach),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, -statusTop),
+                                size = androidx.compose.ui.geometry.Size(size.width, reach + statusTop),
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
@@ -392,7 +418,6 @@ private fun RoomStandardLayout(
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
                         heroLed = readyBlocks.firstOrNull()?.hero != null,
-                        starred = readyBlocks.any { it.note_editor?.starred == true },
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && !photoLibrary }.orEmpty(),
                     )
                 }
@@ -751,6 +776,14 @@ internal fun RoomSheetBody(
             RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
         } else if (headerMark != null && title.isNotEmpty() && dismissSelector.isNotEmpty()) {
             RoomSheetMarkHeader(title, headerMark, dismissSelector, room.header_?.back?.label.orEmpty(), onTap)
+        } else if (dismissSelector.isNotEmpty() && !room.header_?.keys.isNullOrEmpty()) {
+            RoomKeyedSheetHeader(
+                room.header_?.title.orEmpty(),
+                room.header_?.back?.label.orEmpty(),
+                dismissSelector,
+                room.header_?.keys.orEmpty(),
+                onTap,
+            )
         } else if (title.isNotEmpty() && dismissSelector.isNotEmpty()) {
             RoomSheetHeader(
                 title,
@@ -773,8 +806,21 @@ internal fun RoomSheetBody(
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
             CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null), LocalOnPlainPage provides roomOnPlainPage(room)) {
-                blocks.forEach { block ->
-                    RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                blocks.forEachIndexed { index, block ->
+                    val after = blocks.getOrNull(index + 1)?.facts
+                    if (block.facts != null && blocks.getOrNull(index - 1)?.hero?.carded == true) {
+                        return@forEachIndexed
+                    }
+                    if (block.hero?.carded == true) {
+                        Column(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                            CompositionLocalProvider(LocalBlockInCard provides true) {
+                                RoomHeroBlock(block.hero!!, onTap)
+                                after?.let { RoomFactsBlock(it, onTap) }
+                            }
+                        }
+                    } else {
+                        RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                    }
                 }
             }
         }
@@ -795,7 +841,6 @@ internal fun RoomHeaderSlot(
     search: RoomSearch? = null,
     heroLed: Boolean = false,
     appMark: String = "",
-    starred: Boolean = false,
     compactTitle: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
@@ -890,7 +935,6 @@ internal fun RoomHeaderSlot(
             val line = if (header.crumbs.isEmpty()) header.subtitle else header.crumbs_caption
             if (line.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (starred) CentraidIcon("Star", tint = Surface.meta, size = 12.dp, solid = true)
                     KitText(
                         line,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
@@ -976,7 +1020,7 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
 }
 
 @Composable
-private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
+internal fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val ink = appAccent("")
     val overMedia = LocalOverMedia.current
