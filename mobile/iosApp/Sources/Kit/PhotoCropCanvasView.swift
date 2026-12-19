@@ -5,6 +5,7 @@ import SwiftUI
 /// a straighten slider. Each gesture sends one `photo_crop` event when it ends; Rust keeps the frame
 /// inside the photo and answers with the frame it kept.
 struct PhotoCropCanvasView: View {
+    @Environment(\.colorScheme) private var scheme
     let crop: Centraid_Core_V1_RoomPhotoCrop
     let callbacks: RoomCallbacks
 
@@ -71,6 +72,9 @@ struct PhotoCropCanvasView: View {
                 .accessibilityIdentifier(crop.selectorID)
             }
             .frame(minHeight: 240)
+            .background(Theme.color("stage", scheme))
+            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .padding(.horizontal, CentraidGeometry.pageMargin)
             if !crop.hint.isEmpty {
                 Text(crop.hint)
                     .kitType(.meta)
@@ -98,14 +102,14 @@ struct PhotoCropCanvasView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .kitBorderedCard()
+        .kitCard()
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
 
     /// The turned photo fitted in the canvas, centred, with a margin.
     private func fitted(in size: CGSize) -> CGRect {
-        let inset: CGFloat = CentraidGeometry.pageMargin
+        let inset: CGFloat = 12
         let room = CGSize(width: max(size.width - inset * 2, 1), height: max(size.height - inset * 2, 1))
         var width = room.width
         var height = width / turnedAspect

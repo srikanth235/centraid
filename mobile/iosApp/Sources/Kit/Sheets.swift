@@ -131,11 +131,14 @@ struct SheetRow: View {
     var value: String = ""
     var destructive: Bool = false
     var selected: Bool = false
+    var tickFirst: Bool = false
     /// A row that opens another sheet or page says so with a trailing chevron.
     var chevron: Bool = false
     /// A colour dot in the mark's place (a label wears its colour); the dot replaces the tile.
     var dot: Color? = nil
     var identifier: String = ""
+    /// The hairline under the row; the last row of a card draws none.
+    var divider: Bool = true
     let onTap: () -> Void
 
     @Environment(\.isEnabled) private var enabled
@@ -143,6 +146,12 @@ struct SheetRow: View {
         let ink = enabled ? (destructive ? StateColor.red.text : Surface.ink) : Surface.meta
         Button(action: onTap) {
             HStack(spacing: 12) {
+                if tickFirst {
+                    CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                        .opacity(selected ? 1 : 0)
+                        .frame(width: 16)
+                        .accessibilityHidden(true)
+                }
                 if let dot {
                     Circle().fill(dot).frame(width: 10, height: 10)
                         .frame(width: 32, height: 32)
@@ -167,7 +176,7 @@ struct SheetRow: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if selected {
+                if selected, !tickFirst {
                     CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
                 }
                 if !value.isEmpty {
@@ -184,7 +193,9 @@ struct SheetRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse + 8)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.leading, 56)
+                if divider {
+                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.horizontal, 12)
+                }
             }
             .contentShape(Rectangle())
         }

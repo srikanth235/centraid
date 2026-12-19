@@ -1,0 +1,8 @@
+room pushed_page key="money/matches/hand/01900000-0000-7000-8000-000000000301"
+  header title="Possible matches"
+    back "Match lines" #back
+  ready
+    section #section/hand
+      row #hand "Corner shop" meta="Hand entered · 14 Nov" trailing="-$18.40"
+    section #section/candidates
+      row #candidate/89335bb3-383b-7a88-86fd-ad0b71f72a03 "Market Stall" meta="Statement line · 14 Nov" trailing="-$18.40"

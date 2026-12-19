@@ -3,7 +3,6 @@ package dev.centraid.android.room.chat
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -184,8 +183,7 @@ internal fun ChatStatus(chips: List<RoomChip>) {
 @Composable
 internal fun ChatSources(items: List<RoomChatItem>, onTap: (String) -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface.card)
-            .border(1.dp, Surface.line, RoundedCornerShape(16.dp)).testTag("chat-sources"),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Surface.fill).testTag("chat-sources"),
     ) {
         items.forEachIndexed { index, item ->
             if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Surface.line))

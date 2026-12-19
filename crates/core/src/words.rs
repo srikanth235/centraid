@@ -80,6 +80,15 @@ pub(crate) fn said_due(when: &str) -> String {
     fill(said_due_template(), &[("when", when)])
 }
 
+/// `09:00` as the phone words it: `9:00 AM` when `twelve`, the phone's 12-hour setting.
+pub(crate) fn clock(hhmm: &str, twelve: bool) -> String {
+    if twelve {
+        centraid_domain::civil::twelve_hour(hhmm, "AM", "PM").unwrap_or_else(|| hhmm.to_owned())
+    } else {
+        hhmm.to_owned()
+    }
+}
+
 pub(crate) fn said_at(day: &str, time: &str) -> String {
     fill(said_at_template(), &[("day", day), ("time", time)])
 }

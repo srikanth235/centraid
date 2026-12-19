@@ -22,8 +22,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import dev.centraid.design.CentraidScale
 
 /** The menu row's height: the 44 of the boards inside Android's 48 dp hit area. */
@@ -35,7 +44,8 @@ internal val KIT_MENU_CHECK = 16.dp
 /**
  * THE KIT MENU (`FilterMenu.dc.html`, behaviour.md): every Android menu (the funnel, "…", a row's
  * long-press) on the card radius and the card's soft surface with a hairline and a low shadow, rather than
- * Material's near-square, hard-shadowed menu. It opens under its anchor, so it never covers the title.
+ * Material's near-square, hard-shadowed menu. It opens under its anchor, so it never covers the title,
+ * and it dims the page behind it as the boards do ([MenuScrim]).
  */
 @Composable
 internal fun KitMenu(
@@ -45,6 +55,7 @@ internal fun KitMenu(
     containerColor: Color = Surface.card,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (expanded) MenuScrim(onDismissRequest)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -57,6 +68,28 @@ internal fun KitMenu(
         border = BorderStroke(KitGeometry.HAIRLINE, Surface.border),
         content = content,
     )
+}
+
+private object WindowOrigin : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset = IntOffset.Zero
+}
+
+@Composable
+private fun MenuScrim(onDismissRequest: () -> Unit) {
+    val scrim = sheetScrim
+    Popup(popupPositionProvider = WindowOrigin, properties = PopupProperties(clippingEnabled = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(scrim)
+                .clickable(interactionSource = null, indication = null, onClick = onDismissRequest),
+        )
+    }
 }
 
 /** One row of [KitMenu]; `leadingIcon` is the check column or the row's glyph, absent otherwise. */

@@ -357,3 +357,76 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
         rendered(&closed)
     );
 }
+
+fn typed(body: &str) -> centraid_api_proto::core_v1::room_event::Kind {
+    centraid_api_proto::core_v1::room_event::Kind::Canvas(
+        centraid_api_proto::core_v1::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(
+                centraid_api_proto::core_v1::room_canvas_event::Kind::NoteEdit(
+                    centraid_api_proto::core_v1::RoomNoteEdited {
+                        title: String::new(),
+                        body: body.to_owned(),
+                        seq: body.len() as u64,
+                        base_revision_id: String::new(),
+                        caret: u32::try_from(body.encode_utf16().count()).expect("short"),
+                    },
+                ),
+            ),
+        },
+    )
+}
+
+#[test]
+fn a_hash_word_becomes_a_chip_only_once_it_is_finished() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "hash-finished");
+    command(
+        &handle,
+        "note.create",
+        json!({ "title": "Other", "body": "#travel", "format": "plain" }),
+        "other",
+    );
+    let shown = open(&handle, "notes/new");
+    let shown = last(send(&handle, &shown, typed("Trip #tr")));
+    let text = rendered(&shown);
+    assert!(!text.contains("\"#tr\""), "no chip while typing: {text}");
+    let note = shown
+        .room
+        .as_ref()
+        .expect("room")
+        .key
+        .trim_start_matches("notes/note/")
+        .to_owned();
+    let shown = last(send(&handle, &shown, trigger("#", "tr")));
+    let text = rendered(&shown);
+    assert!(text.contains("\"#travel\""), "{text}");
+    assert!(
+        text.contains("Create “tr”"),
+        "the half-typed word is not an existing tag: {text}"
+    );
+
+    let shown = last(send(&handle, &shown, typed("Trip #tr ")));
+    let text = rendered(&shown);
+    assert!(
+        text.contains("\"#tr\""),
+        "a space finishes the word: {text}"
+    );
+
+    let shown = last(send(&handle, &shown, typed("Trip #tr #trip")));
+    let text = rendered(&shown);
+    assert!(!text.contains("\"#trip\""), "{text}");
+    let left = last(send(&handle, &shown, tap("back")));
+    let _ = rendered(&left);
+    let worn = super::promise_support::read(
+        &handle,
+        &centraid_domain::apps::notes::NOTE_TAGS,
+        &centraid_domain::read::Args::new().text("id", &note),
+    );
+    assert!(
+        worn.iter().any(|tag| tag.title == "trip"),
+        "leaving keeps it: {worn:?}"
+    );
+    let reopened = open(&handle, &format!("notes/note/{note}"));
+    assert!(rendered(&reopened).contains("\"#trip\""));
+}

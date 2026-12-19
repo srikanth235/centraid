@@ -5,6 +5,7 @@
   The redesign's type scale (sp), weights and radii (dp).
 -->
 <resources>
+    <dimen name="centraid_text_action">15sp</dimen>
     <dimen name="centraid_text_ampm">8sp</dimen>
     <dimen name="centraid_text_appTitle">28sp</dimen>
     <dimen name="centraid_text_badge">11sp</dimen>
@@ -12,11 +13,15 @@
     <dimen name="centraid_text_group">12sp</dimen>
     <dimen name="centraid_text_hero">24sp</dimen>
     <dimen name="centraid_text_hour">11sp</dimen>
+    <dimen name="centraid_text_key">16sp</dimen>
     <dimen name="centraid_text_meta">13sp</dimen>
     <dimen name="centraid_text_row">16sp</dimen>
     <dimen name="centraid_text_section">20sp</dimen>
+    <dimen name="centraid_text_sheetTitle">17sp</dimen>
+    <dimen name="centraid_text_subtitle">14sp</dimen>
     <dimen name="centraid_text_title">34sp</dimen>
     <dimen name="centraid_radius_card">16dp</dimen>
+    <integer name="centraid_weight_action">600</integer>
     <integer name="centraid_weight_ampm">500</integer>
     <integer name="centraid_weight_appTitle">500</integer>
     <integer name="centraid_weight_badge">600</integer>
@@ -24,8 +29,11 @@
     <integer name="centraid_weight_group">600</integer>
     <integer name="centraid_weight_hero">600</integer>
     <integer name="centraid_weight_hour">500</integer>
+    <integer name="centraid_weight_key">600</integer>
     <integer name="centraid_weight_meta">400</integer>
     <integer name="centraid_weight_row">400</integer>
     <integer name="centraid_weight_section">600</integer>
+    <integer name="centraid_weight_sheetTitle">600</integer>
+    <integer name="centraid_weight_subtitle">400</integer>
     <integer name="centraid_weight_title">600</integer>
 </resources>

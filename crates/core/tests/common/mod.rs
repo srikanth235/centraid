@@ -878,10 +878,11 @@ pub fn head_of(path: &Path, id: &str) -> Name {
     conf_of(path, id).expect("a head")
 }
 
-/// Every records object the tree rooted at `root` lists (the root itself, its leaves, its ranges,
-/// its blobs nodes and its directory), read from the phone's own cached nodes.
-pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
+/// The sealed ranges of the database the tree rooted at `root` holds, in page order. A node such as the blob set
+/// is left out: a restore rebuilds that one from the database and never reads the stored copy.
+pub fn ranges_at(path: &Path, root: &Name) -> Vec<Name> {
     use centraid_media::sealed::{self, Class};
+    use centraid_vault::backup::tree;
     let state = state(path);
     let plaintext = state
         .get_node(root)
@@ -891,8 +892,10 @@ pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
         .expect("seals")
         .records_reference()
         .expect("records reference");
-    centraid_vault::backup::tree::records_of(&state, &reference)
+    let root = tree::root_of(&state, &reference).expect("the root reads");
+    tree::ranges_of(&state, &root)
         .expect("the tree reads")
-        .into_keys()
+        .into_iter()
+        .map(|range| range.name)
         .collect()
 }

@@ -766,7 +766,12 @@ impl ScreenCtx for HandleState {
 
 impl crate::rooms::RoomCtx for HandleState {
     fn now_ms(&self) -> i64 {
-        ScreenCtx::now_ms(self).unwrap_or_default()
+        ScreenCtx::now_ms(self)
+            .unwrap_or_else(|| centraid_vault::Clock::now_ms(&centraid_vault::SystemClock))
+    }
+
+    fn hour_cycle_12(&self) -> bool {
+        HandleState::hour_cycle_12(self)
     }
 
     fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
@@ -1735,6 +1740,7 @@ impl crate::rooms::RoomCtx for HandleState {
                 display_name: text(value, "display_name"),
             });
         }
+        fields.sort_by(|a, b| a.position.total_cmp(&b.position));
         if self.locker_epoch.load(Ordering::SeqCst) != preview_epoch || !self.locker_unlocked() {
             return Err(crate::error::CoreError::InvalidRequest {
                 detail: "Locker locked before the earlier version could be shown".to_owned(),

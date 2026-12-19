@@ -240,7 +240,7 @@ internal fun ShownWords(cells: List<WordCell>, groups: List<WordsGroup> = emptyL
                         Text("${cell.position}", style = centraidType("mono"), color = Surface.meta)
                         Text(
                             cell.word,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = Surface.ink,
                             maxLines = 1,
                         )
@@ -299,7 +299,7 @@ private fun ShownGroups(groups: List<WordsGroup>) {
                                 )
                                 Text(
                                     cell.word,
-                                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                    style = kitTextStyle(KitType.Key),
                                     color = Surface.ink,
                                     maxLines = 1,
                                     softWrap = false,
@@ -382,6 +382,15 @@ internal fun WordsEntryScreen(
             onEvent(WordsEnterEvent(secondary = WordsSecondary()))
         },
         footer = {
+            if (state.footer.isNotEmpty()) {
+                Text(
+                    state.footer,
+                    style = kitTextStyle(KitType.Meta),
+                    color = Surface.meta,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().testTag("words-restore-footer"),
+                )
+            }
             // LEAVE THE HELD SEED for the grid: a link, then the scan, then the verb.
             if (state.words_label.isNotEmpty()) {
                 WordsLink(state.words_label, testTag = "words-use-words") {
@@ -395,17 +404,35 @@ internal fun WordsEntryScreen(
             // RestoreUnfinished): the verb tonal, another backup device outlined under it, the way out
             // as a link, as the boards draw it.
             if (answering) {
+                // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301): Cancel
+                // is the easy key, tonal and first; Replace anyway is the outlined red one under it.
+                if (state.primary_destructive && state.secondary_label.isNotEmpty()) {
+                    WordsTonalButton(state.secondary_label, testTag = "words-enter-leave") {
+                        onEvent(WordsEnterEvent(secondary = WordsSecondary()))
+                    }
+                }
                 if (state.primary_label.isNotEmpty()) {
-                    WordsTonalButton(state.primary_label, testTag = "words-enter-primary", enabled = state.primary_enabled) {
-                        onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                    if (state.primary_destructive) {
+                        InkButton(
+                            label = state.primary_label,
+                            destructive = true,
+                            testTag = "words-enter-primary",
+                            enabled = state.primary_enabled,
+                        ) {
+                            onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                        }
+                    } else {
+                        WordsTonalButton(state.primary_label, testTag = "words-enter-primary", enabled = state.primary_enabled) {
+                            onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                        }
                     }
                 }
                 if (state.another_label.isNotEmpty()) {
-                    WordsOutlineButton(state.another_label, testTag = "words-another", iconKey = "Maximize", enabled = !working) {
+                    WordsOutlineButton(state.another_label, testTag = "words-another", enabled = !working) {
                         onEvent(WordsEnterEvent(another = WordsAnother()))
                     }
                 }
-                if (state.secondary_label.isNotEmpty()) {
+                if (state.secondary_label.isNotEmpty() && !state.primary_destructive) {
                     WordsLink(state.secondary_label, testTag = "words-enter-leave", ink = Surface.ink) {
                         onEvent(WordsEnterEvent(secondary = WordsSecondary()))
                     }
@@ -428,17 +455,8 @@ internal fun WordsEntryScreen(
                 CourtyardMarkView(mark, size = RESTORE_MARK, fillIn = true, description = state.accessibility_label)
             }
         }
-        WordsHead(state.title, state.body, centered = state.courtyard != null)
+        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true)
         if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
-        if (state.footer.isNotEmpty()) {
-            Text(
-                state.footer,
-                style = kitTextStyle(KitType.Meta),
-                color = Surface.meta,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().testTag("words-restore-footer"),
-            )
-        }
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
         // OFFER: which backup opens and which does not, one card of rows.
@@ -589,7 +607,7 @@ private fun WordsHeldCard(found: String, place: String) {
             CentraidIcon(iconKey = "Key", tint = accent.text, size = 20.dp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(found, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink)
+            Text(found, style = kitTextStyle(KitType.Key), color = Surface.ink)
             if (place.isNotEmpty()) KitText(place, KitType.Meta, Surface.meta)
         }
     }
@@ -718,7 +736,7 @@ private fun EndpointField(
                         // THE CODE IS NOT ONE LINE (#1202, S2-6): it has no word breaks, so it wraps
                         // anywhere in a field that grows to five lines; a name stays on one.
                         singleLine = name,
-                        minLines = if (name) 1 else 2,
+                        minLines = 1,
                         maxLines = if (name) 1 else 5,
                         keyboardOptions = KeyboardOptions(
                             capitalization = if (name) KeyboardCapitalization.Words else KeyboardCapitalization.None,
@@ -726,7 +744,7 @@ private fun EndpointField(
                             keyboardType = if (name) KeyboardType.Text else KeyboardType.Uri,
                             imeAction = ImeAction.Done,
                         ),
-                        textStyle = (if (mono) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
+                        textStyle = (if (mono || !name) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
                         cursorBrush = SolidColor(Surface.ink),
                         decorationBox = { field ->
                             if (text.first.value.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -789,8 +807,16 @@ internal fun WordsPage(
     closeTag: String = "",
     onClose: () -> Unit = {},
     footer: (@Composable ColumnScope.() -> Unit)? = null,
+    scrollToEndWhen: Any? = null,
     content: @Composable () -> Unit,
 ) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(scrollToEndWhen) {
+        if (scrollToEndWhen != null) {
+            kotlinx.coroutines.delay(350)
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -821,7 +847,7 @@ internal fun WordsPage(
         Column(
             Modifier
                 .weight(1f, fill = footer != null)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -897,7 +923,7 @@ internal fun WordsLink(label: String, testTag: String, ink: Color? = null, onPre
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink ?: appAccent().text)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink ?: appAccent().text)
     }
 }
 
@@ -928,7 +954,7 @@ internal fun WordsOutlineButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink)
     }
 }
 
@@ -962,7 +988,7 @@ internal fun WordsTonalButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink)
     }
 }
 

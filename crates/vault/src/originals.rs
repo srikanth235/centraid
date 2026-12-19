@@ -204,8 +204,8 @@ pub fn never_freed(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTre
     Ok(never)
 }
 
-/// The asset rows whose bytes are any of `hashes` (64 lowercase hex each),
-/// live or trashed: the ids a grid is keyed by, for the change event that
+/// The asset rows whose bytes, or whose preview or thumbnail, are any of `hashes` (64 lowercase
+/// hex each), live or trashed: the ids a grid is keyed by, for the change event that
 /// tells it bytes arrived or left (`ChangeFeed::blobs_arrived`).
 ///
 /// # Errors
@@ -224,7 +224,12 @@ pub fn assets_for_hashes(vault: &Vault, hashes: &[String]) -> Result<Vec<String>
         .map(|i| format!("?{i}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!("SELECT p.id FROM photo p WHERE p.blob IN ({placeholders}) ORDER BY p.id");
+    let sql = format!(
+        "SELECT p.id FROM photo p WHERE p.blob IN ({placeholders})
+         UNION
+         SELECT p.id FROM photo p JOIN derivative d ON d.blob = p.blob WHERE d.out IN ({placeholders})
+         ORDER BY 1"
+    );
     vault.read(|connection| {
         let mut statement = connection.prepare(&sql)?;
         let rows = statement.query_map(rusqlite::params_from_iter(decoded.iter()), |row| {

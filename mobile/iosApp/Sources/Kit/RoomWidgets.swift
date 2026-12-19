@@ -263,6 +263,7 @@ private struct RoomWidgetBody: View {
                     Text(title)
                         .centraidType("annotLabel")
                         .foregroundStyle(ink)
+                        .kitLineLimit(1, wide: 4)
                         .fixedSize(horizontal: false, vertical: true)
                         .alignFirstLineCenter()
                 }
@@ -364,6 +365,10 @@ private struct RoomWidgetMosaic: View {
         mosaic.thumbs.map(\.ref).filter(RoomStore.isOpaquePhotoReference)
     }
 
+    private var resolveKey: String {
+        PhotoCellsKey.resolve(scope: callbacks.photoScope, refs: refs, pictures: mosaic.pictures)
+    }
+
     private func cell(_ index: Int) -> some View {
         Rectangle()
             .fill(Surface.line)
@@ -395,7 +400,7 @@ private struct RoomWidgetMosaic: View {
                 .padding(CentraidGeometry.widgetPad)
                 .accessibilityHidden(true)
         }
-        .task(id: "\(callbacks.photoScope)|\(refs.joined(separator: "|"))") {
+        .task(id: resolveKey) {
             guard let resolve = callbacks.photoPaths, !refs.isEmpty else { return }
             let loaded = await resolve(refs)
             guard !Task.isCancelled else { return }

@@ -109,7 +109,11 @@ internal fun RoomLockupView(
                             Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (loud) StateColor.Amber.text else StateColor.Green.text),
+                                .background(when {
+                                        loud -> StateColor.Amber.text
+                                        lockup.status_tone == RoomTone.ROOM_TONE_PENDING -> Surface.meta
+                                        else -> StateColor.Green.text
+                                    }),
                         )
                         Text(lockup.status, style = centraidType("mono"), color = if (loud) Surface.ink else Surface.meta)
                     }

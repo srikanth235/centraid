@@ -29,6 +29,18 @@ class UiHostTest {
     }
 
     @Test
+    fun aMissingHealthPermissionScreenReadsAsUnavailableNotACrash() = runTest {
+        val asked = mutableListOf<Set<String>>()
+        val missing = HealthFollowReader.ask(setOf("read")) { permissions ->
+            asked += permissions
+            throw android.content.ActivityNotFoundException("No Activity found to handle Intent")
+        }
+        assertNull(missing)
+        assertEquals(listOf(setOf("read")), asked)
+        assertEquals(setOf("read"), HealthFollowReader.ask(setOf("read")) { it })
+    }
+
+    @Test
     fun ownerCancelRequestsCancelPromptAndNeverBecomeUnlockFailure() {
         val cancel = ownerCheckRequest(ShellOwnerCheck(reason = "Unlock", cancel = true))
         assertTrue(cancel.cancel)

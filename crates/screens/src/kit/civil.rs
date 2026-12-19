@@ -255,25 +255,8 @@ pub fn time_for(locale: Locale, hhmm: &str, cycle: HourCycle) -> String {
     if cycle == HourCycle::H24 {
         return hhmm.to_owned();
     }
-    let (Some(hour), Some(minute)) = (
-        hhmm.get(0..2).and_then(|h| h.parse::<u32>().ok()),
-        hhmm.get(3..5),
-    ) else {
-        return hhmm.to_owned();
-    };
-    if hhmm.len() != 5 || hhmm.as_bytes()[2] != b':' || hour > 23 {
-        return hhmm.to_owned();
-    }
-    let marker = if hour < 12 {
-        shared::clock_am(locale)
-    } else {
-        shared::clock_pm(locale)
-    };
-    let shown = match hour % 12 {
-        0 => 12,
-        other => other,
-    };
-    format!("{shown}:{minute} {marker}")
+    centraid_domain::civil::twelve_hour(hhmm, &shared::clock_am(locale), &shared::clock_pm(locale))
+        .unwrap_or_else(|| hhmm.to_owned())
 }
 
 /// `08:15 – 09:45`, `08:15` with no end, or `All day` (12-hour on a 12-hour phone).

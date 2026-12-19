@@ -13,6 +13,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,10 +48,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +73,7 @@ import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
+import dev.centraid.design.CentraidScale
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
@@ -135,7 +140,12 @@ internal fun RoomTextField(
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val density = LocalDensity.current
-    val bottomInsetPx = with(density) { bringIntoViewBottomInset.toPx() }
+    val dockedList = text.suggest?.takeIf { suggestionListOpen(it) && !(field.preview != null && field.info_selector_id.isNotEmpty()) }
+    val dockPx = with(density) {
+        if (dockedList == null) 0f
+        else (minOf(SuggestionRowHeight * maxOf(dockedList.candidates.size, 1), SuggestionRowHeight * 3 + 24.dp) + 16.dp).toPx()
+    }
+    val bottomInsetPx = with(density) { bringIntoViewBottomInset.toPx() } + dockPx
     LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
         if (focused) {
             androidx.compose.runtime.withFrameNanos { }
@@ -161,7 +171,7 @@ internal fun RoomTextField(
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
     val quietNote = field.selector_id == "field/capture_notes"
-    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else if (quietNote) KitType.Meta else KitType.Row
+    val textRung = if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -186,12 +196,17 @@ internal fun RoomTextField(
         when {
             inlineCapture -> options.copy(imeAction = ImeAction.Next)
             text.submit_selector_id.isNotEmpty() -> options.copy(imeAction = ImeAction.Done)
+            plain && !multiline -> options.copy(imeAction = if (LocalLastField.current) ImeAction.Done else ImeAction.Next)
             else -> options
         }
     }
 
-    val shape = RoundedCornerShape(KitGeometry.RADIUS)
-    val borderColor = if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border
+    val shape = RoundedCornerShape(if (text.compact) CentraidScale.cardRadius.dp else KitGeometry.RADIUS)
+    val borderColor = when {
+        field.error.isNotEmpty() -> StateColor.Red.text
+        text.compact -> Color.Transparent
+        else -> Surface.border
+    }
 
     Column(
         modifier = modifier
@@ -212,43 +227,53 @@ internal fun RoomTextField(
         // A unit field reads along one line: "Every [2] weeks".
         val unit = field.suffix.isNotEmpty()
         val rowMode = text.row
-        if (field.label.isNotEmpty() && !unit && !rowMode) {
-            KitText(field.label, KitType.Meta, Surface.meta)
+        if (field.label.isNotEmpty() && !unit && !rowMode && !LocalLabelHidden.current && !(plain && field.preview != null && !inlineCapture)) {
+            KitText(field.label, KitType.Meta, Surface.meta, Modifier.clearAndSetSemantics {})
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 28.dp else 8.dp),
         ) {
         if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
+        if (unit) Spacer(Modifier.weight(1f))
         field.preview?.let { glyph ->
             if (inlineCapture) {
                 Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
             } else {
                 Box(
-                    Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
+                    Modifier.size(KitGeometry.ROW_MIN).clip(CircleShape).background(Surface.fill),
                     contentAlignment = Alignment.Center,
-                ) { CentraidIcon(glyph.icon, tint = appAccent().onFill, size = 20.dp) }
+                ) {
+                    if (glyph.icon.isEmpty()) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(hueColor(glyph.hue_key)))
+                    } else {
+                        CentraidIcon(glyph.icon, tint = hueColor(glyph.hue_key), size = 22.dp)
+                    }
+                }
             }
         }
         Box(
             modifier = Modifier
-                .then(if (unit) Modifier.width(88.dp) else Modifier.weight(1f))
+                .then(if (unit) Modifier.width(64.dp).clip(RoundedCornerShape(10.dp)).background(Surface.fill) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        unit -> 36.dp
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
                         quietNote -> 0.dp
+                        multiline && text.compact -> KitGeometry.ROW_MIN
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },
                 )
                 .then(
-                    if ((inlineCapture || plain || rowMode) && field.error.isEmpty()) Modifier
+                    if (inlineCapture || plain || rowMode) Modifier
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             contentAlignment = when {
+                unit -> Alignment.Center
                 rowMode -> Alignment.CenterEnd
-                inlineCapture -> Alignment.CenterStart
+                inlineCapture || LocalLabelHidden.current || field.preview != null -> Alignment.CenterStart
                 else -> Alignment.TopStart
             },
         ) {
@@ -289,7 +314,7 @@ internal fun RoomTextField(
                 },
                 singleLine = !multiline,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
-                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else TextAlign.Unspecified),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
@@ -345,14 +370,19 @@ internal fun RoomTextField(
         }
         val suggest = text.suggest
         if (suggest != null && suggestionListOpen(suggest)) {
-            val reveal = remember { BringIntoViewRequester() }
-            LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
-            KitSuggestionList(
-                suggest = suggest,
-                tagPrefix = "${field.selector_id}-suggest",
-                onTap = onTap,
-                modifier = Modifier.bringIntoViewRequester(reveal),
-            )
+            if (inlineCapture) {
+                val reveal = remember { BringIntoViewRequester() }
+                LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
+                KitSuggestionList(
+                    suggest = suggest,
+                    tagPrefix = "${field.selector_id}-suggest",
+                    onTap = onTap,
+                    modifier = Modifier.bringIntoViewRequester(reveal),
+                )
+            } else {
+                DockedSuggestionList(suggest, "${field.selector_id}-suggest", onTap)
+                Spacer(Modifier.height(with(density) { dockPx.toDp() }))
+            }
         }
         if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
             KitText(

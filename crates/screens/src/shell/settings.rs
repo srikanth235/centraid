@@ -12,7 +12,7 @@
 //! Settings stores the appearance choice under `appearance` in the Keychain.
 //!
 //! **No refused save is silent.** Every row that writes is a [`Row`], and each names its own
-//! "Couldn't save your <thing>. Try again." sentence; [`Settings::refuse`] shows it on the status
+//! "Couldn’t save your <thing>. Try again." sentence; [`Settings::refuse`] shows it on the status
 //! line, the old value stays selected, and the next pick or visit clears it.
 //!
 //! The pages the rows open are Backup's (`backup.home`, `words.show`); the words are theirs too.

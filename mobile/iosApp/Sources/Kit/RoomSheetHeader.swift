@@ -5,6 +5,7 @@ struct RoomSheetHeader: View {
     let save: Centraid_Core_V1_RoomExplicitSave
     let cancelFallback: String
     let onTap: (String) -> Void
+    var mark: Centraid_Core_V1_CourtyardMark?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -28,7 +29,20 @@ struct RoomSheetHeader: View {
         .padding(.bottom, 8)
     }
 
-    private var compactHeader: some View {
+    @ViewBuilder private var compactHeader: some View {
+        if let mark {
+            HStack(spacing: 12) {
+                CourtyardMark(mark, size: 40)
+                headerTitle.lineLimit(1)
+                Spacer(minLength: 0)
+                cancelButton
+            }
+        } else {
+            centredHeader
+        }
+    }
+
+    private var centredHeader: some View {
         CenteredEditorHeader {
             ZStack { cancelButton }
             headerTitle.lineLimit(1)
@@ -51,8 +65,7 @@ struct RoomSheetHeader: View {
 
     private var headerTitle: some View {
         Text(title)
-            .kitType(.row)
-            .kitStrong()
+            .kitType(.sheetTitle)
             .foregroundStyle(Surface.ink)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("kit-header-title")
@@ -80,8 +93,7 @@ struct RoomSheetHeader: View {
             Button { onTap(save.saveSelectorID) } label: {
                 Text(save.saveLabel)
                     .multilineTextAlignment(.center)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)

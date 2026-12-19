@@ -110,6 +110,8 @@ private struct BandTab: View {
             .padding(.bottom, BandMetrics.tabBottom)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: BandMetrics.tabMinHeight)
+            // A plain button answers only where it draws: without this, beside the word is dead.
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)

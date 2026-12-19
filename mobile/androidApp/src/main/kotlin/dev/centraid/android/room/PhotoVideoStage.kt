@@ -88,7 +88,7 @@ internal fun rememberPhotoVideo(path: String): PhotoVideoState {
     val context = LocalContext.current
     val state = remember(path) {
         val player = ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
+            setMediaItem(MediaItem.fromUri(if (path.startsWith("content://")) Uri.parse(path) else Uri.fromFile(File(path))))
             prepare()
         }
         PhotoVideoState(player)

@@ -133,6 +133,9 @@ impl Phone {
                         if request.confirm_unproven {
                             log.push("confirm_unproven".to_owned());
                         }
+                        if !request.replace_unsent.is_empty() {
+                            log.push("replace_unsent".to_owned());
+                        }
                         let seed = request.seed.as_ref().map(|seed| door::to_hex(seed));
                         let prefix = seed.as_deref().map(|s| s[..4].to_owned());
                         log.push(match &prefix {
@@ -825,6 +828,75 @@ fn an_unproven_newest_is_an_ask_and_the_yes_goes_ahead() {
     };
     assert!(matches!(restored, Restored::Done { .. }));
     assert!(phone.log.iter().any(|line| line == "confirm_unproven"));
+}
+
+fn unsent_ask() -> RestoreAnswer {
+    RestoreAnswer {
+        unsent: vec![door::UnsentAt {
+            consent: Some(wire::UnsentConsent {
+                index: 0,
+                vault_id: "ab".repeat(32),
+                incoming_root: vec![1; 32],
+                local_writes: 7,
+            }),
+            index: 0,
+            items: Some(3),
+            taken_at_ms: 1_000,
+        }],
+        ..RestoreAnswer::default()
+    }
+}
+
+/// **#1301.** Changes no backup holds stop a restore with nothing sent as permission; only the
+/// job built from the member's "Replace anyway" carries it, and a job built after it does not.
+#[test]
+fn unsent_changes_are_an_ask_and_only_the_tap_carries_the_permission() {
+    for held in [false, true] {
+        let mut phone = Phone::new();
+        let seed = phone.seed_of(&words_a());
+        phone.arrive_by_sync(&seed);
+        phone.answer = Some(unsent_ask());
+        let asked = if held {
+            phone.held("code")
+        } else {
+            phone.restore(words_a(), "code")
+        };
+        let Restored::Unsent(local) = asked else {
+            panic!("an ask came back: {asked:?}");
+        };
+        assert_eq!(local[0].items, Some(3));
+        assert!(!phone.log.iter().any(|line| line == "replace_unsent"));
+        let permission: Vec<_> = local.into_iter().filter_map(|l| l.consent).collect();
+
+        phone.answer = Some(answer(vec![at("/v/a/vault.db", 0, 0)]));
+        let job = if held {
+            Job::held("code")
+        } else {
+            Job::restore(words_a(), "code")
+        };
+        let Out::Restored(restored) = phone.run(job.with_unsent_permission(permission)) else {
+            panic!("restore answered");
+        };
+        assert!(matches!(restored, Restored::Done { .. }));
+        assert_eq!(
+            phone
+                .log
+                .iter()
+                .filter(|line| *line == "replace_unsent")
+                .count(),
+            1
+        );
+
+        phone.log.clear();
+        phone.answer = Some(unsent_ask());
+        let again = if held {
+            phone.held("code")
+        } else {
+            phone.restore(words_a(), "code")
+        };
+        assert!(matches!(again, Restored::Unsent(_)), "a retry asks again");
+        assert!(!phone.log.iter().any(|line| line == "replace_unsent"));
+    }
 }
 
 /// **#1214, S-2.** A restore from the keychain's key that finds only an older backup, or a newest

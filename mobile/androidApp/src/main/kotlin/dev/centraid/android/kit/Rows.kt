@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,6 +90,7 @@ public fun CentraidRow(
     metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleMono: Boolean = false,
+    titleStrong: Boolean = false,
     snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
     /** The meta as parts (see [MetaLine]); when set it replaces [meta]. [metaAccented] parts take the app's colour. */
     metaParts: List<String> = emptyList(),
@@ -111,8 +113,8 @@ public fun CentraidRow(
     val softInk = if (LocalRowGround.current != null) Surface.body else Surface.meta
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
-    val titleStyle = kitTextStyle(KitType.Row)
-        .let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
+    val titleStyle = kitTextStyle(if (titleStrong) KitType.Key else KitType.Row)
+        .let { if (LocalRowGround.current == Surface.fill) it.copy(fontWeight = FontWeight.Medium) else it }
         .let { if (titleMono) it.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else it }
     val trailingChips = if (chipsInline) emptyList() else chips
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
@@ -122,18 +124,18 @@ public fun CentraidRow(
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
         if (trailing.isNotEmpty() && onTrailing != null) {
-            KitLink(label = trailing, onClick = onTrailing, dense = true)
+            KitLink(label = trailing, onClick = onTrailing, modifier = if (align == Alignment.Start) Modifier.offset(x = (-8).dp) else Modifier)
         } else if (trailing.isNotEmpty()) {
             // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
-            val word = !trailingFigure && trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED
+            val word = !trailingFigure && (trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED || trailingTone == RoomTone.ROOM_TONE_NEUTRAL)
             val figureInk = if (dimmed) titleInk else if (word) softInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
                 // A tally in the app's colour ("2 of 5 done") is a note beside the title, not its rival.
-                style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure)) KitType.Meta else KitType.Row)
+                style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure && LocalRowGround.current == null)) KitType.Meta else KitType.Row)
                     .copy(fontWeight = if (word) FontWeight.Normal else FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
-                modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) {
+                modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure && LocalRowGround.current == null) {
                     Modifier.background(Surface.card, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 3.dp)
                 } else {
                     Modifier
@@ -191,7 +193,7 @@ public fun CentraidRow(
                     } else {
                         Text(title, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     }
-                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp)
+                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp, solid = true)
                 }
                 if (snippet.isNotEmpty()) {
                     if (snippetRuns != null) {
@@ -214,11 +216,13 @@ public fun CentraidRow(
                             metaRuns,
                             style = kitTextStyle(KitType.Meta),
                             color = metaInk,
-                            maxLines = 2,
+                            maxLines = if (rememberLargestText()) 4 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
                         MetaLine(metaParts, metaAccented, ink = metaInk)
+                    } else if (meta.contains(" · ")) {
+                        MetaLine(listOf(meta), ink = metaInk, lines = 4)
                     } else if (meta.isNotEmpty()) {
                         KitText(meta, KitType.Meta, metaInk, maxLines = 4)
                     }
@@ -278,13 +282,23 @@ public fun MetaLine(
     val soft = ink
     val largest = rememberLargestText()
     var stacked by remember(plain, marked, largest) { mutableStateOf(false) }
+    val tokens = buildList {
+        plain.forEachIndexed { index, part ->
+            if (index > 0) add(MetaToken(" · ", soft))
+            add(MetaToken(part, soft))
+        }
+        marked.forEach { part ->
+            if (isNotEmpty()) add(MetaToken(" · ", soft))
+            add(MetaToken(part, accent))
+        }
+    }
+    var broken by remember(tokens) { mutableStateOf(emptySet<Int>()) }
+    var width by remember(tokens) { mutableStateOf(0) }
     val style = kitTextStyle(KitType.Meta)
     if (!stacked) {
         val joined = buildAnnotatedString {
-            withStyle(SpanStyle(color = soft)) { append(plain.joinToString(" · ")) }
-            marked.forEach { part ->
-                if (length > 0) withStyle(SpanStyle(color = soft)) { append(" · ") }
-                withStyle(SpanStyle(color = accent)) { append(part) }
+            tokens.forEachIndexed { index, token ->
+                withStyle(SpanStyle(color = token.color)) { append(if (index in broken) "\n" else token.text) }
             }
         }
         Text(
@@ -293,7 +307,34 @@ public fun MetaLine(
             maxLines = if (largest) 1 else lines,
             softWrap = !largest,
             overflow = if (largest) TextOverflow.Clip else TextOverflow.Ellipsis,
-            onTextLayout = { if (largest && it.hasVisualOverflow) stacked = true },
+            onTextLayout = { layout ->
+                if (largest) {
+                    if (layout.hasVisualOverflow) stacked = true
+                } else {
+                    val shown = joined.text
+                    val starts = IntArray(tokens.size)
+                    var offset = 0
+                    tokens.forEachIndexed { index, token ->
+                        starts[index] = offset
+                        offset += if (index in broken) 1 else token.text.length
+                    }
+                    val found = mutableSetOf<Int>()
+                    for (line in 0 until layout.lineCount - 1) {
+                        var end = layout.getLineEnd(line)
+                        while (end > 0 && shown[end - 1] == ' ') end--
+                        if (end >= 2 && shown[end - 1] == '·') {
+                            val token = starts.indexOf(end - 2)
+                            if (token >= 0 && tokens[token].text == " · ") found += token
+                        }
+                    }
+                    if (layout.size.width != width) {
+                        width = layout.size.width
+                        broken = found
+                    } else if (!broken.containsAll(found)) {
+                        broken = broken + found
+                    }
+                }
+            },
             modifier = modifier,
         )
     } else {
@@ -317,6 +358,8 @@ public fun MetaLine(
         }
     }
 }
+
+private data class MetaToken(val text: String, val color: Color)
 
 @Composable
 public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier, onTap: ((String) -> Unit)? = null) {
@@ -424,6 +467,7 @@ internal fun listColor(key: String): Color? {
 
 @Composable
 public fun hueColor(key: String, initials: Boolean = false): Color {
+    StateColor.entries.firstOrNull { key == "state.${it.name.lowercase()}" }?.let { return it.fill }
     if (!initials || key !in PARTY_HUES) listColor(key.removePrefix("app."))?.let { return it }
     if (key == "red") return StateColor.Red.text
     if (key == "green") return StateColor.Green.text

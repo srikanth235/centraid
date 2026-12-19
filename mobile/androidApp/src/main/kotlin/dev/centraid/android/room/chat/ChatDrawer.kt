@@ -1,5 +1,6 @@
 package dev.centraid.android.room.chat
 
+import dev.centraid.android.kit.navigationFootPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -65,6 +66,7 @@ import dev.centraid.android.room.RoomRowBlock
 import dev.centraid.android.room.RoomDropdownMenu
 import dev.centraid.android.room.RoomPlaceholder
 import dev.centraid.android.room.RoomSearchHints
+import dev.centraid.android.room.searchHighlighted
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
@@ -95,7 +97,7 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
     LaunchedEffect(Unit) { if (!reduced) slide.animateTo(1f, tween(200)) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("room-drawer")) {
+    BoxWithConstraints(Modifier.fillMaxSize().navigationFootPadding().testTag("room-drawer")) {
         val width = min(DRAWER_WIDTH, maxWidth * 0.85f)
         val widthPx = with(LocalDensity.current) { width.roundToPx() }
         Box(
@@ -141,9 +143,9 @@ private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChang
         else -> {
             val blocks = room.ready?.blocks.orEmpty()
             val search = room.search?.takeIf { it.open_ }
-            val firstActions = blocks.indexOfFirst { it.actions != null }
-            val lastActions = blocks.indexOfLast { it.actions != null }
-            val footIndex = if (lastActions > firstActions) lastActions else -1
+            val footIndex = blocks.indexOfLast { it.actions != null }.takeIf { index ->
+                index >= 0 && blocks[index].actions!!.actions.all { it.quiet }
+            } ?: -1
             Column(Modifier.fillMaxSize().testTag("drawer-list")) {
                 LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp)) {
                     drawerItems("recent", search?.recent.orEmpty(), { it.selector_id }) { _, row ->
@@ -157,12 +159,16 @@ private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChang
                     }) { index, block ->
                         when {
                             index == footIndex -> Unit
-                            block.actions != null -> block.actions!!.actions.forEach { DrawerAction(it, bold = true, onTap) }
-                            block.section != null && search?.term.isNullOrBlank() -> DrawerSection(block.section!!, onTap)
+                            block.actions != null -> block.actions!!.actions.forEach { DrawerAction(it, bold = !it.quiet, onTap) }
+                            block.section != null -> DrawerSection(block.section!!, onTap)
                             else -> RoomBlockView(block, onTap, onChange)
                         }
                     }
-                    search?.ask?.let { ask -> item(key = "drawer-ask-" + ask.selector_id) { RoomRowBlock(ask, onTap, hairline = false) } }
+                    search?.ask?.let { ask ->
+                        item(key = "drawer-ask-" + ask.selector_id) {
+                            DrawerAction(RoomAction(selector_id = ask.selector_id, label = ask.title, icon = "NewChat", enabled = true), bold = true, onTap)
+                        }
+                    }
                 }
                 if (footIndex >= 0) blocks[footIndex].actions!!.actions.forEach { DrawerAction(it, bold = false, onTap) }
             }
@@ -198,7 +204,7 @@ private fun DrawerAction(action: RoomAction, bold: Boolean, onTap: (String) -> U
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val icon = action.icon.ifEmpty { if (bold) "Compose" else "Sliders" }
+        val icon = action.icon.ifEmpty { "Compose" }
         CentraidIcon(icon, tint = if (bold) Surface.ink else Surface.meta, size = 18.dp)
         Text(
             action.label,
@@ -233,13 +239,8 @@ private fun DrawerSection(section: RoomSection, onTap: (String) -> Unit) {
 private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
     var menuOpen by remember(row.selector_id) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
-        Text(
-            row.title,
-            color = Surface.ink,
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
-            maxLines = 2,
-            modifier = Modifier
+        Column(
+            Modifier
                 .fillMaxWidth()
                 .heightIn(min = CHAT_TARGET)
                 .clip(RoundedCornerShape(16.dp))
@@ -252,7 +253,16 @@ private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
                 .padding(horizontal = 6.dp, vertical = 13.dp)
                 .testTag(row.selector_id)
                 .semantics { selected = row.current },
-        )
+        ) {
+            Text(
+                searchHighlighted(row.title, row.title_highlights, Surface.ink),
+                color = Surface.ink,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                maxLines = 2,
+            )
+            if (row.meta.isNotEmpty()) Text(row.meta, color = Surface.meta, fontSize = 14.sp, lineHeight = 18.sp)
+        }
         row.menu?.let { RoomDropdownMenu(it, menuOpen, { menuOpen = false }) { id -> menuOpen = false; onTap(id) } }
     }
 }

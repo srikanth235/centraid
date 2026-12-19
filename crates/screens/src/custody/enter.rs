@@ -117,6 +117,13 @@ enum Stopped {
     Unfinished,
 }
 
+/// Which backup the member said yes to, and the consents that name it.
+#[derive(Clone)]
+enum Agreed {
+    Older(Vec<wire::RestoreConsent>),
+    Unproven(Vec<wire::RestoreConsent>),
+}
+
 /// `words.enter`'s machine. **Redacted**: `cells` are the member's words.
 pub struct Enter {
     secrets: VaultSecrets,
@@ -149,6 +156,12 @@ pub struct Enter {
     /// The newest backup found when it cannot be proven the newest, while the member decides
     /// (drawn as `Phase::Offer`, the same ask-and-answer); empty otherwise.
     unproven: Vec<door::UnprovenAt>,
+    /// The vaults whose copy here holds changes no backup has, while the member decides
+    /// (drawn as `Phase::Offer`, with "Replace anyway"); empty otherwise (#1301).
+    unsent: Vec<door::UnsentAt>,
+    /// The yes this restore already has to an older or unproven backup. Replace anyway goes ahead
+    /// with it: without it the core asks that question again, and the two stops never end.
+    agreed: Option<Agreed>,
     /// The member's zone and clock, as the last event said, for dating the offer.
     zone: String,
     cycle: crate::kit::civil::HourCycle,
@@ -218,6 +231,8 @@ impl Enter {
             offer_restore: false,
             offers: Vec::new(),
             unproven: Vec::new(),
+            unsent: Vec::new(),
+            agreed: None,
             zone: String::new(),
             cycle: crate::kit::civil::HourCycle::default(),
             held_keys: Vec::new(),
@@ -369,39 +384,59 @@ impl Enter {
         self.phase == Phase::Entering && !self.loading
     }
 
+    /// The restore that answers the stop shown: yes to its older or unproven backup, or Replace
+    /// anyway on top of that yes.
+    fn go_ahead(&mut self) -> Job {
+        // REPLACE ANYWAY is the permission for what the stop showed, for this one job. The
+        // list is taken, so nothing here can offer it to a second attempt.
+        let replacing = !self.unsent.is_empty();
+        let permission: Vec<_> = std::mem::take(&mut self.unsent)
+            .into_iter()
+            .filter_map(|local| local.consent)
+            .collect();
+        if !replacing {
+            self.agreed = Some(if self.unproven.is_empty() {
+                let offers = self.offers.iter();
+                Agreed::Older(offers.filter_map(|offer| offer.consent.clone()).collect())
+            } else {
+                let newest = self.unproven.iter();
+                Agreed::Unproven(newest.filter_map(|offer| offer.consent.clone()).collect())
+            });
+        }
+        let typed = self.cells.clone();
+        self.work();
+        let held = self.purpose == Purpose::RestoreHeld;
+        let job = match (held, self.agreed.clone()) {
+            (true, None) => Job::held(&self.endpoint),
+            (false, None) => Job::restore(typed, &self.endpoint),
+            (true, Some(Agreed::Older(yes))) => Job::held_older(&self.endpoint).with_consents(yes),
+            (false, Some(Agreed::Older(yes))) => {
+                Job::restore_older(typed, &self.endpoint).with_consents(yes)
+            }
+            (true, Some(Agreed::Unproven(yes))) => {
+                Job::held_unproven(&self.endpoint).with_consents(yes)
+            }
+            (false, Some(Agreed::Unproven(yes))) => {
+                Job::restore_unproven(typed, &self.endpoint).with_consents(yes)
+            }
+        };
+        job.with_unsent_permission(permission)
+    }
+
     fn primary(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
         if self.phase == Phase::Done {
             self.close();
             return Vec::new();
         }
-        // YES TO THE OLDER BACKUP: the owner check was passed for this restore already.
+        // YES TO WHAT THE STOP SHOWED: the owner check was passed for this restore already.
         if self.phase == Phase::Offer {
-            let typed = self.cells.clone();
-            let unproven = !self.unproven.is_empty();
-            let consents = if unproven {
-                self.unproven
-                    .iter()
-                    .filter_map(|offer| offer.consent.clone())
-                    .collect()
-            } else {
-                self.offers
-                    .iter()
-                    .filter_map(|offer| offer.consent.clone())
-                    .collect()
-            };
-            self.work();
-            let held = self.purpose == Purpose::RestoreHeld;
-            let job = match (held, unproven) {
-                (true, true) => Job::held_unproven(&self.endpoint),
-                (true, false) => Job::held_older(&self.endpoint),
-                (false, true) => Job::restore_unproven(typed, &self.endpoint),
-                (false, false) => Job::restore_older(typed, &self.endpoint),
-            };
-            return self.begin(job.with_consents(consents), ctx);
+            let job = self.go_ahead();
+            return self.begin(job, ctx);
         }
         if !self.entering() {
             return Vec::new();
         }
+        self.agreed = None;
         // A RESTORE NAMES ITS GATEWAY (#1080 A23): the core refuses one with no
         // pairing code, and that refusal would read as "could not reach your
         // backup device". The control is disabled; a stray tap does nothing.
@@ -500,12 +535,21 @@ impl Enter {
             Restored::Offer(offers) => {
                 self.offers = offers;
                 self.unproven.clear();
+                self.unsent.clear();
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
             }
             Restored::Unproven(newest) => {
                 self.unproven = newest;
                 self.offers.clear();
+                self.unsent.clear();
+                self.phase = Phase::Offer;
+                self.notice = Notice::None;
+            }
+            Restored::Unsent(local) => {
+                self.unsent = local;
+                self.offers.clear();
+                self.unproven.clear();
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
             }
@@ -616,6 +660,7 @@ impl Enter {
             {
                 self.offers.clear();
                 self.unproven.clear();
+                self.unsent.clear();
                 self.endpoint.clear();
                 self.back(Notice::None);
                 Vec::new()
@@ -715,7 +760,36 @@ impl Enter {
         )
     }
 
+    fn unsent_body(&self) -> String {
+        let counted = self
+            .unsent
+            .iter()
+            .map(|local| local.items)
+            .sum::<Option<u64>>();
+        match counted {
+            Some(items) => words::unsent_body(self.locale, items),
+            None => words::unsent_body_some(self.locale),
+        }
+    }
+
+    fn unsent_rows(&self) -> Vec<wire::WordsOfferRow> {
+        let Some(local) = self.unsent.first() else {
+            return Vec::new();
+        };
+        vec![wire::WordsOfferRow {
+            title: device_of(&self.endpoint).unwrap_or_else(|| words::unsent_device(self.locale)),
+            detail: fill(
+                &words::unsent_row(self.locale),
+                &[("date", &self.when(local.taken_at_ms))],
+            ),
+            opens: false,
+        }]
+    }
+
     fn offer_body(&self) -> String {
+        if !self.unsent.is_empty() {
+            return self.unsent_body();
+        }
         if !self.unproven.is_empty() {
             return self.unproven_body();
         }
@@ -887,6 +961,10 @@ impl Enter {
         let grid = !held
             && !self.finished
             && (phase == Phase::Entering || (phase == Phase::Working && rekey));
+        let typing_on = self
+            .verdict
+            .as_ref()
+            .is_none_or(|verdict| verdict.verdict == Judged::Incomplete);
         let cells = if grid {
             self.cells
                 .iter()
@@ -905,6 +983,10 @@ impl Enter {
                             wire::word_entry::Mark::Empty
                         } else if judged.is_some_and(|cell| cell.known) {
                             wire::word_entry::Mark::Known
+                        } else if typing_on
+                            && judged.is_some_and(|cell| !cell.suggestions.is_empty())
+                        {
+                            wire::word_entry::Mark::Typing
                         } else {
                             wire::word_entry::Mark::Unknown
                         } as i32,
@@ -925,12 +1007,15 @@ impl Enter {
         // DONE IS A RE-KEY'S: a restore finishes the screen instead.
         let offering = phase == Phase::Offer;
         let asking = !self.unproven.is_empty();
+        let unsent = offering && !self.unsent.is_empty();
         let stopped = self.stopped.filter(|_| phase == Phase::Stopped);
         let title = if let Some(why) = stopped {
             match why {
                 Stopped::Newer => words::stopped_newer_title(locale),
                 Stopped::None | Stopped::Unfinished => words::stopped_none_title(locale),
             }
+        } else if unsent {
+            words::unsent_title(locale)
         } else if offering && asking {
             crate::strings::custody::ask_title(locale)
         } else if offering {
@@ -977,6 +1062,7 @@ impl Enter {
             Phase::Entering if rekey => words::rekey_primary(locale),
             Phase::Entering => words::restore_primary(locale),
             Phase::Done => words::done(locale),
+            Phase::Offer if unsent => words::unsent_action(locale),
             Phase::Offer if asking => crate::strings::custody::ask_restore_action(locale),
             Phase::Offer => self.offer_action(),
             _ => String::new(),
@@ -1045,8 +1131,10 @@ impl Enter {
                 _ => false,
             },
             primary_label: primary,
+            primary_destructive: unsent,
             offer_rows: match stopped {
                 Some(why) => self.stopped_rows(why),
+                None if unsent => self.unsent_rows(),
                 None if offering => self.offer_rows(),
                 None => Vec::new(),
             },
@@ -1055,7 +1143,9 @@ impl Enter {
             } else {
                 Vec::new()
             },
-            another_label: if offering || stopped.is_some_and(|why| why != Stopped::Newer) {
+            another_label: if (offering && !unsent)
+                || stopped.is_some_and(|why| why != Stopped::Newer)
+            {
                 words::offer_another(locale)
             } else {
                 String::new()
@@ -1087,7 +1177,11 @@ impl Enter {
                 String::new()
             },
             held_place: if held && entering {
-                super::held_place(locale, &self.platform)
+                if self.secrets.key_in_synced_store() {
+                    super::held_place(locale, &self.platform)
+                } else {
+                    String::new()
+                }
             } else {
                 String::new()
             },
@@ -1154,6 +1248,66 @@ impl Screen for Enter {
         wire::ViewState {
             kind: Some(wire::view_state::Kind::WordsEnter(self.render())),
             ..wire::ViewState::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn yes() -> wire::RestoreConsent {
+        wire::RestoreConsent {
+            index: 0,
+            vault_id: "ab".repeat(32),
+            newest_root: vec![1; 32],
+            selected_root: vec![2; 32],
+        }
+    }
+
+    /// **#1301.** Replace anyway keeps the yes given to an older or unproven backup: the core asks
+    /// for both, so a restore that forgot the first would go round the two stops for ever.
+    #[test]
+    fn replace_anyway_keeps_the_yes_to_the_backup_and_is_itself_used_once() {
+        for purpose in [Purpose::Restore, Purpose::RestoreHeld] {
+            for older in [false, true] {
+                let mut enter = Enter::new(
+                    VaultSecrets::new(),
+                    KeeperSlot::default(),
+                    purpose,
+                    Origin::Unspecified,
+                );
+                enter.phase = Phase::Working;
+                enter.restored(if older {
+                    Restored::Offer(vec![door::OfferAt {
+                        consent: Some(yes()),
+                        ..Default::default()
+                    }])
+                } else {
+                    Restored::Unproven(vec![door::UnprovenAt {
+                        consent: Some(yes()),
+                        ..Default::default()
+                    }])
+                });
+                let first = enter.go_ahead().answers();
+                assert_eq!(first, (older, !older, vec![yes()], Vec::new()));
+
+                let replace = wire::UnsentConsent {
+                    index: 0,
+                    vault_id: "ab".repeat(32),
+                    incoming_root: vec![2; 32],
+                    local_writes: 7,
+                };
+                enter.restored(Restored::Unsent(vec![door::UnsentAt {
+                    consent: Some(replace.clone()),
+                    index: 0,
+                    items: Some(3),
+                    taken_at_ms: 1_000,
+                }]));
+                let second = enter.go_ahead().answers();
+                assert_eq!(second, (older, !older, vec![yes()], vec![replace]));
+                assert!(enter.unsent.is_empty(), "nothing is left to permit a retry");
+            }
         }
     }
 }

@@ -67,6 +67,13 @@ struct UpNextView: View {
                     .foregroundStyle(WidgetPalette.ink)
                     .lineLimit(2)
                     .privacySensitive()
+                if let place = next.place, !place.isEmpty {
+                    Text(place)
+                        .font(WidgetType.meta)
+                        .foregroundStyle(WidgetPalette.meta)
+                        .lineLimit(1)
+                        .privacySensitive()
+                }
             }
             .padding(.top, 2)
         } else {

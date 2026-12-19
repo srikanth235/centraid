@@ -144,9 +144,8 @@ pub fn custody_place(
     }
 }
 
-/// Where a held key came back from, as the line under "Recovery key found" ("In iCloud
-/// Keychain", "In Google"). A held key is one the keychain carried, so this names the platform's
-/// place without asking it; empty on a platform that has none.
+/// The platform's synchronised store, as the line under "Recovery key found" ("In iCloud
+/// Keychain", "In Google"); empty on a platform that has none.
 #[must_use]
 pub fn held_place(locale: Locale, platform: &str) -> String {
     let place = match platform {

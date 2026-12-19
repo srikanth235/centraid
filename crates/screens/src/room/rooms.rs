@@ -212,6 +212,20 @@ fn newest_draft_route(door: &dyn Door) -> Option<String> {
         .map(|(_, _, route)| route)
 }
 
+/// The first page of the app a room belongs to, when the room is a deeper page of it: where Back
+/// leaves a page that was opened with nothing beneath it.
+fn app_first_page(key: &str) -> Option<String> {
+    let (app, _) = key.split_once('/')?;
+    Some(
+        if app == "person" {
+            super::people::PEOPLE
+        } else {
+            app
+        }
+        .to_owned(),
+    )
+}
+
 struct Entry {
     id: u64,
     revision: AtomicU64,
@@ -807,20 +821,9 @@ impl Rooms {
                 .top(tab)
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
         };
-        let shown = if let Some((Some(status), undo_generation)) = replace_status {
-            if let Some(entry) = self
-                .stacks
-                .get_mut(tab)
-                .and_then(|stack| stack.iter_mut().find(|entry| entry.id == shown.instance))
-            {
-                entry.status = Some(status);
-                entry.status_undo_generation = undo_generation;
-                entry.preserve_status_on_read_failure = true;
-                rebuild(entry, door)?;
-            }
-            self.shown(tab, Move::Replace)
-        } else {
-            shown
+        let shown = match replace_status {
+            Some(carried) => self.carry_status(door, tab, carried)?.unwrap_or(shown),
+            None => shown,
         };
         if !effects.is_empty()
             && let Some(entry) = self
@@ -831,6 +834,26 @@ impl Rooms {
             entry.outbox.extend(effects);
         }
         Ok(shown)
+    }
+
+    /// The status line a room had when it was replaced, shown on the room that replaced it.
+    fn carry_status(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        (status, undo_generation): (Option<Status>, Option<u64>),
+    ) -> Result<Option<Shown>, Refusal> {
+        let Some(status) = status else {
+            return Ok(None);
+        };
+        let Some(entry) = self.stacks.get_mut(tab).and_then(|stack| stack.last_mut()) else {
+            return Ok(None);
+        };
+        entry.status = Some(status);
+        entry.status_undo_generation = undo_generation;
+        entry.preserve_status_on_read_failure = true;
+        rebuild(entry, door)?;
+        Ok(Some(self.shown(tab, Move::Replace)))
     }
 
     fn pop(&mut self, door: &dyn Door, tab: &str) -> Result<Shown, Refusal> {
@@ -898,6 +921,30 @@ impl Rooms {
             );
             return Ok(shown);
         }
+        let first_page = stack
+            .last()
+            .filter(|entry| {
+                entry.last.as_ref().is_some_and(|room| {
+                    room.kind() == wire::RoomKind::PushedPage
+                        || (room.kind() == wire::RoomKind::Sheet
+                            && entry.screen.leaves_for_app_page())
+                })
+            })
+            .and_then(|entry| app_first_page(&entry.screen.key()))
+            .filter(|first| self.registry.make(first).is_some());
+        if let Some(first) = first_page {
+            let carried = self
+                .stacks
+                .get(tab)
+                .and_then(|stack| stack.last())
+                .map(|entry| (entry.status.clone(), entry.status_undo_generation));
+            let shown = self.open_with_term(door, &first, tab, true, None, None)?;
+            return match carried {
+                Some(carried) => Ok(self.carry_status(door, tab, carried)?.unwrap_or(shown)),
+                None => Ok(shown),
+            };
+        }
+        let stack = self.stacks.get_mut(tab).expect("popped tab exists");
         if let Some(entry) = stack.last_mut() {
             // A root editor can commit and return Pop in one event. Keep that outcome's status
             // (including Undo) visible by rebuilding the still-root room before showing it.
@@ -1263,6 +1310,22 @@ impl Rooms {
         self.foreground(door)
     }
 
+    /// The phone's facts a room words itself by (its 12 or 24 hour clock) changed: each tab's top
+    /// room is built again, the rest when they next come forward.
+    pub fn redraw(&mut self, door: &dyn Door) -> Vec<Shown> {
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        let mut shown = Vec::new();
+        for tab in tabs {
+            let Some(entry) = self.stacks.get_mut(&tab).and_then(|stack| stack.last_mut()) else {
+                continue;
+            };
+            if rebuild(entry, door).is_ok() {
+                shown.push(self.shown(&tab, Move::Reload));
+            }
+        }
+        shown
+    }
+
     /// Rebuild each tab's authoritative top room after a shell returns to the foreground.
     pub fn foreground(&mut self, door: &dyn Door) -> Vec<Shown> {
         self.clear_chat_ephemeral(door);
@@ -1482,16 +1545,6 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
             }
         }
         _ => {}
-    }
-}
-
-fn status_icon(sentence: &str) -> &'static str {
-    if sentence == crate::strings::shared::version_restored(crate::strings::Locale::En) {
-        "History"
-    } else if sentence.to_lowercase().contains("to trash") {
-        "Trash"
-    } else {
-        ""
     }
 }
 
@@ -1753,7 +1806,13 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);
     }
-    let (mut sel, reads, watched, read_failed) = build.into_parts();
+    let (mut sel, reads, mut watched, read_failed) = build.into_parts();
+    // No vault is in front yet, so a read that failed has not been answered: the room loads until the
+    // shelf says one is, and is then built again.
+    let opening = door.opening();
+    if opening {
+        watched.insert(centraid_core::vaults::SHELF_TABLE);
+    }
     if !read_failed
         && matches!(room.state, Some(wire::room::State::Ready(_)))
         && let Some(search) = room.search.as_mut().filter(|search| search.open)
@@ -1782,14 +1841,18 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             header.keys.clear();
             header.filter = None;
         }
-        room.state = Some(wire::room::State::Failed(wire::RoomFailed {
-            sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
-            retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
-            retry_selector_id: sel.on(
-                "system/read-retry",
-                Handler::Tag("system:read-retry".to_owned()),
-            ),
-        }));
+        room.state = Some(if opening {
+            wire::room::State::Loading(wire::RoomLoading::default())
+        } else {
+            wire::room::State::Failed(wire::RoomFailed {
+                sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
+                retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
+                retry_selector_id: sel.on(
+                    "system/read-retry",
+                    Handler::Tag("system:read-retry".to_owned()),
+                ),
+            })
+        });
     }
     if let Some(status) = entry.status.as_mut()
         && status.seq == 0
@@ -1812,7 +1875,6 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             } else {
                 wire::StatusKind::Done.into()
             },
-            icon: status_icon(&status.sentence).to_owned(),
         });
         if status.undo {
             let id = sel.on("status/undo", Handler::Undo);

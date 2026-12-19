@@ -52,12 +52,7 @@ internal fun RoomAttachmentsBlock(
             Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            KitText(
-                block.heading,
-                KitType.Group,
-                Surface.meta,
-                Modifier.weight(1f).semantics { heading() },
-            )
+            RoomGroupHeading(block.heading, Modifier.weight(1f).semantics { heading() })
             block.add?.let { addMenu ->
                 Box {
                     IconKey("Plus", KitWords.ADD_ATTACHMENT, addMenu.selector_id.ifEmpty { "attachments-add" }, bordered = false) {
@@ -78,15 +73,7 @@ internal fun RoomAttachmentsBlock(
         if (block.items.isEmpty()) {
             KitText(block.empty, KitType.Row, Surface.meta, Modifier.padding(vertical = 8.dp))
         } else {
-            Column(Modifier.fillMaxWidth().kitCard()) {
-                block.items.forEachIndexed { index, row ->
-                    RoomRowBlock(
-                        row = row,
-                        onTap = onTap,
-                        hairline = index < block.items.lastIndex,
-                    )
-                }
-            }
+            RoomGroupedItems(block.items, onTap)
         }
         if (block.next_page_selector_id.isNotEmpty()) {
             KitLink(
@@ -110,24 +97,11 @@ internal fun RoomLinkedBlock(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (block.heading.isNotEmpty()) {
-                KitText(
-                    block.heading,
-                    KitType.Group,
-                    Surface.meta,
-                    Modifier.weight(1f).semantics { heading() },
-                )
+                RoomGroupHeading(block.heading, Modifier.weight(1f).semantics { heading() })
             }
         }
         if (block.items.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().kitCard()) {
-                block.items.forEachIndexed { index, row ->
-                    RoomRowBlock(
-                        row = row,
-                        onTap = onTap,
-                        hairline = index < block.items.lastIndex,
-                    )
-                }
-            }
+            RoomGroupedItems(block.items, onTap)
         }
         if (block.next_page_selector_id.isNotEmpty()) {
             KitLink(
@@ -147,23 +121,10 @@ internal fun RoomMentionedInBlock(
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("block-mentioned-in")) {
         if (block.heading.isNotEmpty()) {
-            KitText(
-                block.heading,
-                KitType.Group,
-                Surface.meta,
-                Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
-            )
+            RoomGroupHeading(block.heading, Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
         }
         if (block.items.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().kitCard()) {
-                block.items.forEachIndexed { index, row ->
-                    RoomRowBlock(
-                        row = row,
-                        onTap = onTap,
-                        hairline = index < block.items.lastIndex,
-                    )
-                }
-            }
+            RoomGroupedItems(block.items, onTap)
         }
         if (block.next_page_selector_id.isNotEmpty()) {
             KitLink(
@@ -183,12 +144,7 @@ internal fun RoomSaysBlock(
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("block-says")) {
         if (block.heading.isNotEmpty()) {
-            KitText(
-                block.heading,
-                KitType.Group,
-                Surface.meta,
-                Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
-            )
+            RoomGroupHeading(block.heading, Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
         }
         Column(Modifier.fillMaxWidth().kitCard()) {
             block.fields.forEachIndexed { index, field ->

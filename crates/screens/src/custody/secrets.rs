@@ -545,6 +545,19 @@ impl VaultSecrets {
             .is_some_and(|held| self.synced_get(SEED_KEY).as_deref() == Some(held.as_str()))
     }
 
+    /// Whether the key a held restore uses, the member's or a vault's own, sits in the synchronised
+    /// store rather than only in this device's copy.
+    #[must_use]
+    pub fn key_in_synced_store(&self) -> bool {
+        if self.seed().is_some() {
+            return self.seed_synced();
+        }
+        self.synced_index().iter().any(|(id, _)| {
+            self.synced_get(&format!("{OWN_SEED_PREFIX}{id}"))
+                .is_some_and(|seed| is_seed(&seed))
+        })
+    }
+
     /// The member said they saved a copy of their recovery key.
     #[must_use]
     pub fn words_saved(&self) -> bool {

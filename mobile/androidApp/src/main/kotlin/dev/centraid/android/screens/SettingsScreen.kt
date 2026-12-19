@@ -215,7 +215,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
 private fun GroupHead(title: String) {
     Text(
         title.uppercase(),
-        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
+        style = kitTextStyle(KitType.Group).copy(letterSpacing = 0.4.sp),
         color = Surface.meta,
         modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp).semantics { heading() },
     )

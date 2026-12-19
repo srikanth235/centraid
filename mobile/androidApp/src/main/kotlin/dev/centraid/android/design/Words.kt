@@ -25,7 +25,7 @@ public object KitWords {
     public const val CLEAR_SEARCH: String = "Clear search"
     public const val CLOSE_SEARCH: String = "Close search"
     public const val CONTACTS_LABEL: String = "Contacts"
-    public const val CORE_REQUEST_FAILED: String = "Couldn't reach your vault. Try again."
+    public const val CORE_REQUEST_FAILED: String = "Couldn’t reach your vault. Try again."
     public const val DELETE: String = "Delete"
     public const val DETAILS: String = "Details"
     public const val DISMISS: String = "Dismiss"
@@ -39,7 +39,7 @@ public object KitWords {
     public const val HEALTH_CONNECT_RATIONALE_TITLE: String = "Health Connect"
     public const val HEALTH_CONNECT_RATIONALE_CONTINUE: String = "Continue"
     public const val HEALTH_LABEL: String = "Health"
-    public const val FOLLOW_HEALTH_NOTE: String = "Connect your phone's health data to read it here."
+    public const val FOLLOW_HEALTH_NOTE: String = "Connect your phone’s health data to read it here."
     public const val JUMP_TO_LETTER: String = "Jump to letter"
     public const val LOADING_MORE: String = "Loading more"
     public const val NEXT: String = "Next"
@@ -79,6 +79,10 @@ public object KitWords {
     public const val SEARCH: String = "Search"
     public const val SELECT: String = "Select"
     public const val SELECTION_LIMIT: String = "Select no more than 500 items at once."
+    public const val SHARE: String = "Share"
+    public const val VIEWER_CANT_DRAW: String = "Centraid can't show this kind of file yet. Share it to open it in another app."
+    public const val VIEWER_UNREADABLE: String = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public const val VIEWER_CUT: String = "Only the start is shown. Share the file to get all of it."
     public const val SHARE_IN_FAILED_ONE: String = "1 shared item could not be added."
     public const val SHOW_MORE: String = "Show more"
     public const val SNOOZE: String = "Snooze"
@@ -86,15 +90,15 @@ public object KitWords {
     public const val TRASH_PURGE: String = "Delete forever"
     public const val TRASH_RESTORE: String = "Restore"
     public const val UNFLAG: String = "Unflag"
-    public const val WHATS_NEXT_INTENT_TITLE: String = "What's next"
+    public const val WHATS_NEXT_INTENT_TITLE: String = "What’s next"
     public const val WIDGET_HEALTH: String = "Health"
-    public const val WIDGET_HEALTH_DESCRIPTION: String = "Today's steps, sleep and activity."
+    public const val WIDGET_HEALTH_DESCRIPTION: String = "Today’s steps, sleep and activity."
     public const val WIDGET_REMINDERS: String = "Reminders"
-    public const val WIDGET_REMINDERS_DESCRIPTION: String = "Today's reminders."
+    public const val WIDGET_REMINDERS_DESCRIPTION: String = "Today’s reminders."
     public const val WIDGET_TODAY: String = "Today"
-    public const val WIDGET_UP_NEXT_DESCRIPTION: String = "Today's events and reminders."
+    public const val WIDGET_UP_NEXT_DESCRIPTION: String = "Today’s events and reminders."
     public const val VAULT_DAMAGED_TITLE: String = "Vault damaged"
-    public const val VAULT_DAMAGED_LINE: String = "This phone's vault is damaged. No new backup is made."
+    public const val VAULT_DAMAGED_LINE: String = "This phone’s vault is damaged. No new backup is made."
     public const val VAULT_DAMAGED_SAFE: String = "The backups already on your backup devices are untouched."
     public const val VAULT_DAMAGED_RESTORE: String = "Restore my vault"
 
@@ -135,6 +139,9 @@ public object KitWords {
 
     public fun photoCounter(index: String, count: String): String =
         "{index} of {count}".replace("{index}", index).replace("{count}", count)
+
+    public fun pageOf(n: String, m: String): String =
+        "Page {n} of {m}".replace("{n}", n).replace("{m}", m)
 
     public fun shareInFailed(count: Int): String =
         if (count == 1) SHARE_IN_FAILED_ONE else "{n} shared items could not be added.".replace("{n}", count.toString())

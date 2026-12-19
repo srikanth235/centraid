@@ -72,7 +72,7 @@ pub(super) fn when(door: &dyn Door, instant: &str) -> String {
     let Some(day) = local.get(..10) else {
         return instant.to_owned();
     };
-    let time = civil::clock_for(EN, &local, civil::HourCycle::H24);
+    let time = door.clock_at(&local);
     if time.is_empty() {
         return civil::day_month(EN, day);
     }
@@ -83,9 +83,9 @@ pub(super) fn when(door: &dyn Door, instant: &str) -> String {
 }
 
 /// A wall time with no zone (a floating due), worded as it is.
-fn wall(local: &str) -> String {
+fn wall(door: &dyn Door, local: &str) -> String {
     let day = civil::day_month(EN, &local[..10]);
-    let time = civil::clock_for(EN, local, civil::HourCycle::H24);
+    let time = door.clock_at(local);
     fill(&shared::version_when(EN), &[("day", &day), ("time", &time)])
 }
 
@@ -117,7 +117,7 @@ fn readable(door: &dyn Door, column: &str, value: &Value) -> Option<String> {
             if text.ends_with('Z') || text.get(19..).is_some_and(|tail| tail.contains(['+', '-'])) {
                 Some(when(door, text))
             } else {
-                Some(wall(text))
+                Some(wall(door, text))
             }
         }
         // A code the vault keeps (`scheduled`, `floating`, `run`) is not a word for a member.
@@ -161,12 +161,11 @@ fn span(door: &dyn Door, starts: &str, ends: &str, timing: &str) -> String {
         return String::new();
     };
     let day = civil::short_day(EN, day);
-    let Some(time) = from.get(11..16) else {
-        return day;
-    };
-    match local(ends).get(11..16) {
-        Some(until) => format!("{day}, {time} – {until}"),
-        None => format!("{day}, {time}"),
+    let times = door.span_at(&from, &local(ends), false);
+    if times.is_empty() {
+        day
+    } else {
+        format!("{day}, {times}")
     }
 }
 
@@ -206,7 +205,7 @@ fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Opt
         ];
         parts.extend(leads.into_iter().flatten().filter_map(|lead| {
             let minutes = lead.get("offset_min")?.as_i64()?;
-            Some(reminders::alert_label(minutes, day_only))
+            Some(reminders::alert_label(minutes, day_only, door.hour_cycle()))
         }));
         if !rule.is_empty() {
             parts.push(super::schedule_words::repeat(EN, &rule));
@@ -226,9 +225,9 @@ fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Opt
 }
 
 /// The live record in a version's shape, so Current reads like the rows under it.
-fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> {
+fn current_state(b: &mut Build<'_>, id: &str, key: &str) -> Option<Value> {
     let args = Args::new().text("id", id);
-    if kind_of.get("event").is_some() {
+    if key.starts_with("calendar/event/") {
         let row = b
             .run(&calendar_reads::BY_ID, &args)
             .ok()?
@@ -241,7 +240,7 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
                        "location": row.location },
         }));
     }
-    if kind_of.get("person").is_some() {
+    if key.starts_with("person/") {
         let row = b
             .run(&people_reads::BY_ID, &args)
             .ok()?
@@ -256,7 +255,7 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
                         "met": row.met, "notes": row.notes },
         }));
     }
-    if kind_of.get("workout").is_some() {
+    if key.starts_with("health/workout/") {
         let row = b
             .run(&health_reads::WORKOUT_BY_ID, &args)
             .ok()?
@@ -265,10 +264,10 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
             .next()?;
         return Some(json!({
             "entity": { "title": row.title },
-            "workout": { "distance_m": row.distance_m, "moving_s": row.moving_s },
+            "activity": { "distance_m": row.distance_m, "moving_s": row.moving_s },
         }));
     }
-    if kind_of.get("txn").is_some() {
+    if key.starts_with("money/txn/") {
         let row = b
             .run(&money_reads::TXN_BY_ID, &args)
             .ok()?
@@ -276,7 +275,7 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
             .into_iter()
             .next()?;
         let splits: Vec<Value> = b
-            .run(&money_reads::TXN_SPLITS, &Args::new().text("txn_id", id))
+            .run(&money_reads::TXN_SPLITS, &Args::new().text("txn", id))
             .ok()?
             .rows
             .into_iter()
@@ -284,7 +283,7 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
             .collect();
         return Some(json!({ "entity": { "title": row.title }, "txn_split": splits }));
     }
-    if kind_of.get("task").is_none() {
+    if !key.starts_with("reminders/task/") {
         let meta = b
             .run(&entity_reads::META_BY_ID, &args)
             .ok()?
@@ -315,7 +314,7 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
 }
 
 /// What tells one version of a record from another, in its app's own terms.
-fn summary(b: &mut Build<'_>, key: &str, state: &Value) -> String {
+fn summary(b: &mut Build<'_>, key: &str, state: &Value, current_title: &str) -> String {
     let title = title_of(state);
     let row = kind_row(state);
     let number = |column: &str| row.and_then(|row| row.get(column)).and_then(Value::as_f64);
@@ -333,7 +332,7 @@ fn summary(b: &mut Build<'_>, key: &str, state: &Value) -> String {
             reason = "whole seconds of one workout"
         )]
         let time = number("moving_s").map(|secs| crate::kit::quantity::stopwatch(secs as i64));
-        std::iter::once(Some(title))
+        std::iter::once((title != current_title).then_some(title))
             .chain([distance, time])
             .flatten()
             .filter(|part| !part.is_empty())
@@ -433,12 +432,11 @@ impl RoomScreen for VersionPage {
             )]
         } else {
             let current_since = versions[0].at.clone();
-            let newest: Value = serde_json::from_str(&versions[0].state).unwrap_or_default();
-            let current = current_state(b, &self.id, &newest);
+            let current = current_state(b, &self.id, &self.key);
             let current_title = current.as_ref().map(title_of).unwrap_or_default();
             let current_line = current.as_ref().map_or_else(String::new, |state| {
                 scheduled_summary(b.door, state, &current_title)
-                    .unwrap_or_else(|| summary(b, &self.key, state))
+                    .unwrap_or_else(|| summary(b, &self.key, state, &current_title))
             });
             let mut rows = vec![
                 blocks::still_row(
@@ -447,6 +445,7 @@ impl RoomScreen for VersionPage {
                     &listed(b.door, &current_since),
                 )
                 .meta(&current_line)
+                .strong_title()
                 .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
                 .into_block(),
             ];
@@ -457,7 +456,7 @@ impl RoomScreen for VersionPage {
                     |since| listed(b.door, &since),
                 );
                 let summary = scheduled_summary(b.door, &state, &current_title)
-                    .unwrap_or_else(|| summary(b, &self.key, &state));
+                    .unwrap_or_else(|| summary(b, &self.key, &state, &current_title));
                 let seq = version.seq;
                 rows.push(
                     blocks::row(
@@ -467,6 +466,7 @@ impl RoomScreen for VersionPage {
                         Handler::Open(format!("{}/{seq}", self.key)),
                     )
                     .meta(&summary)
+                    .strong_title()
                     .trailing_key(
                         &mut b.sel,
                         &format!("version/{seq}/restore"),
@@ -486,13 +486,16 @@ impl RoomScreen for VersionPage {
             ]
         };
         // Opened from the item's own page, so the back key names the item.
-        let parent = b
-            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|read| read.rows.into_iter().next())
-            .map(|meta| meta.title)
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| self.parent_title.clone());
+        let parent = if self.key.starts_with("health/workout/") {
+            super::health::name_of(b.door, &self.id)
+        } else {
+            b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+                .ok()
+                .and_then(|read| read.rows.into_iter().next())
+                .map(|meta| meta.title)
+        }
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| self.parent_title.clone());
         room(wire::RoomKind::PushedPage, &self.key)
             .title(&shared::versions_title(EN))
             .back(&mut b.sel, &parent)
@@ -540,11 +543,11 @@ impl RoomScreen for VersionPreview {
         let since = began(&versions, at, created.as_deref()).unwrap_or_else(|| version.at.clone());
         let next = match at.checked_sub(1) {
             Some(newer) => serde_json::from_str::<Value>(&versions[newer].state).ok(),
-            None => current_state(b, &self.id, &state),
+            None => current_state(b, &self.id, &self.list_key),
         };
         let next = next.map_or_else(String::new, |next| {
             scheduled_summary(b.door, &next, "")
-                .unwrap_or_else(|| summary(b, &self.list_key, &next))
+                .unwrap_or_else(|| summary(b, &self.list_key, &next, ""))
         });
         let changed = if next.is_empty() {
             fill(

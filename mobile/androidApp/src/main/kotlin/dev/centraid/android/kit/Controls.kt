@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.SwitchColors
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -131,6 +133,7 @@ public fun KitSegmented(
     selected: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    tinted: Boolean = false,
 ) {
     val track = RoundedCornerShape(12.dp)
     val chip = RoundedCornerShape(10.dp)
@@ -163,7 +166,7 @@ public fun KitSegmented(
                 Text(
                     label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal),
-                    color = if (lit) Surface.ink else Surface.body,
+                    color = if (lit) (if (tinted) appAccent().text else Surface.ink) else Surface.body,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -175,7 +178,7 @@ public fun KitSegmented(
 
 /**
  * A LINK: a verb that reads as words. `link` ink, no border, no fill. A 44dp
- * target always; `annotLabelOn` inside a dense row, `smallStrong` standing
+ * target always; `annotLabelOn` inside a dense row, the `Action` rung standing
  * alone. Press feedback is the platform default, as on a section header's verb.
  */
 @Composable
@@ -199,7 +202,7 @@ public fun KitLink(
     ) {
         Text(
             label,
-            style = centraidType(if (dense) "annotLabelOn" else "smallStrong"),
+            style = if (dense) centraidType("annotLabelOn") else kitTextStyle(KitType.Action),
             // A LINK IS THE APP'S OWN COLOUR where an app's place states one; the shell's links keep the link ink.
             color = if (destructive) StateColor.Red.text else if (enabled) linkInk() else centraidColor("textDisabled"),
         )
@@ -256,24 +259,38 @@ public fun KitCheckBox(
 }
 
 /**
- * THE SWITCH'S COLOURS: the app's colour when on, a `bgSunken` track with a
- * `lineStrong` edge when off. A disabled switch goes to `textDisabled`.
+ * THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
+ * card) when off. The knob is the on-accent colour on the ink and white on the grey. The hit area is 48dp tall; TalkBack reads a switch.
  */
 @Composable
-public fun kitSwitchColors(): SwitchColors = SwitchDefaults.colors(
-    checkedThumbColor = centraidColor("onAccent"),
-    checkedTrackColor = appAccent().fill,
-    checkedBorderColor = appAccent().fill,
-    uncheckedThumbColor = centraidColor("textSoft"),
-    uncheckedTrackColor = centraidColor("bgSunken"),
-    uncheckedBorderColor = centraidColor("lineStrong"),
-    disabledCheckedThumbColor = centraidColor("bg"),
-    disabledCheckedTrackColor = centraidColor("textDisabled"),
-    disabledCheckedBorderColor = centraidColor("textDisabled"),
-    disabledUncheckedThumbColor = centraidColor("textDisabled"),
-    disabledUncheckedTrackColor = centraidColor("bgSunken"),
-    disabledUncheckedBorderColor = centraidColor("line"),
-)
+public fun KitSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    label: String = "",
+) {
+    val dark = Surface.ink.luminance() > 0.5f
+    val track = if (checked) appAccent("").fill else centraidColor(if (dark) "textFaint" else "textGhost")
+    Box(
+        modifier
+            .size(width = 50.dp, height = 48.dp)
+            .then(if (label.isEmpty()) Modifier else Modifier.semantics { contentDescription = label })
+            .then(
+                if (onCheckedChange == null) Modifier
+                else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+            )
+            .alpha(if (enabled) 1f else 0.4f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(width = 50.dp, height = 30.dp).clip(RoundedCornerShape(15.dp)).background(track),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(if (checked) appAccent("").onFill else Color.White))
+        }
+    }
+}
 
 /**
  * A WRITE OR A TRANSFER IN FLIGHT: a 20dp ring (2dp stroke) in `textSoft`, with

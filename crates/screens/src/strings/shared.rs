@@ -13,7 +13,7 @@ catalog! {
     plain search_recent = ("Recent searches", "Recent searches");
     plain search_clear_recent = ("Clear", "Clear");
     plain search_page = ("Page {page}", "Page {page}");
-    plain search_source = ("in “{title}”", "in “{title}”");
+    plain search_source = ("In {title}", "In {title}");
 
     counted search_matches = ("1 match", "{n} matches");
     counted selected_count = ("1 selected", "{n} selected");
@@ -32,11 +32,11 @@ catalog! {
     plain find_or_create_tag = ("Find or create a tag", "Find or create a tag");
 
     // How fetching one original back ended (`SharedCopy.FETCH_*`).
-    plain fetch_unreachable = ("Can't reach your backup device. Try again later.", "Can't reach your backup device. Try again later.");
-    plain fetch_not_in_backup = ("Your backup device doesn't hold this original.", "Your backup device doesn't hold this original.");
-    plain fetch_untrusted = ("That isn't your backup device.", "That isn't your backup device.");
-    plain fetch_damaged = ("Couldn't open the backup copy of this original.", "Couldn't open the backup copy of this original.");
-    plain fetch_no_answer = ("Couldn't get the original back. Try again.", "Couldn't get the original back. Try again.");
+    plain fetch_unreachable = ("Can’t reach your backup device. Try again later.", "Can’t reach your backup device. Try again later.");
+    plain fetch_not_in_backup = ("Your backup device doesn’t hold this original.", "Your backup device doesn’t hold this original.");
+    plain fetch_untrusted = ("That isn’t your backup device.", "That isn’t your backup device.");
+    plain fetch_damaged = ("Couldn’t open the backup copy of this original.", "Couldn’t open the backup copy of this original.");
+    plain fetch_no_answer = ("Couldn’t get the original back. Try again.", "Couldn’t get the original back. Try again.");
 
     plain download_original = ("Download original", "Download original");
     plain original_downloading = ("Downloading the original…", "Downloading the original…");
@@ -61,6 +61,8 @@ catalog! {
     plain autosave_saved = ("Saved", "Saved");
     plain check_done = ("{text}, done", "{text}, done");
     plain check_open = ("{text}, not done", "{text}, not done");
+    plain link_missing = ("{text}, missing", "{text}, missing");
+    plain link_trashed = ("{text}, in Trash", "{text}, in Trash");
     plain autosave_saving = ("Saving…", "Saving…");
     plain back = ("Back", "Back");
     plain clock_am = ("AM", "AM");
@@ -70,6 +72,9 @@ catalog! {
     plain kit_band_more = ("More", "More");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
+    plain viewer_cant_draw = ("Centraid can't show this kind of file yet. Share it to open it in another app.", "Centraid can't show this kind of file yet. Share it to open it in another app.");
+    plain viewer_unreadable = ("This file can't be read. It may be locked with a password or damaged. Share it to open it in another app.", "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app.");
+    plain viewer_cut = ("Only the start is shown. Share the file to get all of it.", "Only the start is shown. Share the file to get all of it.");
     plain page_of = ("Page {n} of {m}", "Page {n} of {m}");
     plain field_required = ("Required", "Required");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
@@ -105,7 +110,9 @@ catalog! {
     plain toggle_mark = ("Toggle {label}", "Toggle {label}");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain phone_says = ("Phone says", "Phone says");
-    plain take_phone_value = ("Use phone value", "Use phone value");
+    plain take_phone_value = ("Use phone’s", "Use phone’s");
+    plain phone_still_has = ("Phone still has", "Phone still has");
+    plain add_back = ("Add back", "Add back");
     plain phone_value_none = ("Not set", "Not set");
     plain kit_search = ("Search", "Search");
     plain kit_unflag = ("Unflag", "Unflag");
@@ -196,24 +203,24 @@ catalog! {
     plain weekday_tue = ("Tue", "Tue");
     plain weekday_wed = ("Wed", "Wed");
     plain yesterday = ("Yesterday", "Yesterday");
-    plain read_failed = ("Couldn't read this. Try again.", "Couldn't read this. Try again.");
-    plain core_request_failed = ("Couldn't reach your vault. Try again.", "Couldn't reach your vault. Try again.");
+    plain read_failed = ("Couldn’t read this. Try again.", "Couldn’t read this. Try again.");
+    plain core_request_failed = ("Couldn’t reach your vault. Try again.", "Couldn’t reach your vault. Try again.");
     plain read_refresh_failed = ("Couldn’t refresh; showing what was here.", "Couldn’t refresh; showing what was here.");
     plain read_more_failed = ("Couldn’t load the rest; showing what loaded.", "Couldn’t load the rest; showing what loaded.");
-    plain read_incomplete = ("Part of this didn't arrive. Try again.", "Part of this didn't arrive. Try again.");
-    plain write_refused = ("That change wasn't saved.", "That change wasn't saved.");
+    plain read_incomplete = ("Part of this didn’t arrive. Try again.", "Part of this didn’t arrive. Try again.");
+    plain write_refused = ("That change wasn’t saved.", "That change wasn’t saved.");
     plain owner_locked_out = ("Too many tries. Unlock the phone with its passcode, then try again.", "Too many tries. Unlock the phone with its passcode, then try again.");
-    plain owner_not_confirmed = ("Couldn't confirm it's you. Nothing was done.", "Couldn't confirm it's you. Nothing was done.");
+    plain owner_not_confirmed = ("Couldn’t confirm it’s you. Nothing was done.", "Couldn’t confirm it’s you. Nothing was done.");
     plain owner_no_passcode = ("This phone has no passcode. Set one in Settings, then try again.", "This phone has no passcode. Set one in Settings, then try again.");
-    plain owner_reason_export = ("Confirm it's you to export this.", "Confirm it's you to export this.");
-    plain owner_reason_restore = ("Confirm it's you to restore from your recovery key.", "Confirm it's you to restore from your recovery key.");
-    plain owner_reason_reveal = ("Confirm it's you to show your recovery key.", "Confirm it's you to show your recovery key.");
-    plain owner_reason_share = ("Confirm it's you to share this.", "Confirm it's you to share this.");
-    plain owner_title = ("Confirm it's you", "Confirm it's you");
-    plain owner_unprotected = ("This phone has no passcode, so nothing confirmed it's you.", "This phone has no passcode, so nothing confirmed it's you.");
+    plain owner_reason_export = ("Confirm it’s you to export this.", "Confirm it’s you to export this.");
+    plain owner_reason_restore = ("Confirm it’s you to restore from your recovery key.", "Confirm it’s you to restore from your recovery key.");
+    plain owner_reason_reveal = ("Confirm it’s you to show your recovery key.", "Confirm it’s you to show your recovery key.");
+    plain owner_reason_share = ("Confirm it’s you to share this.", "Confirm it’s you to share this.");
+    plain owner_title = ("Confirm it’s you", "Confirm it’s you");
+    plain owner_unprotected = ("This phone has no passcode, so nothing confirmed it’s you.", "This phone has no passcode, so nothing confirmed it’s you.");
     // TAKE OUT (#1185): the one export screen and the one Share entry, said the same in every app.
     plain export_done = ("Export saved", "Export saved");
-    plain export_done_unprotected = ("Export saved. This phone has no passcode, so nothing confirmed it's you.", "Export saved. This phone has no passcode, so nothing confirmed it's you.");
+    plain export_done_unprotected = ("Export saved. This phone has no passcode, so nothing confirmed it’s you.", "Export saved. This phone has no passcode, so nothing confirmed it’s you.");
     plain export_unverified = ("Export could not be verified on this phone.", "Export could not be verified on this phone.");
     plain export_unavailable = ("This export is not available.", "This export is not available.");
     plain export_missing_file = ("The export did not produce a file.", "The export did not produce a file.");
@@ -255,6 +262,7 @@ catalog! {
     plain footer_add_file = ("Files", "Files");
     plain footer_camera = ("Camera", "Camera");
     plain footer_photo = ("Photo", "Photo");
+    plain footer_date_size = ("{date} · {size}", "{date} · {size}");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
     plain attachment_unavailable = ("The attachment could not be added. Try choosing it again.", "The attachment could not be added. Try choosing it again.");
     plain link_remove_named = ("Remove link to {title}", "Remove link to {title}");
@@ -270,11 +278,19 @@ catalog! {
     plain link_kind_transaction = ("Transaction", "Transaction");
     plain link_kind_workout = ("Workout", "Workout");
     plain link_kind_locker_item = ("Locker item", "Locker item");
-    plain link_kind_item = ("Item", "Item");
+    plain link_kind_touch = ("Touch", "Touch");
+    plain link_kind_chat = ("Chat", "Chat");
+    plain link_kind_notebook = ("Notebook", "Notebook");
+    plain link_kind_folder = ("Folder", "Folder");
+    plain link_kind_album = ("Album", "Album");
+    plain link_kind_calendar = ("Calendar", "Calendar");
+    plain link_kind_list = ("List", "List");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_unlinked = ("Unlinked mentions", "Unlinked mentions");
     plain link_it = ("Link it", "Link it");
     plain around_heading = ("Around this", "Around this");
+    plain show_all = ("Show all", "Show all");
+    plain show_more = ("Show more", "Show more");
     plain link_unavailable = ("This link could not be added.", "This link could not be added.");
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");

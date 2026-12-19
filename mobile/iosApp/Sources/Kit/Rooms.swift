@@ -174,18 +174,18 @@ struct PushedPage<Trailing: View, Content: View>: View {
             .navigationBarBackButtonHidden(true)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    // THE BACK KEY IS A CHEVRON IN THE BAR'S OWN GLASS (#1173): a drill-in page
+                    // THE BACK KEY IS A CHEVRON ON THE HEADER KEY'S PLATE (#1173): a drill-in page
                     // is the only place a back chevron appears. The parent's name is what a
                     // screen reader says.
                     Button(action: onBack) {
                         CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 18)
-                            .frame(minWidth: 30, minHeight: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
+                            .headerKeyPlate()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(KitWords.backTo(parent: parentTitle))
                     .accessibilityIdentifier("kit-pushed-back")
                 }
+                .withoutSharedGlass()
                 if titleColor != nil || titleIdentifier != nil {
                     // THE TITLE IN THE PAGE'S OWN COLOUR (ink when it has none, so a page that names its title
                     // by id, the Inbox's `tasks-list-title`, draws it on both shells), still inline in the top row.
@@ -205,6 +205,7 @@ struct PushedPage<Trailing: View, Content: View>: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) { trailing() }
+                    .withoutSharedGlass()
             }
     }
 }
@@ -299,7 +300,7 @@ struct SheetRoom<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
             .modifier(SheetPresentation(
-                detents: natural > 0 ? [.height(natural + floor)] : [.medium],
+                detents: natural > 0 ? [.height(natural + SheetFit.inset(floor))] : [.medium],
                 opaqueBackground: opaqueBackground
             ))
         } else if dynamicTypeSize.isAccessibilitySize, !scrollsItself {
@@ -355,7 +356,7 @@ struct SheetRoom<Content: View>: View {
                             // A WORD IN INK, as the boards' Cancel: no outline, never an app's hue (O-1).
                             Button(action: outline.action) {
                                 Text(outline.label)
-                                    .centraidType("sheetKey")
+                                    .kitType(.key)
                                     .foregroundStyle(Surface.ink)
                                     .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
                                     .contentShape(Rectangle())
@@ -373,6 +374,14 @@ struct SheetRoom<Content: View>: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+enum SheetFit {
+    /// The iOS 26 sheet floats clear of the screen foot, so its content owns no home-indicator band.
+    static func inset(_ floor: CGFloat) -> CGFloat {
+        if #available(iOS 26.0, *) { return 0 }
+        return floor
     }
 }
 
@@ -477,14 +486,13 @@ struct KitInkButton: View {
 
     var body: some View {
         Button(action: action) {
-            // `sheetKey` IS THE BOARD'S 16/600: `.fontWeight` does not reach a custom face.
             HStack(spacing: 10) {
                 if !iconKey.isEmpty {
                     CentraidIconView(iconKey: iconKey, tint: ink, size: min(glyph, 40))
                         .accessibilityHidden(true)
                 }
                 Text(label)
-                    .centraidType("sheetKey")
+                    .kitType(.key)
                     .foregroundStyle(ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

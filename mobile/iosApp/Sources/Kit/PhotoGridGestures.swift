@@ -159,8 +159,10 @@ struct PhotoStrip: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
 
-    private let small: CGFloat = 40
-    private let large: CGFloat = 52
+    private let small: CGFloat = 22
+    private let smallHeight: CGFloat = 50
+    private let large: CGFloat = 56
+    private let largeHeight: CGFloat = 62
     private let gap: CGFloat = 4
 
     var body: some View {
@@ -171,7 +173,7 @@ struct PhotoStrip: View {
                     thumb(item)
                 }
             }
-            .frame(width: width, height: large, alignment: .leading)
+            .frame(width: width, height: largeHeight, alignment: .leading)
             .offset(x: centeringOffset(viewport: geo.size.width))
             .contentShape(Rectangle())
             .gesture(
@@ -182,7 +184,7 @@ struct PhotoStrip: View {
                     }
             )
         }
-        .frame(height: large)
+        .frame(height: largeHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("photo-viewer-strip")
     }
@@ -219,16 +221,16 @@ struct PhotoStrip: View {
             ZStack {
                 Surface.fill
                 if let location {
-                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: side)
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: largeHeight)
                 }
             }
-            .frame(width: side, height: side)
-            .frame(height: large)
+            .frame(width: side, height: item.current ? largeHeight : smallHeight)
+            .frame(height: largeHeight)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
                 if item.current {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Surface.ink, lineWidth: 2)
+                        .strokeBorder(AppAccent("photos").fill, lineWidth: 2.5)
                 }
             }
         }

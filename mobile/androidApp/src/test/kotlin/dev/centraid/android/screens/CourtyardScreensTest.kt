@@ -1,6 +1,7 @@
 package dev.centraid.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -91,6 +92,29 @@ class CourtyardScreensTest {
         }
         rule.onNodeWithTag("words-records").assertIsDisplayed()
         rule.onNodeWithTag("words-restore-footer").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRestoreAnswerKeepsItsLongTitleOnOneLineAndItsAnotherCodeButtonPlain() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                WordsEntryScreen(
+                    WordsEnterState(
+                        phase = WordsEnterState.Phase.PHASE_OFFER,
+                        title = "Newest backup won\u2019t open",
+                        primary_label = "Restore Sat 19 December",
+                        another_label = "Type another code",
+                        secondary_label = "Cancel",
+                    ),
+                    onEvent = {},
+                )
+            }
+        }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithTag("words-title").fetchSemanticsNode().config
+            .getOrNull(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        org.junit.Assert.assertEquals(1, layouts.single().lineCount)
+        rule.onNodeWithTag("words-another").assertIsDisplayed()
     }
 
     @Test

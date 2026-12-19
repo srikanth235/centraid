@@ -86,7 +86,9 @@ struct RoomChatThreadBlock: View {
             }
         }
         .onChange(of: dictation.listening) { _, listening in if listening { reader.stop() } }
-        .onAppear { draft = thread.composer.draft.value }
+        .onAppear {
+            draft = ChatDraft.appear(remote: thread.composer.draft.value, acceptedSeq: thread.composer.draft.acceptedSeq, sync: &sync)
+        }
         .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
         .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }
     }
@@ -295,11 +297,14 @@ struct RoomChatThreadBlock: View {
                 streaming: composer.streaming,
                 plus: ChatPlusItem.items(
                     attachSelectorID: composer.attachSelectorID,
-                    voiceAvailable: !composer.voiceLabel.isEmpty && draft.isEmpty && !composer.streaming
-                        && composer.attachments.isEmpty && !pending && composer.enabled
+                    voiceAvailable: ChatDictation.canRecognise && !composer.voiceLabel.isEmpty && draft.isEmpty
+                        && !composer.streaming && composer.attachments.isEmpty && !pending && composer.enabled
                 ),
                 dictation: dictation,
-                onSend: { onTap(composer.sendSelectorID) },
+                onSend: {
+                    onTap(composer.sendSelectorID)
+                    draft = ChatDraft.afterSend(draft: draft, streaming: composer.streaming)
+                },
                 onStop: { if !composer.stopSelectorID.isEmpty { onTap(composer.stopSelectorID) } },
                 onPhoto: { onTap(composer.attachSelectorID) },
                 onVoice: {
@@ -308,7 +313,10 @@ struct RoomChatThreadBlock: View {
                     voiceFailed = false
                     listen()
                 },
-                onDictate: { dictation.start(onText: { _ in }) },
+                onDictate: ChatDictation.canRecognise ? {
+                    voiceFailed = false
+                    dictation.start(onText: { _ in }, onFailure: { voiceFailed = true })
+                } : nil,
                 onCancelDictation: { dictation.stop() },
                 onAcceptDictation: {
                     let said = dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines)

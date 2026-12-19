@@ -57,6 +57,9 @@ pub trait RoomCtx {
     /// The mounted vault's clock, in milliseconds.
     fn now_ms(&self) -> i64;
 
+    /// Whether the phone keeps 12-hour time: the one answer every room words a time of day by.
+    fn hour_cycle_12(&self) -> bool;
+
     /// What the phone last said about notifications, if it has answered.
     fn notify_facts(&self) -> Option<centraid_api_proto::core_v1::NotificationsScheduled> {
         None
@@ -276,5 +279,10 @@ pub trait RoomHost: Send + Sync {
     /// The assistant's stream: the chat rooms draw the turn as it happens.
     fn assist(&self, ctx: &dyn RoomCtx, event: &wire::AssistEvent) {
         let _ = (ctx, event);
+    }
+
+    /// The phone's 12 or 24 hour setting changed: every open room is built again and shown.
+    fn environment_changed(&self, ctx: &dyn RoomCtx) {
+        let _ = ctx;
     }
 }

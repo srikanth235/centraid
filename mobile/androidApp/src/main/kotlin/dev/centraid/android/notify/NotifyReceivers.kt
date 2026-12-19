@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import centraid.core.v1.NavEvent
+import centraid.core.v1.NavSelectTab
 import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationVerb
 import centraid.core.v1.ShellFact
@@ -131,6 +133,8 @@ internal object NotifyTaps {
         while (true) {
             val tap = takeDeepLink() ?: break
             if (mayOpen(tap, activeVaultOwnerId)) {
+                // Rooms draw under the Backup place, so one opened from there needs Home in front.
+                screens.navigate(NavEvent(select_tab = NavSelectTab(tab = "home")))
                 rooms.openDeepLink(tap.url, ownerVaultId = tap.ownerVaultId)
             }
         }

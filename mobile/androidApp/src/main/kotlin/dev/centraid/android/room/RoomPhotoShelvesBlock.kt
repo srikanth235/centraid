@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import dev.centraid.android.kit.KitLink
 import centraid.core.v1.RoomPhotoShelvesLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomPhotoShelf
@@ -95,14 +96,15 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
     val stacked = rememberLargestText()
     Column(
         (if (stacked || fill) Modifier.fillMaxWidth() else Modifier.width(SHELF_SIDE))
+            .then(if (fill) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.card) else Modifier)
             .clickable { onTap(shelf.selector_id) }
             .semantics { contentDescription = shelf.a11y_label }
             .testTag(shelf.selector_id),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(if (fill) 8.dp else 6.dp),
     ) {
         Box(
-            (if (fill) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(SHELF_SIDE))
-                .clip(shape)
+            (if (fill) Modifier.fillMaxWidth().aspectRatio(1.82f) else Modifier.size(SHELF_SIDE))
+                .then(if (fill) Modifier else Modifier.clip(shape))
                 .background(Surface.fill),
             contentAlignment = Alignment.Center,
         ) {
@@ -118,23 +120,36 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
                 )
             }
         }
-        Column {
+        Column(if (fill) Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp) else Modifier) {
             Text(
                 shelf.title,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                style = kitTextStyle(KitType.Key),
                 color = Surface.ink,
                 maxLines = if (stacked) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(shelf.count_label, style = kitTextStyle(KitType.Meta), color = Surface.meta)
             shelf.action?.takeIf { it.label.isNotEmpty() }?.let { action ->
-                KitLink(
-                    label = action.label,
-                    onClick = { onTap(action.selector_id) },
-                    enabled = action.enabled,
-                    dense = true,
-                    modifier = Modifier.testTag(action.selector_id),
-                )
+                if (fill) {
+                    Text(
+                        action.label,
+                        style = kitTextStyle(KitType.Key),
+                        color = Surface.ink,
+                        modifier = Modifier
+                            .heightIn(min = KitGeometry.ROW_MIN)
+                            .wrapContentHeight(Alignment.CenterVertically)
+                            .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                            .testTag(action.selector_id),
+                    )
+                } else {
+                    KitLink(
+                        label = action.label,
+                        onClick = { onTap(action.selector_id) },
+                        enabled = action.enabled,
+                        dense = true,
+                        modifier = Modifier.testTag(action.selector_id),
+                    )
+                }
             }
         }
     }

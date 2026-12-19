@@ -89,21 +89,25 @@ fn ofx_preview(handle: &centraid_core::Handle, bytes: &str) -> wire::RoomShown {
 }
 
 fn explicit_save(shown: &wire::RoomShown) -> wire::RoomExplicitSave {
-    let room = shown.room.as_ref().expect("import preview");
-    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
-        panic!("import preview is ready: {}", rendered(shown));
-    };
-    ready
-        .blocks
-        .iter()
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Form(form)) => match form.save.as_ref() {
-                Some(wire::room_form::Save::Explicit(save)) => Some(save.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("preview has an explicit action")
+    let foot = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.foot.as_ref())
+        .expect("preview has a foot action");
+    wire::RoomExplicitSave {
+        save_label: foot.label.clone(),
+        save_selector_id: foot.selector_id.clone(),
+        save_enabled: foot.enabled,
+        ..Default::default()
+    }
+}
+
+fn foot_note(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .map(|room| room.foot_note.clone())
+        .unwrap_or_default()
 }
 
 fn import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> String {
@@ -163,7 +167,7 @@ fn known_csv_rows_stay_actionable_update_matches_and_keep_the_saved_layout() {
     assert_eq!(repeated_save.save_label, "Check for changes");
     assert!(repeated_save.save_enabled, "{repeated_text}");
     assert!(
-        repeated_text.contains("No new rows. Existing matches will be checked for changes."),
+        foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{repeated_text}"
     );
     assert!(
@@ -234,7 +238,8 @@ fn mixed_csv_preview_counts_new_rows_and_explains_existing_matches() {
     assert_eq!(save.save_label, "Import 1 new row");
     assert!(save.save_enabled, "{text}");
     assert!(
-        text.contains("New rows will be added. Existing matches will be checked for changes."),
+        foot_note(&mixed)
+            .contains("New rows will be added. Existing matches will be checked for changes."),
         "{text}"
     );
     let receipt = import(&handle, &mixed);
@@ -278,7 +283,7 @@ fn known_ofx_rows_remain_actionable_for_a_changed_checkpoint() {
     assert_eq!(explicit_save(&repeated).save_label, "Check for changes");
     assert!(explicit_save(&repeated).save_enabled, "{text}");
     assert!(
-        text.contains("No new rows. Existing matches will be checked for changes."),
+        foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{text}"
     );
     assert!(import(&handle, &repeated).contains("1 updated"));
@@ -297,4 +302,215 @@ fn known_ofx_rows_remain_actionable_for_a_changed_checkpoint() {
     );
     assert_eq!(transactions.len(), 1);
     assert_eq!(transactions[0].amount_minor, -1_334);
+}
+
+fn choice_selector(blocks: &[wire::RoomBlock], label: &str) -> Option<String> {
+    blocks.iter().find_map(|block| match block.kind.as_ref() {
+        Some(wire::room_block::Kind::Choice(choice)) if choice.label == label => {
+            Some(choice.selector_id.clone())
+        }
+        Some(wire::room_block::Kind::Section(section)) => choice_selector(&section.blocks, label),
+        _ => None,
+    })
+}
+
+fn choose(
+    handle: &centraid_core::Handle,
+    shown: &wire::RoomShown,
+    label: &str,
+    option: &str,
+    seq: u64,
+) -> wire::RoomShown {
+    let room = shown.room.as_ref().expect("import page");
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("import page is ready: {}", rendered(shown));
+    };
+    let selector_id = choice_selector(&ready.blocks, label)
+        .unwrap_or_else(|| panic!("a choice named {label}: {}", rendered(shown)));
+    last(send_all(
+        handle,
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id,
+            seq,
+            value: Some(wire::room_change::Value::Option(option.to_owned())),
+        }),
+    ))
+}
+
+fn two_account_ofx() -> String {
+    let statement = |id: &str, name: &str, amount: &str| {
+        format!(
+            "<STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>{id}</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261008000000<TRNAMT>{amount}<FITID>{id}-1<NAME>{name}</STMTTRN></BANKTRANLIST></STMTRS></STMTTRNRS>"
+        )
+    };
+    format!(
+        "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX><BANKMSGSRSV1>{}{}</BANKMSGSRSV1></OFX>",
+        statement("000094821", "Train fare", "-12.34"),
+        statement("000091930", "Coffee", "-3.50"),
+    )
+}
+
+#[test]
+fn a_file_of_accounts_the_vault_does_not_know_lists_what_it_holds_and_the_choice_takes_effect() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-ofx-unmatched");
+    let account_id = account(&handle, None);
+    let preview = ofx_preview(&handle, &two_account_ofx());
+    let text = rendered(&preview);
+    assert!(text.contains("This file has two accounts"), "{text}");
+    assert!(
+        text.contains("Choose which account these statement rows belong to."),
+        "{text}"
+    );
+    assert!(text.contains("Bank account\\n····4821 · USD"), "{text}");
+    assert!(text.contains("Bank account\\n····1930 · USD"), "{text}");
+    assert_eq!(explicit_save(&preview).save_label, "Review rows");
+    assert!(!explicit_save(&preview).save_enabled);
+
+    let chosen = choose(&handle, &preview, "Choose an account", "1", 1);
+    let text = rendered(&chosen);
+    assert!(
+        text.contains("No account matches this statement. Choose where it goes."),
+        "{text}"
+    );
+
+    let into = choose(&handle, &chosen, "Into", &account_id, 2);
+    let text = rendered(&into);
+    assert!(
+        text.contains("Coffee"),
+        "the chosen statement's rows: {text}"
+    );
+    assert!(!text.contains("Train fare"), "{text}");
+    assert!(explicit_save(&into).save_enabled, "{text}");
+    assert_eq!(explicit_save(&into).save_label, "Import 1 new row");
+}
+
+#[test]
+fn a_file_of_accounts_the_vault_knows_lists_their_names_and_masks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-ofx-matched");
+    for (title, kind, reference) in [
+        ("Everyday Checking", "checking", "4821"),
+        ("Rainy Day Savings", "savings", "1930"),
+    ] {
+        command(
+            &handle,
+            "account.add",
+            json!({ "title": title, "type": kind, "currency": "USD", "external_ref": reference }),
+            title,
+        );
+    }
+    let preview = ofx_preview(&handle, &two_account_ofx());
+    let text = rendered(&preview);
+    assert!(
+        text.contains("Everyday Checking\\nChecking ····4821 · USD"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Rainy Day Savings\\nSavings ····1930 · USD"),
+        "{text}"
+    );
+    let chosen = choose(&handle, &preview, "Choose an account", "0", 1);
+    assert!(explicit_save(&chosen).save_enabled, "{}", rendered(&chosen));
+}
+
+#[test]
+fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-ofx-partly-matched");
+    command(
+        &handle,
+        "account.add",
+        json!({ "title": "Everyday Checking", "type": "checking", "currency": "USD", "external_ref": "4821" }),
+        "known",
+    );
+    let preview = ofx_preview(&handle, &two_account_ofx());
+    let text = rendered(&preview);
+    assert!(text.contains("This file has two accounts"), "{text}");
+    assert!(
+        text.contains("Everyday Checking\\nChecking ····4821 · USD"),
+        "{text}"
+    );
+    assert!(text.contains("Bank account\\n····1930 · USD"), "{text}");
+    let known = choose(&handle, &preview, "Choose an account", "0", 1);
+    assert!(explicit_save(&known).save_enabled, "{}", rendered(&known));
+    let unknown = choose(&handle, &known, "Choose an account", "1", 2);
+    let text = rendered(&unknown);
+    assert!(
+        text.contains("No account matches this statement. Choose where it goes."),
+        "{text}"
+    );
+    assert!(!explicit_save(&unknown).save_enabled, "{text}");
+}
+
+fn foot_caption(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .map(|room| room.foot_caption.clone())
+        .unwrap_or_default()
+}
+
+fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wire::RoomShown {
+    let save = explicit_save(preview);
+    last(send_all(
+        handle,
+        preview.instance,
+        tap(&save.save_selector_id),
+    ))
+}
+
+#[test]
+fn an_import_that_added_rows_pins_done_with_the_count() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-done");
+    account(&handle, None);
+    let done = after_import(&handle, &csv_preview(&handle, &csv("004", "")));
+    let text = rendered(&done);
+    assert!(text.contains("Your rows are in."), "{text}");
+    assert_eq!(explicit_save(&done).save_label, "Done");
+    assert_eq!(foot_caption(&done), "Imported 1 row");
+}
+
+#[test]
+fn the_same_file_twice_says_no_new_rows_and_then_no_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-twice");
+    account(&handle, None);
+    after_import(&handle, &csv_preview(&handle, &csv("004", "")));
+
+    let again = csv_preview(&handle, &csv("004", ""));
+    let text = rendered(&again);
+    assert!(text.contains("No new rows."), "{text}");
+    assert!(text.contains("Already in"), "{text}");
+    assert_eq!(explicit_save(&again).save_label, "Check for changes");
+
+    let unchanged = after_import(&handle, &again);
+    let text = rendered(&unchanged);
+    assert!(text.contains("No transactions changed"), "{text}");
+    assert!(
+        text.contains("0 added, 0 matched, 0 updated, 1 unchanged"),
+        "{text}"
+    );
+    assert_eq!(explicit_save(&unchanged).save_label, "Done");
+    assert_eq!(foot_caption(&unchanged), "");
+}
+
+#[test]
+fn ambiguous_dates_ask_and_choose_nothing_for_the_member() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-ambiguous");
+    account(&handle, None);
+    let asked = csv_preview(
+        &handle,
+        "Date,Description,Amount\n03/04/2026,Train fare,-12.34\n05/06/2026,Coffee,-3.50\n",
+    );
+    let text = rendered(&asked);
+    assert!(text.contains("Date order"), "{text}");
+    assert!(!explicit_save(&asked).save_enabled, "{text}");
+    assert!(
+        !text.contains("id=\"mdy\" selected") && !text.contains("id=\"dmy\" selected"),
+        "no order may be chosen for the member: {text}"
+    );
 }

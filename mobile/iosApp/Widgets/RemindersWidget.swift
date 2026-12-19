@@ -56,6 +56,16 @@ struct RemindersView: View {
                     Text(KitWords.TODAY)
                         .font(WidgetType.meta)
                         .foregroundStyle(WidgetPalette.meta)
+                    if let overdue = snapshot.reminderOverdue, !overdue.isEmpty {
+                        Text(overdue)
+                            .font(WidgetType.meta)
+                            .foregroundStyle(WidgetPalette.red)
+                    }
+                    if let starred = snapshot.reminderStarred, !starred.isEmpty {
+                        Text(starred)
+                            .font(WidgetType.meta)
+                            .foregroundStyle(WidgetPalette.meta)
+                    }
                 } else if let tasks = snapshot.reminders, !tasks.isEmpty {
                     ForEach(tasks) { line in
                         if let url = URL(string: line.url) {
@@ -67,6 +77,11 @@ struct RemindersView: View {
                 } else {
                     Spacer(minLength: 0)
                     sentence(snapshot.reminderSummary ?? KitWords.OPEN_DAY_PROMPT)
+                    if family == .systemSmall, let overdue = snapshot.reminderOverdue, !overdue.isEmpty {
+                        Text(overdue)
+                            .font(WidgetType.meta)
+                            .foregroundStyle(WidgetPalette.red)
+                    }
                 }
             } else {
                 Spacer(minLength: 0)

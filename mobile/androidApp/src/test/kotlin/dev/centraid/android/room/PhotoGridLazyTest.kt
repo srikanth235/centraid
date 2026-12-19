@@ -162,6 +162,27 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun sectionsSharingADateKeepTheirRowsUnique() {
+        fun section(prefix: String) = RoomPhotoSection(
+            date = "2026-03-02",
+            heading = "2 March",
+            tiles = (0 until 4).map { RoomPhotoTile(selector_id = "$prefix/$it") },
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(sections = listOf(section("a"), section("b"))),
+                    onTap = {},
+                    onChange = {},
+                    onCanvas = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("a/0").assertIsDisplayed()
+        rule.onNodeWithTag("b/0").assertIsDisplayed()
+    }
+
+    @Test
     fun thumbnailsLookOnlyOneRowPastTheViewport() {
         assertEquals(IntRange.EMPTY, thumbnailRows(null, null, 10_000))
         assertEquals(0..5, thumbnailRows(0, 4, 10_000))

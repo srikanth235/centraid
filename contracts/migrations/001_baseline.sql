@@ -1867,7 +1867,7 @@ INSERT INTO grouping (is_label, id, kind, key, color) VALUES
   (1, X'58e77a02b5068d5dada16531c129639c', 'workout_kind', 'other', NULL),
   (1, X'8f250942aeb28207aa405a852cb89455', 'touch_kind', 'message', NULL),
   (1, X'3eba7d250ea3845a96bf67cff39a7857', 'touch_kind', 'call', NULL),
-  (1, X'cc2c7947f6db860eb92cecf2f640a66c', 'touch_kind', 'met-up', NULL),
+  (1, X'cc2c7947f6db860eb92cecf2f640a66c', 'touch_kind', 'met up', NULL),
   (1, X'e0a3272e3f478f7a8d781e5fdf689b29', 'relation', 'related', NULL);
 INSERT INTO grouping (id, kind) VALUES (X'6adeb0b854e4854fb2de638db9ea7460', 'calendar');
 

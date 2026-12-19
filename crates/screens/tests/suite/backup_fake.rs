@@ -177,21 +177,22 @@ fn a_gateway_with_no_room_for_an_upload_reads_as_full() {
 }
 
 #[test]
-fn a_gateway_that_went_dark_hasnt_answered() {
+fn a_gateway_that_went_dark_missed_the_last_backup() {
     let mut rig = rig(Condition::Failed, |_| {});
     rig.first_backup();
     rig.arm();
     rig.pass();
     let data = rig.page();
     assert!(
-        data.reason.starts_with("Office Mac hasn't answered"),
+        data.reason
+            .starts_with("Office Mac didn’t take the last backup"),
         "{data:?}"
     );
     let reading = Reading::from_wire(&status(&rig.core));
     let days_on =
         line::behind_reason(Locale::En, "UTC", &reading, now_ms() + 5 * DAY_MS).expect("a reason");
     assert!(
-        days_on.starts_with("Office Mac hasn't answered since "),
+        days_on.starts_with("Office Mac hasn’t answered since "),
         "{days_on}"
     );
 }

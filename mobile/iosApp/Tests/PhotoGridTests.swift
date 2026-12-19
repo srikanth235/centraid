@@ -163,7 +163,7 @@ final class PhotoGridTests: XCTestCase {
             },
             photoPaths: nil,
             photoTilePaths: nil,
-            videoPath: nil,
+            videoSource: nil,
             documentFile: nil,
             photoScope: "slideshow-test"
         )

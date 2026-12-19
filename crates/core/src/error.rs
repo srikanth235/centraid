@@ -289,13 +289,10 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         // Written for somebody whose backup did not go through, and none of
         // them names a key, a hash or an object: those mean nothing to a member.
 
-        // THE ONE WITH A BEHAVIOUR ATTACHED. The phone freezes this vault
-        // read-only and keeps its unacked spool, and the sentence names the way
-        // back: pairing again is refused the same way (`phone::pair`'s
-        // "superseded"), so a restore starts from the gateway's head, never from
-        // this phone's older copy.
+        // The phone freezes this vault read-only. Pairing again is refused the same way, so the
+        // way back is Backup's own "Use this phone instead".
         C::VaultMoved => {
-            "This vault moved to another phone. Restore it from your 24 words to keep writing here."
+            "This vault moved to another phone. Open Backup to use this phone instead."
         }
     }
 }

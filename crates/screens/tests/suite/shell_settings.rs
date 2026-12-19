@@ -185,7 +185,7 @@ fn the_rows_say_where_things_stand_and_open_the_pages_that_own_them() {
     // Until the platform says, the key's sentence is the cautious one.
     assert_eq!(
         row(1).meta,
-        "Can't tell whether your recovery key is saved elsewhere. Save a copy."
+        "Can’t tell whether your recovery key is saved elsewhere. Save a copy."
     );
     assert!(
         row(1)
@@ -342,7 +342,7 @@ fn a_platform_sync_capability_does_not_claim_an_unknown_key_is_saved() {
     let key = data(&d, i).sections[1].rows[0].meta.clone();
     assert_eq!(
         key,
-        "Can't tell whether your recovery key is saved elsewhere. Save a copy."
+        "Can’t tell whether your recovery key is saved elsewhere. Save a copy."
     );
 }
 
@@ -488,7 +488,7 @@ fn a_refused_units_write_keeps_the_old_choice() {
         "System stays"
     );
     let line = state(&d, i).status.expect("a refused write says so");
-    assert_eq!(line.sentence, "Couldn't save your units. Try again.");
+    assert_eq!(line.sentence, "Couldn’t save your units. Try again.");
     assert!(line.refused && line.action_label.is_empty());
 
     // The next pick clears the line.
@@ -566,7 +566,7 @@ fn every_writing_row_says_so_when_its_save_is_refused() {
                     }),
                 );
                 answer(&mut d, i, rule_write, units_answer(false));
-                "Couldn't save your download settings. Try again."
+                "Couldn’t save your download settings. Try again."
             }
             Row::Units => {
                 sheet_event(
@@ -577,7 +577,7 @@ fn every_writing_row_says_so_when_its_save_is_refused() {
                     }),
                 );
                 answer(&mut d, i, units_write, units_answer(false));
-                "Couldn't save your units. Try again."
+                "Couldn’t save your units. Try again."
             }
             Row::Details => {
                 sheet_event(
@@ -591,7 +591,7 @@ fn every_writing_row_says_so_when_its_save_is_refused() {
                     |kind| matches!(kind, wire::effect::Kind::Secrets(batch) if batch.ops.iter().any(|op| op.key == "alert_details")),
                     units_answer(false),
                 );
-                "Couldn't save that. Try again."
+                "Couldn’t save that. Try again."
             }
             Row::Appearance => {
                 sheet_event(
@@ -605,7 +605,7 @@ fn every_writing_row_says_so_when_its_save_is_refused() {
                     keychain_set,
                     wire::effect_result::Outcome::Failed(wire::EffectFailed::default()),
                 );
-                "Couldn't save your appearance. Try again."
+                "Couldn’t save your appearance. Try again."
             }
         };
         let line = state(&d, i)
@@ -657,7 +657,7 @@ fn only_the_appearance_writes_own_failure_refuses_the_appearance() {
     // The write's own failure refuses.
     d.send(i, E::EffectResult(failed(write)));
     let line = state(&d, i).status.expect("the refusal");
-    assert_eq!(line.sentence, "Couldn't save your appearance. Try again.");
+    assert_eq!(line.sentence, "Couldn’t save your appearance. Try again.");
     assert!(line.refused);
     assert_eq!(selected(&data(&d, i)), ["system"]);
 }

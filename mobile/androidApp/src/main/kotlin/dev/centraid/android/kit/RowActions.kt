@@ -4,7 +4,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -42,6 +44,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -77,11 +82,41 @@ public data class KitRowAction(
     }
 }
 
+/**
+ * The long-press menu in the order the menu itself gives. An action of the same name takes its place in that order;
+ * one the menu leaves out stays first, except a red one, which goes last.
+ */
+internal fun menuOrdered(actions: List<KitRowAction>, labels: List<String>): List<KitRowAction> {
+    val (listed, extra) = actions.partition { it.label in labels }
+    val (last, first) = extra.partition { it.tone == KitRowAction.Tone.Red }
+    return first + listed.sortedBy { labels.indexOf(it.label) } + last
+}
+
 /** A row a long press lifts, to drag it to a new place. */
 public class RowLift(val onDrag: (Float) -> Unit, val onDrop: () -> Unit)
 
 private val ACTION_WIDTH = 76.dp
 private const val FULL_SWIPE = 0.6f
+private const val OPEN_AT = 0.3f
+private const val FLING = 600f
+
+private class RowOffset(private val scope: CoroutineScope) {
+    var value by mutableFloatStateOf(0f)
+        private set
+    private var settle: Job? = null
+
+    fun dragTo(target: Float) {
+        settle?.cancel()
+        value = target
+    }
+
+    fun settleTo(target: Float, spec: AnimationSpec<Float>) {
+        settle?.cancel()
+        settle = scope.launch {
+            animate(value, target, animationSpec = spec) { next, _ -> value = next }
+        }
+    }
+}
 
 /** The ground a row slides over: white in a card, tonal in Android's grouped lists. */
 public val LocalRowGround: androidx.compose.runtime.ProvidableCompositionLocal<Color?> =
@@ -102,6 +137,7 @@ public fun KitSwipeRow(
     menuOnLongPress: Boolean = true,
     /** Long press and drag moves the row; long press alone still opens the menu. */
     lift: RowLift? = null,
+    menuActions: List<KitRowAction> = actions,
     content: @Composable () -> Unit,
 ) {
     if (actions.isEmpty()) {
@@ -111,12 +147,12 @@ public fun KitSwipeRow(
     val swipeActions = actions.filterNot { it.menuOnly }
     val density = LocalDensity.current
     val reveal = with(density) { (ACTION_WIDTH * swipeActions.size).toPx() }
-    val offset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val offset = remember { RowOffset(scope) }
     var width by remember { mutableIntStateOf(0) }
     val full = swipeActions.lastOrNull { it.fullSwipe }
     // THE SETTLE under a finger lifted or a row tapped shut: a spring, or a snap with animations off.
     val settle = motion(spring<Float>())
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val graphite = appAccent("locker").fill
     Box(modifier.onSizeChanged { width = it.width }) {
@@ -135,7 +171,7 @@ public fun KitSwipeRow(
                         .clipToBounds()
                         .background(fill)
                         .clickable {
-                            scope.launch { offset.animateTo(0f, settle) }
+                            offset.settleTo(0f, settle)
                             action.onPress()
                         }
                         .testTag("row-action-${action.id}")
@@ -160,20 +196,21 @@ public fun KitSwipeRow(
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
                 .background(LocalRowGround.current ?: Surface.card)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
-                .semantics { customActions = actions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
+                .semantics { customActions = menuActions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     enabled = swipeActions.isNotEmpty(),
                     state = rememberDraggableState { delta ->
                         val limit = if (full == null) reveal else maxOf(reveal, width.toFloat())
-                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-limit, 0f)) }
+                        offset.dragTo((offset.value + delta).coerceIn(-limit, 0f))
                     },
-                    onDragStopped = {
+                    onDragStopped = { velocity ->
                         if (full != null && width > 0 && offset.value < -maxOf(width * FULL_SWIPE, reveal)) {
-                            scope.launch { offset.animateTo(0f, settle) }
+                            offset.settleTo(0f, settle)
                             full.onPress()
                         } else {
-                            scope.launch { offset.animateTo(if (offset.value < -reveal / 2) -reveal else 0f, settle) }
+                            val opens = if (abs(velocity) > FLING) velocity < 0f else offset.value < -reveal * OPEN_AT
+                            offset.settleTo(if (opens) -reveal else 0f, settle)
                         }
                     },
                 )
@@ -181,14 +218,14 @@ public fun KitSwipeRow(
                     if (lift == null) {
                         Modifier.combinedClickable(
                             onClick = {
-                                if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                             },
                             onLongClick = if (menuOnLongPress) ({ menu = true }) else null,
                         )
                     } else {
                         Modifier
                             .clickable {
-                                if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                             }
                             .pointerInput(lift) {
                                 var moved = 0f
@@ -211,7 +248,7 @@ public fun KitSwipeRow(
         ) {
             content()
             KitMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
-                actions.forEach { action ->
+                menuActions.forEach { action ->
                     KitMenuItem(
                         text = {
                             Text(

@@ -87,6 +87,9 @@ struct ChatSetupCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if setup.phase == .checking { KitSpinner(size: 16).accessibilityHidden(true) }
+                if setup.phase == .lowStorage {
+                    CentraidIconView(iconKey: "AlertCircle", tint: StateColor.amber.text, size: 18).accessibilityHidden(true)
+                }
                 Text(setup.title).kitScaledFont(16, weight: .semibold).foregroundStyle(Surface.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !setup.sizeLabel.isEmpty {
@@ -131,22 +134,36 @@ struct ChatSetupCard: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var keys: ChatSetupKeys { .of(phase: setup.phase, actions: setup.actions.count) }
+
+    private func key(_ index: Int, _ action: Centraid_Core_V1_RoomAction) -> some View {
+        let first = index == 0
+        let outlined = keys == .choice ? !first : keys == .outlinedOnly ? first : first && hasProgress
+        let filled = first && !outlined && !hasProgress
+        return Button { onTap(action.selectorID) } label: {
+            Text(action.label)
+                .kitScaledFont(15, weight: .semibold)
+                .foregroundStyle(filled ? AppAccent("").onFill : first || outlined ? Surface.ink : Surface.meta)
+                .frame(maxWidth: .infinity, minHeight: first ? 48 : 44)
+                .background(Capsule().fill(filled ? AppAccent("").fill : Color.clear))
+                .overlay(Capsule().stroke(outlined ? Surface.border : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.enabled)
+        .accessibilityIdentifier(action.selectorID)
+    }
+
     @ViewBuilder
     private var actions: some View {
-        VStack(spacing: 2) {
-            ForEach(Array(setup.actions.enumerated()), id: \.offset) { index, action in
-                let first = index == 0
-                Button { onTap(action.selectorID) } label: {
-                    Text(action.label)
-                        .kitScaledFont(15, weight: .semibold)
-                        .foregroundStyle(first && !hasProgress ? AppAccent("").onFill : first ? Surface.ink : Surface.meta)
-                        .frame(maxWidth: .infinity, minHeight: first ? 48 : 44)
-                        .background(Capsule().fill(first && !hasProgress ? AppAccent("").fill : Color.clear))
-                        .overlay(Capsule().stroke(first && hasProgress ? Surface.border : Color.clear, lineWidth: 1))
+        let all = Array(setup.actions.enumerated())
+        Group {
+            if keys == .choice {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { ForEach(all, id: \.offset) { key($0.offset, $0.element) } }
+                    VStack(spacing: 2) { ForEach(all, id: \.offset) { key($0.offset, $0.element) } }
                 }
-                .buttonStyle(.plain)
-                .disabled(!action.enabled)
-                .accessibilityIdentifier(action.selectorID)
+            } else {
+                VStack(spacing: 2) { ForEach(all, id: \.offset) { key($0.offset, $0.element) } }
             }
         }
         .padding(.top, setup.actions.isEmpty ? 0 : 4)

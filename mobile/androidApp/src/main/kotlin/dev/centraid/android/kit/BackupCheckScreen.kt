@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.BackupCheckAction
 import centraid.core.v1.BackupCheckEvent
@@ -63,8 +62,8 @@ public fun BackupCheckScreen(
             if (BackupCheckControls.HEADING in shown) {
                 item(key = "heading") {
                     KitText(
-                        state.heading.uppercase(),
-                        KitType.Meta,
+                        state.heading,
+                        KitType.Group,
                         Surface.meta,
                         modifier = Modifier.padding(bottom = 6.dp).testTag(BackupCheckControls.HEADING),
                     )
@@ -121,7 +120,7 @@ public fun BackupCheckScreen(
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text(
                                 state.action_label,
-                                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                style = kitTextStyle(KitType.Action),
                                 color = Surface.ink,
                                 modifier = Modifier
                                     .heightIn(min = KitGeometry.ROW_MIN)
@@ -163,7 +162,7 @@ private fun TonalPill(label: String, tag: String, onPress: () -> Unit) {
     ) {
         Text(
             label,
-            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+            style = kitTextStyle(KitType.Action),
             color = accent.text,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         )
@@ -237,8 +236,8 @@ private fun CheckRow(row: BackupCheckRow) {
                 },
         ) {
             KitText(row.name, KitType.Row, Surface.ink)
-            if (row.line.isNotEmpty()) KitText(row.line, KitType.Row, ink)
-            if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Row, Surface.meta)
+            if (row.line.isNotEmpty()) KitText(row.line, KitType.Meta, ink)
+            if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Meta, Surface.meta)
         }
         }
         Spacer(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))

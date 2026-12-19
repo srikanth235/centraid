@@ -43,6 +43,7 @@ public fun KitSegmented(
     testTag: String = "kit-segmented",
     /** Health's four ranges stand two by two at the largest text; every other control stacks. */
     pairs: Boolean = false,
+    tinted: Boolean = false,
     onPick: (String) -> Unit,
 ) {
     val stacked = rememberLargestText()
@@ -58,17 +59,17 @@ public fun KitSegmented(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 segments.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        pair.forEach { Segment(it, Modifier.weight(1f), testTag, onPick) }
+                        pair.forEach { Segment(it, Modifier.weight(1f), testTag, tinted, onPick) }
                     }
                 }
             }
         } else if (stacked) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                segments.forEach { Segment(it, Modifier.fillMaxWidth(), testTag, onPick) }
+                segments.forEach { Segment(it, Modifier.fillMaxWidth(), testTag, tinted, onPick) }
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                segments.forEach { Segment(it, Modifier.weight(1f), testTag, onPick) }
+                segments.forEach { Segment(it, Modifier.weight(1f), testTag, tinted, onPick) }
             }
         }
     }
@@ -78,7 +79,7 @@ private val SEGMENT_TRACK_RADIUS = 12.dp
 private val SEGMENT_RADIUS = 10.dp
 
 @Composable
-private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, onPick: (String) -> Unit) {
+private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, tinted: Boolean, onPick: (String) -> Unit) {
     Box(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
@@ -98,7 +99,7 @@ private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, on
             style = kitTextStyle(KitType.Row).copy(
                 fontWeight = if (segment.selected) FontWeight.SemiBold else FontWeight.Normal,
             ),
-            color = if (segment.selected) Surface.ink else Surface.body,
+            color = if (segment.selected) (if (tinted) appAccent().text else Surface.ink) else Surface.body,
             textAlign = TextAlign.Center,
             maxLines = 2,
             modifier = Modifier.padding(horizontal = 8.dp),

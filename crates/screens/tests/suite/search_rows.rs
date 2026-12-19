@@ -125,16 +125,16 @@ fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line
 
     let text = searched(&handle, "photos", "lisbon");
     assert!(
-        row_of(&text, "Sunset").contains("snippet=\"In ⟦Lisbon⟧\""),
+        row_of(&text, "Sunset").contains("meta=\"Photo · In ⟦Lisbon⟧\""),
         "{text}"
     );
     assert!(
-        row_of(&text, "Dusk").contains("snippet=\"Tagged ⟦lisbon⟧\""),
+        row_of(&text, "Dusk").contains("meta=\"Photo · Tagged ⟦lisbon⟧\""),
         "{text}"
     );
     assert!(
         row_of(&text, "IMG_0043")
-            .contains("snippet=\"Note: …flights for ⟦Lisbon⟧ in May and the…\""),
+            .contains("meta=\"Photo · Note: …flights for ⟦Lisbon⟧ in May and the…\""),
         "{text}"
     );
     let earlier = row_of(&text, "Harbour");
@@ -190,10 +190,12 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
         "{found}"
     );
     assert!(found.contains("Ask about “gym”"), "{found}");
+    assert!(found.contains("Chat settings"), "{found}");
 
     let missed = searched(&handle, "chat/threads", "tax");
     assert!(missed.contains("No chats match “tax”."), "{missed}");
     assert!(missed.contains("Ask about “tax”"), "{missed}");
+    assert!(missed.contains("Chat settings"), "{missed}");
     assert!(!missed.contains("row #search/hit"), "{missed}");
 }
 
