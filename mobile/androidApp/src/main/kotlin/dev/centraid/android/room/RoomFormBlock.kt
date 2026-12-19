@@ -233,22 +233,22 @@ internal fun RoomFieldView(
     if (field.text == null && field.note.isNotEmpty()) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             RoomFieldBody(field, onTap, onChange, Modifier, bringIntoViewBottomInset)
-            Row(
+            Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                KitText(field.note, KitType.Meta, StateColor.Amber.text, Modifier.weight(1f))
+                KitText(field.note, KitType.Meta, StateColor.Amber.text)
                 androidx.compose.foundation.layout.Box(
                     Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clip(CircleShape)
-                        .border(1.5.dp, Surface.ink, CircleShape)
+                        .background(Surface.card)
+                        .border(1.dp, Surface.border, CircleShape)
                         .clickable { onTap(accessory.selector_id) }
                         .padding(horizontal = 14.dp)
                         .testTag(accessory.selector_id),
                     contentAlignment = Alignment.Center,
-                ) { KitText(accessory.label, KitType.Meta, Surface.ink) }
+                ) { KitText(accessory.label, KitType.Action, Surface.ink) }
             }
         }
         return

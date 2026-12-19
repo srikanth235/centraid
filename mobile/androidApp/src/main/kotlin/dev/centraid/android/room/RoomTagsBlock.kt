@@ -180,17 +180,24 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit) {
 /** A notification as the phone shows it: the app's tile, the source line, the bold title and the body. */
 @Composable
 internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
-            .kitCard()
+            .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 6.dp)
+            .clip(shape)
+            .background(Surface.card)
+            .border(1.dp, Surface.border, shape)
             .padding(14.dp)
             .semantics(mergeDescendants = true) {}
             .testTag(notice.selector_id.ifEmpty { "block-notice" }),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        KitTile(notice.icon, size = 36.dp, fill = appAccent(notice.app_id).fill)
+        if (notice.icon.isEmpty()) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(appAccent(notice.app_id).fill))
+        } else {
+            KitTile(notice.icon, size = 36.dp, fill = appAccent(notice.app_id).fill)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (notice.source.isNotEmpty()) KitText(notice.source, KitType.Meta, Surface.meta)
             Text(

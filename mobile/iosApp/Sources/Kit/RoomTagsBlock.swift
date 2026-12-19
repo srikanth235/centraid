@@ -183,13 +183,19 @@ struct RoomNoticeBlock: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            CentraidIconView(iconKey: notice.icon, tint: .white, size: 18)
-                .frame(width: 36, height: 36)
-                .background(
-                    AppAccent(notice.appID).fill,
-                    in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
-                )
-                .accessibilityHidden(true)
+            Group {
+                if notice.icon.isEmpty {
+                    Color.clear
+                } else {
+                    CentraidIconView(iconKey: notice.icon, tint: .white, size: 18)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(
+                AppAccent(notice.appID).fill,
+                in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+            )
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 if !notice.source.isEmpty {
                     Text(notice.source)
@@ -209,7 +215,8 @@ struct RoomNoticeBlock: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .kitCard()
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(notice.selectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)

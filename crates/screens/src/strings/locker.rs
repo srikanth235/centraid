@@ -176,7 +176,6 @@ catalog! {
     plain versions_title = ("Earlier versions", "Earlier versions");
     plain versions_empty_title = ("No earlier versions", "No earlier versions");
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");
-    plain version_restore = ("Restore", "Restore");
     plain version_restored = ("Version restored", "Version restored");
     plain versions_hidden_note = ("Earlier passwords stay hidden until you reveal them.", "Earlier passwords stay hidden until you reveal them.");
     plain version_read_only = ("Read only. Restore this version to use it.", "Read only. Restore this version to use it.");

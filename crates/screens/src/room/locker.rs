@@ -971,6 +971,8 @@ impl RoomScreen for LockerDetailRoom {
         // The board's two cards: the item's own fields, then what it carries besides.
         let mut code_blocks = Vec::new();
         let mut own_facts = Vec::new();
+        let mut recovery_facts = Vec::new();
+        let mut notes_facts = Vec::new();
         let mut other_facts = Vec::new();
         let mut file_facts = Vec::new();
         let mut holds_secret = false;
@@ -1030,20 +1032,24 @@ impl RoomScreen for LockerDetailRoom {
                     Some(Handler::Tag(format!("copy:{}", f.id))),
                 ),
             };
-            if own {
-                own_facts.push(fact);
-            } else {
-                other_facts.push(fact);
+            match f.field_key.as_deref() {
+                Some("notes") => notes_facts.push(fact),
+                Some("recovery_codes") => recovery_facts.push(fact),
+                _ if own => own_facts.push(fact),
+                _ => other_facts.push(fact),
             }
         }
         blocks_out.extend(code_blocks);
-        if !own_facts.is_empty() {
-            blocks_out.push(blocks::text_key_facts(
-                own_facts,
+        let key_facts = |facts: Vec<wire::RoomFact>| {
+            blocks::text_key_facts(
+                facts,
                 &words::code_copy(EN),
                 &words::fact_show(EN),
                 &words::fact_hide(EN),
-            ));
+            )
+        };
+        if !own_facts.is_empty() {
+            blocks_out.push(key_facts(own_facts));
         }
         if holds_secret {
             blocks_out.push(blocks::prose(&words::item_reveal_hint(EN)));
@@ -1109,6 +1115,7 @@ impl RoomScreen for LockerDetailRoom {
             ));
         }
         carried.extend(passkey_facts);
+        carried.extend(recovery_facts);
         carried.extend(other_facts);
         if let Some(joined) = tags
             .iter()
@@ -1127,7 +1134,15 @@ impl RoomScreen for LockerDetailRoom {
             ));
         }
         if !carried.is_empty() {
-            blocks_out.push(blocks::inline_facts(carried));
+            blocks_out.push(blocks::inline_text_key_facts(
+                carried,
+                &words::code_copy(EN),
+                &words::fact_show(EN),
+                &words::fact_hide(EN),
+            ));
+        }
+        if !notes_facts.is_empty() {
+            blocks_out.push(key_facts(notes_facts));
         }
 
         if !file_facts.is_empty() {
@@ -2764,7 +2779,15 @@ impl RoomScreen for EarlierVersionsRoom {
                     )
                     .meta(&meta)
                     .strong_title()
-                    .trailing(&words::version_restore(EN), wire::RoomTone::Accent)
+                    .trailing_key(
+                        &mut b.sel,
+                        &format!("rev/{}/restore", version.seq),
+                        &shared::restore_version(EN),
+                        Handler::Act(Act::new(
+                            "history.restore_version",
+                            json!({ "id": self.id, "seq": version.seq }),
+                        )),
+                    )
                     .into_block(),
                 );
                 for field in preview.fields.iter().filter(|field| {
@@ -2924,33 +2947,30 @@ impl RoomScreen for LockerVersionPreviewRoom {
             .ok()
             .and_then(|answer| answer.rows.into_iter().next())
             .map(|meta| meta.created_at);
-        let mut hero = blocks::hero(&preview.title).noun(&type_label(&preview.item_type));
+        let mut content = Vec::new();
         if let Some(since) = versions
             .iter()
             .position(|version| version.seq == self.seq)
             .and_then(|at| super::versions::began(&versions, at, created.as_deref()))
         {
-            hero = hero.line(&crate::strings::fill(
-                &shared::version_as_it_was(EN),
-                &[("when", &super::versions::when(b.door, &since))],
+            content.push(blocks::banner(
+                &crate::strings::fill(
+                    &shared::version_as_it_was(EN),
+                    &[("when", &super::versions::when(b.door, &since))],
+                ),
+                &words::version_read_only(EN),
             ));
         }
-        hero = hero
-            .line(&words::version_read_only(EN))
-            .primary(blocks::action(
-                &mut b.sel,
-                "restore",
-                &shared::version_restore_this(EN),
-                "",
-                Handler::Act(
-                    Act::new(
-                        "history.restore_version",
-                        json!({ "id": self.id, "seq": self.seq }),
-                    )
-                    .then_back(),
-                ),
-            ));
-        let mut content = vec![hero.block()];
+        content.push(
+            blocks::section(&mut b.sel, "section/name", "")
+                .block(
+                    blocks::still_row(&mut b.sel, "name", &preview.title)
+                        .meta(&type_label(&preview.item_type))
+                        .strong_title()
+                        .into_block(),
+                )
+                .into_block(),
+        );
         let mut fields = Vec::new();
         let protected_file = words::item_file_hidden(EN);
         for field in &preview.fields {
@@ -2979,15 +2999,7 @@ impl RoomScreen for LockerVersionPreviewRoom {
             fields.push(fact);
         }
         if !fields.is_empty() {
-            content.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/fields",
-                    &words::item_fields_heading(EN),
-                )
-                .block(blocks::facts(fields))
-                .into_block(),
-            );
+            content.push(blocks::facts(fields));
         }
         if !preview.passkeys.is_empty() {
             let rows = preview
@@ -3013,19 +3025,38 @@ impl RoomScreen for LockerVersionPreviewRoom {
                 .into_block(),
             );
         }
-        content.push(
-            blocks::row(
-                &mut b.sel,
-                "close",
-                &shared::version_close(EN),
-                Handler::Back,
+        let restore = Handler::Act(
+            Act::new(
+                "history.restore_version",
+                json!({ "id": self.id, "seq": self.seq }),
             )
-            .into_block(),
+            .then_back(),
         );
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&shared::version_title(EN))
             .secure()
             .back(&mut b.sel, &words::versions_title(EN))
+            .action_bar(
+                &mut b.sel,
+                vec![
+                    (
+                        "version/close",
+                        "X",
+                        &shared::version_close(EN),
+                        false,
+                        false,
+                        Handler::Back,
+                    ),
+                    (
+                        "version/restore",
+                        "History",
+                        &shared::version_restore_this(EN),
+                        false,
+                        false,
+                        restore,
+                    ),
+                ],
+            )
             .ready(content)
             .build()
     }

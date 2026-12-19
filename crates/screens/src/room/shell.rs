@@ -162,6 +162,7 @@ fn choice_row(
         id,
     );
     choice.mark = mark;
+    choice.carded = style == wire::RoomChoiceStyle::Segmented;
     blocks::choice_block(choice)
 }
 
@@ -219,7 +220,7 @@ impl RoomScreen for Settings {
                     options,
                     LAUNCHER_TAG,
                 )))
-                .block(blocks::prose(&settings_words::settings_launcher_note(EN)))
+                .block(blocks::quiet(&settings_words::settings_launcher_note(EN)))
                 .into_block(),
             )
         } else {
@@ -261,7 +262,7 @@ impl RoomScreen for Settings {
             &settings_words::settings_details(EN),
             Handler::Open(SETTINGS_DETAILS.to_owned()),
         )
-        .mark(blocks::glyph_mark("Bell", "slate"))
+        .mark(blocks::glyph_mark("Bell", "graphite"))
         .chevron()
         .trailing(&details_value, wire::RoomTone::Unspecified)
         .into_block();
@@ -275,7 +276,7 @@ impl RoomScreen for Settings {
             Handler::Tag(OPEN_BACKUP.to_owned()),
         )
         .meta(&backup_meta)
-        .mark(blocks::glyph_mark("Backup", "accent"))
+        .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
         let download_row = blocks::row(
@@ -285,7 +286,7 @@ impl RoomScreen for Settings {
             Handler::Open(SETTINGS_DOWNLOADS.to_owned()),
         )
         .meta(&rule_of(b.door).short(EN))
-        .mark(blocks::glyph_mark("Download", "slate"))
+        .mark(blocks::glyph_mark("Download", "graphite"))
         .chevron()
         .into_block();
         let export_row = blocks::row(
@@ -294,7 +295,7 @@ impl RoomScreen for Settings {
             &settings_words::settings_export(EN),
             Handler::Tag(OPEN_EXPORT.to_owned()),
         )
-        .mark(blocks::glyph_mark("Upload", "slate"))
+        .mark(blocks::glyph_mark("Upload", "graphite"))
         .chevron()
         .into_block();
         let recovery_key_row = blocks::row(
@@ -303,12 +304,7 @@ impl RoomScreen for Settings {
             &settings_words::settings_show_recovery_key(EN),
             Handler::Open(SETTINGS_RECOVERY.to_owned()),
         )
-        .meta(&if key_prompt_answered(b.door) {
-            String::new()
-        } else {
-            settings_words::settings_recovery_only_here(EN)
-        })
-        .mark(blocks::glyph_mark("Key", "amber"))
+        .mark(blocks::glyph_mark("Key", "state.amber"))
         .chevron()
         .into_block();
         let version = blocks::still_row(
@@ -327,7 +323,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(appearance_block)
-            .block(blocks::prose(&settings_words::settings_appearance_note(EN)))
+            .block(blocks::quiet(&settings_words::settings_appearance_note(EN)))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -336,7 +332,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(units_block)
-            .block(blocks::prose(&settings_words::settings_units_note(EN)))
+            .block(blocks::quiet(&settings_words::settings_units_note(EN)))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -345,7 +341,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(locker_lock_block)
-            .block(blocks::prose(&settings_words::settings_locker_lock_note(
+            .block(blocks::quiet(&settings_words::settings_locker_lock_note(
                 EN,
             )))
             .into_block(),
@@ -384,6 +380,12 @@ impl RoomScreen for Settings {
             .block(version)
             .into_block(),
         ];
+        if !key_prompt_answered(b.door) {
+            sections.insert(
+                sections.len() - 1,
+                blocks::quiet(&settings_words::settings_recovery_only_here(EN)),
+            );
+        }
         if let Some(launcher) = launcher_section {
             sections.insert(1, launcher);
         }
@@ -470,8 +472,8 @@ impl ShowDetails {
                 blocks::notice(
                     &mut b.sel,
                     &format!("{id}/{n}"),
+                    "calendar",
                     "",
-                    "Bell",
                     &settings_words::settings_details_source(EN),
                     &title,
                     &body,
@@ -498,7 +500,6 @@ impl RoomScreen for ShowDetails {
             &settings_words::settings_details(EN),
             shown,
         )
-        .hint(&settings_words::settings_details_note(EN))
         .build();
         let on = Self::samples(
             b,
@@ -538,6 +539,7 @@ impl RoomScreen for ShowDetails {
                     Vec::new(),
                     form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
                 ),
+                blocks::quiet(&settings_words::settings_details_note(EN)),
                 on,
                 off,
             ])
@@ -601,7 +603,7 @@ impl RoomScreen for Downloads {
             .title(&settings_words::settings_downloads(EN))
             .foot(done)
             .ready(vec![
-                blocks::prose(&settings_words::settings_downloads_note(EN)),
+                blocks::quiet(&settings_words::settings_downloads_note(EN)),
                 choice,
             ])
             .build()
