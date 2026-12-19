@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import QuickLook
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -80,11 +81,12 @@ struct DocumentViewer: View {
         case loading
         case pages(PDFDocument)
         case picture(UIImage)
-        case written(String)
+        case written(String, cut: Bool)
+        case quickLook(URL)
         case message(String)
     }
 
-    private static let writtenLimit = 256 * 1024
+    nonisolated static let writtenLimit = 256 * 1024
 
     let showing: DocumentPreview.Showing
     let close: () -> Void
@@ -131,9 +133,15 @@ struct DocumentViewer: View {
                     DocumentPDFView(document: document, page: $page)
                 case .picture(let image):
                     ZoomableImage(image: image)
-                case .written(let text):
+                case .written(let text, let cut):
                     ScrollView {
-                        Text(text).kitType(.row).foregroundStyle(Surface.ink)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(text).kitType(.row).foregroundStyle(Surface.ink)
+                            if cut {
+                                Text(KitWords.VIEWER_CUT).kitType(.meta).foregroundStyle(Surface.meta)
+                                    .accessibilityIdentifier("doc-preview-cut")
+                            }
+                        }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(20)
                             .background(RoundedRectangle(cornerRadius: 22).fill(Surface.card))
@@ -141,6 +149,9 @@ struct DocumentViewer: View {
                             .textSelection(.enabled)
                     }
                     .accessibilityIdentifier("doc-preview-text")
+                case .quickLook(let url):
+                    QuickLookPage(url: url)
+                        .accessibilityIdentifier("doc-preview-quicklook")
                 case .message(let words):
                     VStack(spacing: 12) {
                         CentraidIconView(iconKey: "FileText", tint: Surface.meta, size: 48)
@@ -173,7 +184,9 @@ struct DocumentViewer: View {
             content = image.map(Content.picture) ?? .message(KitWords.VIEWER_UNREADABLE)
         } else if kind.hasPrefix("text/") {
             let text = await Task.detached(priority: .userInitiated) { Self.written(url) }.value
-            content = text.map(Content.written) ?? .message(KitWords.VIEWER_UNREADABLE)
+            content = text.map { .written($0.text, cut: $0.cut) } ?? .message(KitWords.VIEWER_UNREADABLE)
+        } else if QLPreviewController.canPreview(url as QLPreviewItem) {
+            content = .quickLook(url)
         } else {
             content = .message(KitWords.VIEWER_CANT_DRAW)
         }
@@ -189,11 +202,15 @@ struct DocumentViewer: View {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
-    nonisolated private static func written(_ url: URL) -> String? {
+    nonisolated static func written(_ url: URL, limit: Int = writtenLimit) -> (text: String, cut: Bool)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: writtenLimit) else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        guard var data = try? handle.read(upToCount: limit + 1) else { return nil }
+        let cut = data.count > limit
+        if cut { data = data.prefix(limit) }
+        var trim = 0
+        while cut, trim < 4, String(data: data.dropLast(trim), encoding: .utf8) == nil { trim += 1 }
+        return (String(decoding: data.dropLast(cut ? trim : 0), as: UTF8.self), cut)
     }
 }
 
@@ -265,5 +282,26 @@ private struct DocumentPDFView: UIViewRepresentable {
             guard let view, let current = view.currentPage, let document = view.document else { return }
             page.wrappedValue = document.index(for: current) + 1
         }
+    }
+}
+
+private struct QuickLookPage: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeCoordinator() -> Source { Source(url: url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+
+    final class Source: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as QLPreviewItem }
     }
 }

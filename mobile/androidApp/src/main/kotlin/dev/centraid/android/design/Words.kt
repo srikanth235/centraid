@@ -82,6 +82,7 @@ public object KitWords {
     public const val SHARE: String = "Share"
     public const val VIEWER_CANT_DRAW: String = "Centraid can't show this kind of file yet. Share it to open it in another app."
     public const val VIEWER_UNREADABLE: String = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public const val VIEWER_CUT: String = "Only the start is shown. Share the file to get all of it."
     public const val SHARE_IN_FAILED_ONE: String = "1 shared item could not be added."
     public const val SHOW_MORE: String = "Show more"
     public const val SNOOZE: String = "Snooze"

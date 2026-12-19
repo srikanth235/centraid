@@ -534,6 +534,25 @@ fn build_doc_card(
 }
 
 const TEXT_CARD_LINES: usize = 12;
+const TEXT_CARD_CHARS: usize = 480;
+
+fn text_card(whole: &str) -> Option<String> {
+    if whole.lines().count() <= TEXT_CARD_LINES && whole.chars().count() <= TEXT_CARD_CHARS {
+        return None;
+    }
+    let mut room = TEXT_CARD_CHARS;
+    let mut shown = Vec::new();
+    for line in whole.lines().take(TEXT_CARD_LINES) {
+        let width = line.chars().count();
+        if width >= room {
+            shown.push(line.chars().take(room).collect::<String>());
+            break;
+        }
+        room -= width;
+        shown.push(line.to_owned());
+    }
+    Some(format!("{}\n…", shown.join("\n")))
+}
 
 pub(super) const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
 
@@ -2293,16 +2312,22 @@ impl RoomScreen for DocDetail {
                 preview.aspect_milli = 334 * 1_000 / 396;
             }
             content.push(blocks::media_block(preview));
+        } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "doc/open",
+                    &shared::kit_open(EN),
+                    Handler::Tag("preview".to_owned()),
+                )
+                .mark(blocks::glyph_mark(kind_icon(kind), DOCS))
+                .into_block(),
+            );
         }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
         let whole = doc.body_text.as_deref().unwrap_or_default();
-        let capped = if text_doc && whole.lines().count() > TEXT_CARD_LINES {
-            let head: Vec<&str> = whole.lines().take(TEXT_CARD_LINES).collect();
-            format!("{}\n…", head.join("\n"))
-        } else {
-            String::new()
-        };
+        let capped = if text_doc { text_card(whole) } else { None }.unwrap_or_default();
         let body = if capped.is_empty() {
             whole
         } else {
@@ -2332,7 +2357,7 @@ impl RoomScreen for DocDetail {
                 blocks::prose(body)
             };
             if text_doc && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
-                words.edit_selector_id = b.sel.on("body/edit", Handler::Tag("edit".to_owned()));
+                words.edit_selector_id = b.sel.on("body/open", Handler::Tag("preview".to_owned()));
             }
             content.push(prose);
         }
@@ -2617,9 +2642,8 @@ impl RoomScreen for FollowedFoldersPage {
         let origins = match b.run(&reads::FOLLOWED_FOLDERS, &Args::new()) {
             Ok(answer) => answer.rows,
             Err(err) => {
-                return room(wire::RoomKind::PushedPage, FOLLOWED)
+                return room(wire::RoomKind::Sheet, FOLLOWED)
                     .title(&words::followed_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2658,9 +2682,8 @@ impl RoomScreen for FollowedFoldersPage {
             content.extend(rows);
             content.push(blocks::prose(&words::followed_body(EN)));
         }
-        room(wire::RoomKind::PushedPage, FOLLOWED)
+        room(wire::RoomKind::Sheet, FOLLOWED)
             .title(&words::followed_title(EN))
-            .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()
     }

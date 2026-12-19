@@ -665,7 +665,7 @@ struct RoomSectionBlock: View {
     private var heading: some View {
         HStack(spacing: 6) {
             if !section.icon.isEmpty {
-                CentraidIconView(iconKey: section.icon, tint: section.icon == "Star" ? StateColor.amber.text : headingInk(Surface.ink), size: min(headingIcon, 32))
+                CentraidIconView(iconKey: section.icon, tint: section.iconHueKey.isEmpty ? headingInk(Surface.ink) : AppAccent(section.iconHueKey).text, size: min(headingIcon, 32))
             }
             headingText
         }

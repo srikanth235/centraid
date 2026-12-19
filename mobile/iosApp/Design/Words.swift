@@ -82,6 +82,7 @@ public enum KitWords {
     public static let SHARE = "Share"
     public static let VIEWER_CANT_DRAW = "Centraid can't show this kind of file yet. Share it to open it in another app."
     public static let VIEWER_UNREADABLE = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public static let VIEWER_CUT = "Only the start is shown. Share the file to get all of it."
     public static let SHARE_IN_FAILED_ONE = "1 shared item could not be added."
     public static let SHOW_MORE = "Show more"
     public static let SNOOZE = "Snooze"

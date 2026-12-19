@@ -258,7 +258,7 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
     );
 
     let page = open(&handle, &format!("docs/doc/{id}"));
-    let editor = last(send(&handle, &page, tap("body/edit")));
+    let editor = last(send(&handle, &page, tap("header/menu/edit")));
     assert!(
         editor
             .room
@@ -286,7 +286,7 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
     let editor = last(send(
         &handle,
         &open(&handle, &format!("docs/doc/{id}")),
-        tap("body/edit"),
+        tap("header/menu/edit"),
     ));
     let revision = read(
         &handle,
@@ -604,5 +604,46 @@ fn notes_after_starred_are_headed_notes_and_alone_they_have_no_heading() {
     assert!(
         both.contains("\"Notes\" #section/notes") || both.contains("\"Notes\""),
         "{both}"
+    );
+}
+
+#[test]
+fn a_long_text_document_shows_a_short_card_that_opens_the_viewer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-card");
+    let long_line = "word ".repeat(2000);
+    let id = "01900000-0000-7000-8000-000000000403";
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": id, "title": "Long.txt", "body_text": long_line, "media_type": "text/plain" }),
+        "doc-long",
+    );
+    let page = rendered(&open(&handle, &format!("docs/doc/{id}")));
+    let prose = page
+        .lines()
+        .find(|line| line.trim_start().starts_with("prose "))
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(prose.len() < 700, "{} {prose}", prose.len());
+    assert!(
+        prose.contains('…') && prose.contains("#body/open"),
+        "{prose}"
+    );
+
+    let short = "01900000-0000-7000-8000-000000000404";
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": short, "title": "Short.txt", "body_text": "Passport\nCharger", "media_type": "text/plain" }),
+        "doc-short",
+    );
+    let page = rendered(&open(&handle, &format!("docs/doc/{short}")));
+    let prose = page
+        .lines()
+        .find(|line| line.trim_start().starts_with("prose "))
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(
+        prose.contains("Passport\\nCharger") && !prose.contains('…'),
+        "{prose}"
     );
 }

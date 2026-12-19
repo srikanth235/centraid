@@ -1,6 +1,9 @@
 package dev.centraid.android.kit
 
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DocumentPreviewTest {
@@ -26,5 +29,20 @@ class DocumentPreviewTest {
         assertEquals(1080f / 612f, pdfPageScale(612, 792, 1080), 0.0001f)
         assertEquals(4096f / 20000f, pdfPageScale(612, 20000, 1080), 0.0001f)
         assertEquals(1f, pdfPageScale(0, 792, 1080), 0f)
+    }
+
+    @Test
+    fun aShortTextIsWhole() {
+        val file = File.createTempFile("short", ".txt").apply { writeText("Café\nbread"); deleteOnExit() }
+        assertEquals("Café\nbread" to false, readWrittenText(file, 1024))
+    }
+
+    @Test
+    fun aLongTextIsCutOnACharacterAndSaysSo() {
+        val file = File.createTempFile("long", ".txt").apply { writeText("é".repeat(100)); deleteOnExit() }
+        val (text, cut) = readWrittenText(file, 101)
+        assertTrue(cut)
+        assertEquals(50, text.length)
+        assertFalse(text.contains('\uFFFD'))
     }
 }

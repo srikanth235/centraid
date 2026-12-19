@@ -76,7 +76,7 @@ internal fun previewKind(mediaType: String): PreviewKind {
 internal sealed interface PreviewView {
     data class Pages(val count: Int) : PreviewView
     data class Picture(val width: Int, val height: Int) : PreviewView
-    data class Written(val text: String) : PreviewView
+    data class Written(val text: String, val cut: Boolean) : PreviewView
     data class Message(val words: String) : PreviewView
 }
 
@@ -98,14 +98,33 @@ internal fun pdfPageScale(pageWidth: Int, pageHeight: Int, targetWidth: Int, max
 
 private const val WRITTEN_LIMIT_BYTES = 256 * 1024
 
+internal fun readWrittenText(file: File, limit: Int): Pair<String, Boolean> {
+    val bytes = ByteArray(limit)
+    var filled = 0
+    var cut = false
+    file.inputStream().use { input ->
+        while (filled < limit) {
+            val read = input.read(bytes, filled, limit - filled)
+            if (read < 0) break
+            filled += read
+        }
+        cut = filled == limit && input.read() >= 0
+    }
+    val out = java.nio.CharBuffer.allocate(limit)
+    Charsets.UTF_8.newDecoder()
+        .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+        .decode(java.nio.ByteBuffer.wrap(bytes, 0, filled), out, !cut)
+    out.flip()
+    return out.toString() to cut
+}
+
 private fun previewView(file: File, kind: PreviewKind): PreviewView? {
     if (!file.isFile || !file.canRead()) return null
     return when (kind) {
         PreviewKind.PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
         PreviewKind.IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
-        PreviewKind.TEXT -> runCatching {
-            file.inputStream().use { input -> String(input.readNBytes(WRITTEN_LIMIT_BYTES), Charsets.UTF_8) }
-        }.getOrNull()?.let(PreviewView::Written) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        PreviewKind.TEXT -> runCatching { readWrittenText(file, WRITTEN_LIMIT_BYTES) }.getOrNull()
+            ?.let { (text, cut) -> PreviewView.Written(text, cut) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
         PreviewKind.OTHER -> PreviewView.Message(KitWords.VIEWER_CANT_DRAW)
     }
 }
@@ -198,7 +217,7 @@ internal class DocumentPreviewDoor {
                 when (val view = current.view) {
                     is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
                     is PreviewView.Picture -> DocumentPicture(file, view, body)
-                    is PreviewView.Written -> DocumentWritten(view.text, body)
+                    is PreviewView.Written -> DocumentWritten(view.text, view.cut, body)
                     is PreviewView.Message -> DocumentMessage(view.words, body)
                 }
             }
@@ -275,7 +294,7 @@ private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: 
 }
 
 @Composable
-private fun DocumentWritten(text: String, modifier: Modifier) {
+private fun DocumentWritten(text: String, cut: Boolean, modifier: Modifier) {
     Column(
         modifier
             .verticalScroll(rememberScrollState())
@@ -286,6 +305,7 @@ private fun DocumentWritten(text: String, modifier: Modifier) {
             .testTag("doc-preview-text"),
     ) {
         KitText(text, KitType.Row, Surface.ink)
+        if (cut) KitText(KitWords.VIEWER_CUT, KitType.Meta, Surface.meta, Modifier.padding(top = 12.dp).testTag("doc-preview-cut"))
     }
 }
 

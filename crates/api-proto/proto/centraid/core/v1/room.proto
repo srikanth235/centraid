@@ -933,6 +933,8 @@ message RoomSection {
   RoomAction trailing_after = 63;
   // A glyph before the heading.
   string icon = 64;
+  // The app whose colour draws the glyph before the heading; empty draws it in the heading's ink.
+  string icon_hue_key = 65;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in

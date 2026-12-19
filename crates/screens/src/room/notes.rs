@@ -1129,6 +1129,7 @@ impl RoomScreen for NotesList {
                 content.push(
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
                         .icon("Star")
+                        .icon_hue(NOTES)
                         .blocks(blocks_starred)
                         .into_block(),
                 );
@@ -2721,6 +2722,10 @@ impl RoomScreen for NoteLinkedSheet {
                         Handler::Open(super::home::route_for_entity(&kind, &to_id)),
                     )
                     .meta(&super::link_picker::kind_word(&kind))
+                    .mark(blocks::glyph_mark(
+                        super::search_view::kind_icon(&kind),
+                        super::search_view::app_of(&kind),
+                    ))
                     .remove_key(
                         &mut b.sel,
                         &format!("linked/{to_id}/remove"),
@@ -3267,9 +3272,8 @@ impl RoomScreen for MergeTagPick {
                     .into_block(),
             );
         }
-        room(wire::RoomKind::PushedPage, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::merge_tag_title(EN))
-            .back_from(b, &words::tags_title(EN))
             .ready(content)
             .build()
     }

@@ -534,7 +534,7 @@ internal fun RoomSectionBlock(
             val headline: @Composable (Modifier) -> Unit = { headModifier ->
                 if (section.heading.isNotEmpty()) {
                     if (section.icon.isNotEmpty()) {
-                        CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
+                        CentraidIcon(section.icon, tint = if (section.icon_hue_key.isEmpty()) section.headingInk(Surface.ink) else appAccent(section.icon_hue_key).text, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
                     }
                     when (section.style) {
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> Text(
