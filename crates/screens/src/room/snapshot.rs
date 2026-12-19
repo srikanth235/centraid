@@ -1593,6 +1593,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     out.line(depth + 2, "original", &[("", q(&viewer.original_note))]);
                     action_of(out, depth + 3, "load", load);
                 }
+                if !viewer.original_error.is_empty() {
+                    out.line(
+                        depth + 2,
+                        "original_error",
+                        &[("", q(&viewer.original_error))],
+                    );
+                }
                 if let Some(info) = &viewer.info {
                     out.line(
                         depth + 2,

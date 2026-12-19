@@ -40,6 +40,8 @@ mod people_touch_kinds;
 mod permission_words;
 mod person_edit_form;
 mod person_links;
+mod photo_delete_choice;
+mod photos_selection_album;
 mod promise_support;
 mod reminders_capture;
 mod reminders_history;

@@ -1198,6 +1198,26 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertTrue(ownerCancelled.cancelled)
     }
 
+    func testALateReloadOfAClosedRoomDoesNotBringItBack() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        func room(_ instance: UInt64, _ key: String, depth: UInt32, _ transition: Centraid_Core_V1_RoomTransition, revision: UInt64) -> Centraid_Core_V1_RoomShown {
+            var value = Centraid_Core_V1_RoomShown()
+            value.tab = RustScreens.homeTab
+            value.instance = instance
+            value.depth = depth
+            value.transition = transition
+            value.revision = revision
+            value.room.key = key
+            value.room.state = .ready(.init())
+            return value
+        }
+        store.apply(room(1, "photos", depth: 1, .push, revision: 1))
+        store.apply(room(2, "photos/photo/a", depth: 2, .push, revision: 1))
+        store.apply(room(1, "photos", depth: 1, .pop, revision: 2))
+        store.apply(room(2, "photos/photo/a", depth: 2, .reload, revision: 2))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["photos"])
+    }
+
     func testBackgroundMasksLockerDataAndRetainsNonSecureRoom() {
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)

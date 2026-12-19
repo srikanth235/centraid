@@ -15,7 +15,7 @@ struct RoomCallbacks {
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
     let photoTilePaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
-    let videoPath: (@MainActor (String) async -> String?)?
+    let videoSource: (@MainActor (String) async -> PhotoContentLocation?)?
     let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
     let roomRevision: UInt64
