@@ -961,6 +961,10 @@ impl Enter {
         let grid = !held
             && !self.finished
             && (phase == Phase::Entering || (phase == Phase::Working && rekey));
+        let typing_on = self
+            .verdict
+            .as_ref()
+            .is_none_or(|verdict| verdict.verdict == Judged::Incomplete);
         let cells = if grid {
             self.cells
                 .iter()
@@ -979,6 +983,10 @@ impl Enter {
                             wire::word_entry::Mark::Empty
                         } else if judged.is_some_and(|cell| cell.known) {
                             wire::word_entry::Mark::Known
+                        } else if typing_on
+                            && judged.is_some_and(|cell| !cell.suggestions.is_empty())
+                        {
+                            wire::word_entry::Mark::Typing
                         } else {
                             wire::word_entry::Mark::Unknown
                         } as i32,
@@ -1169,7 +1177,11 @@ impl Enter {
                 String::new()
             },
             held_place: if held && entering {
-                super::held_place(locale, &self.platform)
+                if self.secrets.key_in_synced_store() {
+                    super::held_place(locale, &self.platform)
+                } else {
+                    String::new()
+                }
             } else {
                 String::new()
             },

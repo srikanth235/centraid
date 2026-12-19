@@ -382,6 +382,15 @@ internal fun WordsEntryScreen(
             onEvent(WordsEnterEvent(secondary = WordsSecondary()))
         },
         footer = {
+            if (state.footer.isNotEmpty()) {
+                Text(
+                    state.footer,
+                    style = kitTextStyle(KitType.Meta),
+                    color = Surface.meta,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().testTag("words-restore-footer"),
+                )
+            }
             // LEAVE THE HELD SEED for the grid: a link, then the scan, then the verb.
             if (state.words_label.isNotEmpty()) {
                 WordsLink(state.words_label, testTag = "words-use-words") {
@@ -419,7 +428,7 @@ internal fun WordsEntryScreen(
                     }
                 }
                 if (state.another_label.isNotEmpty()) {
-                    WordsOutlineButton(state.another_label, testTag = "words-another", iconKey = "Maximize", enabled = !working) {
+                    WordsOutlineButton(state.another_label, testTag = "words-another", enabled = !working) {
                         onEvent(WordsEnterEvent(another = WordsAnother()))
                     }
                 }
@@ -446,17 +455,8 @@ internal fun WordsEntryScreen(
                 CourtyardMarkView(mark, size = RESTORE_MARK, fillIn = true, description = state.accessibility_label)
             }
         }
-        WordsHead(state.title, state.body, centered = state.courtyard != null)
+        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true)
         if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
-        if (state.footer.isNotEmpty()) {
-            Text(
-                state.footer,
-                style = kitTextStyle(KitType.Meta),
-                color = Surface.meta,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().testTag("words-restore-footer"),
-            )
-        }
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
         // OFFER: which backup opens and which does not, one card of rows.
@@ -736,7 +736,7 @@ private fun EndpointField(
                         // THE CODE IS NOT ONE LINE (#1202, S2-6): it has no word breaks, so it wraps
                         // anywhere in a field that grows to five lines; a name stays on one.
                         singleLine = name,
-                        minLines = if (name) 1 else 2,
+                        minLines = 1,
                         maxLines = if (name) 1 else 5,
                         keyboardOptions = KeyboardOptions(
                             capitalization = if (name) KeyboardCapitalization.Words else KeyboardCapitalization.None,
@@ -744,7 +744,7 @@ private fun EndpointField(
                             keyboardType = if (name) KeyboardType.Text else KeyboardType.Uri,
                             imeAction = ImeAction.Done,
                         ),
-                        textStyle = (if (mono) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
+                        textStyle = (if (mono || !name) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
                         cursorBrush = SolidColor(Surface.ink),
                         decorationBox = { field ->
                             if (text.first.value.text.isEmpty() && placeholder.isNotEmpty()) {

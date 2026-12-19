@@ -152,20 +152,11 @@ struct WordsEntryView: View {
                         .padding(.top, 24)
                         .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard)
+                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, hero: true)
 
                 if !state.steps.isEmpty {
                     WordsRestoreSteps(steps: state.steps)
                 }
-                if !state.footer.isEmpty {
-                    Text(state.footer)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("words-footer")
-                }
-
                 // A HELD KEY IS ALREADY HERE: say so, and where it came from.
                 if held {
                     WordsHeldCard(found: state.heldFound, place: state.heldPlace)
@@ -268,6 +259,14 @@ struct WordsEntryView: View {
                         .accessibilityIdentifier("words-progress")
                 }
             } footer: {
+                if !state.footer.isEmpty {
+                    Text(state.footer)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("words-footer")
+                }
                 // LEAVE THE HELD SEED for the grid: a link, then the scan, then the verb.
                 if !state.wordsLabel.isEmpty {
                     KitLink(label: state.wordsLabel, tint: AppAccent.shell.text, identifier: "words-use-words") {

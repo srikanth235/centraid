@@ -34,6 +34,7 @@ struct RoomLockupBar: View {
         switch lockup.statusTone {
         case .warning: return StateColor.red.fill
         case .seam: return StateColor.amber.fill
+        case .pending: return Surface.meta
         default: return StateColor.green.fill
         }
     }

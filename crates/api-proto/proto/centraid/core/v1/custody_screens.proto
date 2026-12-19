@@ -259,8 +259,10 @@ message WordEntry {
     MARK_EMPTY = 1;
     // A list word.
     MARK_KNOWN = 2;
-    // Not a list word (yet).
+    // Not a list word.
     MARK_UNKNOWN = 3;
+    // The beginning of a list word while the key is still being typed.
+    MARK_TYPING = 4;
   }
 }
 

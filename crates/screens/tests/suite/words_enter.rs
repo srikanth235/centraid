@@ -442,6 +442,15 @@ fn the_verdict_speaks_in_order_the_count_an_unknown_word_by_place_then_the_check
         "Your recovery key is 24 words. There is 1 here."
     );
 
+    let mut half = open(routes::restore());
+    typed(&mut half, 1, "abandon aband mirrow");
+    let marks: Vec<i32> = half.enter().cells.iter().take(3).map(|c| c.mark).collect();
+    assert_eq!(
+        marks,
+        [Mark::Known, Mark::Typing, Mark::Unknown].map(|mark| mark as i32),
+        "only a word that cannot become a list word is marked wrong while typing"
+    );
+
     let mut unknown = open(routes::restore());
     let mut words = vec!["abandon"; 24];
     words[4] = "aband";
@@ -1027,8 +1036,7 @@ fn a_held_seed_restore_offers_the_grid_instead_keeping_the_pasted_code() {
 }
 
 #[test]
-fn a_held_restore_says_the_key_was_found_and_where_it_came_back_from_and_a_typed_one_says_neither()
-{
+fn a_held_restore_says_the_key_was_found_and_where_it_is_kept_and_a_typed_one_says_neither() {
     // THE RestoreHeld BOARD (#1173): "Recovery key found", "In iCloud Keychain".
     let ios = held_phone(routes::restore_held());
     let state = ios.enter();
@@ -1042,6 +1050,19 @@ fn a_held_restore_says_the_key_was_found_and_where_it_came_back_from_and_a_typed
         .insert(secrets::SEED_KEY.to_owned(), "ab".repeat(64));
     android.serve();
     assert_eq!(android.enter().held_place, "In Google");
+
+    let mut here_only = phone(routes::restore_held(), "ios");
+    here_only
+        .shell
+        .device
+        .insert(secrets::LOCAL_SEED.to_owned(), "ab".repeat(64));
+    here_only.serve();
+    assert_eq!(here_only.enter().held_found, "Recovery key found");
+    assert_eq!(
+        here_only.enter().held_place,
+        "",
+        "a key kept only on this phone is in no account"
+    );
 
     // The grid a member types into has no such card.
     let state = open(routes::restore()).enter().clone();

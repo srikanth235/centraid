@@ -785,7 +785,8 @@ impl Home {
             return none;
         };
         if !reading.destinations.is_empty() {
-            return (line.status, shell::tone_of(line.tone), String::new());
+            let tone = status_tone(line.tone, reading.restoring.as_ref());
+            return (line.status, tone, String::new());
         }
         if crate::backup::line::pair_owed(&reading, now) {
             (
@@ -796,6 +797,18 @@ impl Home {
         } else {
             none
         }
+    }
+}
+
+/// A calm line is green only when the backup is settled: a restore still bringing photos back is not.
+fn status_tone(tone: i32, restoring: Option<&wire::RestoreProgress>) -> wire::RoomTone {
+    let calm = shell::tone_of(tone);
+    let under_way =
+        restoring.is_some_and(|r| crate::backup::line::restore_sentence(EN, r).is_some());
+    if calm == wire::RoomTone::Neutral && under_way {
+        wire::RoomTone::Pending
+    } else {
+        calm
     }
 }
 
@@ -1157,6 +1170,28 @@ mod tests {
             source: wire::ContentSource::Store as i32,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn home_is_not_green_while_a_restore_still_brings_photos_back() {
+        use wire::backup_line::Tone;
+        let under_way = wire::RestoreProgress {
+            previews_back: 312,
+            previews_total: 1_240,
+            ..Default::default()
+        };
+        let done = wire::RestoreProgress::default();
+        let quiet = Tone::Quiet as i32;
+        assert_eq!(
+            status_tone(quiet, Some(&under_way)),
+            wire::RoomTone::Pending
+        );
+        assert_eq!(status_tone(quiet, Some(&done)), wire::RoomTone::Neutral);
+        assert_eq!(status_tone(quiet, None), wire::RoomTone::Neutral);
+        assert_eq!(
+            status_tone(Tone::Urgent as i32, Some(&under_way)),
+            wire::RoomTone::Warning
+        );
     }
 
     #[test]

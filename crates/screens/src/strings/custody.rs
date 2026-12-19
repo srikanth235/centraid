@@ -66,7 +66,7 @@ catalog! {
     plain restore_first_action = ("Restore my vault", "Restore my vault");
     plain restore_first_body = ("Restore your vault first, so a new vault doesn’t replace it.", "Restore your vault first, so a new vault doesn’t replace it.");
     plain restore_first_title = ("Restore your vault first", "Restore your vault first");
-    plain restore_held_body = ("Your recovery key came back with your Apple or Google account, so there’s nothing to type.", "Your recovery key came back with your Apple or Google account, so there’s nothing to type.");
+    plain restore_held_body = ("Your recovery key is already on this phone, so there’s nothing to type.", "Your recovery key is already on this phone, so there’s nothing to type.");
     plain restore_held_found = ("Recovery key found", "Recovery key found");
     plain restore_held_in = ("In {place}", "In {place}");
     plain restore_held_own_prompt = ("This vault has its own recovery key and comes back too:", "This vault has its own recovery key and comes back too:");

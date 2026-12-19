@@ -36,6 +36,8 @@ enum RoomTone {
   ROOM_TONE_ACCENT = 5;
   // Past due or failed: the state red (an Overdue chip or heading).
   ROOM_TONE_ALERT = 60;
+  // Work under way that settles nothing yet (Home's status while a restore brings photos back).
+  ROOM_TONE_PENDING = 61;
 }
 
 message Room {
