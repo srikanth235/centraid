@@ -567,9 +567,10 @@ private fun RoomStandardLayout(
                         .fillMaxWidth()
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.3f), Color.Transparent),
+                                listOf(Color.Black.copy(alpha = 0.8f), Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.2f), Color.Transparent),
                             ),
-                        ),
+                        )
+                        .padding(bottom = 48.dp),
                 ) { Box(Modifier.statusBarsPadding()) { headerContent() } }
             }
             // Over the page rather than in the canvas, so the band can never cover it.

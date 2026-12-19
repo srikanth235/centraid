@@ -17,6 +17,7 @@ struct PhotoSquareRow: Equatable, Sendable, Identifiable {
 struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
     let id: String
     let heading: String
+    var note = false
     let date: String
     let rows: [PhotoSquareRow]
 }
@@ -200,6 +201,7 @@ enum PhotoGridMath {
             PhotoSectionLayout(
                 id: section.date.isEmpty ? "photo-section-\(index)" : "photo-section-\(section.date)",
                 heading: section.heading,
+                note: section.note,
                 date: section.date,
                 rows: squareRows(tiles: section.tiles, containerWidth: containerWidth, zoom: zoom, sectionIndex: index)
             )
@@ -388,12 +390,12 @@ struct PhotoGridCanvasView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 if !section.heading.isEmpty {
                                     Text(section.heading)
-                                        .kitType(.section)
-                                        .foregroundStyle(Surface.ink)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.5)
+                                        .kitType(section.note ? .meta : .section)
+                                        .foregroundStyle(section.note ? Surface.meta : Surface.ink)
+                                        .lineLimit(section.note ? 2 : 1)
+                                        .minimumScaleFactor(section.note ? 1 : 0.5)
                                         .padding(.horizontal, CentraidGeometry.pageMargin)
-                                        .padding(.top, 24)
+                                        .padding(.top, section.note ? 0 : 24)
                                         .accessibilityAddTraits(.isHeader)
                                 }
                                 VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {

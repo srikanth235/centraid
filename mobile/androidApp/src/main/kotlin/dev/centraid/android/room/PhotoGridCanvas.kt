@@ -312,7 +312,7 @@ internal fun PhotoGridCanvas(
                 val nth = seen.merge(base, 1, Int::plus)!!
                 val key = if (nth == 1) base else "$base-$nth"
                 val heading = section.heading.takeIf { it.isNotEmpty() }
-                    ?.let { PhotoGridLayoutItem.Heading("photo-section-$key", it, section.date) }
+                    ?.let { PhotoGridLayoutItem.Heading("photo-section-$key", it, section.date, section.note) }
                 val tiles = packSquareRows(
                     tiles = section.tiles,
                     containerWidthDp = maxWidth.value,
@@ -483,11 +483,11 @@ internal fun PhotoGridCanvas(
                 when (item) {
                     is PhotoGridLayoutItem.Heading -> KitText(
                         text = item.text,
-                        rung = KitType.Section,
-                        color = Surface.ink,
-                        maxLines = 1,
+                        rung = if (item.note) KitType.Meta else KitType.Section,
+                        color = if (item.note) Surface.meta else Surface.ink,
+                        maxLines = if (item.note) 2 else 1,
                         modifier = Modifier
-                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = 22.dp)
+                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = if (item.note) 0.dp else 22.dp)
                             .semantics { heading() },
                     )
                     is PhotoGridLayoutItem.Tiles -> Row(
@@ -585,7 +585,7 @@ internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<
 
 private sealed class PhotoGridLayoutItem(val key: String) {
     abstract val date: String
-    class Heading(key: String, val text: String, override val date: String) : PhotoGridLayoutItem(key)
+    class Heading(key: String, val text: String, override val date: String, val note: Boolean = false) : PhotoGridLayoutItem(key)
     class Tiles(key: String, val row: SquareRow, override val date: String) : PhotoGridLayoutItem(key)
 }
 

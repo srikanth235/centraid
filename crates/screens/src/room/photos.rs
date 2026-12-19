@@ -826,16 +826,19 @@ fn build_photo_sections(
                     date: key.clone(),
                     heading: key,
                     tiles,
+                    note: false,
                 },
                 wire::RoomPhotoZoom::Months => wire::RoomPhotoSection {
                     date: month_title(&key),
                     heading: month_title(&key),
                     tiles,
+                    note: false,
                 },
                 _ => wire::RoomPhotoSection {
                     date: month_title(key.get(..7).unwrap_or(&key)),
                     heading: String::new(),
                     tiles,
+                    note: false,
                 },
             }
         })
@@ -1054,6 +1057,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             sections: vec![wire::RoomPhotoSection {
                 heading: fill(&words::search_matched(EN), &[("term", term)]),
                 tiles,
+                note: true,
                 ..Default::default()
             }],
             next_page_selector_id,
@@ -1465,6 +1469,12 @@ impl RoomScreen for LibraryPage {
             sentence
         } else if total > 0 && !selecting {
             words::photos_count(EN, u64::from(total))
+        } else if rows.is_empty()
+            && term.is_empty()
+            && !only_starred
+            && first::refused(b.door, "photos")
+        {
+            words::photos_count(EN, 0)
         } else {
             String::new()
         };
@@ -3444,7 +3454,8 @@ impl RoomScreen for PlacesList {
                     &words::places_unplaced(EN, unplaced as u64),
                     Handler::Open(UNPLACED.to_owned()),
                 )
-                .trailing(&words::places_open_them(EN), wire::RoomTone::Accent)
+                .amount(&words::places_open_them(EN), wire::RoomTone::Neutral)
+                .boxed("card")
                 .into_block(),
             );
         }

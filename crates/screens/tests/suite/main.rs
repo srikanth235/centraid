@@ -44,6 +44,8 @@ mod person_links;
 mod photo_delete_choice;
 mod photo_info_card;
 mod photo_picker_editor;
+mod photo_places;
+mod photo_refused;
 mod photos_selection_album;
 mod promise_support;
 mod reminders_capture;

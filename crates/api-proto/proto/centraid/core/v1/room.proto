@@ -1776,6 +1776,8 @@ message RoomPhotoSection {
   string heading = 1;
   repeated RoomPhotoTile tiles = 2;
   string date = 4;
+  // The heading is one quiet line under the page title, not a section title (a search's "Matched Lisbon").
+  bool note = 5;
 }
 
 message RoomPhotoViewer {
