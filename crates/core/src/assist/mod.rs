@@ -1091,7 +1091,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
         }
         Ok(TurnOutcome::Refused { reason, detail }) => {
             let wire_reason = match reason.as_str() {
-                "unparsable" | "ast_guard" => wire::AssistRefusalReason::Unparsable,
+                "unparsable" | "parse_error" | "ast_guard" => wire::AssistRefusalReason::Unparsable,
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
