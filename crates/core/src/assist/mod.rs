@@ -176,6 +176,15 @@ impl Hub {
         None
     }
 
+    fn warm_router(&self) {
+        if let Some(engine) = self.host().engine() {
+            engine.warm_prefix(
+                centraid_assist::state::static_system_prefix(),
+                centraid_assist::model::LoraMode::On,
+            );
+        }
+    }
+
     fn turn_running(&self) -> bool {
         locked(&self.sessions)
             .slots
@@ -583,6 +592,15 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                     &host,
                 )
                 .map_err(invalid)?;
+            if plan.reload {
+                let owner = Arc::downgrade(hub);
+                let _ = std::thread::Builder::new().spawn(move || {
+                    if let Some(owner) = owner.upgrade() {
+                        let _warming = locked(&owner.warming);
+                        owner.warm_router();
+                    }
+                });
+            }
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Cancel(asked) => {
@@ -850,12 +868,8 @@ fn finish_load(
         && !queue.is_closed()
         && !owner_queue.is_closed()
         && let Ok(_warming) = hub.warming.try_lock()
-        && let Some(engine) = hub.host().engine()
     {
-        engine.warm_prefix(
-            centraid_assist::state::static_system_prefix(),
-            centraid_assist::model::LoraMode::On,
-        );
+        hub.warm_router();
     }
 }
 

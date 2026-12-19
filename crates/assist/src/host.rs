@@ -7,11 +7,17 @@ use crate::model::{
     BundlePaths, CancelFlag, EngineHandle, GenerateRequest, LoraMode, ModelError, ModelLoader,
 };
 
-/// Result of a bundle self-test before atomic pointer activation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelfTestReport {
-    pub text_ok: bool,
-    pub vision_ok: bool,
+pub struct VerifiedBundle<'a> {
+    host: &'a ModelHost,
+    _operation: std::sync::MutexGuard<'a, ()>,
+    paths: BundlePaths,
+    engine: EngineHandle,
+}
+
+impl VerifiedBundle<'_> {
+    pub fn activate(self) {
+        self.host.publish(self.paths, self.engine, true);
+    }
 }
 
 /// Owns the active on-device [`EngineHandle`] and coordinates load, unload, reload, and self-test.
@@ -129,22 +135,20 @@ impl ModelHost {
             None => loader.load(&paths)?,
         };
         if verify {
-            let report = Self::check_candidate(&candidate, &paths)?;
-            if !report.text_ok || !report.vision_ok {
-                return Err(ModelError::Engine(format!(
-                    "bundle health check failed (text={}, vision={})",
-                    report.text_ok, report.vision_ok
-                )));
-            }
+            Self::check_candidate(&candidate, &paths)?;
         }
+        self.publish(paths, candidate.clone(), verify);
+        Ok(candidate)
+    }
+
+    fn publish(&self, paths: BundlePaths, candidate: EngineHandle, verify: bool) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.loaded = Some(candidate.clone());
+        state.loaded = Some(candidate);
         state.active_paths = Some(paths);
         state.verified = verify;
-        Ok(candidate)
     }
 
     /// Reloads the currently active bundle (e.g. after an adapter update completes).
@@ -192,24 +196,26 @@ impl ModelHost {
         guard.loaded.clone()
     }
 
-    /// Runs a bounded smoke check against a candidate bundle before atomic activation.
-    ///
-    /// # Errors
-    /// Returns [`ModelError`] if the candidate bundle fails to load or generate.
-    pub fn self_test(&self, paths: &BundlePaths) -> Result<SelfTestReport, ModelError> {
+    pub fn stage_verified(&self, mut paths: BundlePaths) -> Result<VerifiedBundle<'_>, ModelError> {
+        let operation = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let loader = self.loader.as_ref().ok_or(ModelError::NoEngine)?;
-        let mut paths = paths.clone();
         if !loader.runs_vision() {
             paths.mmproj_path = None;
         }
-        let candidate = loader.load(&paths)?;
-        Self::check_candidate(&candidate, &paths)
+        let engine = loader.load(&paths)?;
+        Self::check_candidate(&engine, &paths)?;
+        Ok(VerifiedBundle {
+            host: self,
+            _operation: operation,
+            paths,
+            engine,
+        })
     }
 
-    fn check_candidate(
-        candidate: &EngineHandle,
-        paths: &BundlePaths,
-    ) -> Result<SelfTestReport, ModelError> {
+    fn check_candidate(candidate: &EngineHandle, paths: &BundlePaths) -> Result<(), ModelError> {
         let mut req = GenerateRequest {
             static_prefix: String::new(),
             dynamic_prompt: format!(
@@ -262,6 +268,11 @@ impl ModelHost {
                 }
             }
         }
-        Ok(SelfTestReport { text_ok, vision_ok })
+        if !text_ok || !vision_ok {
+            return Err(ModelError::Engine(format!(
+                "bundle health check failed (text={text_ok}, vision={vision_ok})"
+            )));
+        }
+        Ok(())
     }
 }

@@ -330,11 +330,20 @@ impl LoadedModel {
 
 impl WarmContext {
     fn release_pinned_prefix(&mut self) -> Result<(), ModelError> {
-        self.context
-            .clear_kv_cache_seq(Some(1), None, None)
-            .map_err(|error| failed("release prefix slot", error))?;
         self.pinned_slot = None;
-        Ok(())
+        self.clear_sequence(1)
+    }
+
+    fn clear_sequence(&mut self, seq: u32) -> Result<(), ModelError> {
+        if self
+            .context
+            .clear_kv_cache_seq(Some(seq), None, None)
+            .map_err(|error| failed("clear sequence", error))?
+        {
+            Ok(())
+        } else {
+            Err(ModelError::Engine("could not clear sequence".into()))
+        }
     }
 }
 
@@ -430,6 +439,7 @@ impl LlamaModel {
             .as_mut()
             && let Some(warm) = loaded.warm.as_mut()
         {
+            let _ = warm.release_pinned_prefix();
             warm.prefix_cache.clear();
             warm.decision_checkpoint = None;
         }
@@ -578,7 +588,7 @@ impl Model for LlamaModel {
         let has_adapter = self.has_adapter.load(Ordering::Acquire);
         let key = self.cartridge_key_for(static_prefix, effective_lora, has_adapter);
         let cartridge = self.cartridge.as_ref().map(|s| {
-            CartridgeStore::new(s.dir().join(match effective_lora {
+            CartridgeStore::new(s.dir().join(match lora_mode {
                 LoraMode::On => "router",
                 LoraMode::Off => "chat",
             }))
@@ -617,25 +627,26 @@ impl Model for LlamaModel {
         {
             return;
         }
-        if matches!(
-            session.restore_prefix(effective_lora, hash, key.as_ref(), &tokens),
-            Ok(true)
-        ) {
+        let Ok(restored) = session.restore_prefix(effective_lora, hash, key.as_ref(), &tokens)
+        else {
+            return;
+        };
+        if restored == tokens.len() {
             return;
         }
         let chunk = session.chunk.clamp(1, 256);
-        for slice in tokens.chunks(chunk) {
+        for slice in tokens[restored..].chunks(chunk) {
             if self.waiters.load(Ordering::Acquire) > 0 {
-                let _ = session.warm.context.clear_kv_cache_seq(Some(0), None, None);
+                if let Ok(done) = u32::try_from(session.position)
+                    && done > 0
+                {
+                    pin_prefix_slot(session.warm, effective_lora, hash, done);
+                }
                 return;
             }
             if session.prefill(slice, false).is_err() {
                 return;
             }
-        }
-        if self.waiters.load(Ordering::Acquire) > 0 {
-            let _ = session.warm.context.clear_kv_cache_seq(Some(0), None, None);
-            return;
         }
         let _ = session.save_prefix(effective_lora, hash, key.as_ref(), &tokens);
     }
@@ -767,7 +778,7 @@ fn failed(what: &str, error: impl std::fmt::Display) -> ModelError {
 }
 
 fn pin_prefix_slot(warm: &mut WarmContext, mode: LoraMode, hash: [u8; 32], tokens: u32) {
-    if warm.context.clear_kv_cache_seq(Some(1), None, None).is_ok()
+    if warm.release_pinned_prefix().is_ok()
         && warm.context.copy_kv_cache_seq(0, 1, None, None).is_ok()
     {
         warm.pinned_slot = Some(PinnedSlot { mode, hash, tokens });
@@ -829,21 +840,23 @@ impl Backend for Session<'_> {
         hash: [u8; 32],
         key: Option<&KvCartridgeKey>,
         prefix_tokens: &[LlamaToken],
-    ) -> Result<bool, ModelError> {
+    ) -> Result<usize, ModelError> {
         let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
-        if self
+        if let Some(slot) = self
             .warm
             .pinned_slot
-            .is_some_and(|s| s.mode == self.effective_lora && s.hash == hash && s.tokens == count)
+            .filter(|s| s.mode == self.effective_lora && s.hash == hash && s.tokens <= count)
         {
-            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
-            self.warm
-                .context
-                .copy_kv_cache_seq(1, 0, None, None)
-                .map_err(|error| failed("prefix slot copy", error))?;
-            self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
-            self.stats.record_prefix_cache_hit();
-            return Ok(true);
+            self.warm.clear_sequence(0)?;
+            if let Err(error) = self.warm.context.copy_kv_cache_seq(1, 0, None, None) {
+                self.warm.release_pinned_prefix()?;
+                return Err(failed("prefix slot copy", error));
+            }
+            self.position = i32::try_from(slot.tokens).map_err(|e| failed("prefix position", e))?;
+            if slot.tokens == count {
+                self.stats.record_prefix_cache_hit();
+            }
+            return Ok(slot.tokens as usize);
         }
 
         let ram_state = self
@@ -853,7 +866,7 @@ impl Backend for Session<'_> {
             .cloned();
         let ram_hit = if let Some(state) = ram_state {
             self.warm.release_pinned_prefix()?;
-            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
+            self.warm.clear_sequence(0)?;
             self.warm
                 .context
                 .state_seq_set(&state, 0)
@@ -866,14 +879,14 @@ impl Backend for Session<'_> {
             pin_prefix_slot(self.warm, self.effective_lora, hash, count);
             self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
             self.stats.record_prefix_cache_hit();
-            return Ok(true);
+            return Ok(prefix_tokens.len());
         }
 
         if let (Some(store), Some(key)) = (&self.cartridge, key)
             && let Some(path) = store.lookup(key)
         {
             self.warm.release_pinned_prefix()?;
-            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
+            self.warm.clear_sequence(0)?;
             match self
                 .warm
                 .context
@@ -892,7 +905,7 @@ impl Backend for Session<'_> {
                     pin_prefix_slot(self.warm, self.effective_lora, hash, count);
                     self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
                     self.stats.record_prefix_cache_hit();
-                    return Ok(true);
+                    return Ok(prefix_tokens.len());
                 }
                 _ => {
                     store.invalidate(key);
@@ -900,9 +913,9 @@ impl Backend for Session<'_> {
             }
         }
 
-        let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
+        self.warm.clear_sequence(0)?;
         self.position = 0;
-        Ok(false)
+        Ok(0)
     }
 
     fn save_prefix(
