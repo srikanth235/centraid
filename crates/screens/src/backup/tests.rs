@@ -1018,7 +1018,13 @@ fn a_device_page_holds_forget_behind_a_confirm_and_closes_when_the_device_is_gon
     page.serve();
     let data = page.data();
     let device = data.device.expect("the device page is drawn");
-    assert_eq!(device.row.expect("its row").gateway_id, "gw-1");
+    let row = device.row.expect("its row");
+    assert_eq!(row.gateway_id, "gw-1");
+    assert!(
+        row.backed_up.starts_with("Last backup "),
+        "the page says when the device last took a backup: {}",
+        row.backed_up
+    );
     assert_eq!(device.forget_label, words::backup_forget(EN));
     let confirm = device.forget_confirm.expect("a confirm");
     assert!(confirm.destructive);
@@ -3827,7 +3833,7 @@ mod one_state_one_sentence {
     }
 
     #[test]
-    fn a_device_silent_since_earlier_today_is_not_silent_since_today() {
+    fn a_device_reached_earlier_today_is_not_called_silent_for_the_day() {
         let silent = paired_device(office(|d| {
             d.reach = W::Gateway as i32;
             d.last_seen_ms = NOW - 10 * MINUTE;
@@ -3837,7 +3843,7 @@ mod one_state_one_sentence {
         let (_, _, reason) = reason_of(&data);
         assert_eq!(
             reason,
-            "Office Mac hasn’t answered today. Check it’s awake and on the same network as this phone."
+            "Office Mac didn’t take the last backup. Check it’s awake and on the same network as this phone."
         );
     }
 

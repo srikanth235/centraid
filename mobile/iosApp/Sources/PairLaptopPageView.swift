@@ -64,7 +64,7 @@ struct PairLaptopPageView: View {
                     )
                     .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, hero: true)
+                WordsHead(title: state.title, lead: state.body, centered: state.hasJoined, hero: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 12)
@@ -119,7 +119,7 @@ struct PairLaptopPageView: View {
                 // whole number is what a screen reader says.
                 VStack(spacing: 8) {
                     if !state.safetyLabel.isEmpty {
-                        Text(state.safetyLabel)
+                        Text(state.safetyLabel.uppercased())
                             .centraidType("eyebrow")
                             .foregroundStyle(Theme.color("textFaint", scheme))
                             .accessibilityHidden(true)

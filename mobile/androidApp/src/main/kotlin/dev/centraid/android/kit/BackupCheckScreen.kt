@@ -236,8 +236,8 @@ private fun CheckRow(row: BackupCheckRow) {
                 },
         ) {
             KitText(row.name, KitType.Row, Surface.ink)
-            if (row.line.isNotEmpty()) KitText(row.line, KitType.Row, ink)
-            if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Row, Surface.meta)
+            if (row.line.isNotEmpty()) KitText(row.line, KitType.Meta, ink)
+            if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Meta, Surface.meta)
         }
         }
         Spacer(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))

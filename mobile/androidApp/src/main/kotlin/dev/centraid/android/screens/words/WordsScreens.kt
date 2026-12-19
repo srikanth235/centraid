@@ -807,8 +807,16 @@ internal fun WordsPage(
     closeTag: String = "",
     onClose: () -> Unit = {},
     footer: (@Composable ColumnScope.() -> Unit)? = null,
+    scrollToEndWhen: Any? = null,
     content: @Composable () -> Unit,
 ) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(scrollToEndWhen) {
+        if (scrollToEndWhen != null) {
+            kotlinx.coroutines.delay(350)
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -839,7 +847,7 @@ internal fun WordsPage(
         Column(
             Modifier
                 .weight(1f, fill = footer != null)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
