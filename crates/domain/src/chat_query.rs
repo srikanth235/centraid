@@ -81,6 +81,12 @@ pub struct Boundary {
 pub enum Sort {
     NewestFirst,
     OldestFirst,
+    AmountDesc,
+    AmountAsc,
+    ValueDesc,
+    ValueAsc,
+    DueAsc,
+    DueDesc,
 }
 
 /// A numeric reduction of one field.
@@ -88,6 +94,8 @@ pub enum Sort {
 pub enum Aggregate {
     Sum(String),
     Avg(String),
+    Max(String),
+    Min(String),
 }
 
 /// When a total is asked: the member's current month and the instant thirty days ago, from the
@@ -121,6 +129,11 @@ pub enum AggregateShape {
     PerRow { mean: bool },
     /// One total, with its unit.
     Total { unit: Option<&'static str> },
+    /// Single extreme `(id, title, currency_or_empty, value)` row for `max`/`min`.
+    Extreme {
+        is_money: bool,
+        unit: Option<&'static str>,
+    },
 }
 
 /// An aggregate statement and how to read it.
@@ -150,7 +163,7 @@ impl Source {
                 "trim(t.status || ' ' || coalesce(t.due,'') || ' ' || coalesce(substr(t.description,1,160),''))"
             }
             "event" => {
-                "trim(t.starts || ' ' || t.status || CASE WHEN t.rule IS NULL THEN '' ELSE ' · recurring' END || ' ' || coalesce(substr(t.description,1,160),''))"
+                "trim(t.starts || CASE WHEN t.ends IS NULL OR t.ends='' THEN '' ELSE '–' || t.ends END || ' ' || t.status || CASE WHEN t.rule IS NULL THEN '' ELSE ' · recurring' END || CASE WHEN coalesce(t.location,(SELECT pe.title FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL),'')='' THEN '' ELSE ' · ' || coalesce(t.location,(SELECT pe.title FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL)) END || CASE WHEN coalesce(t.description,'')='' THEN '' ELSE ' · ' || substr(t.description,1,160) END)"
             }
             "transaction" => {
                 "t.amount_minor || ' minor units ' || (SELECT currency FROM account WHERE id = t.account_id) || ' · ' || t.posted_on"
@@ -159,7 +172,9 @@ impl Source {
                 "coalesce((SELECT substr(d.text,1,512) FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),t.media_type)"
             }
             "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
-            "person" => "coalesce(t.role,'')",
+            "person" => {
+                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
+            }
             "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
             "account" => "t.currency || ' · ' || t.type",
             _ => "''",
@@ -253,6 +268,10 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
                     "coalesce({},'') || ' ' || coalesce((SELECT d.text FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),'')",
                     source.title
                 ),
+                "transaction" => format!(
+                    "coalesce({},'') || ' ' || coalesce((SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id),'')",
+                    source.title
+                ),
                 _ => source.title.to_owned(),
             }
         };
@@ -316,30 +335,95 @@ fn format_wall_day(day: centraid_vault::time::zone::WallTime) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
 }
 
-fn parse_date_window(mapped: &str) -> Option<(String, String, usize, Option<String>)> {
+struct DateWindow {
+    lo_day: String,
+    hi_excl_day: String,
+    text_prefix_len: usize,
+    hi_incl_text: Option<String>,
+    time_window: Option<(String, String)>,
+}
+
+fn parse_wall_minute(s: &str) -> Option<centraid_vault::time::zone::WallTime> {
+    if s.len() != 16 || s.as_bytes()[10] != b'T' {
+        return None;
+    }
+    let mut wall = parse_wall_iso(&s[..10])?;
+    let hh: u8 = s.get(11..13)?.parse().ok()?;
+    let mm: u8 = s.get(14..16)?.parse().ok()?;
+    if hh >= 24 || mm >= 60 {
+        return None;
+    }
+    wall.hour = i64::from(hh);
+    wall.minute = i64::from(mm);
+    Some(wall)
+}
+
+fn wall_minute_bounds(lo_wall: &str, hi_wall: &str, tz: &str) -> Result<(i64, i64)> {
+    let lo_w = parse_wall_minute(lo_wall).ok_or("Invalid time window.")?;
+    let hi_w = parse_wall_minute(hi_wall).ok_or("Invalid time window.")?;
+    let timezone =
+        FireZone::named(if tz.is_empty() { "UTC" } else { tz }).map_err(|_| "Unknown time zone")?;
+    let resolve = |w| {
+        centraid_vault::clock::parse_iso_ms(&timezone.resolve_wall_time_forward(w).instant)
+            .ok_or_else(|| QueryError::from("Date is out of range."))
+    };
+    Ok((resolve(lo_w)?, resolve(hi_w)?))
+}
+
+fn parse_date_window(mapped: &str) -> Option<DateWindow> {
+    if let Some((start_str, end_str)) = mapped.split_once("..") {
+        if start_str.len() == 10
+            && end_str.len() == 10
+            && parse_wall_iso(start_str).is_some()
+            && let Some(end_day) = parse_wall_iso(end_str)
+        {
+            return Some(DateWindow {
+                lo_day: start_str.to_owned(),
+                hi_excl_day: format_wall_day(add_wall_days(end_day, 1)),
+                text_prefix_len: 10,
+                hi_incl_text: Some(end_str.to_owned()),
+                time_window: None,
+            });
+        }
+        if start_str.is_ascii()
+            && end_str.is_ascii()
+            && parse_wall_minute(start_str).is_some()
+            && parse_wall_minute(end_str).is_some()
+            && let Some(end_day) = parse_wall_iso(&end_str[..10])
+        {
+            return Some(DateWindow {
+                lo_day: start_str[..10].to_owned(),
+                hi_excl_day: format_wall_day(add_wall_days(end_day, 1)),
+                text_prefix_len: 10,
+                hi_incl_text: Some(end_str[..10].to_owned()),
+                time_window: Some((start_str.to_owned(), end_str.to_owned())),
+            });
+        }
+        return None;
+    }
     if mapped.len() == 10
         && let Some(day) = parse_wall_iso(mapped)
     {
-        return Some((
-            mapped.to_owned(),
-            format_wall_day(add_wall_days(day, 1)),
-            10,
-            None,
-        ));
+        return Some(DateWindow {
+            lo_day: mapped.to_owned(),
+            hi_excl_day: format_wall_day(add_wall_days(day, 1)),
+            text_prefix_len: 10,
+            hi_incl_text: None,
+            time_window: None,
+        });
     }
-    if mapped.len() == 22
-        && let Some((start_str, end_str)) = mapped.split_once("..")
-        && start_str.len() == 10
-        && end_str.len() == 10
-        && parse_wall_iso(start_str).is_some()
-        && let Some(end_day) = parse_wall_iso(end_str)
+    if mapped.is_ascii()
+        && mapped.len() >= 16
+        && mapped.as_bytes()[10] == b'T'
+        && let Some(day) = parse_wall_iso(&mapped[..10])
     {
-        return Some((
-            start_str.to_owned(),
-            format_wall_day(add_wall_days(end_day, 1)),
-            10,
-            Some(end_str.to_owned()),
-        ));
+        return Some(DateWindow {
+            lo_day: mapped[..10].to_owned(),
+            hi_excl_day: format_wall_day(add_wall_days(day, 1)),
+            text_prefix_len: 10,
+            hi_incl_text: None,
+            time_window: None,
+        });
     }
     if mapped.len() == 7 && mapped.as_bytes()[4] == b'-' {
         let year: i32 = mapped[0..4].parse().ok()?;
@@ -350,12 +434,13 @@ fn parse_date_window(mapped: &str) -> Option<(String, String, usize, Option<Stri
             } else {
                 (year, month + 1)
             };
-            return Some((
-                format!("{year:04}-{month:02}-01"),
-                format!("{next_y:04}-{next_m:02}-01"),
-                7,
-                None,
-            ));
+            return Some(DateWindow {
+                lo_day: format!("{year:04}-{month:02}-01"),
+                hi_excl_day: format!("{next_y:04}-{next_m:02}-01"),
+                text_prefix_len: 7,
+                hi_incl_text: None,
+                time_window: None,
+            });
         }
     }
     None
@@ -418,6 +503,27 @@ fn currency_of(kind: &ChatKind) -> Result<&'static str> {
 #[must_use]
 pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
     let trimmed = raw.trim();
+    if kind.id == "daily_figure" {
+        let lower = trimmed.to_ascii_lowercase();
+        if (lower.contains("resting") && (lower.contains("heart") || lower.contains("hr")))
+            || lower == "rhr"
+            || lower.contains("heart rate")
+        {
+            return "resting_hr_bpm".to_owned();
+        }
+        if lower.contains("sleep") || lower.contains("slept") {
+            return "sleep_min".to_owned();
+        }
+        if lower.contains("step") {
+            return "steps".to_owned();
+        }
+        if lower.contains("calor") || lower.contains("kcal") {
+            return "active_kcal".to_owned();
+        }
+        if lower.contains("weight") {
+            return "weight_kg".to_owned();
+        }
+    }
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     if words.len() >= 2
         && let Some(last) = words.last()
@@ -431,8 +537,21 @@ pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
                     "doc" | "docs" | "document" | "documents"
                 )
             }
-            "event" => matches!(last_lower.as_str(), "event" | "events"),
-            "task" => matches!(last_lower.as_str(), "task" | "tasks"),
+            "event" => matches!(
+                last_lower.as_str(),
+                "event"
+                    | "events"
+                    | "appt"
+                    | "appts"
+                    | "appointment"
+                    | "appointments"
+                    | "meeting"
+                    | "meetings"
+            ),
+            "task" => matches!(
+                last_lower.as_str(),
+                "task" | "tasks" | "reminder" | "reminders"
+            ),
             _ => false,
         };
         if strip {
@@ -466,6 +585,13 @@ fn predicate_sql(
         zone,
     } in &pred.fields
     {
+        if name == "tag" && kind.id == "photo" {
+            let p = bind(values, Bind::Text(val.clone()));
+            clauses.push(format!(
+                "(EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND lower(te.title)=lower({p})) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+            ));
+            continue;
+        }
         if name == "tag" && source.entity {
             let p = bind(values, Bind::Text(val.clone()));
             clauses.push(format!(
@@ -473,8 +599,86 @@ fn predicate_sql(
             ));
             continue;
         }
+        if matches!(name.as_str(), "query" | "text") && kind.id == "photo" {
+            let p = bind(values, Bind::Text(normalize_query_text(kind, val)));
+            clauses.push(format!(
+                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM derivative d WHERE d.blob=t.blob AND d.variant IN ('caption','text') AND instr(lower(d.text),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+            ));
+            continue;
+        }
+        if name == "upcoming"
+            && kind.id == "event"
+            && val.len() >= 16
+            && val.as_bytes()[10] == b'T'
+            && let Some(day_wall) = parse_wall_iso(&val[..10])
+            && let (Ok(hh), Ok(mm)) = (val[11..13].parse::<u8>(), val[14..16].parse::<u8>())
+            && hh < 24
+            && mm < 60
+        {
+            let mut wall = day_wall;
+            wall.hour = i64::from(hh);
+            wall.minute = i64::from(mm);
+            let timezone = FireZone::named(if zone.is_empty() { "UTC" } else { zone })
+                .map_err(|_| "Unknown time zone")?;
+            let now_ms = centraid_vault::clock::parse_iso_ms(
+                &timezone.resolve_wall_time_forward(wall).instant,
+            )
+            .ok_or_else(|| QueryError::from("Date is out of range."))?;
+            let now_b = bind(values, Bind::Int(now_ms));
+            let wall_b = bind(values, Bind::Text(val[..16].to_owned()));
+            clauses.push(format!(
+                "((t.timing='zoned' AND unixepoch(t.starts,'subsec')*1000>={now_b}) OR (t.timing!='zoned' AND t.starts>={wall_b})) AND t.status!='cancelled'"
+            ));
+            continue;
+        }
+        if name == "flow" && kind.id == "transaction" {
+            let explicit_status = pred.fields.iter().any(|f| f.name == "status");
+            let posted_clause = if explicit_status {
+                ""
+            } else {
+                " AND t.status='posted'"
+            };
+            match val.to_ascii_lowercase().as_str() {
+                "outflow" | "expense" | "spent" | "spending" | "debit" => clauses.push(format!(
+                    "(t.amount_minor<0{posted_clause} AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))"
+                )),
+                "inflow" | "income" | "credit" => clauses.push(format!(
+                    "(t.amount_minor>0{posted_clause} AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))"
+                )),
+                _ => return Err(format!("Invalid flow filter {val}").into()),
+            }
+            continue;
+        }
+        if name == "due_reconnect" && kind.id == "person" {
+            match val.to_ascii_lowercase().as_str() {
+                "true" | "1" => clauses.push("(t.cadence_days>0)".into()),
+                "false" | "0" => {
+                    clauses.push("(t.cadence_days IS NULL OR t.cadence_days<=0)".into())
+                }
+                _ => return Err(format!("Invalid boolean for {name}").into()),
+            }
+            continue;
+        }
+        if name == "day" && kind.id == "daily_figure" && val.contains(',') {
+            let days: Vec<&str> = val
+                .split(',')
+                .map(str::trim)
+                .filter(|s| s.len() == 10)
+                .take(14)
+                .collect();
+            if !days.is_empty() {
+                let slots: Vec<String> = days
+                    .into_iter()
+                    .map(|d| bind(values, Bind::Text(d.to_owned())))
+                    .collect();
+                clauses.push(format!("t.day IN ({})", slots.join(",")));
+                continue;
+            }
+        }
         let (base_name, cmp) = if let Some(stem) = name.strip_suffix("_before") {
             (stem, Some('<'))
+        } else if let Some(stem) = name.strip_suffix("_through") {
+            (stem, Some('L'))
         } else if let Some(stem) = name.strip_suffix("_after") {
             (stem, Some('>'))
         } else {
@@ -489,8 +693,13 @@ fn predicate_sql(
             .and_then(|f| f.values.iter().find(|(m, _)| *m == val))
             .map_or(val.as_str(), |(_, v)| *v);
         if matches!(f.ty, "epoch" | "temporal" | "date")
-            && let Some((lo_day, hi_excl_day, text_prefix_len, hi_incl_text)) =
-                parse_date_window(mapped)
+            && let Some(DateWindow {
+                lo_day,
+                hi_excl_day,
+                text_prefix_len,
+                hi_incl_text,
+                time_window,
+            }) = parse_date_window(mapped)
         {
             let lo = day_bounds(&lo_day, zone)?.0;
             let hi = day_bounds(&hi_excl_day, zone)?.0;
@@ -499,6 +708,7 @@ fn predicate_sql(
                 let hi_b = bind(values, Bind::Int(hi));
                 match cmp {
                     Some('<') => clauses.push(format!("({expr}<{lo_b})")),
+                    Some('L') => clauses.push(format!("({expr}<{hi_b})")),
                     Some('>') => clauses.push(format!("({expr}>={hi_b})")),
                     _ => clauses.push(format!("({expr}>={lo_b} AND {expr}<{hi_b})")),
                 }
@@ -508,34 +718,126 @@ fn predicate_sql(
                 } else {
                     "t.timing"
                 };
+                if kind.id == "event" && matches!(base_name, "start" | "date") {
+                    match cmp {
+                        Some('<') => {
+                            if let Some(lo_wall) = parse_wall_iso(&lo_day) {
+                                let hi_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(lo_wall, 1))),
+                                );
+                                clauses.push(format!("(t.starts<{hi_env})"));
+                            }
+                        }
+                        Some('L') => {
+                            if let Some(hi_wall) = parse_wall_iso(&hi_excl_day) {
+                                let hi_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(hi_wall, 1))),
+                                );
+                                clauses.push(format!("(t.starts<{hi_env})"));
+                            }
+                        }
+                        Some('>') => {
+                            if let Some(hi_wall) = parse_wall_iso(&hi_excl_day) {
+                                let lo_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(hi_wall, -1))),
+                                );
+                                clauses.push(format!("(t.starts>={lo_env})"));
+                            }
+                        }
+                        _ => {
+                            if let (Some(lo_wall), Some(hi_wall)) =
+                                (parse_wall_iso(&lo_day), parse_wall_iso(&hi_excl_day))
+                            {
+                                let lo_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(lo_wall, -1))),
+                                );
+                                let hi_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(hi_wall, 1))),
+                                );
+                                clauses.push(format!("(t.starts>={lo_env} AND t.starts<{hi_env})"));
+                            }
+                        }
+                    }
+                }
+                if cmp.is_none()
+                    && let Some((lo_wall, hi_wall)) = time_window
+                {
+                    let (lo_ms, hi_ms) = wall_minute_bounds(&lo_wall, &hi_wall, zone)?;
+                    let lo_ms_b = bind(values, Bind::Int(lo_ms));
+                    let hi_ms_b = bind(values, Bind::Int(hi_ms));
+                    let lo_w_b = bind(values, Bind::Text(lo_wall));
+                    let hi_w_b = bind(values, Bind::Text(hi_wall));
+                    let s_b = bind(values, Bind::Text(lo_day.clone()));
+                    let e_b = bind(
+                        values,
+                        Bind::Text(hi_incl_text.clone().unwrap_or_else(|| lo_day.clone())),
+                    );
+                    if kind.id == "event" && matches!(base_name, "start" | "date") {
+                        clauses.push(format!(
+                            "(({timing}='all_day' AND substr(t.starts,1,10)>={s_b} AND substr(t.starts,1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{hi_ms_b} AND coalesce(unixepoch(t.ends,'subsec')*1000,unixepoch(t.starts,'subsec')*1000+1)>{lo_ms_b}) OR ({timing}='floating' AND t.starts<{hi_w_b} AND coalesce(nullif(t.ends,''),t.starts || '~')>{lo_w_b}))"
+                        ));
+                    } else {
+                        clauses.push(format!(
+                            "(({timing}='all_day' AND substr({expr},1,10)>={s_b} AND substr({expr},1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_ms_b} AND unixepoch({expr},'subsec')*1000<{hi_ms_b}) OR ({timing}='floating' AND substr({expr},1,16)>={lo_w_b} AND substr({expr},1,16)<{hi_w_b}))"
+                        ));
+                    }
+                    continue;
+                }
                 let lo_b = bind(values, Bind::Int(lo));
                 let hi_b = bind(values, Bind::Int(hi));
                 match hi_incl_text {
                     Some(end_day) => {
-                        let s_b = bind(values, Bind::Text(mapped[..10].into()));
+                        let s_b = bind(values, Bind::Text(lo_day));
                         let e_b = bind(values, Bind::Text(end_day));
                         match cmp {
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<{s_b}))")),
+                            Some('L') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<={e_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>{e_b}))")),
                             _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>={s_b} AND substr({expr},1,10)<={e_b}))")),
                         }
                     }
                     None => {
-                        let m_b = bind(values, Bind::Text(mapped.into()));
+                        let prefix = mapped.get(..text_prefix_len).unwrap_or(mapped);
+                        let m_b = bind(values, Bind::Text(prefix.into()));
                         match cmp {
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<{m_b}))")),
+                            Some('L') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<={m_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})>{m_b}))")),
                             _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})={m_b}))")),
                         }
                     }
                 }
             } else {
+                let sleep_next_day = kind.id == "daily_figure"
+                    && base_name == "day"
+                    && cmp.is_none()
+                    && pred
+                        .fields
+                        .iter()
+                        .any(|pf| pf.name == "metric" && pf.value == "sleep_min")
+                    && mapped.len() >= 16
+                    && mapped.as_bytes()[10] == b'T'
+                    && mapped
+                        .get(11..13)
+                        .and_then(|h| h.parse::<u8>().ok())
+                        .is_some_and(|h| h >= 18);
+                let sleep_shifted = sleep_next_day
+                    .then(|| {
+                        parse_wall_iso(&mapped[..10]).map(|d| format_wall_day(add_wall_days(d, 1)))
+                    })
+                    .flatten();
                 match hi_incl_text {
                     Some(_) => {
                         let lo_s = bind(values, Bind::Text(lo_day));
                         let hi_s = bind(values, Bind::Text(hi_excl_day));
                         match cmp {
                             Some('<') => clauses.push(format!("({expr}<{lo_s})")),
+                            Some('L') => clauses.push(format!("({expr}<{hi_s})")),
                             Some('>') => clauses.push(format!("({expr}>={hi_s})")),
                             _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
                         }
@@ -545,14 +847,19 @@ fn predicate_sql(
                         let hi_s = bind(values, Bind::Text(hi_excl_day));
                         match cmp {
                             Some('<') => clauses.push(format!("({expr}<{lo_s})")),
+                            Some('L') => clauses.push(format!("({expr}<{hi_s})")),
                             Some('>') => clauses.push(format!("({expr}>={hi_s})")),
                             _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
                         }
                     }
                     None => {
-                        let m_b = bind(values, Bind::Text(mapped.into()));
+                        let prefix = sleep_shifted
+                            .as_deref()
+                            .unwrap_or_else(|| mapped.get(..text_prefix_len).unwrap_or(mapped));
+                        let m_b = bind(values, Bind::Text(prefix.into()));
                         let op = match cmp {
                             Some('<') => "<",
+                            Some('L') => "<=",
                             Some('>') => ">",
                             _ => "=",
                         };
@@ -564,6 +871,30 @@ fn predicate_sql(
                     }
                 }
             }
+            continue;
+        }
+        if f.ty == "text" && matches!(base_name, "query" | "text") {
+            let normalized = normalize_query_text(kind, mapped);
+            let tokens: Vec<&str> = normalized.split_whitespace().take(4).collect();
+            let token_match = |tok: &str, values: &mut Vec<Bind>| -> String {
+                let p = bind(values, Bind::Text(tok.to_owned()));
+                if tok.len() <= 3 && tok.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    format!(
+                        "instr(' ' || lower(replace(replace(replace(replace(replace({expr}, '''', ' '), '’', ' '), ',', ' '), '-', ' '), '.', ' ')) || ' ', ' ' || lower({p}) || ' ')>0"
+                    )
+                } else {
+                    format!("instr(lower({expr}),lower({p}))>0")
+                }
+            };
+            if tokens.len() >= 2 {
+                let parts: Vec<String> = tokens
+                    .into_iter()
+                    .map(|tok| token_match(tok, values))
+                    .collect();
+                clauses.push(format!("({})", parts.join(" AND ")));
+                continue;
+            }
+            clauses.push(token_match(&normalized, values));
             continue;
         }
         let arg = match f.ty {
@@ -586,13 +917,7 @@ fn predicate_sql(
                 clauses.push(format!("{currency}={code_bind}"));
                 Bind::Int(minor_value(number, crate::money::minor_units(code))?)
             }
-            _ => {
-                if matches!(base_name, "query" | "text") {
-                    Bind::Text(normalize_query_text(kind, mapped))
-                } else {
-                    Bind::Text(mapped.into())
-                }
-            }
+            _ => Bind::Text(mapped.into()),
         };
         let p = bind(values, arg);
         let op = match cmp {
@@ -613,6 +938,7 @@ fn predicate_sql(
             .map(|id| bind(values, Bind::Blob(id.clone())))
             .collect();
         clauses.push(match keys.as_slice() {
+            [] => "0=1".into(),
             [key] => format!("{}={key}", source.key),
             // The + keeps several keys from driving the read, which would sort its rows again.
             _ => format!("+{} IN ({})", source.key, keys.join(",")),
@@ -640,6 +966,7 @@ pub struct Matched {
     source: Source,
     from: String,
     binds: Vec<Bind>,
+    prefers_oldest_first: bool,
 }
 
 /// Compile a predicate to the rows it matches.
@@ -651,14 +978,27 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     let mut source = Source::of(kind);
     let named = |name: &str| predicate.fields.iter().any(|f| f.name == name);
     let by_due = kind.id == "task" && named("status") && named("due_before");
+    let by_start = kind.id == "event"
+        && (named("start")
+            || named("date")
+            || named("start_before")
+            || named("start_after")
+            || named("date_before")
+            || named("date_after")
+            || named("upcoming"));
     if by_due {
         source.stamp = "t.due";
+        source.tie = "t.id";
+    } else if by_start {
+        source.stamp = "t.starts";
         source.tie = "t.id";
     }
     let mut binds = Vec::new();
     let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
     let driven = if by_due {
         "task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id=t.id".to_owned()
+    } else if by_start {
+        "event t INDEXED BY event_by_start CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if source.entity {
         source.from.replacen(
             "entity e JOIN",
@@ -675,6 +1015,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         source,
         from,
         binds,
+        prefers_oldest_first: by_start,
     })
 }
 
@@ -682,6 +1023,11 @@ impl Matched {
     #[must_use]
     pub fn kind(&self) -> &'static ChatKind {
         self.kind
+    }
+
+    #[must_use]
+    pub fn prefers_oldest_first(&self) -> bool {
+        self.prefers_oldest_first
     }
 
     /// How many rows match, read no further than `cap` rows: a count of `cap` means "at least".
@@ -744,7 +1090,62 @@ impl Matched {
         })
     }
 
-    /// A sum or mean of one numeric field over the matched rows.
+    /// Top-N ranked rows sorted by amount magnitude, metric value, or task due date.
+    ///
+    /// # Errors
+    /// Returns an error if the kind does not support the requested ranking.
+    pub fn ranked(&self, sort: Sort, limit: usize) -> Result<Compiled> {
+        let src = &self.source;
+        let lim = limit.clamp(1, 50);
+        let order_expr = match (self.kind.id, sort) {
+            ("transaction", Sort::AmountDesc) => "ABS(t.amount_minor) DESC, t.posted_on DESC",
+            ("transaction", Sort::AmountAsc) => "ABS(t.amount_minor) ASC, t.posted_on DESC",
+            ("daily_figure", Sort::ValueDesc) => "t.value DESC, t.day DESC",
+            ("daily_figure", Sort::ValueAsc) => "t.value ASC, t.day DESC",
+            ("task", Sort::DueAsc) => "(t.due IS NULL) ASC, t.due ASC",
+            ("task", Sort::DueDesc) => "(t.due IS NULL) ASC, t.due DESC",
+            (_, Sort::OldestFirst) => return self.page(None, Sort::OldestFirst, lim),
+            _ => return self.page(None, Sort::NewestFirst, lim),
+        };
+        Ok(Compiled {
+            sql: format!(
+                "SELECT {},{},{},{} {} ORDER BY {order_expr} LIMIT {lim}",
+                src.key, src.stamp, src.title, src.facts, self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
+    /// Transaction totals grouped by `category`, `account`, or `title` and currency, largest first.
+    ///
+    /// # Errors
+    /// Returns an error if the kind is not `transaction` or the group column is unsupported.
+    pub fn grouped_txn_sum(&self, group_by: &str, limit: usize) -> Result<Compiled> {
+        if self.kind.id != "transaction" {
+            return Err("Breakdown is only supported for transactions.".into());
+        }
+        let lim = limit.clamp(1, 50);
+        let key_expr = match group_by {
+            "category" => {
+                "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')"
+            }
+            "account" => {
+                "COALESCE(NULLIF((SELECT a.title FROM entity a WHERE a.id=t.account_id), ''), 'Account')"
+            }
+            "title" => "COALESCE(NULLIF(e.title, ''), 'Untitled')",
+            _ => return Err("Unsupported transaction grouping.".into()),
+        };
+        let cur_expr = "(SELECT currency FROM account WHERE id=t.account_id)";
+        Ok(Compiled {
+            sql: format!(
+                "SELECT {key_expr} AS grp, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY grp, cur ORDER BY total DESC LIMIT {lim}",
+                self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
+    /// A sum, mean, max, or min of one numeric field over the matched rows.
     ///
     /// # Errors
     /// The sentence for a field that is unknown or not numeric.
@@ -752,9 +1153,11 @@ impl Matched {
         if self.kind.id == "rule" {
             return Err("Rules have no amount to total or average.".into());
         }
-        let (agg, name) = match op {
-            Aggregate::Sum(name) => ("SUM", name),
-            Aggregate::Avg(name) => ("AVG", name),
+        let (agg, name, extreme_dir) = match op {
+            Aggregate::Sum(name) => ("SUM", name, None),
+            Aggregate::Avg(name) => ("AVG", name, None),
+            Aggregate::Max(name) => ("MAX", name, Some("DESC")),
+            Aggregate::Min(name) => ("MIN", name, Some("ASC")),
         };
         let f = field(self.kind, name, &self.source)?;
         if !matches!(f.ty, "money" | "number") {
@@ -788,6 +1191,40 @@ impl Matched {
                 window = Some("in the last 30 days".to_owned());
             }
             _ => {}
+        }
+        if let Some(dir) = extreme_dir {
+            let src = &self.source;
+            if f.ty == "money" {
+                let currency = currency_of(self.kind)?;
+                return Ok(AggregateQuery {
+                    compiled: Compiled {
+                        sql: format!(
+                            "SELECT {}, {}, {currency}, {} {} ORDER BY ABS({}) {dir} LIMIT 1",
+                            src.key, src.title, f.expr, from, f.expr
+                        ),
+                        binds,
+                    },
+                    shape: AggregateShape::Extreme {
+                        is_money: true,
+                        unit: None,
+                    },
+                    window,
+                });
+            }
+            return Ok(AggregateQuery {
+                compiled: Compiled {
+                    sql: format!(
+                        "SELECT {}, {}, '', {} {} ORDER BY ({}) {dir} LIMIT 1",
+                        src.key, src.title, f.expr, from, f.expr
+                    ),
+                    binds,
+                },
+                shape: AggregateShape::Extreme {
+                    is_money: false,
+                    unit: f.unit,
+                },
+                window,
+            });
         }
         if f.ty == "money" && self.kind.id == "account" {
             return Ok(AggregateQuery {
@@ -959,5 +1396,123 @@ mod tests {
         let page = week_notes.page(None, Sort::NewestFirst, 6).unwrap();
         assert!(page.sql.contains("e.updated_at>="));
         assert!(page.sql.contains("e.updated_at<"));
+    }
+
+    #[test]
+    fn daily_figure_metric_phrases_normalize_to_stored_metric_keys() {
+        let df = kind("daily_figure").unwrap();
+        assert_eq!(
+            normalize_query_text(df, "resting heart rate"),
+            "resting_hr_bpm"
+        );
+        assert_eq!(normalize_query_text(df, "Sleep"), "sleep_min");
+        assert_eq!(normalize_query_text(df, "step count"), "steps");
+        let compiled = matched(&Predicate {
+            kind: "daily_figure".into(),
+            fields: vec![Filter {
+                name: "query".into(),
+                value: "resting heart rate".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = compiled.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.binds.contains(&Bind::Text("resting_hr_bpm".into())));
+    }
+
+    #[test]
+    fn datetime_filters_compile_to_day_window_for_events() {
+        let compiled = matched(&Predicate {
+            kind: "event".into(),
+            fields: vec![Filter {
+                name: "start".into(),
+                value: "2026-12-15T12:00".into(),
+                zone: "Asia/Kolkata".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = compiled.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("t.starts>="), "{}", page.sql);
+        assert!(page.sql.contains("t.starts<"), "{}", page.sql);
+        assert!(page.sql.contains("substr(t.starts,1,10)="), "{}", page.sql);
+        assert!(page.binds.contains(&Bind::Text("2026-12-15".into())));
+        assert!(!page.binds.contains(&Bind::Text("2026-12-15T12:00".into())));
+    }
+
+    #[test]
+    fn sleep_last_night_evening_timestamp_reads_wake_day() {
+        let sleep = matched(&Predicate {
+            kind: "daily_figure".into(),
+            fields: vec![
+                Filter {
+                    name: "metric".into(),
+                    value: "sleep_min".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+                Filter {
+                    name: "day".into(),
+                    value: "2026-12-16T20:00".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        let sleep_page = sleep.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(sleep_page.binds.contains(&Bind::Text("2026-12-17".into())));
+
+        let steps = matched(&Predicate {
+            kind: "daily_figure".into(),
+            fields: vec![
+                Filter {
+                    name: "metric".into(),
+                    value: "steps".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+                Filter {
+                    name: "day".into(),
+                    value: "2026-12-16T20:00".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        let steps_page = steps.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(steps_page.binds.contains(&Bind::Text("2026-12-16".into())));
+    }
+
+    #[test]
+    fn photo_query_searches_captions_and_upcoming_orders_chronologically() {
+        let photo = matched(&Predicate {
+            kind: "photo".into(),
+            fields: vec![Filter {
+                name: "query".into(),
+                value: "food".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let photo_page = photo.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(photo_page.sql.contains("derivative"));
+        assert!(photo_page.sql.contains("caption"));
+
+        let upcoming = matched(&Predicate {
+            kind: "event".into(),
+            fields: vec![Filter {
+                name: "upcoming".into(),
+                value: "2026-12-17T09:00".into(),
+                zone: "Asia/Kolkata".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(upcoming.prefers_oldest_first());
+        let up_page = upcoming.page(None, Sort::OldestFirst, 6).unwrap();
+        assert!(up_page.sql.contains("t.status!='cancelled'"));
+        assert!(up_page.sql.contains("ORDER BY t.starts ASC"));
     }
 }

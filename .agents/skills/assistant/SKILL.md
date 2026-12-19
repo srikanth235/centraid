@@ -14,6 +14,13 @@ Chat helps a member act on their own vault. Inference stays on the phone. The mo
 - Health follows the phone’s permission. Chat can change a manually entered figure or workout. Refuse changes to facts stated by a health store and name the store. There is no separate Chat permission.
 - For navigation changes, check every advertised destination against the room registry. Follow a tap through the resolver and fallback. Verify the promised destination and any owner check. Make unavailable actions explicit. Check the [model and evaluation policy](model.md) when tools, data or assets change.
 
+## What should the member see?
+
+- Use the same spending definition as Home. Exclude linked transfers, card repayments and unposted holds from totals and rankings.
+- Ask which item the member means when several items of the requested kind match a write. Chat may rename a note or change checklist items. Keep whole-note rewrites in the editor.
+- Calculate directly from numbers the member supplies using exact decimal arithmetic. Show the working and avoid a vault query.
+- Quote up to three intact matching blocks in document answers. Keep table headers and provide a card to open the document.
+
 ## Locker
 
 Never ask for a secret in Chat. Stored secrets stay out of model input, results, training and transcripts. Arbitrary member input may reach the local model. Recognized text requests receive a guide. Direct the member to [Locker](../product/rulings/locker.md) to add or change a secret. Check [current guide routing](../../../scripts/skill-evals/review.md) before promising a shortcut. A protected card already present can offer a local Reveal after an owner check. Clear the value on departure or relock.

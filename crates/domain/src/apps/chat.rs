@@ -32,6 +32,7 @@ pub struct ThreadDetail {
     pub scope: Option<String>,
     pub updated_at: String,
     pub pinned: bool,
+    pub turn_context: Option<Vec<u8>>,
 }
 
 impl ThreadDetail {
@@ -42,6 +43,7 @@ impl ThreadDetail {
             scope: row.get("scope")?,
             updated_at: instant(row, "updated_at")?,
             pinned: row.get("pinned")?,
+            turn_context: row.get("turn_context")?,
         })
     }
 }
@@ -214,7 +216,7 @@ pub const THREAD_BY_ID: Read<ThreadDetail> = read(
     ReadDecl {
         name: "chat.thread_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT thread.id, entity.title, thread.scope, entity.updated_at, entity.starred_at IS NOT NULL AS pinned \
+        sql: "SELECT thread.id, entity.title, thread.scope, entity.updated_at, entity.starred_at IS NOT NULL AS pinned, thread.turn_context \
               FROM thread JOIN entity ON entity.id = thread.id \
               WHERE thread.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],

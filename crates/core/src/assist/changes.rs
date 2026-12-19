@@ -353,10 +353,39 @@ pub(super) fn digest(state: &Value) -> String {
 }
 
 pub(super) fn describe(before: &Value, after: &Value) -> String {
+    fn human_iso(text: &str) -> Option<String> {
+        let b = text.as_bytes();
+        if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+            return None;
+        }
+        let year: u16 = text.get(0..4)?.parse().ok()?;
+        let month: u8 = text.get(5..7)?.parse().ok()?;
+        let day: u8 = text.get(8..10)?.parse().ok()?;
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let mon = *MONTHS.get(usize::from(month.checked_sub(1)?))?;
+        if b.len() == 10 {
+            return Some(format!("{day} {mon} {year}"));
+        }
+        if b.len() >= 16 && (b[10] == b'T' || b[10] == b' ') && b[13] == b':' {
+            let hhmm = text.get(11..16)?;
+            if hhmm
+                .bytes()
+                .enumerate()
+                .all(|(i, c)| i == 2 || c.is_ascii_digit())
+            {
+                return Some(format!("{day} {mon} {year}, {hhmm}"));
+            }
+        }
+        None
+    }
     fn label(value: &Value) -> String {
         match value {
             Value::Null => "empty".into(),
-            Value::String(text) => text.chars().take(120).collect(),
+            Value::String(text) => {
+                human_iso(text).unwrap_or_else(|| text.chars().take(120).collect())
+            }
             Value::Array(_) | Value::Object(_) => value.to_string().chars().take(120).collect(),
             v => v.to_string(),
         }
@@ -373,7 +402,10 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
                 .flat_map(|m| m.keys())
                 .collect();
             for key in keys {
-                if matches!(key.as_str(), "version" | "kind" | "id") {
+                if matches!(
+                    key.as_str(),
+                    "version" | "kind" | "id" | "timing" | "due_timing"
+                ) {
                     continue;
                 }
                 walk(lines, key, &a[key], &b[key]);

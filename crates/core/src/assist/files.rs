@@ -264,21 +264,25 @@ fn candidates(
     ordered
 }
 
-fn choose_bundle(
+fn choose_bundle<T>(
     models_dir: &Path,
     spec: &BundleSpec,
     existing: Option<&ActiveBundlePointer>,
     compatible: &[BundleSpec],
     prefer_existing: bool,
     state: Option<&State>,
-    mut healthy: impl FnMut(&ActiveBundlePointer) -> Result<(), String>,
-) -> Result<ActiveBundlePointer, String> {
+    mut healthy: impl FnMut(&ActiveBundlePointer) -> Result<T, String>,
+) -> Result<(ActiveBundlePointer, T), String> {
     let mut verified = std::collections::BTreeMap::new();
     let mut last_error = "No complete bundle passed digest verification.".to_owned();
     for candidate in candidates(spec, existing, compatible, prefer_existing) {
         if candidate.digests().iter().all(|digest| {
             *verified.entry(digest.clone()).or_insert_with(|| {
                 let path = asset::digest_path(models_dir, digest);
+                #[cfg(test)]
+                if let Some(state) = state {
+                    state.digest_checks.fetch_add(1, Ordering::Relaxed);
+                }
                 let ok = is_sha256_hex(digest)
                     && sha256_file(&path).is_ok_and(|actual| &actual == digest);
                 if !ok
@@ -291,7 +295,7 @@ fn choose_bundle(
             })
         }) {
             match healthy(&candidate) {
-                Ok(()) => return Ok(candidate),
+                Ok(verified) => return Ok((candidate, verified)),
                 Err(detail) => {
                     if let Some(state) = state {
                         super::locked(&state.unhealthy)
@@ -359,7 +363,7 @@ fn activate_with_state(
     state: Option<&State>,
 ) -> Result<ActiveBundlePointer, String> {
     let prior = read_active_pointer(models_dir);
-    let selected = choose_bundle(
+    let (selected, verified) = choose_bundle(
         models_dir,
         spec,
         prior.as_ref(),
@@ -367,17 +371,13 @@ fn activate_with_state(
         false,
         state,
         |candidate| {
-            let report = host
-                .self_test(&candidate.to_bundle_paths(models_dir, None))
-                .map_err(|e| e.to_string())?;
-            if report.text_ok && report.vision_ok {
-                Ok(())
-            } else {
-                Err("The tool or image check failed.".into())
-            }
+            let paths = candidate.to_bundle_paths(models_dir, Some(models_dir.join("kv-cache")));
+            host.stage_verified(paths).map_err(|e| e.to_string())
         },
     )?;
-    commit_pointer(models_dir, prior.as_ref(), selected, false)
+    let active = commit_pointer(models_dir, prior.as_ref(), selected, false)?;
+    verified.activate();
+    Ok(active)
 }
 
 fn set_paths(plan: &mut wire::AssistPlan, selection: Option<&ActiveBundlePointer>, dir: &Path) {
@@ -416,11 +416,24 @@ fn file_of(asset: &AssetPin, allow: bool, waits: bool) -> wire::AssistFile {
     }
 }
 
-type FileStamp = (u64, std::time::SystemTime);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FileStamp {
+    size: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
 type BundleStamp = Vec<(std::path::PathBuf, Option<FileStamp>)>;
 fn file_stamp(path: &Path) -> Option<FileStamp> {
     let file = fs::metadata(path).ok()?;
-    Some((file.len(), file.modified().ok()?))
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(FileStamp {
+        size: file.len(),
+        modified: file.modified().ok()?,
+        #[cfg(unix)]
+        identity: (file.dev(), file.ino(), file.ctime(), file.ctime_nsec()),
+    })
 }
 fn bundle_stamp(dir: &Path, bundle: &ActiveBundlePointer) -> BundleStamp {
     bundle
@@ -428,16 +441,29 @@ fn bundle_stamp(dir: &Path, bundle: &ActiveBundlePointer) -> BundleStamp {
         .iter()
         .map(|d| {
             let p = asset::digest_path(dir, d);
-            let stamp = file_stamp(&p);
+            let stamp = if is_sha256_hex(d) {
+                file_stamp(&p)
+            } else {
+                None
+            };
             (p, stamp)
         })
         .collect()
 }
 
+struct VerifiedLoad {
+    pointer: ActiveBundlePointer,
+    paths: centraid_assist::model::BundlePaths,
+    stamp: BundleStamp,
+    engine: std::sync::Weak<dyn centraid_assist::model::Model>,
+}
+
 /// Core state remembered between `AssistPlanRequest` and `AssistFinishedRequest`.
 #[derive(Default)]
 pub struct State {
-    lifecycle: Mutex<()>,
+    lifecycle: Mutex<Option<VerifiedLoad>>,
+    #[cfg(test)]
+    digest_checks: std::sync::atomic::AtomicUsize,
     corrupt: Mutex<BTreeMap<std::path::PathBuf, FileStamp>>,
     unhealthy: Mutex<BTreeSet<BundleStamp>>,
     at_process_start: OnceLock<Option<ActiveBundlePointer>>,
@@ -647,11 +673,12 @@ impl State {
             plan.delete.clear();
             return Ok(plan);
         }
-        let _guard = self
+        let mut verified = self
             .lifecycle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let dir = Path::new(models_dir);
+        *verified = None;
         let selected = activate_with_state(dir, target, compatible, host, Some(self))?;
         plan = self
             .plan_for_spec(
@@ -697,14 +724,31 @@ impl State {
         host: &ModelHost,
         asked: centraid_assist::model::BundlePaths,
     ) -> Result<centraid_assist::model::BundlePaths, String> {
-        let _guard = self
+        let mut verified = self
             .lifecycle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let prior = read_active_pointer(dir);
         let paths = |p: &ActiveBundlePointer| p.to_bundle_paths(dir, asked.kv_cache_dir.clone());
         let prefer_existing = prior.as_ref().is_some_and(|p| paths(p) == asked);
-        let selected = choose_bundle(
+        let expected = prior
+            .clone()
+            .filter(|_| prefer_existing)
+            .unwrap_or_else(|| from_spec(target));
+        let before = bundle_stamp(dir, &expected);
+        if cfg!(unix)
+            && prefer_existing
+            && let Some(saved) = verified.as_ref()
+            && saved.pointer == expected
+            && saved.paths == asked
+            && saved.stamp == before
+            && let Some(engine) = host.engine()
+            && saved.engine.ptr_eq(&std::sync::Arc::downgrade(&engine))
+        {
+            return Ok(asked);
+        }
+        *verified = None;
+        let (selected, engine) = choose_bundle(
             dir,
             target,
             prior.as_ref(),
@@ -713,7 +757,6 @@ impl State {
             Some(self),
             |candidate| {
                 host.load_verified(paths(candidate))
-                    .map(|_| ())
                     .map_err(|e| e.to_string())
             },
         )?;
@@ -724,7 +767,19 @@ impl State {
                 .is_some_and(|saved| saved.same_assets(current))
         });
         let actual = paths(&selected);
-        commit_pointer(dir, prior.as_ref(), selected, confirmed_cold)?;
+        let pointer = commit_pointer(dir, prior.as_ref(), selected, confirmed_cold)?;
+        if cfg!(unix)
+            && pointer.same_assets(&expected)
+            && before.iter().all(|(_, stamp)| stamp.is_some())
+            && bundle_stamp(dir, &pointer) == before
+        {
+            *verified = Some(VerifiedLoad {
+                pointer,
+                paths: actual.clone(),
+                stamp: before,
+                engine: std::sync::Arc::downgrade(&engine),
+            });
+        }
         Ok(actual)
     }
 }
@@ -893,6 +948,92 @@ mod tests {
                 eval: None,
             }),
         }
+    }
+
+    #[test]
+    fn finished_download_keeps_the_verified_engine_for_chat_and_its_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"projector"),
+            Some(write_asset(dir.path(), b"adapter")),
+        );
+        let state = State::with_manifest(Some(ModelManifest {
+            current: spec.clone(),
+            compatible: Vec::new(),
+        }));
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        let path = dir.path().to_str().unwrap();
+        for (ok, busy) in [(false, false), (true, true)] {
+            let plan = state
+                .finished(ok, path, &Facts::default(), busy, &host)
+                .unwrap();
+            assert!(!plan.reload);
+            assert!(host.engine().is_none());
+        }
+        let plan = state
+            .finished(true, path, &Facts::default(), false, &host)
+            .unwrap();
+        assert!(plan.reload);
+        let verified = host.engine().unwrap();
+        let paths = from_spec(&spec).to_bundle_paths(dir.path(), Some(dir.path().join("kv-cache")));
+        state.load(&host, paths).unwrap();
+        assert!(Arc::ptr_eq(&verified, &host.engine().unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_chat_reuses_only_the_same_live_engine_and_unchanged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"projector"),
+            None,
+        );
+        let state = State::default();
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        let paths = from_spec(&spec).to_bundle_paths(dir.path(), None);
+        let load = || state.load_managed(dir.path(), &spec, &[], &host, paths.clone());
+        let checks = || state.digest_checks.load(Ordering::Relaxed);
+        load().unwrap();
+        assert_eq!(checks(), 2);
+        load().unwrap();
+        assert_eq!(checks(), 2);
+        let mut pointer = read_active_pointer(dir.path()).unwrap();
+        pointer.cold_reopened = !pointer.cold_reopened;
+        write_active_pointer_atomic(dir.path(), &pointer).unwrap();
+        load().unwrap();
+        assert_eq!(checks(), 4);
+        host.unload();
+        load().unwrap();
+        assert_eq!(checks(), 6);
+        let replacement = dir.path().join("changed");
+        fs::write(&replacement, b"fake").unwrap();
+        fs::rename(replacement, &paths.base_path).unwrap();
+        assert!(load().is_err());
+        assert!(checks() > 6);
+    }
+
+    #[test]
+    fn a_failed_pointer_commit_keeps_the_previous_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"projector"),
+            None,
+        );
+        let host = ModelHost::new(Box::new(TextOnlyLoader));
+        let previous = host
+            .load_verified(from_spec(&spec).to_bundle_paths(dir.path(), None))
+            .unwrap();
+        fs::create_dir(asset::active_pointer_path(dir.path())).unwrap();
+        let error = activate_bundle(dir.path(), &spec, &[], &host).unwrap_err();
+        assert!(error.contains("Writing active_bundle.json"));
+        assert!(Arc::ptr_eq(&previous, &host.engine().unwrap()));
     }
 
     #[test]

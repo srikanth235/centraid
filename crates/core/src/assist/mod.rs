@@ -5,6 +5,7 @@ pub mod asset;
 pub mod attach;
 mod changes;
 pub mod dev_manifest;
+pub(crate) mod doc_answer;
 pub mod door;
 pub mod files;
 #[cfg(debug_assertions)]
@@ -20,8 +21,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_assist::exec::SlotValue;
 use centraid_assist::host::ModelHost;
-use centraid_assist::ir::SlotValue;
 use centraid_assist::model::{BundlePaths, CancelFlag, EngineHandle, ModelError};
 use centraid_assist::result::{Card, Chip, ChipKind, Guide};
 use centraid_assist::state::SessionState;
@@ -175,6 +176,15 @@ impl Hub {
         None
     }
 
+    fn warm_router(&self) {
+        if let Some(engine) = self.host().engine() {
+            engine.warm_prefix(
+                centraid_assist::state::static_system_prefix(),
+                centraid_assist::model::LoraMode::On,
+            );
+        }
+    }
+
     fn turn_running(&self) -> bool {
         locked(&self.sessions)
             .slots
@@ -191,7 +201,13 @@ impl Hub {
         Arc::clone(&locked(&self.host))
     }
 
-    fn start_with(&self, state: SessionState, thread: Option<String>) -> Result<u64> {
+    fn start_with(
+        &self,
+        state: SessionState,
+        thread: Option<String>,
+        initial_chips: Vec<Chip>,
+        last_ordinal: Option<i64>,
+    ) -> Result<u64> {
         let mut sessions = locked(&self.sessions);
         if sessions.slots.len() == MAX_SESSIONS {
             let idle = sessions
@@ -207,12 +223,12 @@ impl Hub {
             id,
             Arc::new(Slot {
                 state: Mutex::new(state),
-                last_chips: Mutex::new(Vec::new()),
+                last_chips: Mutex::new(initial_chips),
                 last_pending_wire: Mutex::new(None),
                 last_tz: Mutex::new("UTC".to_owned()),
                 active: Mutex::new(None),
                 last_saved: AtomicBool::new(thread.is_some()),
-                last_ordinal: AtomicI64::new(-1),
+                last_ordinal: AtomicI64::new(last_ordinal.unwrap_or(-1)),
                 thread: Mutex::new(thread),
                 last_attachments: Mutex::new(Vec::new()),
             }),
@@ -335,7 +351,7 @@ fn bind_saved_proposal(state: &mut SessionState, saved: &store::Saved, text: &st
     }
 }
 
-fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::ir::ActCall> {
+fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::exec::ActCall> {
     inverses
         .iter()
         .rev()
@@ -360,7 +376,7 @@ fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::ir::ActC
                 .iter()
                 .map(|(k, v)| (k.clone(), SlotValue::Json(v.clone())))
                 .collect();
-            Some(centraid_assist::ir::ActCall {
+            Some(centraid_assist::exec::ActCall {
                 op: undo.action.clone(),
                 slots,
             })
@@ -501,7 +517,16 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let reopened =
                 store::reopen(handle, &asked.thread_id)?.ok_or_else(|| invalid("no such chat"))?;
             let scope_app = reopened.scope.clone().unwrap_or_default();
-            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()))?;
+            let initial_chips: Vec<Chip> =
+                store::reopened_show_more_chip(&reopened.state, reopened.last_card_count)
+                    .into_iter()
+                    .collect();
+            let session_id = hub.start_with(
+                reopened.state,
+                Some(asked.thread_id.clone()),
+                initial_chips,
+                reopened.last_assistant_ordinal,
+            )?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -516,7 +541,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 scope_app: scope.clone(),
                 ..SessionState::default()
             };
-            let session_id = hub.start_with(state, None)?;
+            let session_id = hub.start_with(state, None, Vec::new(), None)?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -567,6 +592,15 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                     &host,
                 )
                 .map_err(invalid)?;
+            if plan.reload {
+                let owner = Arc::downgrade(hub);
+                let _ = std::thread::Builder::new().spawn(move || {
+                    if let Some(owner) = owner.upgrade() {
+                        let _warming = locked(&owner.warming);
+                        owner.warm_router();
+                    }
+                });
+            }
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Cancel(asked) => {
@@ -834,12 +868,8 @@ fn finish_load(
         && !queue.is_closed()
         && !owner_queue.is_closed()
         && let Ok(_warming) = hub.warming.try_lock()
-        && let Some(engine) = hub.host().engine()
     {
-        engine.warm_prefix(
-            centraid_assist::state::static_system_prefix(),
-            centraid_assist::model::LoraMode::On,
-        );
+        hub.warm_router();
     }
 }
 
@@ -924,6 +954,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
     let prompt_state = branch.as_mut().unwrap_or(&mut state);
     let door = handle
         .assist_door()
+        .with_source(asked)
         .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids)
         .with_working_sets(&prompt_state.working_sets);
     let engine = TurnEngine::compiled();
@@ -1075,7 +1106,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
         }
         Ok(TurnOutcome::Refused { reason, detail }) => {
             let wire_reason = match reason.as_str() {
-                "unparsable" | "ast_guard" => wire::AssistRefusalReason::Unparsable,
+                "unparsable" | "parse_error" | "ast_guard" => wire::AssistRefusalReason::Unparsable,
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
@@ -1186,7 +1217,11 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     }
     if slot.last_saved.load(Ordering::SeqCst)
         && let Some(thread) = locked(&slot.thread).clone()
-        && let Some(turn) = state.recent_turns.last()
+        && let Some(question) = state
+            .recent_turns
+            .last()
+            .map(|t| t.user.as_str())
+            .or_else(|| is_show_more.then_some("Show more"))
     {
         let checkpoint = state.to_checkpoint();
         let refs = locked(&slot.last_attachments);
@@ -1210,7 +1245,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
                 revise_last: !is_show_more,
                 append_to: is_show_more.then(|| slot.last_ordinal.load(Ordering::SeqCst)),
                 scope: state.scope_app.as_deref(),
-                question: &turn.user,
+                question,
                 attachments: &refs,
                 said: &said,
                 checkpoint: Some(&checkpoint),
@@ -1450,7 +1485,7 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::ir::{ActCall, QueryCall};
+    use centraid_assist::exec::{ActCall, QueryCall};
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
     use std::time::Duration;
@@ -1513,7 +1548,7 @@ mod tests {
     #[test]
     fn a_full_chat_hub_admits_another_session_only_after_a_turn_finishes() {
         let hub = Hub::new();
-        let start = || hub.start_with(SessionState::default(), None);
+        let start = || hub.start_with(SessionState::default(), None, Vec::new(), None);
         let mut running = Vec::new();
         for _ in 0..MAX_SESSIONS {
             let id = start().expect("session available");
@@ -1578,7 +1613,7 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let session_id = handle
             .assist
-            .start_with(SessionState::default(), None)
+            .start_with(SessionState::default(), None, Vec::new(), None)
             .expect("session");
         let slot = handle.assist.slot(session_id).expect("a live session");
         let paused = locked(&slot.state);
@@ -1824,5 +1859,308 @@ mod tests {
                 .is_some_and(|e| e.last_committed)
         );
         assert!(state.last_undo_summary.is_some());
+    }
+
+    #[test]
+    fn picking_a_choice_option_the_way_the_chat_screen_sends_it_completes_that_item() {
+        use centraid_assist::exec::{Handle as IrHandle, build_proposal_fields};
+        use centraid_assist::ground::AmbiguousGroup;
+        use centraid_assist::state::EntityHandle;
+
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        for title in ["Call the dentist", "Book dentist appointment"] {
+            let add = vec![ActCall {
+                op: "task.add".to_owned(),
+                slots: BTreeMap::from([("title".to_owned(), SlotValue::Text(title.to_owned()))]),
+            }];
+            let preview = door.dry_run_savepoint(&add, "UTC").unwrap();
+            door.commit_pending(&preview.proposal, "UTC").unwrap();
+        }
+        let tasks = door
+            .execute_query(
+                &QueryCall {
+                    kind: "task".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::new(),
+                    aggregate: None,
+                    page: Some(0),
+                },
+                "UTC",
+            )
+            .unwrap();
+        let candidates: Vec<EntityHandle> = tasks
+            .cards
+            .iter()
+            .map(|c| EntityHandle {
+                handle: String::new(),
+                kind: "task".to_owned(),
+                entity_id: c.id.clone(),
+                title: c.title.clone(),
+                exact: false,
+                last_committed: false,
+                deleted: false,
+            })
+            .collect();
+        let wanted = candidates
+            .iter()
+            .find(|c| c.title == "Call the dentist")
+            .unwrap()
+            .entity_id
+            .clone();
+
+        let started = answer(
+            &handle,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Start(
+                    wire::AssistStartRequest::default(),
+                )),
+            },
+        )
+        .expect("starts");
+        let Some(wire::assist_response::Kind::Started(started)) = started.kind else {
+            panic!("expected Started");
+        };
+        let session_id = started.session_id;
+
+        let calls = vec![ActCall {
+            op: "task.complete".to_owned(),
+            slots: BTreeMap::from([(
+                "id".to_owned(),
+                SlotValue::Handle(IrHandle::Ambiguous("@?1".to_owned())),
+            )]),
+        }];
+        let ambiguous = [AmbiguousGroup {
+            handle: "@?1".to_owned(),
+            surface: "dentist".to_owned(),
+            candidates,
+        }];
+        let (field_name, chip_id, value) = {
+            let slot = handle.assist.slot(session_id).unwrap();
+            let mut state = locked(&slot.state);
+            let fields =
+                build_proposal_fields(&calls, &ambiguous, &state, TurnEngine::compiled().catalog());
+            let field = fields.iter().find(|f| f.ambiguous).expect("a choice field");
+            let option = field
+                .options
+                .iter()
+                .find(|o| o.label == "Call the dentist")
+                .expect("the option");
+            let picked = (field.name.clone(), option.id.clone(), option.value.clone());
+            state.pending_proposal = Some(Proposal {
+                id: "proposal-choice".to_owned(),
+                op: "task.complete".to_owned(),
+                calls: calls.clone(),
+                ready: false,
+                destructive: false,
+                fields,
+                missing_slots: vec!["0:id".to_owned()],
+                editor_route: None,
+                summary_lines: Vec::new(),
+                pre_images: BTreeMap::new(),
+            });
+            picked
+        };
+
+        let resolved = answer(
+            &handle,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::ChipTap(
+                    wire::AssistChipTapRequest {
+                        session_id,
+                        turn_id: 1,
+                        chip_id,
+                        tz: "UTC".to_owned(),
+                        field_name,
+                        value,
+                    },
+                )),
+            },
+        )
+        .expect("the pick answers");
+        let pending = match resolved.kind {
+            Some(wire::assist_response::Kind::Sent(wire::AssistSent {
+                outcome: Some(wire::assist_sent::Outcome::Answered(ans)),
+                ..
+            })) if ans.pending.is_some() => ans.pending.unwrap(),
+            other => panic!("expected a ready change card, got {other:?}"),
+        };
+        assert!(pending.ready);
+        {
+            let slot = handle.assist.slot(session_id).unwrap();
+            let state = locked(&slot.state);
+            let bound = &state.pending_proposal.as_ref().unwrap().calls[0].slots["id"];
+            assert_eq!(bound, &SlotValue::Handle(IrHandle::Entity(wanted)));
+        }
+
+        let settled = answer(
+            &handle,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Confirm(
+                    wire::AssistConfirmRequest {
+                        session_id,
+                        pending_id: pending.pending_id,
+                    },
+                )),
+            },
+        )
+        .expect("confirm answers");
+        let Some(wire::assist_response::Kind::Settled(settled)) = settled.kind else {
+            panic!("expected Settled");
+        };
+        assert_eq!(settled.outcome, wire::AssistSettleOutcome::Applied as i32);
+    }
+
+    #[test]
+    fn availability_checklist_and_sleep_answers_match_real_vault_records() {
+        use centraid_assist::model::{
+            CancelFlag, GenerateOutput, GenerateRequest, Model, ModelError,
+        };
+
+        struct OneTurnModel {
+            ir: String,
+        }
+        impl Model for OneTurnModel {
+            fn has_vision(&self) -> bool {
+                false
+            }
+            fn has_adapter(&self) -> bool {
+                true
+            }
+            fn generate(
+                &self,
+                req: &GenerateRequest,
+                _: &mut dyn FnMut(&str),
+            ) -> std::result::Result<GenerateOutput, ModelError> {
+                assert!(
+                    req.gbnf_grammar.is_some(),
+                    "checklist/document must not hit free-form chat model"
+                );
+                Ok(GenerateOutput {
+                    text: self.ir.clone(),
+                    decision_prob: Some(1.0),
+                    tokens_generated: 4,
+                })
+            }
+        }
+
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+
+        let ev = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Design review".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-18T13:30".to_owned()),
+                ),
+                (
+                    "ends".to_owned(),
+                    SlotValue::Text("2026-12-18T14:30".to_owned()),
+                ),
+            ]),
+        }];
+        let pe = door.dry_run_savepoint(&ev, "UTC").unwrap();
+        door.commit_pending(&pe.proposal, "UTC").unwrap();
+
+        let note = vec![ActCall {
+            op: "note.create".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Packing list".to_owned()),
+                ),
+                (
+                    "body".to_owned(),
+                    SlotValue::Text("- [x] Passport\n- [ ] Charger".to_owned()),
+                ),
+            ]),
+        }];
+        let pn = door.dry_run_savepoint(&note, "UTC").unwrap();
+        door.commit_pending(&pn.proposal, "UTC").unwrap();
+
+        let engine = TurnEngine::compiled();
+
+        let mut avail_state = SessionState::default();
+        let busy_out = engine
+            .run_turn(
+                &OneTurnModel {
+                    ir: centraid_domain::chat_dialect::select_scalar("free_at('2026-12-18 14:00')"),
+                },
+                &door,
+                &mut avail_state,
+                "am i free on 2026-12-18 at 14:00",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("busy turn");
+        match busy_out {
+            TurnOutcome::Answered { text, .. } => {
+                assert!(text.contains("No, you're busy"), "{text}");
+                assert!(text.contains("Design review"), "{text}");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let free_out = engine
+            .run_turn(
+                &OneTurnModel {
+                    ir: centraid_domain::chat_dialect::select_scalar("free_at('2026-12-18 16:00')"),
+                },
+                &door,
+                &mut avail_state,
+                "am i free on 2026-12-18 at 16:00",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("free turn");
+        match free_out {
+            TurnOutcome::Answered { text, .. } => {
+                assert!(text.contains("Yes, you're free"), "{text}");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let mut note_state = SessionState::default();
+        let checklist_out = engine
+            .run_turn(
+                &OneTurnModel {
+                    ir: centraid_domain::chat_dialect::select_where(
+                        "*",
+                        "notes",
+                        "about('Packing list')",
+                    ),
+                },
+                &door,
+                &mut note_state,
+                "which items on my Packing list are still not done",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("checklist turn");
+        match checklist_out {
+            TurnOutcome::Answered { text, .. } => {
+                assert!(
+                    text.contains("Still unchecked in Packing list: Charger."),
+                    "{text}"
+                );
+                assert!(!text.contains("Passport"), "{text}");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 }

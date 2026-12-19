@@ -1061,6 +1061,7 @@ impl RoomScreen for ThreadDetailRoom {
         let mut thread_messages = Vec::new();
         let mut last_question: Option<(&reads::MessageRow, &chat_stored::Parts)> = None;
         let mut last_answer: Option<&reads::MessageRow> = None;
+        let mut last_answer_info: Option<(usize, i64, usize)> = None;
         let mut at_newest = true;
         let rows: Vec<&reads::MessageRow> = self.history.messages.iter().take(visible).collect();
         let mut i = 0;
@@ -1085,6 +1086,8 @@ impl RoomScreen for ThreadDetailRoom {
                         last_question = Some((each, &exchange.parts));
                     } else {
                         last_answer = Some(each);
+                        let cards = exchange.parts.cards.get(&each.ordinal).map_or(0, Vec::len);
+                        last_answer_info = Some((thread_messages.len(), each.ordinal, cards));
                     }
                     thread_messages.push(message);
                 }
@@ -1096,6 +1099,18 @@ impl RoomScreen for ThreadDetailRoom {
                 };
                 continue;
             }
+            if row.role == "user" {
+                last_question = Some((row, &self.history.parts));
+            } else {
+                last_answer = Some(row);
+                let cards = self
+                    .history
+                    .parts
+                    .cards
+                    .get(&row.ordinal)
+                    .map_or(0, Vec::len);
+                last_answer_info = Some((thread_messages.len(), row.ordinal, cards));
+            }
             thread_messages.push(chat_stored::message(
                 b,
                 Some(&mut chat_stored::Reveal {
@@ -1106,11 +1121,6 @@ impl RoomScreen for ThreadDetailRoom {
                 row,
                 &self.history.parts,
             ));
-            if row.role == "user" {
-                last_question = Some((row, &self.history.parts));
-            } else {
-                last_answer = Some(row);
-            }
             at_newest = true;
             i += 1;
         }
@@ -1163,6 +1173,24 @@ impl RoomScreen for ThreadDetailRoom {
             });
         }
 
+        if !live
+            && at_newest
+            && let Some((msg_idx, _ord, shown_cards)) = last_answer_info
+            && let Some((chip_id, label)) = centraid_core::assist::store::stored_show_more_chip(
+                thread.turn_context.as_deref(),
+                shown_cards,
+            )
+            && let Some(msg) = thread_messages.get_mut(msg_idx)
+        {
+            msg.reply_chips.push(blocks::action(
+                &mut b.sel,
+                &format!("stored/{chip_id}/more"),
+                &label,
+                "",
+                Handler::Tag(format!("chat:stored-more:{chip_id}")),
+            ));
+        }
+
         self.revealed
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
@@ -1207,6 +1235,14 @@ impl RoomScreen for ThreadDetailRoom {
         if tag == "chat:earlier" {
             self.pages = self.pages.saturating_add(1);
             return Outcome::default();
+        }
+        if let Some(chip_id) = tag.strip_prefix("chat:stored-more:") {
+            let outcome = self
+                .assist
+                .tap_stored_chip(e.door, &self.id, chip_id)
+                .unwrap_or_default();
+            self.history = ChatHistory::default();
+            return outcome;
         }
         if let Some(card_key) = tag.strip_prefix("chat:reveal:") {
             if let Input::Effect(result) = input {

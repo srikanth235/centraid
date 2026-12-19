@@ -174,6 +174,47 @@ pub(crate) fn top_k_logits(logits: &[f32], k: usize) -> Vec<(usize, f32)> {
     top
 }
 
+/// Greedy argmax over `logits`, blocking any next token that would repeat an existing
+/// `ngram_size`-token span in `history`. Falls back to plain argmax if every finite token is banned.
+#[must_use]
+pub fn best_without_ngram_repeat(
+    logits: &[f32],
+    history: &[i32],
+    ngram_size: usize,
+) -> Option<(usize, f32)> {
+    let mut banned = Vec::new();
+    if ngram_size >= 2 && history.len() >= ngram_size - 1 {
+        let prefix = &history[history.len() - (ngram_size - 1)..];
+        for win in history.windows(ngram_size) {
+            if &win[..ngram_size - 1] == prefix
+                && let Ok(idx) = usize::try_from(win[ngram_size - 1])
+                && idx < logits.len()
+                && !banned.contains(&idx)
+            {
+                banned.push(idx);
+            }
+        }
+    }
+
+    let mut fallback: Option<(usize, f32)> = None;
+    let mut best: Option<(usize, f32)> = None;
+    for (id, &raw) in logits.iter().enumerate() {
+        if !raw.is_finite() {
+            continue;
+        }
+        if fallback.is_none_or(|(_, b)| raw > b) {
+            fallback = Some((id, raw));
+        }
+        if !banned.is_empty() && banned.contains(&id) {
+            continue;
+        }
+        if best.is_none_or(|(_, b)| raw > b) {
+            best = Some((id, raw));
+        }
+    }
+    best.or(fallback)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +290,31 @@ mod tests {
         assert_eq!(
             top_k_logits(&logits, 10),
             vec![(2, 3.0), (4, 3.0), (5, 2.5), (0, 1.0), (7, -4.0)]
+        );
+    }
+
+    #[test]
+    fn ngram_repeat_blocker_preserves_unlooped_topic_words_and_blocks_exact_loops() {
+        let logits = [f32::NAN, 3.0, 2.8, f32::INFINITY, 2.5];
+        // Normal reuse of token 1 without forming a repeated 4-gram receives zero penalty.
+        assert_eq!(
+            best_without_ngram_repeat(&logits, &[1, 2, 3, 4], 4),
+            Some((1, 3.0))
+        );
+        // Repeating 4-gram [1, 2, 4, 1] blocks `1` when history ends with [1, 2, 4].
+        assert_eq!(
+            best_without_ngram_repeat(&logits, &[1, 2, 4, 1, 99, 1, 2, 4], 4),
+            Some((2, 2.8))
+        );
+        // Fallback if all finite tokens are banned returns plain argmax.
+        let tiny = [5.0, 2.0];
+        assert_eq!(
+            best_without_ngram_repeat(&tiny, &[0, 0, 1, 0, 0, 1], 4),
+            Some((1, 2.0))
+        );
+        assert_eq!(
+            best_without_ngram_repeat(&tiny, &[0, 1, 0, 0, 1, 1, 0, 1], 4),
+            Some((0, 5.0))
         );
     }
 }

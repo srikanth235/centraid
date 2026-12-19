@@ -714,6 +714,7 @@ dependencies = [
  "blake3",
  "centraid-assist",
  "centraid-assist-eval",
+ "centraid-domain",
  "clap",
  "fancy-regex",
  "hex",

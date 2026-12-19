@@ -60,7 +60,7 @@ pub trait Backend {
     fn chunk(&self) -> usize;
 
     /// Attempts to restore a static-prefix snapshot (in-RAM first, then disk KV-Cartridge on cold load).
-    /// Returns `Ok(true)` on hit (advancing context position past `prefix_tokens`), `Ok(false)` on miss.
+    /// Returns the number of leading tokens restored, including a partial warm-up.
     ///
     /// # Errors
     /// Returns [`ModelError`] on unrecoverable engine failure.
@@ -70,8 +70,8 @@ pub trait Backend {
         _prefix_hash: [u8; 32],
         _key: Option<&KvCartridgeKey>,
         _prefix_tokens: &[Self::Token],
-    ) -> Result<bool, ModelError> {
-        Ok(false)
+    ) -> Result<usize, ModelError> {
+        Ok(0)
     }
 
     /// Saves the evaluated static prefix state to the in-RAM prefix cache (and disk KV-Cartridge if configured).
@@ -203,18 +203,74 @@ fn longest(stop: &[String]) -> usize {
 }
 
 fn in_quoted_string(text: &str) -> bool {
-    let mut in_quote = false;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut in_double = false;
+    let mut in_free_single = false;
     let mut escaped = false;
-    for ch in text.chars() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' && in_quote {
-            escaped = true;
-        } else if ch == '"' {
-            in_quote = !in_quote;
+
+    while i < bytes.len() {
+        let ch = text[i..].chars().next().unwrap_or(' ');
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            i += ch.len_utf8();
+            continue;
         }
+        if in_free_single {
+            if ch == '\'' {
+                if text[i + 1..].starts_with('\'') {
+                    i += 2;
+                    continue;
+                }
+                in_free_single = false;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if ch == '"' {
+            in_double = true;
+        } else if ch == '\'' {
+            let before = text[..i].trim_end();
+            let is_decision_single = before.ends_with("during(")
+                || before.ends_with("at(")
+                || before.ends_with("weekday(")
+                || before.ends_with("free_at(")
+                || before.ends_with("interval")
+                || before.ends_with(" =")
+                || before.ends_with(" !=");
+            if !is_decision_single {
+                in_free_single = true;
+            } else {
+                // Skip through the closed single-quoted token so its closing quote doesn't invert state.
+                let mut j = i + 1;
+                while j < bytes.len() {
+                    if bytes[j] == b'\'' {
+                        j += 1;
+                        if j < bytes.len() && bytes[j] == b'\'' {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        j += 1;
+                    }
+                }
+                if j >= bytes.len() && !text[i + 1..].contains('\'') {
+                    return false;
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += ch.len_utf8();
     }
-    in_quote
+    in_double || in_free_single
 }
 
 enum Segment<T> {
@@ -310,8 +366,11 @@ pub(crate) fn run_observed<B: Backend>(
             request.kv_cartridge.as_ref(),
             &prefix_tokens,
         )?;
-        if !restored {
-            let mut chunks = prefix_tokens.chunks(chunk).peekable();
+        let remaining = prefix_tokens
+            .get(restored..)
+            .ok_or_else(|| ModelError::Engine("invalid restored prefix length".into()))?;
+        if !remaining.is_empty() {
+            let mut chunks = remaining.chunks(chunk).peekable();
             while let Some(slice) = chunks.next() {
                 if request.cancel.is_cancelled() {
                     return Err(ModelError::Cancelled);
@@ -542,7 +601,7 @@ mod tests {
         chunk: usize,
         prefilled: Vec<usize>,
         decoded: usize,
-        cartridge_hit: bool,
+        restored: usize,
         cartridge_saved: bool,
         first_prob: Option<f32>,
         cancel_after_prefill_chunks: Option<(usize, CancelFlag)>,
@@ -564,7 +623,7 @@ mod tests {
                 chunk: 4,
                 prefilled: Vec::new(),
                 decoded: 0,
-                cartridge_hit: false,
+                restored: 0,
                 cartridge_saved: false,
                 first_prob: Some(0.92),
                 cancel_after_prefill_chunks: None,
@@ -598,8 +657,8 @@ mod tests {
             _prefix_hash: [u8; 32],
             _key: Option<&KvCartridgeKey>,
             _prefix_tokens: &[u16],
-        ) -> Result<bool, ModelError> {
-            Ok(self.cartridge_hit)
+        ) -> Result<usize, ModelError> {
+            Ok(self.restored)
         }
 
         fn save_prefix(
@@ -691,9 +750,36 @@ mod tests {
     }
 
     #[test]
+    fn partial_warmup_prefills_only_the_suffix_and_saves_the_complete_prefix() {
+        let mut fake = Fake::saying("ok");
+        let mut req = base_request("dyn");
+        req.static_prefix = "abcdefghijk".to_owned();
+        fake.restored = 5;
+        let out = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(out.text, "ok");
+        assert_eq!(fake.prefilled, [4, 2, 3]);
+        assert!(fake.cartridge_saved);
+    }
+
+    #[test]
+    fn cancelled_resume_never_saves_a_partial_prefix() {
+        let mut fake = Fake::saying("ok");
+        let mut req = base_request("dyn");
+        req.static_prefix = "abcdefghijk".to_owned();
+        fake.restored = 5;
+        fake.cancel_after_prefill_chunks = Some((1, req.cancel.clone()));
+        assert!(matches!(
+            run(&mut fake, &req, &mut |_| {}),
+            Err(ModelError::Cancelled)
+        ));
+        assert_eq!(fake.prefilled, [4]);
+        assert!(!fake.cartridge_saved);
+    }
+
+    #[test]
     fn kv_cartridge_hit_skips_static_prefix_prefill() {
         let mut fake = Fake::saying("act [task.add(title=\"x\")]");
-        fake.cartridge_hit = true;
+        fake.restored = "static_prefix_tokens".len();
         let mut req = base_request("dyn");
         req.static_prefix = "static_prefix_tokens".to_owned();
         req.kv_cartridge = Some(sample_key());
@@ -707,7 +793,6 @@ mod tests {
     #[test]
     fn kv_cartridge_miss_prefills_and_saves_static_prefix() {
         let mut fake = Fake::saying("chat");
-        fake.cartridge_hit = false;
         let mut req = base_request("dyn");
         req.static_prefix = "123456".to_owned();
         req.kv_cartridge = Some(sample_key());
@@ -834,15 +919,15 @@ mod tests {
             hash: [u8; 32],
             _key: Option<&KvCartridgeKey>,
             prefix_tokens: &[u16],
-        ) -> Result<bool, ModelError> {
+        ) -> Result<usize, ModelError> {
             let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
             if let Some(tag) = self.prefix_cache.get(mode, hash, count) {
                 self.active_state_tag = tag.clone();
                 self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
                 self.stats.record_prefix_cache_hit();
-                return Ok(true);
+                return Ok(prefix_tokens.len());
             }
-            Ok(false)
+            Ok(0)
         }
 
         fn save_prefix(

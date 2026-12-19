@@ -4,64 +4,51 @@
 
 Centraid Assist is an on-device assistant running `Qwen3.5-0.8B` (`Qwen3.5-0.8B-Q4_0-embq4k.gguf` — `Q4_0` transformer layers + `Q4_K` tied embeddings — with `F16` vision `mmproj` and optional `Q4_0`-dequantized Meta-LoRA adapter) inside the phone's Rust core via [`crates/assist-llama`](../../assist-llama/src/lib.rs). Nothing the member says leaves the device.
 
-The compiler uses a bounded history and a split dynamic prompt budget (`380` tokens for Top-8 full candidate micro-cards + `260` tokens for state/values/entities/OCR, `max_tokens = 144`). The shipped manifest ([`crates/assist/model.json`](../model.json)) pins `Qwen3.5-0.8B-Q4_0-embq4k.gguf`, `Qwen3.5-0.8B-mmproj-F16.gguf`, and the verified `centraid-meta-lora-v8.gguf` adapter; physical-phone latency measurements remain a release target.
+The assistant uses one hybrid language over the vault's logical schema ([`schema.rs`](../src/schema.rs)):
+- **Reads & Calculations** are single-table SQL `SELECT` queries (`SELECT ... FROM <table> WHERE ... [GROUP BY ...] [ORDER BY ... LIMIT ...]`) plus scalar calculations (`SELECT percent(a, b)`, `SELECT weekday(t)`, `SELECT free_at(t)`, `SELECT <expr>`).
+- **Writes** are direct domain action invocations `do(op(k=v, ...), ...)` mirroring the same typed operations triggered by mini-app taps, including `$1`/`$2` chain references, depth-1 `(SELECT id FROM ...)` bulk subqueries, `ref(...)` targets, `at(t)` instants, and `shift=interval '...'` shifts.
+- **Navigation & Session Control**: `more(N)`, `open("...")`, `chat()`, `undo()`, `cancel()`.
 
-A turn has four stages.
+The model never emits raw vault IDs, computed timestamps, or free-form operator names. Instead, it normalizes expressions into closed temporal phrases (`'day after tomorrow'`, `'last monday'`, `'this month'`), mention predicates (`about('electricity')`, `ref('dentist call')`), and exact numbers grounded in the utterance, while Rust validates and evaluates everything against live vault data.
 
-1. **Pre-Grounder** ([`crates/assist/src/ground/mod.rs`](../src/ground/mod.rs)) — extracts pointer-only handles over verbatim user text, on-device OS OCR lines (`ocr_lines`), `CEIX` entities, and `SESSION_STATE` without mutating user text or stripping optional schema fields.
-2. **Structured Decode** ([`crates/assist/src/grammar.rs`](../src/grammar.rs), [`crates/assist/src/ir.rs`](../src/ir.rs)) — runs `Qwen3.5-0.8B` at `lora_scale = 1.0` over a warm prefix-pinned `LlamaContext` (dual in-RAM `prefix_lora_on` / `prefix_lora_off` snapshots, disk KV-Cartridge on cold load, `ImageCache` deduplicating `mmproj` encodes) and Provenance GBNF grammar to emit a compact composable Python-native call IR.
-3. **Deterministic Execution** ([`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs)) — executes:
-   - `do(...)`: real [`crates/domain`](../../domain/src/lib.rs) handlers inside a unified `execute_steps` pipeline (`SAVEPOINT assist_preview` dry-run + commit), supporting inline `find(...)` and `@s*` bulk expansion, pre-image digests, and undo actions. Every proposed write renders the same Unified Interactive Proposal Card (`AssistPending` with `ready`, tappable filled & missing/ambiguous `fields`, and optional `editor_route`).
-   - `find(...)` / `more(@s*)` / `calc(...)`: indexed SQLite execution returning an `@s*` paginated working set, up to 6 `AssistCard`s (including top-6 matching cards for `calc(..., count)`), data-rich deterministic summaries, and a 0-ms `[Show more]` chip when more rows exist.
-   - `open("...")`: deterministic guide card whose title, copy, and `@screen.*` route are owned by Rust (including [Locker guides](../catalogue_build.rs)).
-   - `chat()` / `chat(@s*|@e*|find(...))`: fetches grounded vault rows in 1 ms when scoped, then streams a free reply from stock `Qwen3.5-0.8B` at `lora_scale = 0.0` (with native ChatML recent turns, separate open-chat vs vault/image-grounded system prompts, and cached `ImageCache` chunks on photo turns).
-   - `undo()` / `cancel()`: 1-token session control.
-4. **Persistence** — commits the finished turn and serialized `turn_context BLOB` (`SESSION_STATE`) atomically in the vault's chat tables.
+Two paths skip model generation. A complete numeric expression or simple percentage goes through the scalar validator, number provenance check and decimal evaluator when there is no attachment, retained OCR or pending proposal. A starter tap carries a flag and the displayed question. The core matches it against the current starters and runs a fixed vault read. Reminders include overdue tasks. Sleep averages recorded nights over the last seven days. Spending sums the selected category’s outflows by currency, including split transactions. An expired suggestion is refused. Typing the same starter question still goes through the model. Both direct paths keep the normal turn history and persistence.
 
-## 2. Token-Optimal Prompt & Handles
+Model-routed turns run through four stages.
 
-- **Warm Prefix-Pinned `LlamaContext`**: keeps dual in-RAM sequence snapshots (`prefix_lora_on` and `prefix_lora_off`) so switching `LoRA ON -> LoRA OFF` never contaminates Gated DeltaNet recurrent states; disk KV-Cartridge loads on cold start only.
-- **Candidate Micro-Cards**: Top-8 BM25 + `embed_tokens`-SIF + sibling-closed candidates derived directly from [`crates/domain`](../../domain/src/lib.rs) semantic types (`SemanticType`, `field_label`, `slot_prompt`) with complete compact micro-cards:
-  `op(req:type, ?opt:enum[a|b(cue)]) // 5-word gloss`.
-- **Pointer-Only Handles** (7 classes; user text and OCR lines remain verbatim):
-  - `VALUES`: `@d*` (dates resolved against `tz` and `@d0`), `@m*` (money, including prior-reply values tagged `(prior reply)`), `@n*` (numbers), `@p*` (phones), `@em*` (emails), `@reply`.
-  - `ENTITIES`: `CEIX` matches, screen focus, and an 8-item salience ring (`[#1..#6]` card ordinals, `[EXACT]`, `@?*` homonym groups, `[LAST_COMMITTED]`), revalidated against SQLite at turn start (`[DELETED]` guard).
-  - `STATE`: active `Proposal`, last undo, `@s*` paginated working sets, `@d0`, and only the last 2 turns.
+1. **Dynamic Prompt & Constrained Decode** ([`prompt.rs`](../src/prompt.rs), [`lex.rs`](../src/lex.rs), [`gbnf.rs`](../src/gbnf.rs)) — pins the static `CREATE VIEW` + micro-card catalog prefix inside a warm `LlamaContext` (`prefix_lora_on` / `prefix_lora_off`, disk `KV-Cartridge` on cold load, `ImageCache` deduplicating `mmproj` encodes). `LexedTurn` scans numbers/phones/emails and optional OS OCR lines; `compile_gbnf` locks the grammar to valid schema tables, columns, closed temporal phrases, and domain action signatures (`max_tokens = 144`, `lora_scale = 1.0`, decision branching when top-1 prob `< 0.85`).
+2. **Parse, Evaluate & Guard** ([`ast.rs`](../src/ast.rs), [`parse.rs`](../src/parse.rs), [`temporal.rs`](../src/temporal.rs), [`turn.rs`](../src/turn.rs)) — parses the raw statement into `Statement`, runs `validate_statement`, enforces Locker isolation, number provenance, duplicate `do` step removal, and contradictory-remove guards, evaluates `TemporalSpec` against `VaultDoor::vault_now_iso`, and checks decision margins (`low_margin_read` / `low_margin_write`).
+3. **Deterministic Vault Execution** ([`turn.rs`](../src/turn.rs), [`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs)) — resolves `about(...)` and `ref(...)` mentions inside the target table via FTS + taxonomy aliases:
+   - `SELECT` reads: execute index-served queries compiled in [`crates/domain/src/chat_query.rs`](../../domain/src/chat_query.rs), run the empty-result relaxation ladder when a scoped/time-filtered read returns zero rows, evaluate `SELECT weekday(...)` / `SELECT free_at(...)` / `SELECT percent(...)` / `math`, update `@s*` pagination state, and render an explicit header naming what was computed plus up to 6 `Card`s and `[Show more]` when truncated.
+   - `do(...)` writes: lower to catalog actions (expanding `(SELECT id FROM ...)` subqueries, converting relative `shift=interval '...'` against current row timestamps, lowering checklist helpers to `note.edit`, surfacing duplicate-title choices, and checking missing required slots), then execute through `CoreDoor::execute_steps` inside `SAVEPOINT assist_preview`. Every write parks behind an interactive Proposal Card (`AssistPending`) until `[Confirm]`.
+   - `open("...")` / `chat()` / `undo()` / `cancel()`: route Locker/guides deterministically, stream open chat at `lora_scale = 0.0` (with 4-gram repeat blocker over native ChatML recent turns), or apply session undo/cancel.
+4. **Persistence & Observability** — commits the turn and serialized `turn_context BLOB` (`SessionState`, including `prev_stmt`, `focus_entity`, `@s*` working sets, and bounded last-2-turn history) atomically in vault chat tables while capturing an in-memory `TurnTrace` on `SessionState.last_trace` (`CENTRAID_ASSIST_TRACE`).
 
-## 3. Composable Call IR, Provenance GBNF & AST Guard
+## 2. Schema, Grammar & Dialect
 
-Eight top-level IR forms ([`crates/assist/src/ir.rs`](../src/ir.rs)):
+[`AssistSchema`](../src/schema.rs) is derived directly from [`crates/domain/src/chat.rs`](../../domain/src/chat.rs) (`KINDS`) and [`crates/domain/src/action.rs`](../../domain/src/action.rs):
+- **Logical Tables**: every domain kind plus `vault` (cross-kind mention search).
+- **Columns & Aggregates**: typed per column (`Id`, `Text`, `Number`, `Money`, `Date`, `Bool`, `Enum`, `LinkRef`) so `sum`/`avg`/`min`/`max`, `GROUP BY`, `ORDER BY`, and `WHERE` predicates only allow schema-valid columns and enum values.
+- **Temporal Grammar** ([`temporal.rs`](../src/temporal.rs)): closed grammar covering relative days (`today`, `tomorrow`, `yesterday`, `day after tomorrow`, `day before yesterday`), weeks/months/years (`this/last/next week|month|year`), `past N days|weeks|months|years`, weekday/part-of-day/clock expressions (`last monday`, `monday morning`, `tomorrow 20:00`, `day 22`), fixed holidays (`christmas`, `new year`), `overdue`, and `now`.
+- **Provenance & Margins**: number literals must appear in the utterance or OCR lines (with `100` permitted); `about(...)`/`ref(...)` resolve per target kind instead of letting the model invent category or tag names.
 
-- `do(op(k=v, ...))` — single or multi-step write intent with `$1`/`$2` backrefs and depth-1 composable `find(...)` inside target slots.
-- `find(kind, k=v, ...)` — registers `@s*` working set.
-- `more(@s1)` — next page of `@s1`.
-- `calc(find(...)|@s1, sum|avg|count [, field])` — exact SQLite aggregate in 1 binder pass.
-- `open("locker.wall")` — deterministic navigation card.
-- `chat()` / `chat(@s1)` / `chat(@e1)` / `chat(find(...))` — switches to `lora_scale = 0.0` streaming.
-- `undo()` / `cancel()` — session control.
+## 3. SQLite `SAVEPOINT` Dry-Run Preview
 
-**Provenance GBNF** ([`crates/assist/src/grammar.rs`](../src/grammar.rs)) restricts typed slots (`money`, `number`, `phone`, `email`, `entity_ref`, `set`) to live handles present in the turn's grounded context. Mid-stream decision `beam=2` (branching at any low-margin decision token `prob < 0.85` via sequence-state checkpoint with zero second prefill) and `AstGuard` reject Locker reads/writes, nesting depth > 1, self-referential transfers (`from == to`), deleted entities, and duplicate numeric handle reuse.
+There is no shadow-world simulator. [`crates/core/src/assist/door.rs`](../../core/src/assist/door.rs) runs one unified `execute_steps` path over real domain command handlers inside `SAVEPOINT assist_preview`, captures typed `CheckError` validation failures ([`check.rs`](../src/check.rs)), row diffs, pre-image digests, and undo records, and rolls back the savepoint.
 
-Rust computes `missing = required \ bound`:
-- Complete bindings -> SQLite `SAVEPOINT` dry-run -> ready Proposal Card (`ready = true`).
-- Missing required slots or `@?*` homonym groups -> interactive Proposal Card (`ready = false`, `Confirm` disabled) with tappable filled/missing pills and quick-tap choices (`AssistChipTapRequest` with `field_name` + `value` updates the card in place in 0 ms and promotes it to `SAVEPOINT`-verified ready).
+When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies pre-image digests against live rows, commits atomically, and marks the touched rows cleanly. If any row moved in the meantime, confirm returns stale and writes nothing.
 
-## 4. SQLite `SAVEPOINT` Dry-Run Preview
+## 4. Locker & Prompt-Injection Confinement
 
-There is no shadow-world simulator. [`crates/core/src/assist/door.rs`](../../core/src/assist/door.rs) runs one unified `execute_steps` path over real domain command handlers inside `SAVEPOINT assist_preview`, captures real validation errors, row diffs, pre-image digests, and undo records, and rolls back the savepoint.
+- **Zero-Width Escaping** ([`escape.rs`](../src/escape.rs)): every vault string and OCR line is escaped before entering a prompt so no control or user-defined special token of the pinned base model survives.
+- **Locker isolation.** Stored Locker values stay out of prompts and transcripts. The [turn engine](../src/turn.rs) routes recognized text requests to `locker.create` or `locker.wall` without a pending write. See the [Chat handoff](../../../.agents/skills/assistant/SKILL.md#locker) for owner-checked Reveal on stored cards.
 
-When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies pre-image digests against live rows, commits atomically, and promotes the touched rows to `[LAST_COMMITTED]`. If any row moved in the meantime, confirm returns `ASSIST_SETTLE_OUTCOME_STALE` and writes nothing.
-
-## 5. Locker & Prompt-Injection Confinement
-
-- **Zero-Width Escaping** ([`crates/assist/src/escape.rs`](../src/escape.rs)): every vault string and OCR line is escaped before entering a prompt so no control or user-defined special token of the pinned base model can survive.
-- **Locker isolation.** Stored Locker values stay out of `CEIX`, prompts and transcripts. The [turn engine](../src/turn.rs) handles recognized text requests without OCR or vision before model generation. It returns `locker.create` or `locker.wall` with no pending write. [AstGuard](../src/ir.rs) blocks Locker queries and writes. See the [Chat handoff](../../../.agents/skills/assistant/SKILL.md#locker) for route handling and owner-checked Reveal on stored cards.
-
-## 6. Cadence-Agnostic Bundles & Embedded Lineage
+## 5. Cadence-Agnostic Bundles & Embedded Lineage
 
 [`crates/assist/model.json`](../model.json) pins `current` and `compatible: []` unified bundles `(base, mmproj, adapter)` indexed on disk by SHA-256 digest:
 
-- **One setup/update flow**: computes `digests(current) \ digests_on_disk` (`0 B` on schema-only changes, ~12–24 MB on adapter updates, ~780 MB on fresh text + vision install).
+- **One setup/update flow**: computes `digests(current) \ digests_on_disk`.
 - **Protocol and catalogue compatibility.** [The drift check](../../xtask/src/assist_drift.rs) rejects protocol mismatches and an adapter trained on a different base. Catalogue-only drift is informational by default and fails with `--strict`. The [lineage check](../src/bundle.rs) compares the recorded training hash with the GGUF header independently of the live catalogue.
 - **Dual-Stamped Lineage**: each adapter stamps `dataset_tag`, `dataset_sha256`, `heldout_tag`, `trained_catalog_hash`, `protocol_hash`, `base_sha256`, `git_commit`, and `seed` into both `model.json` and the `.gguf` header (`centraid.*` keys). `cargo xtask model-pin` and runtime load verify exact equality.
+- **Router preparation.** After the verified bundle pointer is committed, the same engine prepares the static router prefix in the background. Opening Chat can also restore or prepare it. A waiting turn takes over at a completed chunk boundary when the prefix hash and effective adapter mode match. Partial state stays on that engine. Only a complete static prefix is saved to the disk cartridge.
+- **New Chat.** On Unix, a verified load can be reused while the same engine remains loaded and the active pointer, paths and file metadata (device, inode, size, modification and change times) match. Any mismatch, missing metadata or unload requires verification again. A cold process always verifies the files.
 - **Atomic Activation & OS Lifecycle**: free-space check -> resumable `.part` download -> SHA-256 verification -> text/tool + image self-test -> atomic bundle pointer flip -> retain prior working bundle across one cold reopen -> automatic fallback to prior bundle or `(base, mmproj)` at `lora_scale = 0.0`. Weights unload on background OS memory warning (`AssistUnloadRequest`), and cancellation is polled across `mtmd`, prefill, and decode.

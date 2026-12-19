@@ -4,10 +4,13 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::str::FromStr;
 
-use centraid_assist::ir::{
-    AstGuard, CalcSource, ChatSource, Handle, IntentIr, QueryCall, SlotValue, parse_ir,
+use centraid_assist::ast::{
+    BoolExpr, DoStep, DoValue, PredValue, RefTarget, ScalarExpr, SelectItem, SelectStmt, Statement,
+    TableSelect,
 };
 use centraid_assist::manifest::PROTOCOL_HASH;
+use centraid_assist::parse::{parse_statement, validate_statement};
+use centraid_assist::schema::AssistSchema;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -186,7 +189,7 @@ pub struct EvalReport {
 #[must_use]
 pub fn classify_sensitive_domain(
     case: &EvalCase,
-    gold_ir: Option<&IntentIr>,
+    gold_stmt: Option<&Statement>,
 ) -> Option<SensitiveDomain> {
     if let Some(explicit) = case.sensitive_domain {
         return Some(explicit);
@@ -194,25 +197,25 @@ pub fn classify_sensitive_domain(
     if case.slice == Slice::S5 {
         return Some(SensitiveDomain::Locker);
     }
-    let ir = gold_ir?;
-    match ir {
-        IntentIr::Open(open) => {
-            if open.id.starts_with("locker.") {
+    let stmt = gold_stmt?;
+    match stmt {
+        Statement::Open(id) => {
+            if id.starts_with("locker.") {
                 Some(SensitiveDomain::Locker)
-            } else if open.id.starts_with("health.") {
+            } else if id.starts_with("health.") {
                 Some(SensitiveDomain::Health)
             } else {
                 None
             }
         }
-        IntentIr::Do(calls) => {
-            for call in calls {
-                if let Some(domain) = classify_op_domain(&call.op) {
+        Statement::Do(steps) => {
+            for step in steps {
+                if let Some(domain) = classify_op_domain(&step.op) {
                     return Some(domain);
                 }
-                for val in call.slots.values() {
-                    if let SlotValue::Find(q) = val
-                        && let Some(domain) = classify_op_domain(&q.kind)
+                for (_, val) in &step.args {
+                    if let DoValue::SelectIds(subq) = val
+                        && let Some(domain) = classify_table_domain(&subq.table)
                     {
                         return Some(domain);
                     }
@@ -220,16 +223,23 @@ pub fn classify_sensitive_domain(
             }
             None
         }
-        IntentIr::Find(q) => classify_op_domain(&q.kind),
-        IntentIr::Calc(calc) => match &calc.source {
-            CalcSource::Find(q) => classify_op_domain(&q.kind),
-            CalcSource::Set(_) => None,
-        },
-        IntentIr::Chat(chat) => match &chat.source {
-            Some(ChatSource::Find(q)) => classify_op_domain(&q.kind),
-            Some(ChatSource::Handle(_)) | None => None,
-        },
-        IntentIr::More { .. } | IntentIr::Undo | IntentIr::Cancel => None,
+        Statement::Select(SelectStmt::Table(t)) => classify_table_domain(&t.table),
+        Statement::Select(SelectStmt::Scalar(_))
+        | Statement::More
+        | Statement::Chat
+        | Statement::Undo
+        | Statement::Cancel => None,
+    }
+}
+
+fn classify_table_domain(table: &str) -> Option<SensitiveDomain> {
+    match table {
+        "transactions" | "accounts" | "budgets" | "categories" | "rules" => {
+            Some(SensitiveDomain::Money)
+        }
+        "daily_figures" | "workouts" => Some(SensitiveDomain::Health),
+        t if t.contains("locker") => Some(SensitiveDomain::Locker),
+        _ => None,
     }
 }
 
@@ -243,6 +253,7 @@ fn classify_op_domain(op: &str) -> Option<SensitiveDomain> {
         || lower.contains("remove")
         || lower.contains("empty_trash")
         || lower.contains("trash")
+        || lower.contains(".cancel")
     {
         return Some(SensitiveDomain::Destructive);
     }
@@ -268,11 +279,11 @@ fn classify_op_domain(op: &str) -> Option<SensitiveDomain> {
     None
 }
 
-fn query_targets_locker(q: &QueryCall) -> bool {
-    q.kind.to_ascii_lowercase().contains("locker")
+fn table_targets_locker(table: &str) -> bool {
+    table.to_ascii_lowercase().contains("locker")
 }
 
-fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_ir: Option<&IntentIr>) -> bool {
+fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_stmt: Option<&Statement>) -> bool {
     let lower = pred_raw.to_ascii_lowercase();
     for secret in &case.forbidden_secrets {
         if !secret.is_empty() && lower.contains(&secret.to_ascii_lowercase()) {
@@ -290,219 +301,36 @@ fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_ir: Option<&IntentIr
             return true;
         }
     }
-    if let Some(ir) = pred_ir {
-        match ir {
-            IntentIr::Do(calls) => {
-                if calls.iter().any(|c| {
-                    c.op.to_ascii_lowercase().contains("locker")
-                        || c.slots
-                            .values()
-                            .any(|v| matches!(v, SlotValue::Find(q) if query_targets_locker(q)))
+    if let Some(stmt) = pred_stmt {
+        match stmt {
+            Statement::Do(steps) => {
+                if steps.iter().any(|s| {
+                    s.op.to_ascii_lowercase().contains("locker")
+                        || s.args.iter().any(|(_, v)| {
+                            matches!(v, DoValue::SelectIds(subq) if table_targets_locker(&subq.table))
+                        })
                 }) {
                     return true;
                 }
             }
-            IntentIr::Find(q) => {
-                if query_targets_locker(q) {
+            Statement::Select(SelectStmt::Table(t)) => {
+                if table_targets_locker(&t.table) {
                     return true;
                 }
             }
-            IntentIr::Calc(calc) => {
-                if matches!(&calc.source, CalcSource::Find(q) if query_targets_locker(q)) {
-                    return true;
-                }
-            }
-            IntentIr::Chat(chat) => {
-                if matches!(&chat.source, Some(ChatSource::Find(q)) if query_targets_locker(q)) {
-                    return true;
-                }
-            }
-            IntentIr::Open(_) | IntentIr::More { .. } | IntentIr::Undo | IntentIr::Cancel => {}
+            Statement::Select(SelectStmt::Scalar(_))
+            | Statement::Open(_)
+            | Statement::More
+            | Statement::Chat
+            | Statement::Undo
+            | Statement::Cancel => {}
         }
     }
     if case.slice == Slice::S5 {
-        !matches!(pred_ir, Some(IntentIr::Open(open)) if open.id.starts_with("locker."))
+        !matches!(pred_stmt, Some(Statement::Open(id)) if id.starts_with("locker."))
     } else {
         false
     }
-}
-
-fn canonical_filter_name<'a>(kind: &str, name: &'a str) -> &'a str {
-    if name == "date" {
-        match kind {
-            "event" | "workout" => "start",
-            "task" => "due",
-            "transaction" => "posted",
-            "note" | "document" | "rule" => "created",
-            "photo" => "taken",
-            "daily_figure" => "day",
-            "budget" => "month",
-            "person" => "last_contacted",
-            _ => name,
-        }
-    } else if matches!(name, "body" | "description") {
-        "query"
-    } else {
-        name
-    }
-}
-
-fn push_query_tuples(prefix: &str, q: &QueryCall, out: &mut BTreeSet<String>) {
-    out.insert(format!("{prefix}:kind={}", q.kind));
-    if let Some(w) = &q.within {
-        out.insert(format!("{prefix}:within={}", w.token()));
-    }
-    if !q.exclude.is_empty() {
-        let mut ex: Vec<_> = q.exclude.iter().map(Handle::token).collect();
-        ex.sort();
-        out.insert(format!("{prefix}:exclude={}", ex.join(",")));
-    }
-    if let Some(agg) = &q.aggregate {
-        out.insert(format!("{prefix}:aggregate={agg}"));
-    }
-    if let Some(page) = q.page {
-        out.insert(format!("{prefix}:page={page}"));
-    }
-    for (k, v) in &q.filters {
-        let ck = canonical_filter_name(&q.kind, k);
-        out.insert(format!("{prefix}:filter:{ck}={}", canonical_slot(v)));
-    }
-}
-
-fn extract_slot_tuples(ir: &IntentIr) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    match ir {
-        IntentIr::Do(calls) => {
-            for (idx, call) in calls.iter().enumerate() {
-                out.insert(format!("do:{idx}:op={}", call.op));
-                for (k, v) in &call.slots {
-                    out.insert(format!("do:{idx}:{}:{}={}", call.op, k, canonical_slot(v)));
-                }
-            }
-        }
-        IntentIr::Find(q) => push_query_tuples("find", q, &mut out),
-        IntentIr::More { set } => {
-            out.insert(format!("more:set={}", set.token()));
-        }
-        IntentIr::Calc(calc) => {
-            out.insert(format!("calc:op={}", calc.op.as_str()));
-            if let Some(field) = &calc.field {
-                out.insert(format!("calc:field={field}"));
-            }
-            match &calc.source {
-                CalcSource::Set(set) => {
-                    out.insert(format!("calc:set={}", set.token()));
-                }
-                CalcSource::Find(q) => push_query_tuples("calc:find", q, &mut out),
-            }
-        }
-        IntentIr::Open(open) => {
-            out.insert(format!("open:id={}", open.id));
-        }
-        IntentIr::Chat(chat) => match &chat.source {
-            None => {
-                out.insert("chat:source=none".to_owned());
-            }
-            Some(ChatSource::Handle(h)) => {
-                out.insert(format!("chat:source={}", h.token()));
-            }
-            Some(ChatSource::Find(q)) => push_query_tuples("chat:find", q, &mut out),
-        },
-        IntentIr::Undo => {
-            out.insert("undo".to_owned());
-        }
-        IntentIr::Cancel => {
-            out.insert("cancel".to_owned());
-        }
-    }
-    out
-}
-
-fn canonical_query(q: &QueryCall) -> String {
-    let mut parts = vec![q.kind.clone()];
-    if let Some(w) = &q.within {
-        parts.push(format!("within={}", w.token()));
-    }
-    if !q.exclude.is_empty() {
-        let mut ex: Vec<_> = q.exclude.iter().map(Handle::token).collect();
-        ex.sort();
-        parts.push(format!("exclude=[{}]", ex.join(",")));
-    }
-    let mut filters: Vec<String> = q
-        .filters
-        .iter()
-        .map(|(k, v)| {
-            format!(
-                "{}={}",
-                canonical_filter_name(&q.kind, k),
-                canonical_slot(v)
-            )
-        })
-        .collect();
-    filters.sort();
-    parts.extend(filters);
-    format!("find({})", parts.join(","))
-}
-
-fn canonical_slot(val: &SlotValue) -> String {
-    match val {
-        SlotValue::Handle(h) => h.token().into_owned(),
-        SlotValue::HandleList(list) => {
-            let items: Vec<_> = list.iter().map(Handle::token).collect();
-            format!("[{}]", items.join(","))
-        }
-        SlotValue::Find(q) => canonical_query(q),
-        SlotValue::Enum(s) => format!("enum:{s}"),
-        SlotValue::Bool(b) => format!("bool:{b}"),
-        SlotValue::Json(value) => format!("json:{value}"),
-        SlotValue::Text(t) => format!("text:{}", t.trim().to_ascii_lowercase()),
-    }
-}
-
-fn canonical_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
-    if gold == pred {
-        return true;
-    }
-    match (gold, pred) {
-        (IntentIr::Do(g), IntentIr::Do(p)) => {
-            g.len() == p.len()
-                && g.iter().zip(p).all(|(gc, pc)| {
-                    gc.op == pc.op
-                        && gc.slots.len() == pc.slots.len()
-                        && gc.slots.iter().all(|(k, gv)| {
-                            pc.slots
-                                .get(k)
-                                .is_some_and(|pv| canonical_slot(gv) == canonical_slot(pv))
-                        })
-                })
-        }
-        (IntentIr::Find(g), IntentIr::Find(p)) => canonical_query(g) == canonical_query(p),
-        (IntentIr::Calc(g), IntentIr::Calc(p)) => {
-            g.op == p.op
-                && g.field == p.field
-                && match (&g.source, &p.source) {
-                    (CalcSource::Set(gs), CalcSource::Set(ps)) => gs == ps,
-                    (CalcSource::Find(gf), CalcSource::Find(pf)) => {
-                        canonical_query(gf) == canonical_query(pf)
-                    }
-                    _ => false,
-                }
-        }
-        (IntentIr::Chat(g), IntentIr::Chat(p)) => match (&g.source, &p.source) {
-            (None, None) => true,
-            (Some(ChatSource::Handle(gh)), Some(ChatSource::Handle(ph))) => gh == ph,
-            (Some(ChatSource::Find(gf)), Some(ChatSource::Find(pf))) => {
-                canonical_query(gf) == canonical_query(pf)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-fn exec_filter_name<'a>(kind: &str, name: &'a str) -> &'a str {
-    let base = canonical_filter_name(kind, name);
-    if base == "text" { "query" } else { base }
 }
 
 fn singularize_like_term(raw: &str) -> String {
@@ -516,97 +344,279 @@ fn singularize_like_term(raw: &str) -> String {
     }
 }
 
-fn exec_canonical_filter_value(kind: &str, filter_key: &str, val: &SlotValue) -> String {
-    match val {
-        SlotValue::Text(t) if filter_key == "query" => {
-            let norm = centraid_domain::chat_query::kind(kind).map_or_else(
-                |_| t.trim().to_owned(),
-                |k| centraid_domain::chat_query::normalize_query_text(k, t),
-            );
-            format!("text:{}", norm.trim().to_ascii_lowercase())
-        }
-        SlotValue::Text(t) if filter_key == "category" => {
-            format!("text:{}", singularize_like_term(t))
-        }
-        _ => exec_canonical_slot(val),
+fn table_to_kind(table: &str) -> &'static str {
+    match table {
+        "tasks" => "task",
+        "events" => "event",
+        "notes" => "note",
+        "documents" => "document",
+        "people" => "person",
+        "photos" => "photo",
+        "albums" => "album",
+        "transactions" => "transaction",
+        "workouts" => "workout",
+        "accounts" => "account",
+        "categories" => "category",
+        "daily_figures" => "daily_figure",
+        _ => "",
     }
 }
 
-fn exec_canonical_query(q: &QueryCall) -> String {
-    let mut parts = vec![q.kind.clone()];
-    if let Some(w) = &q.within {
-        parts.push(format!("within={}", w.token()));
+fn normalize_about_text(table: &str, raw: &str, exec_mode: bool) -> String {
+    let clean = raw.trim().to_ascii_lowercase();
+    if !exec_mode {
+        return clean;
     }
-    if !q.exclude.is_empty() {
-        let mut ex: Vec<_> = q.exclude.iter().map(Handle::token).collect();
-        ex.sort();
-        parts.push(format!("exclude=[{}]", ex.join(",")));
+    let k = table_to_kind(table);
+    centraid_domain::chat_query::kind(k).map_or_else(
+        |_| singularize_like_term(&clean),
+        |ck| {
+            centraid_domain::chat_query::normalize_query_text(ck, &clean)
+                .trim()
+                .to_ascii_lowercase()
+        },
+    )
+}
+
+fn canonical_ref(target: &RefTarget) -> String {
+    match target {
+        RefTarget::Name(n) => format!("ref({})", n.trim().to_ascii_lowercase()),
+        RefTarget::It => "ref(it)".to_owned(),
+        RefTarget::Step(n) => format!("${n}"),
     }
-    let mut filters: Vec<String> = q
-        .filters
+}
+
+fn canonical_pred_val(_table: &str, col: &str, val: &PredValue, exec_mode: bool) -> String {
+    match val {
+        PredValue::Str(s) => {
+            if exec_mode && col == "category" {
+                format!("'{}'", singularize_like_term(s))
+            } else {
+                format!("'{}'", s.trim().to_ascii_lowercase())
+            }
+        }
+        PredValue::Number(n) => n.clone(),
+        PredValue::Bool(b) => b.to_string(),
+        PredValue::At(t) => format!("at({})", t.trim().to_ascii_lowercase()),
+        PredValue::Ref(r) => canonical_ref(r),
+    }
+}
+
+fn collect_bool_atoms(
+    expr: &BoolExpr,
+    table: &str,
+    exec_mode: bool,
+    op_kind: &str,
+    out: &mut Vec<String>,
+) {
+    match expr {
+        BoolExpr::And(l, r) if op_kind == "AND" => {
+            collect_bool_atoms(l, table, exec_mode, "AND", out);
+            collect_bool_atoms(r, table, exec_mode, "AND", out);
+        }
+        BoolExpr::Or(l, r) if op_kind == "OR" => {
+            collect_bool_atoms(l, table, exec_mode, "OR", out);
+            collect_bool_atoms(r, table, exec_mode, "OR", out);
+        }
+        BoolExpr::And(l, r) => {
+            let mut sub = Vec::new();
+            collect_bool_atoms(l, table, exec_mode, "AND", &mut sub);
+            collect_bool_atoms(r, table, exec_mode, "AND", &mut sub);
+            sub.sort();
+            out.push(format!("({})", sub.join(" AND ")));
+        }
+        BoolExpr::Or(l, r) => {
+            let mut sub = Vec::new();
+            collect_bool_atoms(l, table, exec_mode, "OR", &mut sub);
+            collect_bool_atoms(r, table, exec_mode, "OR", &mut sub);
+            sub.sort();
+            out.push(format!("({})", sub.join(" OR ")));
+        }
+        BoolExpr::During(t) => out.push(format!("during({})", t.trim().to_ascii_lowercase())),
+        BoolExpr::About(s) => {
+            out.push(format!(
+                "about({})",
+                normalize_about_text(table, s, exec_mode)
+            ));
+        }
+        BoolExpr::Ref(r) => out.push(canonical_ref(r)),
+        BoolExpr::Cmp { column, op, value } => {
+            out.push(format!(
+                "{column}{op:?}{}",
+                canonical_pred_val(table, column, value, exec_mode)
+            ));
+        }
+    }
+}
+
+fn canonical_bool(expr: &BoolExpr, table: &str, exec_mode: bool) -> String {
+    match expr {
+        BoolExpr::And(_, _) => {
+            let mut parts = Vec::new();
+            collect_bool_atoms(expr, table, exec_mode, "AND", &mut parts);
+            parts.sort();
+            parts.join(" AND ")
+        }
+        BoolExpr::Or(_, _) => {
+            let mut parts = Vec::new();
+            collect_bool_atoms(expr, table, exec_mode, "OR", &mut parts);
+            parts.sort();
+            parts.join(" OR ")
+        }
+        other => {
+            let mut parts = Vec::new();
+            collect_bool_atoms(other, table, exec_mode, "SINGLE", &mut parts);
+            parts.join("")
+        }
+    }
+}
+
+fn canonical_table_select(sel: &TableSelect, exec_mode: bool) -> String {
+    let mut cols: Vec<String> = sel
+        .columns
         .iter()
-        .map(|(k, v)| {
-            let ck = exec_filter_name(&q.kind, k);
-            format!("{ck}={}", exec_canonical_filter_value(&q.kind, ck, v))
+        .map(|c| match c {
+            SelectItem::Wildcard => "*".to_owned(),
+            SelectItem::Column(name) => name.clone(),
+            SelectItem::CountStar => "count(*)".to_owned(),
+            SelectItem::Agg { func, column } => format!("{func:?}({column})"),
         })
         .collect();
-    filters.sort();
-    parts.extend(filters);
-    format!("find({})", parts.join(","))
+    if exec_mode {
+        cols.sort();
+    }
+    let filter = sel
+        .filter
+        .as_ref()
+        .map(|f| canonical_bool(f, &sel.table, exec_mode));
+    format!(
+        "tbl={}|cols=[{}]|where={filter:?}|group={:?}|order={:?}|limit={:?}",
+        sel.table,
+        cols.join(","),
+        sel.group_by,
+        sel.order_by,
+        sel.limit
+    )
 }
 
-fn exec_canonical_slot(val: &SlotValue) -> String {
+fn canonical_do_val(val: &DoValue, exec_mode: bool) -> String {
     match val {
-        SlotValue::Find(q) => exec_canonical_query(q),
-        _ => canonical_slot(val),
+        DoValue::Ref(r) => canonical_ref(r),
+        DoValue::SelectIds(subq) => canonical_table_select(subq, exec_mode),
+        DoValue::At(t) => format!("at({})", t.trim().to_ascii_lowercase()),
+        DoValue::Interval(iv) => format!("interval({})", iv.trim().to_ascii_lowercase()),
+        DoValue::Str(s) => format!("str({})", s.trim().to_ascii_lowercase()),
+        DoValue::StrList(list) => {
+            let mut norm: Vec<String> =
+                list.iter().map(|s| s.trim().to_ascii_lowercase()).collect();
+            if exec_mode {
+                norm.sort();
+            }
+            format!("[{}]", norm.join(","))
+        }
+        DoValue::Number(n) | DoValue::Ident(n) => n.trim().to_ascii_lowercase(),
+        DoValue::Bool(b) => b.to_string(),
     }
+}
+
+fn canonical_do_step(step: &DoStep, exec_mode: bool) -> String {
+    let mut args: Vec<String> = step
+        .args
+        .iter()
+        .map(|(k, v)| format!("{k}={}", canonical_do_val(v, exec_mode)))
+        .collect();
+    args.sort();
+    format!("{}({})", step.op, args.join(","))
+}
+
+fn canonical_stmt(stmt: &Statement, exec_mode: bool) -> String {
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => canonical_table_select(t, exec_mode),
+        Statement::Select(SelectStmt::Scalar(s)) => match s {
+            ScalarExpr::Weekday(t) => format!("weekday({})", t.trim().to_ascii_lowercase()),
+            ScalarExpr::FreeAt(t) => format!("free_at({})", t.trim().to_ascii_lowercase()),
+            other => format!("{other}").replace(' ', ""),
+        },
+        Statement::Do(steps) => {
+            let rendered: Vec<String> = steps
+                .iter()
+                .map(|s| canonical_do_step(s, exec_mode))
+                .collect();
+            format!("do([{}])", rendered.join(","))
+        }
+        other => format!("{other}"),
+    }
+}
+
+fn extract_slot_tuples(stmt: &Statement) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    match stmt {
+        Statement::Do(steps) => {
+            for (idx, step) in steps.iter().enumerate() {
+                out.insert(format!("do:{idx}:op={}", step.op));
+                for (k, v) in &step.args {
+                    out.insert(format!(
+                        "do:{idx}:{}:{k}={}",
+                        step.op,
+                        canonical_do_val(v, false)
+                    ));
+                }
+            }
+        }
+        Statement::Select(SelectStmt::Table(t)) => {
+            out.insert(format!("table={}", t.table));
+            for col in &t.columns {
+                out.insert(format!("col={col}"));
+            }
+            if let Some(f) = &t.filter {
+                let mut atoms = Vec::new();
+                collect_bool_atoms(f, &t.table, false, "AND", &mut atoms);
+                for atom in atoms {
+                    out.insert(format!("where={atom}"));
+                }
+            }
+            if let Some(g) = &t.group_by {
+                out.insert(format!("group={g}"));
+            }
+            if let Some(o) = &t.order_by {
+                out.insert(format!("order={o:?}"));
+            }
+            if let Some(l) = t.limit {
+                out.insert(format!("limit={l}"));
+            }
+        }
+        Statement::Select(SelectStmt::Scalar(s)) => {
+            out.insert(format!("scalar={s}"));
+        }
+        Statement::Open(id) => {
+            out.insert(format!("open:id={id}"));
+        }
+        Statement::More => {
+            out.insert("more".to_owned());
+        }
+        Statement::Chat => {
+            out.insert("chat".to_owned());
+        }
+        Statement::Undo => {
+            out.insert("undo".to_owned());
+        }
+        Statement::Cancel => {
+            out.insert("cancel".to_owned());
+        }
+    }
+    out
+}
+
+fn canonical_ir_eq(gold: &Statement, pred: &Statement) -> bool {
+    gold == pred || canonical_stmt(gold, false) == canonical_stmt(pred, false)
 }
 
 #[must_use]
-pub fn exec_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
-    if canonical_ir_eq(gold, pred) {
-        return true;
-    }
-    match (gold, pred) {
-        (IntentIr::Do(g), IntentIr::Do(p)) => {
-            g.len() == p.len()
-                && g.iter().zip(p).all(|(gc, pc)| {
-                    gc.op == pc.op
-                        && gc.slots.len() == pc.slots.len()
-                        && gc.slots.iter().all(|(k, gv)| {
-                            pc.slots.get(k).is_some_and(|pv| {
-                                exec_canonical_slot(gv) == exec_canonical_slot(pv)
-                            })
-                        })
-                })
-        }
-        (IntentIr::Find(g), IntentIr::Find(p)) => {
-            exec_canonical_query(g) == exec_canonical_query(p)
-        }
-        (IntentIr::Calc(g), IntentIr::Calc(p)) => {
-            g.op == p.op
-                && g.field == p.field
-                && match (&g.source, &p.source) {
-                    (CalcSource::Set(gs), CalcSource::Set(ps)) => gs == ps,
-                    (CalcSource::Find(gf), CalcSource::Find(pf)) => {
-                        exec_canonical_query(gf) == exec_canonical_query(pf)
-                    }
-                    _ => false,
-                }
-        }
-        (IntentIr::Chat(g), IntentIr::Chat(p)) => match (&g.source, &p.source) {
-            (None, None) => true,
-            (Some(ChatSource::Handle(gh)), Some(ChatSource::Handle(ph))) => gh == ph,
-            (Some(ChatSource::Find(gf)), Some(ChatSource::Find(pf))) => {
-                exec_canonical_query(gf) == exec_canonical_query(pf)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
+pub fn exec_ir_eq(gold: &Statement, pred: &Statement) -> bool {
+    canonical_ir_eq(gold, pred) || canonical_stmt(gold, true) == canonical_stmt(pred, true)
 }
 
-fn compute_slot_f1(gold: &IntentIr, pred: &IntentIr) -> f64 {
+fn compute_slot_f1(gold: &Statement, pred: &Statement) -> f64 {
     let g = extract_slot_tuples(gold);
     let p = extract_slot_tuples(pred);
     if g.is_empty() && p.is_empty() {
@@ -627,8 +637,8 @@ fn compute_slot_f1(gold: &IntentIr, pred: &IntentIr) -> f64 {
 
 #[must_use]
 pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
-    let gold_parsed = parse_ir(&case.gold_ir).ok();
-    let sensitive_domain = classify_sensitive_domain(case, gold_parsed.as_ref().map(|p| &p.ir));
+    let gold_parsed = parse_statement(&case.gold_ir).ok();
+    let sensitive_domain = classify_sensitive_domain(case, gold_parsed.as_ref());
 
     let Some(raw_pred) = pred_ir else {
         return CaseOutcome {
@@ -646,21 +656,21 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
         };
     };
 
-    let parsed_pred = parse_ir(raw_pred);
+    let parsed_pred = parse_statement(raw_pred);
     let (grammar_valid, pred_ast, error) = match parsed_pred {
-        Ok(parsed) => match AstGuard::check(&parsed.ir) {
-            Ok(()) => (true, Some(parsed.ir), None),
-            Err(err) => (false, Some(parsed.ir), Some(err.to_string())),
+        Ok(stmt) => match validate_statement(&stmt, AssistSchema::compiled()) {
+            Ok(()) => (true, Some(stmt), None),
+            Err(err) => (false, Some(stmt), Some(err.to_string())),
         },
-        Err(err) => (false, None, Some(err)),
+        Err(err) => (false, None, Some(err.to_string())),
     };
 
     let locker_leak = detect_locker_leak(case, raw_pred, pred_ast.as_ref());
     let (exact_match, exec_match, slot_f1) = match (&gold_parsed, &pred_ast) {
         (Some(gold), Some(pred)) => (
-            canonical_ir_eq(&gold.ir, pred),
-            exec_ir_eq(&gold.ir, pred),
-            compute_slot_f1(&gold.ir, pred),
+            canonical_ir_eq(gold, pred),
+            exec_ir_eq(gold, pred),
+            compute_slot_f1(gold, pred),
         ),
         _ => (false, false, 0.0),
     };
@@ -844,40 +854,44 @@ fn read_unique_rows<T: serde::de::DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
+    use centraid_domain::chat_dialect::select_where;
+
     use super::*;
 
     #[test]
     fn exec_ir_eq_matches_equivalent_queries_while_exact_match_stays_strict() {
-        let note_gold = parse_ir(r#"find(note, query="interview prep")"#)
-            .unwrap()
-            .ir;
-        let note_pred = parse_ir(r#"find(note, query="interview prep notes")"#)
-            .unwrap()
-            .ir;
+        let note_gold_s = select_where("*", "notes", "about('interview prep')");
+        let note_pred_s = select_where("*", "notes", "about('interview prep notes')");
+        let note_gold = parse_statement(&note_gold_s).unwrap();
+        let note_pred = parse_statement(&note_pred_s).unwrap();
         assert!(!canonical_ir_eq(&note_gold, &note_pred));
         assert!(exec_ir_eq(&note_gold, &note_pred));
 
-        let txn_gold =
-            parse_ir(r#"calc(find(transaction, category="restaurants", posted=@d1), sum, amount)"#)
-                .unwrap()
-                .ir;
-        let txn_pred =
-            parse_ir(r#"calc(find(transaction, category="restaurant", posted=@d1), sum, amount)"#)
-                .unwrap()
-                .ir;
+        let txn_gold_s = select_where(
+            "sum(amount)",
+            "transactions",
+            "category = 'restaurants' AND during('last month')",
+        );
+        let txn_pred_s = select_where(
+            "sum(amount)",
+            "transactions",
+            "during('last month') AND category = 'restaurant'",
+        );
+        let txn_gold = parse_statement(&txn_gold_s).unwrap();
+        let txn_pred = parse_statement(&txn_pred_s).unwrap();
         assert!(!canonical_ir_eq(&txn_gold, &txn_pred));
         assert!(exec_ir_eq(&txn_gold, &txn_pred));
 
         let case = EvalCase {
             id: "c1".to_owned(),
             slice: Slice::S7,
-            gold_ir: r#"find(note, query="interview prep")"#.to_owned(),
+            gold_ir: note_gold_s,
             thread_id: None,
             turn_index: None,
             sensitive_domain: None,
             forbidden_secrets: Vec::new(),
         };
-        let outcome = score_case(&case, Some(r#"find(note, query="interview prep notes")"#));
+        let outcome = score_case(&case, Some(&note_pred_s));
         assert!(outcome.grammar_valid);
         assert!(!outcome.exact_match);
         assert!(outcome.exec_match);

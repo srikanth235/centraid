@@ -1,4 +1,4 @@
-//! Centraid Assist v0 evaluation harness (`S1`–`S12` slices, paired `z >= 2.0` comparison, and
+//! Centraid Assist evaluation harness (`S1`–`S12` slices, paired `z >= 2.0` comparison, and
 //! sensitive-action regression gates).
 
 pub mod compare;
@@ -11,8 +11,7 @@ pub use score::{
     load_predictions_jsonl, score_case, score_predictions,
 };
 
-/// Version tag of the v0 evaluation harness.
-pub const EVAL_PROTOCOL_VERSION: u32 = 0;
+pub const EVAL_PROTOCOL_VERSION: u32 = 1;
 
 /// Only the information a model may see during blind inference.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]

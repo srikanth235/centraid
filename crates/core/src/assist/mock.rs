@@ -5,7 +5,7 @@
 //! | The question holds | The turn |
 //! | --- | --- |
 //! | `remind me to <x>` | proposes a reminder titled `<x>` (a change card) |
-//! | `plumber` | a read that matches no row ("Nothing in your vault answers that.") |
+//! | `plumber` | a read that matches no row ("events · \"plumber\"\n\nNothing in your vault answers that.") |
 //! | `due` | a read of the reminders |
 //! | `weather` | a route no one can read ("I didn’t understand that.") |
 //! | `break the model` | a model failure ("Didn’t finish.") |
@@ -106,25 +106,25 @@ fn route(asked: &str) -> String {
             .trim()
             .trim_end_matches(['.', '?', '!'])
             .chars()
-            .filter(|c| !matches!(c, '"' | '\\'))
+            .filter(|c| !matches!(c, '\'' | '\\'))
             .collect();
         let title = if title.is_empty() {
             "A reminder".to_owned()
         } else {
             title
         };
-        return format!("do(task.add(title=\"{title}\"))");
+        return format!("do(task.add(title='{title}'))");
     }
     if asked.contains("plumber") {
-        return "find(event, title=\"plumber\")".to_owned();
+        return centraid_domain::chat_dialect::select_where("*", "events", "about('plumber')");
     }
     if asked.contains("due") {
-        return "find(task, status=open)".to_owned();
+        return centraid_domain::chat_dialect::select_where("*", "tasks", "status = 'open'");
     }
     if asked.contains("weather") {
         return "no tool fits".to_owned();
     }
-    "chat()".to_owned()
+    "CHAT()".to_owned()
 }
 
 #[cfg(test)]
@@ -141,10 +141,10 @@ mod tests {
     fn each_set_prompt_routes_to_its_turn() {
         assert_eq!(
             route("remind me to bring ana a card."),
-            "do(task.add(title=\"bring ana a card\"))"
+            "do(task.add(title='bring ana a card'))"
         );
-        assert!(route("when did i last see the plumber?").starts_with("find(event"));
-        assert!(route("what is due this week?").starts_with("find(task"));
-        assert_eq!(route("hello"), "chat()");
+        assert!(route("when did i last see the plumber?").contains("FROM events"));
+        assert!(route("what is due this week?").contains("FROM tasks"));
+        assert_eq!(route("hello"), "CHAT()");
     }
 }

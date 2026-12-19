@@ -4,12 +4,14 @@
 //! sleep data, and this month's spending when there is any. An app with nothing is skipped, and the
 //! gaps are filled from the general questions, with the app's name for the line under them.
 
+use centraid_assist::exec::{QueryCall, SlotValue};
 use centraid_assist::state::WORKING_SET_ID_CAP;
+use centraid_assist::turn::StarterRead;
 use centraid_domain::apps::{calendar, entity, health, money};
 use centraid_domain::chat_query::{Filter, Predicate, matched};
 use centraid_domain::read::{Args, door::run_on};
 use centraid_vault::rusqlite::{Connection, params_from_iter};
-use centraid_vault::time::zone::FireZone;
+use centraid_vault::time::zone::{FireZone, parse_wall_iso, wall_weekday};
 use std::collections::BTreeMap;
 
 use crate::words;
@@ -28,6 +30,46 @@ pub struct Starter {
     pub meta: String,
     /// The app it asks about; never Locker.
     pub app: String,
+    read: Option<StarterRead>,
+}
+
+fn read<const N: usize>(kind: &str, fields: [(&str, String); N]) -> StarterRead {
+    StarterRead::Query(QueryCall {
+        kind: kind.to_owned(),
+        filters: fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), SlotValue::Text(value)))
+            .collect(),
+        within: None,
+        exclude: Vec::new(),
+        aggregate: None,
+        page: None,
+    })
+}
+
+fn due_query(day: &str) -> Option<StarterRead> {
+    Some(read(
+        "task",
+        [
+            ("status", "open".to_owned()),
+            ("due_before", centraid_domain::civil::shift_day(day, 1)?),
+        ],
+    ))
+}
+
+fn general_read(app: &str, day: &str) -> Option<StarterRead> {
+    match app {
+        "reminders" => due_query(day),
+        "calendar" => {
+            let offset = (wall_weekday(parse_wall_iso(day)?) + 6) % 7;
+            let start = centraid_domain::civil::shift_day(day, -offset)?;
+            let end = centraid_domain::civil::shift_day(day, 6 - offset)?;
+            Some(read("event", [("start", format!("{start}..{end}"))]))
+        }
+        "people" => Some(read("person", [])),
+        "photos" => Some(read("photo", [("sort", "newest".into())])),
+        _ => None,
+    }
 }
 
 fn app_name(app: &str) -> &'static str {
@@ -77,6 +119,7 @@ fn due(connection: &Connection, zone_name: &str, day: &str) -> Option<Starter> {
             words::starter_due_many().replace("{count}", &count.to_string())
         },
         app: "reminders".to_owned(),
+        read: due_query(day),
     })
 }
 
@@ -119,6 +162,7 @@ fn next_event(
         meta: words::starter_event_meta()
             .replace("{time}", &format!("{:02}:{:02}", wall.hour, wall.minute)),
         app: "calendar".to_owned(),
+        read: Some(read("event", [("id", item.id)])),
     })
 }
 
@@ -139,51 +183,87 @@ fn slept(connection: &Connection, day: &str) -> Option<Starter> {
         &Args::new()
             .text("metric", "sleep_min")
             .text("person", person)
-            .day("from_day", from)
+            .day("from_day", &from)
             .day("to_day", day),
     )
     .ok()?
     .rows
     .into_iter()
     .next()?;
-    (span.days > 0).then(|| Starter {
+    if span.days == 0 {
+        return None;
+    }
+    let seconds = (span.total * 60.0 / span.days as f64).round() as i64;
+    let average = super::said::Said::human_duration_s(seconds).unwrap_or_else(|| "0 min".into());
+    Some(Starter {
         title: words::starter_sleep_title().to_owned(),
         question: words::starter_sleep_question().to_owned(),
         meta: words::starter_sleep_meta().to_owned(),
         app: "health".to_owned(),
+        read: Some(StarterRead::Summary {
+            app: "health".into(),
+            text: format!("Average sleep · {from} – {day}\n\n{average}"),
+        }),
     })
 }
 
-fn spent(connection: &Connection, day: &str) -> Option<Starter> {
-    let rows = run_on(
-        connection,
-        &money::CATEGORY_AMOUNTS,
-        &Args::new()
-            .text("account", "")
-            .text("from_day", format!("{}-01", day.get(..7)?))
-            .text("to_day", day),
-    )
-    .ok()?
-    .rows;
-    let mut spending: BTreeMap<String, i64> = BTreeMap::new();
-    for row in rows.into_iter().filter(|row| row.total_minor < 0) {
-        *spending.entry(row.category).or_default() += -row.total_minor;
+fn spent(connection: &Connection, day: &str, selected: Option<&str>) -> Option<Starter> {
+    let first = format!("{}-01", day.get(..7)?);
+    let args = Args::new()
+        .text("account", "")
+        .text("from_day", &first)
+        .text("to_day", day);
+    let mut page = run_on(connection, &money::CATEGORY_AMOUNTS, &args).ok()?;
+    let mut spending: BTreeMap<&str, i128> = BTreeMap::new();
+    for row in page.rows.iter().filter(|row| row.total_minor < 0) {
+        *spending.entry(&row.category).or_default() -= i128::from(row.total_minor);
     }
     let (top, _) = spending.into_iter().max_by_key(|(_, total)| *total)?;
     let category = run_on(
         connection,
         &money::CATEGORY_BY_ID,
-        &Args::new().text("id", &top),
+        &Args::new().text("id", top),
     )
     .ok()?
     .rows
     .into_iter()
     .next()?;
+    let question = words::starter_spent_question().replace("{category}", &category.title);
+    let read = if selected == Some(&question) {
+        let id = top.to_owned();
+        let mut totals = BTreeMap::<String, (i64, i64)>::new();
+        loop {
+            for row in page
+                .rows
+                .into_iter()
+                .filter(|r| r.category == id && r.total_minor < 0)
+            {
+                let (amount, count) = totals.entry(row.currency).or_default();
+                *amount = amount.checked_sub(row.total_minor)?;
+                *count += 1;
+            }
+            let Some(cursor) = page.next else { break };
+            page = run_on(
+                connection,
+                &money::CATEGORY_AMOUNTS,
+                &args.clone().after(cursor),
+            )
+            .ok()?;
+        }
+        let amount = super::query::sum_per_currency(totals, false, false);
+        Some(StarterRead::Summary {
+            app: "money".into(),
+            text: format!("{} · {first} – {day}\n\n{amount}", category.title),
+        })
+    } else {
+        None
+    };
     Some(Starter {
-        question: words::starter_spent_question().replace("{category}", &category.title),
+        question,
         title: category.title,
         meta: words::starter_spent_meta().to_owned(),
         app: "money".to_owned(),
+        read,
     })
 }
 
@@ -191,14 +271,36 @@ fn spent(connection: &Connection, day: &str) -> Option<Starter> {
 /// general questions up to [`STARTERS`].
 #[must_use]
 pub fn starters(connection: &Connection, now_ms: i64, zone_name: &str) -> Vec<Starter> {
+    build(connection, now_ms, zone_name, None)
+}
+
+pub(super) fn resolve(
+    connection: &Connection,
+    now_ms: i64,
+    zone_name: &str,
+    question: &str,
+) -> Option<StarterRead> {
+    build(connection, now_ms, zone_name, Some(question))
+        .into_iter()
+        .find(|s| s.question == question)?
+        .read
+}
+
+fn build(
+    connection: &Connection,
+    now_ms: i64,
+    zone_name: &str,
+    selected: Option<&str>,
+) -> Vec<Starter> {
     let mut out = Vec::new();
-    if let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) {
-        let (day, from, to) = super::super::device::widget::day_parts(&zone, now_ms);
-        out.extend(due(connection, zone_name, &day));
-        out.extend(next_event(connection, &zone, &day, (from, to), now_ms));
-        out.extend(slept(connection, &day));
-        out.extend(spent(connection, &day));
-    }
+    let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) else {
+        return out;
+    };
+    let (day, from, to) = super::super::device::widget::day_parts(&zone, now_ms);
+    out.extend(due(connection, zone_name, &day));
+    out.extend(next_event(connection, &zone, &day, (from, to), now_ms));
+    out.extend(slept(connection, &day));
+    out.extend(spent(connection, &day, selected));
     for general in centraid_assist::suggest::general(STARTERS * 2) {
         if out.len() >= STARTERS {
             break;
@@ -208,6 +310,7 @@ pub fn starters(connection: &Connection, now_ms: i64, zone_name: &str) -> Vec<St
                 title: general.text.clone(),
                 question: general.text,
                 meta: app_name(&general.app).to_owned(),
+                read: general_read(&general.app, &day),
                 app: general.app,
             });
         }

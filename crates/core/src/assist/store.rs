@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::result::Card;
+use centraid_assist::result::{CARD_CAP, Card, Chip, ChipKind};
 use centraid_assist::state::{RecentTurn, SessionState, TurnContextCheckpoint};
 use centraid_vault::commands::CommandStatus;
 
@@ -69,6 +69,8 @@ pub struct Reopened {
     pub state: SessionState,
     pub scope: Option<String>,
     pub title: String,
+    pub last_assistant_ordinal: Option<i64>,
+    pub last_card_count: usize,
 }
 
 pub(crate) fn wire_reason(
@@ -109,6 +111,46 @@ pub fn encode_checkpoint(checkpoint: &TurnContextCheckpoint) -> Option<String> {
 #[must_use]
 pub fn decode_checkpoint(bytes: &[u8]) -> Option<TurnContextCheckpoint> {
     serde_json::from_slice(bytes).ok()
+}
+
+/// Builds a `[Show more]` chip for a reopened session state whose active working set has more rows.
+#[must_use]
+pub fn reopened_show_more_chip(state: &SessionState, shown_cards: usize) -> Option<Chip> {
+    if shown_cards == 0 {
+        return None;
+    }
+    let set = centraid_assist::turn::active_page_set(state)?;
+    let remaining = usize::try_from(set.total_count)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(shown_cards);
+    if remaining == 0 {
+        return None;
+    }
+    let next = remaining.min(CARD_CAP);
+    let label = if next == 1 {
+        "Show 1 more result".to_owned()
+    } else {
+        format!("Show {next} more results")
+    };
+    Some(Chip {
+        id: centraid_assist::turn::page_chip_id(set),
+        label,
+        kind: ChipKind::ShowMore,
+        payload: set.handle.clone(),
+    })
+}
+
+/// Builds `(chip_id, label)` from stored `thread.turn_context` bytes for the UI before live session start.
+#[must_use]
+pub fn stored_show_more_chip(
+    turn_context: Option<&[u8]>,
+    shown_cards: usize,
+) -> Option<(String, String)> {
+    let bytes = turn_context?;
+    let checkpoint = decode_checkpoint(bytes)?;
+    let state = SessionState::from_checkpoint(checkpoint);
+    let chip = reopened_show_more_chip(&state, shown_cards)?;
+    Some((chip.id, chip.label))
 }
 
 /// Encodes a small JPEG thumbnail `data:` URI from decoded RGB pixels.
@@ -381,6 +423,8 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
         let Some(stored) = vault.resume_thread(thread_id)? else {
             return Ok(None);
         };
+        let last_assistant_ordinal = stored.last_answered_ordinal;
+        let last_card_count = stored.last_answered_cards;
         let scope = stored
             .thread
             .scope_app
@@ -408,6 +452,8 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
             state,
             scope,
             title: stored.thread.title,
+            last_assistant_ordinal,
+            last_card_count,
         }))
     })
 }

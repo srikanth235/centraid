@@ -1,0 +1,1166 @@
+use centraid_domain::chat_dialect::SELECT_KW;
+use thiserror::Error;
+
+use crate::ast::{
+    AggFunc, ArithExpr, ArithOp, BoolExpr, CmpOp, DoStep, DoValue, OrderSpec, PredValue, RefTarget,
+    ScalarExpr, SelectItem, SelectStmt, SortDir, Statement, TableSelect,
+};
+use crate::schema::{AssistSchema, ColType, supports_bulk_subquery};
+use crate::temporal::{IntervalSpec, TemporalSpec};
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    #[error("unexpected end of input")]
+    Eof,
+    #[error("unexpected token `{found}` at byte {pos}, expected {expected}")]
+    Unexpected {
+        pos: usize,
+        found: String,
+        expected: String,
+    },
+    #[error("schema error: {0}")]
+    Schema(String),
+}
+
+pub(crate) fn calculation(text: &str) -> Option<ScalarExpr> {
+    if text.len() > 96 {
+        return None;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    let question = lower.strip_suffix('?').unwrap_or(&lower).trim();
+    let body = ["what is ", "what's ", "calculate "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .unwrap_or(question);
+    let expression = body.replace('×', "*").replace('÷', "/").replace('−', "-");
+    let parse = |input: &str| {
+        if !input
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b" .+-*/()".contains(&b))
+        {
+            return None;
+        }
+        for number in input.split(|c: char| !c.is_ascii_digit() && c != '.') {
+            if number.len() > 16
+                || number
+                    .split_once('.')
+                    .is_some_and(|(_, f)| f.len() > 6 || f.is_empty())
+            {
+                return None;
+            }
+        }
+        let mut parser = Parser::new(input);
+        let expr = parser.parse_arith_expr().ok()?;
+        parser.skip_ws();
+        parser.is_eof().then_some(expr)
+    };
+    if let Some((part, whole)) = expression
+        .split_once("% of ")
+        .or_else(|| expression.split_once(" percent of "))
+    {
+        let (part, whole) = (parse(part)?, parse(whole)?);
+        if !matches!(
+            (&part, &whole),
+            (ArithExpr::Number(_), ArithExpr::Number(_))
+        ) {
+            return None;
+        }
+        return Some(ScalarExpr::Percent {
+            part: Box::new(part),
+            whole: Box::new(whole),
+        });
+    }
+    if !body.contains(['÷', '−'])
+        && !expression.contains(['+', '*'])
+        && !expression.contains(" - ")
+        && !expression.contains(" / ")
+        && !question.starts_with("calculate ")
+    {
+        return None;
+    }
+    let expr = parse(&expression)?;
+    matches!(expr, ArithExpr::Binary { .. }).then_some(ScalarExpr::Arith(expr))
+}
+
+pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
+    let mut p = Parser::new(input);
+    let stmt = p.parse_statement()?;
+    p.skip_ws();
+    if !p.is_eof() {
+        return Err(ParseError::Unexpected {
+            pos: p.pos,
+            found: p.rest().to_owned(),
+            expected: "end of statement".to_owned(),
+        });
+    }
+    Ok(stmt)
+}
+
+pub fn validate_statement(stmt: &Statement, schema: &AssistSchema) -> Result<(), ParseError> {
+    match stmt {
+        Statement::Select(SelectStmt::Scalar(scalar)) => validate_scalar(scalar),
+        Statement::Select(SelectStmt::Table(table_sel)) => validate_table_select(table_sel, schema),
+        Statement::Do(steps) => {
+            if steps.is_empty() || steps.len() > 3 {
+                return Err(ParseError::Schema(
+                    "do() requires between 1 and 3 steps".to_owned(),
+                ));
+            }
+            for (idx, step) in steps.iter().enumerate() {
+                validate_do_step(step, idx, schema)?;
+            }
+            Ok(())
+        }
+        Statement::Open(id) => {
+            if schema.guides.iter().any(|g| g.id == *id) {
+                Ok(())
+            } else {
+                Err(ParseError::Schema(format!("unknown guide `{id}`")))
+            }
+        }
+        Statement::More | Statement::Chat | Statement::Undo | Statement::Cancel => Ok(()),
+    }
+}
+
+fn validate_scalar(scalar: &ScalarExpr) -> Result<(), ParseError> {
+    match scalar {
+        ScalarExpr::Weekday(t) | ScalarExpr::FreeAt(t) => {
+            TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
+            Ok(())
+        }
+        ScalarExpr::Percent { .. } | ScalarExpr::Arith(_) => Ok(()),
+    }
+}
+
+fn validate_table_select(sel: &TableSelect, schema: &AssistSchema) -> Result<(), ParseError> {
+    let table = schema
+        .table(&sel.table)
+        .ok_or_else(|| ParseError::Schema(format!("unknown table `{}`", sel.table)))?;
+
+    for item in &sel.columns {
+        match item {
+            SelectItem::Wildcard | SelectItem::CountStar => {}
+            SelectItem::Column(col) => {
+                if !table.columns.iter().any(|c| c.name == *col) {
+                    return Err(ParseError::Schema(format!(
+                        "unknown column `{col}` on `{}`",
+                        table.name
+                    )));
+                }
+            }
+            SelectItem::Agg { column, .. } => {
+                let cdef = table
+                    .columns
+                    .iter()
+                    .find(|c| c.name == *column)
+                    .ok_or_else(|| {
+                        ParseError::Schema(format!("unknown column `{column}` on `{}`", table.name))
+                    })?;
+                if !cdef.ty.is_aggregatable() && cdef.ty != ColType::Date {
+                    return Err(ParseError::Schema(format!(
+                        "column `{column}` on `{}` cannot be aggregated",
+                        table.name
+                    )));
+                }
+            }
+        }
+    }
+
+    if let Some(cond) = &sel.filter {
+        validate_bool_expr(cond, table)?;
+    }
+
+    if let Some(g) = &sel.group_by {
+        let cdef = table.columns.iter().find(|c| c.name == *g).ok_or_else(|| {
+            ParseError::Schema(format!("unknown GROUP BY `{g}` on `{}`", table.name))
+        })?;
+        if !cdef.ty.is_groupable() {
+            return Err(ParseError::Schema(format!(
+                "column `{g}` on `{}` is not groupable",
+                table.name
+            )));
+        }
+    }
+
+    if let Some(o) = &sel.order_by {
+        let cdef = table
+            .columns
+            .iter()
+            .find(|c| c.name == o.column)
+            .ok_or_else(|| {
+                ParseError::Schema(format!(
+                    "unknown ORDER BY `{}` on `{}`",
+                    o.column, table.name
+                ))
+            })?;
+        if !cdef.ty.is_sortable() {
+            return Err(ParseError::Schema(format!(
+                "column `{}` on `{}` is not sortable",
+                o.column, table.name
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Result<(), ParseError> {
+    match expr {
+        BoolExpr::During(t) => {
+            if table.primary_date.is_none() {
+                return Err(ParseError::Schema(format!(
+                    "table `{}` has no primary date for during()",
+                    table.name
+                )));
+            }
+            TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
+            Ok(())
+        }
+        BoolExpr::About(_) => {
+            if !table.searchable {
+                return Err(ParseError::Schema(format!(
+                    "table `{}` does not support about()",
+                    table.name
+                )));
+            }
+            Ok(())
+        }
+        BoolExpr::Ref(r) => {
+            if matches!(r, RefTarget::Step(_)) {
+                return Err(ParseError::Schema(format!(
+                    "step ref not valid in {SELECT_KW}"
+                )));
+            }
+            Ok(())
+        }
+        BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
+            validate_bool_expr(a, table)?;
+            validate_bool_expr(b, table)
+        }
+        BoolExpr::Cmp { column, op, value } => {
+            let cdef = table
+                .columns
+                .iter()
+                .find(|c| c.name == *column)
+                .ok_or_else(|| {
+                    ParseError::Schema(format!("unknown column `{column}` on `{}`", table.name))
+                })?;
+            match (cdef.ty, value) {
+                (ColType::Enum(allowed), PredValue::Str(v)) => {
+                    if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
+                        return Err(ParseError::Schema(format!(
+                            "enum `{column}` only supports = or !="
+                        )));
+                    }
+                    if !allowed.contains(&v.as_str()) {
+                        return Err(ParseError::Schema(format!(
+                            "invalid enum value `{v}` for `{}.{column}`",
+                            table.name
+                        )));
+                    }
+                    Ok(())
+                }
+                (ColType::Bool, PredValue::Bool(_)) => {
+                    if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
+                        return Err(ParseError::Schema("bool only supports = or !=".to_owned()));
+                    }
+                    Ok(())
+                }
+                (ColType::Date, PredValue::At(t)) => {
+                    TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
+                    Ok(())
+                }
+                (ColType::Number | ColType::Money, PredValue::Number(_)) => Ok(()),
+                (ColType::Money, PredValue::Str(_)) => Ok(()),
+                (ColType::Text, PredValue::Str(_)) if matches!(op, CmpOp::Eq | CmpOp::Ne) => Ok(()),
+                (ColType::LinkRef(_), PredValue::Ref(_)) if matches!(op, CmpOp::Eq) => Ok(()),
+                _ => Err(ParseError::Schema(format!(
+                    "incompatible predicate value `{value}` for column `{}.{column}`",
+                    table.name
+                ))),
+            }
+        }
+    }
+}
+
+fn validate_do_step(
+    step: &DoStep,
+    step_idx: usize,
+    schema: &AssistSchema,
+) -> Result<(), ParseError> {
+    let card = schema
+        .action(&step.op)
+        .ok_or_else(|| ParseError::Schema(format!("unknown action `{}`", step.op)))?;
+
+    let mut seen_keys = std::collections::BTreeSet::new();
+    for (arg_name, val) in &step.args {
+        if !seen_keys.insert(arg_name.as_str()) {
+            return Err(ParseError::Schema(format!(
+                "duplicate field `{arg_name}` on `{}`",
+                card.op
+            )));
+        }
+        let Some(field) = card.fields.iter().find(|f| f.name == *arg_name) else {
+            return Err(ParseError::Schema(format!(
+                "unknown field `{arg_name}` on `{}`",
+                card.op
+            )));
+        };
+        match val {
+            DoValue::At(t) => {
+                TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
+            }
+            DoValue::Interval(iv) => {
+                IntervalSpec::parse(iv).map_err(|e| ParseError::Schema(e.to_string()))?;
+            }
+            DoValue::Ref(RefTarget::Step(n)) => {
+                if usize::from(*n) == 0 || usize::from(*n) > step_idx {
+                    return Err(ParseError::Schema(format!(
+                        "invalid step reference `${n}` in step {}",
+                        step_idx + 1
+                    )));
+                }
+            }
+            DoValue::SelectIds(sel) => {
+                if !supports_bulk_subquery(&card.op) {
+                    return Err(ParseError::Schema(format!(
+                        "action `{}` does not accept {SELECT_KW} subquery",
+                        card.op
+                    )));
+                }
+                validate_table_select(sel, schema)?;
+            }
+            DoValue::Ident(enum_val) => {
+                if let crate::manifest::FieldType::Enum(vals) = &field.field_type
+                    && !vals.iter().any(|v| v == enum_val)
+                {
+                    return Err(ParseError::Schema(format!(
+                        "invalid enum `{enum_val}` on `{}.{arg_name}`",
+                        card.op
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let is_task_due_only =
+        card.op == "task.add" && seen_keys.len() == 1 && seen_keys.contains("due");
+    if !is_task_due_only {
+        for req in card.fields.iter().filter(|f| f.required) {
+            if !seen_keys.contains(req.name.as_str()) {
+                return Err(ParseError::Schema(format!(
+                    "missing required field `{}` on `{}`",
+                    req.name, card.op
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Parser<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { src, pos: 0 }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    fn is_eof(&self) -> bool {
+        self.pos >= self.src.len()
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(b) = self.src.as_bytes().get(self.pos) {
+            if b.is_ascii_whitespace() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn starts_with_ci_kw(&self, kw: &str) -> bool {
+        let rest = self.rest().as_bytes();
+        let kw_b = kw.as_bytes();
+        let Some(head) = rest.get(..kw_b.len()) else {
+            return false;
+        };
+        if !head.eq_ignore_ascii_case(kw_b) {
+            return false;
+        }
+        rest.get(kw_b.len())
+            .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+    }
+
+    fn eat_kw(&mut self, kw: &str) -> bool {
+        self.skip_ws();
+        if self.starts_with_ci_kw(kw) {
+            self.pos += kw.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn eat_char(&mut self, ch: char) -> bool {
+        self.skip_ws();
+        if self.rest().starts_with(ch) {
+            self.pos += ch.len_utf8();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_char(&mut self, ch: char) -> Result<(), ParseError> {
+        self.skip_ws();
+        if self.rest().starts_with(ch) {
+            self.pos += ch.len_utf8();
+            Ok(())
+        } else {
+            Err(self.err(&format!("'{ch}'")))
+        }
+    }
+
+    fn expect_kw(&mut self, kw: &str) -> Result<(), ParseError> {
+        if self.eat_kw(kw) {
+            Ok(())
+        } else {
+            Err(self.err(kw))
+        }
+    }
+
+    fn err(&self, expected: &str) -> ParseError {
+        if self.is_eof() {
+            ParseError::Eof
+        } else {
+            let snippet: String = self.rest().chars().take(24).collect();
+            ParseError::Unexpected {
+                pos: self.pos,
+                found: snippet,
+                expected: expected.to_owned(),
+            }
+        }
+    }
+
+    fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        self.skip_ws();
+        if self.starts_with_ci_kw(SELECT_KW) {
+            Ok(Statement::Select(self.parse_select()?))
+        } else if self.starts_with_ci_kw("do") {
+            Ok(Statement::Do(self.parse_do()?))
+        } else if self.starts_with_ci_kw("OPEN") {
+            self.eat_kw("OPEN");
+            self.expect_char('(')?;
+            let id = self.parse_double_str()?;
+            self.expect_char(')')?;
+            Ok(Statement::Open(id))
+        } else if self.starts_with_ci_kw("MORE") {
+            self.eat_kw("MORE");
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            Ok(Statement::More)
+        } else if self.starts_with_ci_kw("CHAT") {
+            self.eat_kw("CHAT");
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            Ok(Statement::Chat)
+        } else if self.starts_with_ci_kw("UNDO") {
+            self.eat_kw("UNDO");
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            Ok(Statement::Undo)
+        } else if self.starts_with_ci_kw("CANCEL") {
+            self.eat_kw("CANCEL");
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            Ok(Statement::Cancel)
+        } else {
+            Err(self.err(&format!(
+                "{SELECT_KW}, do, OPEN, MORE, CHAT, UNDO, or CANCEL"
+            )))
+        }
+    }
+
+    fn parse_select(&mut self) -> Result<SelectStmt, ParseError> {
+        self.expect_kw(SELECT_KW)?;
+        self.skip_ws();
+
+        if self.starts_with_ci_kw("weekday") {
+            self.eat_kw("weekday");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(SelectStmt::Scalar(ScalarExpr::Weekday(t)));
+        }
+        if self.starts_with_ci_kw("free_at") {
+            self.eat_kw("free_at");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(SelectStmt::Scalar(ScalarExpr::FreeAt(t)));
+        }
+
+        let save = self.pos;
+        if let Ok(arith) = self.parse_arith_expr() {
+            self.skip_ws();
+            if !self.starts_with_ci_kw("FROM") && self.is_eof() {
+                if let ArithExpr::PercentOf { part, whole } = arith {
+                    return Ok(SelectStmt::Scalar(ScalarExpr::Percent { part, whole }));
+                }
+                return Ok(SelectStmt::Scalar(ScalarExpr::Arith(arith)));
+            }
+        }
+        self.pos = save;
+
+        let table_sel = self.parse_table_select_body()?;
+        Ok(SelectStmt::Table(Box::new(table_sel)))
+    }
+
+    fn parse_table_select_body(&mut self) -> Result<TableSelect, ParseError> {
+        let mut columns = Vec::new();
+        loop {
+            columns.push(self.parse_select_item()?);
+            if !self.eat_char(',') {
+                break;
+            }
+        }
+        self.expect_kw("FROM")?;
+        let table = self.parse_ident()?;
+        let filter = if self.eat_kw("WHERE") {
+            Some(self.parse_or_expr()?)
+        } else {
+            None
+        };
+        let group_by = if self.eat_kw("GROUP") {
+            self.expect_kw("BY")?;
+            Some(self.parse_ident()?)
+        } else {
+            None
+        };
+        let order_by = if self.eat_kw("ORDER") {
+            self.expect_kw("BY")?;
+            let col = self.parse_ident()?;
+            let dir = if self.eat_kw("DESC") {
+                SortDir::Desc
+            } else {
+                let _ = self.eat_kw("ASC");
+                SortDir::Asc
+            };
+            Some(OrderSpec { column: col, dir })
+        } else {
+            None
+        };
+        let limit = if self.eat_kw("LIMIT") {
+            let num = self.parse_uint()?;
+            Some(num)
+        } else {
+            None
+        };
+        Ok(TableSelect {
+            columns,
+            table,
+            filter,
+            group_by,
+            order_by,
+            limit,
+        })
+    }
+
+    fn parse_select_item(&mut self) -> Result<SelectItem, ParseError> {
+        self.skip_ws();
+        if self.eat_char('*') {
+            return Ok(SelectItem::Wildcard);
+        }
+        let ident = self.parse_ident()?;
+        self.skip_ws();
+        if self.eat_char('(') {
+            self.skip_ws();
+            if ident.eq_ignore_ascii_case("count") && self.eat_char('*') {
+                self.expect_char(')')?;
+                return Ok(SelectItem::CountStar);
+            }
+            let func = match ident.to_ascii_lowercase().as_str() {
+                "sum" => AggFunc::Sum,
+                "avg" => AggFunc::Avg,
+                "min" => AggFunc::Min,
+                "max" => AggFunc::Max,
+                _ => {
+                    return Err(ParseError::Unexpected {
+                        pos: self.pos,
+                        found: ident,
+                        expected: "count, sum, avg, min, or max".to_owned(),
+                    });
+                }
+            };
+            let col = self.parse_ident()?;
+            self.expect_char(')')?;
+            Ok(SelectItem::Agg { func, column: col })
+        } else {
+            Ok(SelectItem::Column(ident))
+        }
+    }
+
+    fn parse_or_expr(&mut self) -> Result<BoolExpr, ParseError> {
+        let mut lhs = self.parse_and_expr()?;
+        while self.eat_kw("OR") {
+            let rhs = self.parse_and_expr()?;
+            lhs = BoolExpr::Or(Box::new(lhs), Box::new(rhs));
+        }
+        Ok(lhs)
+    }
+
+    fn parse_and_expr(&mut self) -> Result<BoolExpr, ParseError> {
+        let mut lhs = self.parse_bool_atom()?;
+        while self.eat_kw("AND") {
+            let rhs = self.parse_bool_atom()?;
+            lhs = BoolExpr::And(Box::new(lhs), Box::new(rhs));
+        }
+        Ok(lhs)
+    }
+
+    fn parse_bool_atom(&mut self) -> Result<BoolExpr, ParseError> {
+        self.skip_ws();
+        if self.eat_char('(') {
+            let inner = self.parse_or_expr()?;
+            self.expect_char(')')?;
+            return Ok(inner);
+        }
+        if self.starts_with_ci_kw("during") {
+            self.eat_kw("during");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(BoolExpr::During(t));
+        }
+        if self.starts_with_ci_kw("about") {
+            self.eat_kw("about");
+            self.expect_char('(')?;
+            let m = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(BoolExpr::About(m));
+        }
+        if self.starts_with_ci_kw("ref") {
+            let r = self.parse_ref_target()?;
+            return Ok(BoolExpr::Ref(r));
+        }
+
+        let col = self.parse_ident()?;
+        let op = self.parse_cmp_op()?;
+        let val = self.parse_pred_value()?;
+        Ok(BoolExpr::Cmp {
+            column: col,
+            op,
+            value: val,
+        })
+    }
+
+    fn parse_cmp_op(&mut self) -> Result<CmpOp, ParseError> {
+        self.skip_ws();
+        let rest = self.rest();
+        if rest.starts_with("!=") {
+            self.pos += 2;
+            Ok(CmpOp::Ne)
+        } else if rest.starts_with("<=") {
+            self.pos += 2;
+            Ok(CmpOp::Le)
+        } else if rest.starts_with(">=") {
+            self.pos += 2;
+            Ok(CmpOp::Ge)
+        } else if rest.starts_with('=') {
+            self.pos += 1;
+            Ok(CmpOp::Eq)
+        } else if rest.starts_with('<') {
+            self.pos += 1;
+            Ok(CmpOp::Lt)
+        } else if rest.starts_with('>') {
+            self.pos += 1;
+            Ok(CmpOp::Gt)
+        } else {
+            Err(self.err("comparison operator"))
+        }
+    }
+
+    fn parse_pred_value(&mut self) -> Result<PredValue, ParseError> {
+        self.skip_ws();
+        if self.starts_with_ci_kw("at") {
+            self.eat_kw("at");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            Ok(PredValue::At(t))
+        } else if self.starts_with_ci_kw("ref") {
+            Ok(PredValue::Ref(self.parse_ref_target()?))
+        } else if self.eat_kw("true") {
+            Ok(PredValue::Bool(true))
+        } else if self.eat_kw("false") {
+            Ok(PredValue::Bool(false))
+        } else if self.rest().starts_with('\'') {
+            Ok(PredValue::Str(self.parse_single_str()?))
+        } else {
+            Ok(PredValue::Number(self.parse_number_lit()?))
+        }
+    }
+
+    fn parse_ref_target(&mut self) -> Result<RefTarget, ParseError> {
+        self.expect_kw("ref")?;
+        self.expect_char('(')?;
+        self.skip_ws();
+        let target = if self.eat_kw("it") {
+            RefTarget::It
+        } else {
+            RefTarget::Name(self.parse_single_str()?)
+        };
+        self.expect_char(')')?;
+        Ok(target)
+    }
+
+    fn parse_arith_expr(&mut self) -> Result<ArithExpr, ParseError> {
+        let mut lhs = self.parse_arith_term()?;
+        loop {
+            if self.eat_char('+') {
+                let rhs = self.parse_arith_term()?;
+                lhs = ArithExpr::Binary {
+                    op: ArithOp::Add,
+                    left: Box::new(lhs),
+                    right: Box::new(rhs),
+                };
+            } else if self.eat_char('-') {
+                let rhs = self.parse_arith_term()?;
+                lhs = ArithExpr::Binary {
+                    op: ArithOp::Sub,
+                    left: Box::new(lhs),
+                    right: Box::new(rhs),
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_arith_term(&mut self) -> Result<ArithExpr, ParseError> {
+        let mut lhs = self.parse_arith_factor()?;
+        loop {
+            if self.eat_char('*') {
+                let rhs = self.parse_arith_factor()?;
+                lhs = ArithExpr::Binary {
+                    op: ArithOp::Mul,
+                    left: Box::new(lhs),
+                    right: Box::new(rhs),
+                };
+            } else if self.eat_char('/') {
+                let rhs = self.parse_arith_factor()?;
+                lhs = ArithExpr::Binary {
+                    op: ArithOp::Div,
+                    left: Box::new(lhs),
+                    right: Box::new(rhs),
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_arith_factor(&mut self) -> Result<ArithExpr, ParseError> {
+        self.skip_ws();
+        if self.eat_char('-') {
+            return Ok(ArithExpr::Neg(Box::new(self.parse_arith_factor()?)));
+        }
+        if self.eat_char('(') {
+            let inner = self.parse_arith_expr()?;
+            self.expect_char(')')?;
+            return Ok(inner);
+        }
+        if self.starts_with_ci_kw("percent") {
+            self.eat_kw("percent");
+            self.expect_char('(')?;
+            let part = self.parse_arith_expr()?;
+            self.expect_char(',')?;
+            let whole = self.parse_arith_expr()?;
+            self.expect_char(')')?;
+            return Ok(ArithExpr::PercentOf {
+                part: Box::new(part),
+                whole: Box::new(whole),
+            });
+        }
+        Ok(ArithExpr::Number(self.parse_number_lit()?))
+    }
+
+    fn parse_do(&mut self) -> Result<Vec<DoStep>, ParseError> {
+        self.expect_kw("do")?;
+        self.expect_char('(')?;
+        let mut steps = Vec::new();
+        loop {
+            steps.push(self.parse_do_step()?);
+            if !self.eat_char(',') {
+                break;
+            }
+        }
+        self.expect_char(')')?;
+        Ok(steps)
+    }
+
+    fn parse_do_step(&mut self) -> Result<DoStep, ParseError> {
+        let op = self.parse_op_name()?;
+        self.expect_char('(')?;
+        let mut args = Vec::new();
+        self.skip_ws();
+        if !self.rest().starts_with(')') {
+            loop {
+                let k = self.parse_ident()?;
+                self.expect_char('=')?;
+                let v = self.parse_do_value()?;
+                args.push((k, v));
+                if !self.eat_char(',') {
+                    break;
+                }
+            }
+        }
+        self.expect_char(')')?;
+        Ok(DoStep { op, args })
+    }
+
+    fn parse_do_value(&mut self) -> Result<DoValue, ParseError> {
+        self.skip_ws();
+        if self.starts_with_ci_kw("ref") {
+            return Ok(DoValue::Ref(self.parse_ref_target()?));
+        }
+        if self.rest().starts_with('$') {
+            self.pos += 1;
+            let n = self.parse_uint()?;
+            let step = u8::try_from(n).map_err(|_| self.err("small step ref"))?;
+            return Ok(DoValue::Ref(RefTarget::Step(step)));
+        }
+        if self.eat_char('(') {
+            self.expect_kw(SELECT_KW)?;
+            let sel = self.parse_table_select_body()?;
+            self.expect_char(')')?;
+            return Ok(DoValue::SelectIds(Box::new(sel)));
+        }
+        if self.starts_with_ci_kw("at") {
+            self.eat_kw("at");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(DoValue::At(t));
+        }
+        if self.starts_with_ci_kw("interval") {
+            self.eat_kw("interval");
+            let iv = self.parse_single_str()?;
+            return Ok(DoValue::Interval(iv));
+        }
+        if self.eat_char('[') {
+            let mut items = Vec::new();
+            self.skip_ws();
+            if !self.rest().starts_with(']') {
+                loop {
+                    items.push(self.parse_single_str()?);
+                    if !self.eat_char(',') {
+                        break;
+                    }
+                }
+            }
+            self.expect_char(']')?;
+            return Ok(DoValue::StrList(items));
+        }
+        if self.rest().starts_with('\'') {
+            return Ok(DoValue::Str(self.parse_single_str()?));
+        }
+        if self.rest().starts_with('"') {
+            return Ok(DoValue::Str(self.parse_double_str()?));
+        }
+        if self.eat_kw("true") {
+            return Ok(DoValue::Bool(true));
+        }
+        if self.eat_kw("false") {
+            return Ok(DoValue::Bool(false));
+        }
+        if self
+            .rest()
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_digit() || *b == b'-')
+        {
+            return Ok(DoValue::Number(self.parse_number_lit()?));
+        }
+        Ok(DoValue::Ident(self.parse_do_ident()?))
+    }
+
+    fn parse_do_ident(&mut self) -> Result<String, ParseError> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(b) = self.src.as_bytes().get(self.pos) {
+            if b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'-' | b'/' | b'.' | b'+') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            Err(self.err("identifier"))
+        } else {
+            Ok(self.src[start..self.pos].to_owned())
+        }
+    }
+
+    fn parse_ident(&mut self) -> Result<String, ParseError> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(b) = self.src.as_bytes().get(self.pos) {
+            if b.is_ascii_alphanumeric() || *b == b'_' {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            Err(self.err("identifier"))
+        } else {
+            Ok(self.src[start..self.pos].to_owned())
+        }
+    }
+
+    fn parse_op_name(&mut self) -> Result<String, ParseError> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(b) = self.src.as_bytes().get(self.pos) {
+            if b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'.' | b'/') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            Err(self.err("action name"))
+        } else {
+            Ok(self.src[start..self.pos].to_owned())
+        }
+    }
+
+    fn parse_uint(&mut self) -> Result<u32, ParseError> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(b) = self.src.as_bytes().get(self.pos) {
+            if b.is_ascii_digit() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(self.err("unsigned integer"));
+        }
+        self.src[start..self.pos]
+            .parse::<u32>()
+            .map_err(|_| self.err("u32"))
+    }
+
+    fn parse_number_lit(&mut self) -> Result<String, ParseError> {
+        self.skip_ws();
+        let start = self.pos;
+        if self.rest().starts_with('-') {
+            self.pos += 1;
+        }
+        let digits_start = self.pos;
+        while let Some(b) = self.src.as_bytes().get(self.pos) {
+            if b.is_ascii_digit() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == digits_start {
+            self.pos = start;
+            return Err(self.err("number"));
+        }
+        if self.rest().starts_with('.') {
+            self.pos += 1;
+            while let Some(b) = self.src.as_bytes().get(self.pos) {
+                if b.is_ascii_digit() {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        Ok(self.src[start..self.pos].to_owned())
+    }
+
+    fn parse_single_str(&mut self) -> Result<String, ParseError> {
+        self.expect_char('\'')?;
+        let mut out = String::new();
+        while !self.is_eof() {
+            let ch = self.rest().chars().next().unwrap();
+            self.pos += ch.len_utf8();
+            if ch == '\'' {
+                if self.rest().starts_with('\'') {
+                    self.pos += 1;
+                    out.push('\'');
+                } else {
+                    return Ok(out);
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        Err(ParseError::Eof)
+    }
+
+    fn parse_double_str(&mut self) -> Result<String, ParseError> {
+        self.expect_char('"')?;
+        let mut out = String::new();
+        let mut escaped = false;
+        while !self.is_eof() {
+            let ch = self.rest().chars().next().unwrap();
+            self.pos += ch.len_utf8();
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                return Ok(out);
+            } else {
+                out.push(ch);
+            }
+        }
+        Err(ParseError::Eof)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use centraid_domain::chat_dialect as dialect;
+
+    use super::*;
+
+    #[test]
+    fn only_complete_unambiguous_calculations_are_direct() {
+        for input in [
+            "16 + 9",
+            "What is 12.5% of 200?",
+            "calculate 144/12",
+            "(35 + 15) × 4",
+            "8÷2",
+            "20 percent of 5",
+        ] {
+            assert!(calculation(input).is_some(), "{input}");
+        }
+        for input in [
+            "2026-12-19",
+            "12/05",
+            "2026",
+            "1+2 and add a task",
+            "18% of 50 + 5",
+            "5 +",
+            "0.0000001 * 2",
+            "20% of rent",
+            "1+2; CHAT()",
+            "1..0 + 2",
+        ] {
+            assert!(calculation(input).is_none(), "{input}");
+        }
+    }
+
+    #[test]
+    fn round5_statements_parse_and_validate_against_schema() {
+        let schema = AssistSchema::compiled();
+        let stmts = [
+            dialect::select_where("*", "tasks", "status = 'open' AND during('overdue')"),
+            dialect::select_where(
+                "day, value",
+                "daily_figures",
+                "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
+            ),
+            format!(
+                "{} ORDER BY amount DESC LIMIT 1",
+                dialect::select_where(
+                    "*",
+                    "transactions",
+                    "flow = 'spending' AND during('this year')"
+                )
+            ),
+            format!(
+                "{} GROUP BY category",
+                dialect::select_where(
+                    "category, sum(amount)",
+                    "transactions",
+                    "(about('groceries') OR about('fuel')) AND during('last month')"
+                )
+            ),
+            dialect::select_where("*", "events", "during('day after tomorrow')"),
+            dialect::select_where(
+                "sum(amount)",
+                "transactions",
+                "flow = 'spending' AND about('electricity')",
+            ),
+            dialect::select_scalar("percent(18, 2450)"),
+            "do(event.edit(id=ref('coffee'), starts=at('today 17:00')))".to_owned(),
+            "do(note.append(id=ref('groceries'), items=['milk', 'eggs']))".to_owned(),
+            "do(task.edit(id=ref('dentist call'), shift=interval '2 hours'))".to_owned(),
+            dialect::select_scalar("weekday('christmas')"),
+            "do(entity.trash(id=ref('pick up dry cleaning')))".to_owned(),
+            dialect::select_where("*", "vault", "about('passport')"),
+            dialect::select_scalar("free_at('tomorrow 14:30')"),
+            format!(
+                "do(event.cancel(id={}))",
+                dialect::subquery_ids("events", Some("during('tomorrow')"))
+            ),
+            "do(note.create(title='Packing list'), flag.set/starred(id=$1))".to_owned(),
+            "OPEN(\"locker.wall\")".to_owned(),
+            "CHAT()".to_owned(),
+            "MORE()".to_owned(),
+            "UNDO()".to_owned(),
+            "CANCEL()".to_owned(),
+        ];
+
+        for raw in stmts {
+            let parsed = parse_statement(&raw).unwrap_or_else(|e| panic!("parse {raw}: {e}"));
+            validate_statement(&parsed, schema).unwrap_or_else(|e| panic!("validate {raw}: {e}"));
+            let roundtrip = parsed.to_string();
+            let reparsed =
+                parse_statement(&roundtrip).unwrap_or_else(|e| panic!("reparse {roundtrip}: {e}"));
+            assert_eq!(parsed, reparsed, "{raw}");
+        }
+    }
+
+    #[test]
+    fn invented_columns_and_trap_ops_fail_validation() {
+        let schema = AssistSchema::compiled();
+        for bad in [
+            dialect::select_where("*", "daily_figures", "query = 'christmas'"),
+            "do(reminder.remove(id=ref('dry cleaning')))".to_owned(),
+            "do(reading.add(at=at('06:00')))".to_owned(),
+            "do(note.edit(id=ref('lisbon'), body='new body'))".to_owned(),
+            dialect::select_where("*", "transactions", "flow = 'expense'"),
+            "do(entity.empty_trash(due_only=true, due_only=true))".to_owned(),
+            "do(container.create(title='Tahoe Trip'))".to_owned(),
+            "do(person.save_contact_point(id=ref('Maya'), value='maya@example.org'))".to_owned(),
+            "do(task.add(rule='FREQ=DAILY'))".to_owned(),
+        ] {
+            let parsed = parse_statement(&bad).expect("parses syntactically");
+            assert!(
+                validate_statement(&parsed, schema).is_err(),
+                "expected schema rejection for {bad}"
+            );
+        }
+        for good in [
+            "do(task.add(due=at('tomorrow')))",
+            "do(transaction.add(title='Blue Bottle Coffee', amount=42))",
+        ] {
+            let parsed = parse_statement(good).expect("parses syntactically");
+            validate_statement(&parsed, schema)
+                .unwrap_or_else(|e| panic!("expected validation ok for {good}: {e}"));
+        }
+    }
+}

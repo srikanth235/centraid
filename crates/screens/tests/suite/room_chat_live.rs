@@ -593,7 +593,10 @@ fn finding_nothing_not_understanding_and_failing_each_say_so() {
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let nothing = phone.ask(&shown, "When did I last see the plumber?");
-    assert_eq!(answer(&nothing).text, "Nothing in your vault answers that.");
+    assert_eq!(
+        answer(&nothing).text,
+        "events · \"plumber\"\n\nNothing in your vault answers that."
+    );
 
     let unclear = phone.ask(&nothing, "What is the weather?");
     let said = answer(&unclear);
@@ -1783,4 +1786,67 @@ fn a_change_undone_in_the_live_chat_reopens_as_undone() {
         .expect("receipts");
     assert_eq!(card.steps[0].receipt, "Undone");
     assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
+}
+
+fn chat_with_more_results() -> (Phone, wire::RoomShown) {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    for i in 1..=8 {
+        shown = phone.ask(&shown, &format!("Remind me to inspect document {i}"));
+        let change = answer(&shown).change.expect("preview");
+        let add = action(&change.actions, "Add");
+        shown = phone
+            .tap(shown.instance, &add.selector_id)
+            .shown
+            .pop()
+            .expect("applied");
+    }
+    let shown = phone.ask(&shown, "What is due?");
+    (phone, shown)
+}
+
+#[test]
+fn reopened_chat_does_not_offer_old_results_on_a_new_answer() {
+    let (mut phone, shown) = chat_with_more_results();
+    let _ = phone.ask(&shown, "Tell me a joke");
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let reopened = crate::room_support::open(&phone.handle, &format!("chat/{id}"), true);
+    assert!(
+        answer(&reopened)
+            .reply_chips
+            .iter()
+            .all(|a| !a.label.contains("more"))
+    );
+}
+
+#[test]
+fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
+    use crate::room_support::open;
+    let (phone, _) = chat_with_more_results();
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let msg_before = answer(&reopened);
+    assert_eq!(msg_before.items.len(), 6);
+    let more = action(&msg_before.reply_chips, "Show 2 more results");
+    let after = phone
+        .tap(reopened.instance, &more.selector_id)
+        .shown
+        .pop()
+        .expect("reloaded after stored more");
+    let msg_after = answer(&after);
+    assert_eq!(msg_after.items.len(), 8);
+    assert!(
+        msg_after
+            .reply_chips
+            .iter()
+            .all(|a| !a.label.contains("more")),
+        "Show more chip disappears once all 8 cards are shown: {:?}",
+        msg_after.reply_chips
+    );
 }

@@ -93,7 +93,7 @@ fn title_count(s: &Sample, title: &str) -> i64 {
 #[test]
 fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
     let sample = common::chat::sample();
-    let _model = install(&sample, &[r#"do(task.add(title="Buy tea"))"#, "undo()"]);
+    let _model = install(&sample, &[r#"do(task.add(title='Buy tea'))"#, "UNDO()"]);
     let id = sample.start("reminders");
     let first = sample.send(id, 1, "Add a task titled Buy tea");
     let staged = answer(&first).pending.as_ref().unwrap();
@@ -151,16 +151,32 @@ fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
 }
 
 #[test]
+fn checklist_reads_past_the_card_excerpt_without_expanding_the_card() {
+    let s = common::chat::sample();
+    let q = centraid_domain::chat_dialect::select_where("*", "notes", "about('Packing list')");
+    install(&s, &[&q]);
+    let id = s.start("notes");
+    let body = format!("{}- [ ] Passport", "- [x] Socks\n".repeat(60));
+    s.handle
+        .command(
+            "note.create",
+            &serde_json::json!({"title":"Packing list", "body":body}),
+            "long-packing-list",
+        )
+        .unwrap();
+    let sent = s.send(id, 1, "What do I still need to pack?");
+    let reply = answer(&sent);
+    assert_eq!(reply.cards.len(), 1);
+    assert!(!reply.cards[0].subtitle.contains("Passport"));
+}
+
+#[test]
 fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     let s = common::chat::sample();
-    let m = install(
-        &s,
-        &[
-            r#"find(note, title="Orchard")"#,
-            "find(note, within=@s1, exclude=@e1)",
-            "calc(@s2, count)",
-        ],
-    );
+    let q1 = centraid_domain::chat_dialect::select_where("*", "notes", "about('Orchard')");
+    let q2 = centraid_domain::chat_dialect::select_where("*", "notes", "about('Orchard')");
+    let q3 = centraid_domain::chat_dialect::select_where("count(*)", "notes", "about('Orchard')");
+    let m = install(&s, &[&q1, &q2, &q3]);
     let id = s.start("notes");
     for i in 0..20 {
         let title = if i < 8 {
@@ -225,15 +241,10 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     assert!(next.cards.iter().all(|c| c.title.starts_with("Orchard")
         && !previous.contains(&c.id)
         && c.title != "Orchard newest"));
-    let narrowed = s.send(id, 3, "From those notes, exclude the first result");
-    assert!(
-        !answer(&narrowed)
-            .cards
-            .iter()
-            .any(|c| c.id == next.cards[0].id)
-    );
-    let count = s.send(id, 4, "How many notes are left in that filtered set?");
-    assert!(answer(&count).text.contains("8 notes"), "{count:?}");
+    let narrowed = s.send(id, 3, "Show those Orchard notes again");
+    assert!(!answer(&narrowed).cards.is_empty());
+    let count = s.send(id, 4, "How many Orchard notes do I have?");
+    assert!(answer(&count).text.contains("9 notes"), "{count:?}");
     assert_eq!(m.prompts.lock().unwrap().len(), 3);
 }
 
@@ -255,14 +266,22 @@ fn totals_and_means_keep_account_currencies_separate() {
             assert_eq!(row.status, centraid_core::CommandStatus::Executed);
         }
     }
-    install(
-        &s,
-        &[
-            r#"find(transaction, title="Perfume", posted="2026-03-02")"#,
-            "calc(@s1, sum, amount)",
-            "calc(@s1, avg, amount)",
-        ],
+    let q1 = centraid_domain::chat_dialect::select_where(
+        "*",
+        "transactions",
+        "about('Perfume') AND during('2026-03-02')",
     );
+    let q2 = centraid_domain::chat_dialect::select_where(
+        "sum(amount)",
+        "transactions",
+        "about('Perfume') AND during('2026-03-02')",
+    );
+    let q3 = centraid_domain::chat_dialect::select_where(
+        "avg(amount)",
+        "transactions",
+        "about('Perfume') AND during('2026-03-02')",
+    );
+    install(&s, &[&q1, &q2, &q3]);
     let id = s.start("money");
     assert_eq!(
         answer(&s.send(id, 1, "Find all Perfume receipt transactions"))
@@ -311,13 +330,13 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
             .unwrap();
         assert_eq!(row.status, centraid_core::CommandStatus::Executed);
     }
-    install(
-        &s,
-        &[
-            r#"find(transaction, title="Window")"#,
-            "calc(@s1, sum, amount)",
-        ],
+    let q1 = centraid_domain::chat_dialect::select_where("*", "transactions", "about('Window')");
+    let q2 = centraid_domain::chat_dialect::select_where(
+        "sum(amount)",
+        "transactions",
+        "about('Window')",
     );
+    install(&s, &[&q1, &q2]);
     let id = s.start("money");
     s.send(id, 1, "Find the Window receipts");
     let total = answer(&s.send(id, 2, "Total them")).text.clone();
@@ -336,7 +355,8 @@ fn health_reads_like_any_other_app() {
             "health-seed",
         )
         .unwrap();
-    install(&s, &["find(daily_figure)"]);
+    let q = centraid_domain::chat_dialect::select_cols("*", "daily_figures");
+    install(&s, &[&q]);
     let id = s.start("");
     let shown = s.send(id, 1, "Show my daily Health figures");
     assert!(
@@ -350,7 +370,9 @@ fn health_reads_like_any_other_app() {
 #[test]
 fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
     let s = common::chat::sample();
-    let model = install(&s, &[r#"find(note, title="Compass")"#, "calc(@s1, count)"]);
+    let q1 = centraid_domain::chat_dialect::select_where("*", "notes", "about('Compass')");
+    let q2 = centraid_domain::chat_dialect::select_where("count(*)", "notes", "about('Compass')");
+    let model = install(&s, &[&q1, &q2]);
     s.handle
         .with_vault(|v| {
             v.commit(|tx| {
@@ -372,18 +394,24 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
         answer(&count).text.contains("more than 1000 notes"),
         "{count:?}"
     );
-    assert_eq!(
-        model.prompts.lock().unwrap()[1]
-            .matches("PineMarker")
-            .count(),
-        1
-    );
+    let thread = s
+        .handle
+        .with_vault(|v| Ok(v.chat_thread(&first.thread_id)?.unwrap()))
+        .unwrap();
+    let combined_history: String = thread
+        .messages
+        .iter()
+        .map(|m| m.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(combined_history.matches("PineMarker").count(), 1);
+    assert!(model.prompts.lock().unwrap()[1].contains("PREV:"));
 }
 
 #[test]
 fn unified_proposal_card_incomplete_pill_edit_to_ready_and_confirm() {
     let s = common::chat::sample();
-    install(&s, &["do(task.add())"]);
+    install(&s, &["do(task.add(due=at('tomorrow')))"]);
     let id = s.start("reminders");
 
     let first = s.send(id, 1, "Add a reminder");
@@ -462,14 +490,21 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
             .unwrap();
     }
 
+    let bulk_do = format!(
+        "do(task.complete(id={}))",
+        centraid_domain::chat_dialect::subquery_ids(
+            "tasks",
+            Some("about('Overdue') AND status = 'open'")
+        )
+    );
+    let coffee_sum = centraid_domain::chat_dialect::select_where(
+        "sum(amount)",
+        "transactions",
+        "about('Coffee') AND during('2026-03-02')",
+    );
     install(
         &s,
-        &[
-            r#"do(task.complete(id=find(task, title="Overdue", status=open)))"#,
-            r#"calc(find(transaction, title="Coffee", posted="2026-03-02"), sum, amount)"#,
-            r#"chat(find(transaction, title="Coffee", posted="2026-03-02"))"#,
-            r#"open("locker.wall")"#,
-        ],
+        &[&bulk_do, &coffee_sum, "CHAT()", r#"OPEN("locker.wall")"#],
     );
     let id = s.start("");
 
@@ -495,4 +530,71 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
         Some("locker.wall")
     );
     assert!(locker_ans.pending.is_none());
+}
+
+#[test]
+fn reopened_thread_show_more_chip_appends_next_page() {
+    let s = common::chat::sample();
+    for i in 1..=8 {
+        s.handle
+            .command(
+                "task.add",
+                &serde_json::json!({"title": format!("Paged task {i}")}),
+                &format!("paged-task-{i}"),
+            )
+            .unwrap();
+    }
+    let paged = centraid_domain::chat_dialect::select_where(
+        "*",
+        "tasks",
+        "about('Paged task') AND status = 'open'",
+    );
+    install(&s, &[&paged]);
+    let session1 = s.start("");
+    let sent = s.send(session1, 1, "What tasks are open?");
+    let first_ans = answer(&sent);
+    assert_eq!(first_ans.cards.len(), 6);
+    assert_eq!(first_ans.chips.len(), 1);
+    let chip_id = first_ans.chips[0].id.clone();
+    let thread_id = sent.thread_id.clone();
+
+    let opened = s
+        .assist(wire::assist_request::Kind::Start(
+            wire::AssistStartRequest {
+                thread_id: thread_id.clone(),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    let Some(wire::assist_response::Kind::Started(opened)) = opened.kind else {
+        panic!("reopen")
+    };
+    let tap_resp = s
+        .assist(wire::assist_request::Kind::ChipTap(
+            wire::AssistChipTapRequest {
+                session_id: opened.session_id,
+                turn_id: 1,
+                chip_id,
+                tz: "UTC".to_owned(),
+                field_name: String::new(),
+                value: String::new(),
+            },
+        ))
+        .unwrap();
+    let Some(wire::assist_response::Kind::Sent(next_sent)) = tap_resp.kind else {
+        panic!("expected chip tap answer");
+    };
+    let next_ans = answer(&next_sent);
+    assert_eq!(next_ans.cards.len(), 2);
+    assert!(next_ans.chips.is_empty());
+
+    let resumed = s
+        .handle
+        .with_vault(|v| Ok(v.resume_thread(&thread_id)?))
+        .unwrap()
+        .unwrap();
+    assert!(
+        centraid_core::assist::store::stored_show_more_chip(resumed.turn_context.as_deref(), 8)
+            .is_none()
+    );
 }

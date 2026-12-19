@@ -8,13 +8,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_assist::check::CheckError;
+use centraid_assist::exec::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::ground::{CeixHit, ScreenFocus};
-use centraid_assist::ir::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{
     EntityHandle, Proposal, ProposalField, ProposalOption, SessionState, WorkingSet,
 };
-use centraid_assist::turn::{CommitOutcome, QueryResult, SavepointPreview, VaultDoor};
+use centraid_assist::turn::{
+    CommitOutcome, QueryResult, SavepointPreview, StarterRead, TurnSource, VaultDoor,
+};
 use centraid_vault::commands::Registry;
 use centraid_vault::{Principal, Vault};
 use serde_json::{Map, Value};
@@ -40,6 +43,7 @@ pub struct DetailedCommit {
 
 enum ExecutionMode<'a> {
     Preview {
+        tz: &'a str,
         pre_images: &'a mut BTreeMap<String, String>,
         observed: &'a mut BTreeMap<String, Value>,
         resolved_calls: &'a mut Vec<ActCall>,
@@ -131,15 +135,21 @@ fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
 }
 
 pub(super) fn resolve_op(op: &str) -> (&'static str, String, String) {
-    if let Some(decl) = centraid_domain::ACTIONS
-        .iter()
-        .find(|a| a.command == op || a.name() == op)
-    {
+    let canonical_op = op
+        .strip_prefix("transaction.")
+        .map(|rest| format!("txn.{rest}"));
+    if let Some(decl) = centraid_domain::ACTIONS.iter().find(|a| {
+        a.command == op
+            || canonical_op.as_deref() == Some(a.command)
+            || a.name() == op
+            || canonical_op.as_deref() == Some(a.name().as_str())
+    }) {
         let app = app_for_prefix(decl.kind);
         return (app, decl.name().to_owned(), decl.command.to_owned());
     }
-    let app = app_for_prefix(op.split('.').next().unwrap_or_default());
-    (app, String::new(), op.to_owned())
+    let resolved = canonical_op.unwrap_or_else(|| op.to_owned());
+    let app = app_for_prefix(resolved.split('.').next().unwrap_or_default());
+    (app, String::new(), resolved)
 }
 
 fn proposal_option_to_wire(opt: &ProposalOption) -> wire::AssistProposalOption {
@@ -255,6 +265,7 @@ pub struct CoreDoor {
     owner: Principal,
     plane: crate::phone::Plane,
     seq: AtomicU64,
+    source: TurnSource,
     focused: String,
     visible: Vec<String>,
     working_sets: Mutex<Vec<WorkingSet>>,
@@ -278,11 +289,23 @@ impl CoreDoor {
             owner,
             plane,
             seq: AtomicU64::new(0),
+            source: TurnSource::Text,
             focused: String::new(),
             visible: Vec::new(),
             working_sets: Mutex::default(),
             pending: Mutex::default(),
         }
+    }
+
+    pub(super) fn with_source(mut self, request: &wire::AssistSendRequest) -> Self {
+        self.source = if !request.attachments.is_empty() {
+            TurnSource::Attachment
+        } else if request.starter && !request.regenerate {
+            TurnSource::Starter
+        } else {
+            TurnSource::Text
+        };
+        self
     }
 
     pub(super) fn with_focus(mut self, focused: &str, visible: &[String]) -> Self {
@@ -322,28 +345,64 @@ impl CoreDoor {
         expanded: &[ActCall],
         changes: &ChangeFeed,
         mode: &mut ExecutionMode<'_>,
-    ) -> Result<Option<String>, centraid_vault::VaultError> {
+    ) -> Result<Option<CheckError>, centraid_vault::VaultError> {
         let mut cursor = 0;
         let mut chain_ids: Vec<String> = Vec::new();
         let mut created_in_chain: BTreeSet<String> = BTreeSet::new();
 
         for (idx, call) in expanded.iter().enumerate() {
             if is_locker_op(&call.op) {
-                return Ok(Some("Locker changes must be made in Locker.".to_owned()));
+                return Ok(Some(CheckError::Other(
+                    "Locker changes must be made in Locker.".to_owned(),
+                )));
             }
             let (app, action_name, command) = resolve_op(&call.op);
             if needs_owner_confirmation(&command, &action_name) {
-                return Ok(Some(
+                return Ok(Some(CheckError::Other(
                     "This action requires owner confirmation in its app.".to_owned(),
-                ));
+                )));
             }
 
+            let target_id_hint = match call.slots.get("id") {
+                Some(SlotValue::Handle(h)) => resolve_handle(h, &chain_ids)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned)),
+                Some(SlotValue::Text(s)) => Some(s.clone()),
+                _ => None,
+            };
+            let pre_entity = if let Some(target_id) = target_id_hint.as_deref()
+                && !target_id.is_empty()
+                && !created_in_chain.contains(target_id)
+            {
+                super::query::trusted_entity(outer.connection(), target_id)
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let op_kind = call.op.split('.').next().unwrap_or_default();
+            if let Some(ent) = &pre_entity
+                && !matches!(op_kind, "entity" | "flag" | "tag")
+                && !centraid_assist::exec::reference_accepts(op_kind, "id", &ent.kind)
+            {
+                return Ok(Some(CheckError::TypeMismatch {
+                    field: "id".to_owned(),
+                    kind: op_kind.to_owned(),
+                }));
+            }
+
+            let step_tz = match mode {
+                ExecutionMode::Preview { tz, .. } => *tz,
+                ExecutionMode::Commit { .. } => "UTC",
+            };
             let mut input_map = match resolve_slots(
                 outer.connection(),
                 &action_name,
                 &command,
                 &call.slots,
                 &chain_ids,
+                step_tz,
+                vault.clock().now_ms(),
             ) {
                 Ok(map) => map,
                 Err(err) => return Ok(Some(err)),
@@ -411,7 +470,7 @@ impl CoreDoor {
 
             let answer = match answer {
                 Ok(ans) => ans,
-                Err(err) => return Ok(Some(format!("{command}: {err}"))),
+                Err(err) => return Ok(Some(CheckError::Other(format!("{command}: {err}")))),
             };
             if answer.status != wire::ActStatus::Executed as i32 {
                 let reason = if answer.reason.is_empty() {
@@ -419,7 +478,7 @@ impl CoreDoor {
                 } else {
                     answer.reason
                 };
-                return Ok(Some(reason));
+                return Ok(Some(CheckError::Other(reason)));
             }
 
             let out_json: Value = serde_json::from_slice(&answer.output).unwrap_or(Value::Null);
@@ -436,6 +495,7 @@ impl CoreDoor {
 
             match mode {
                 ExecutionMode::Preview {
+                    tz,
                     pre_images,
                     observed,
                     resolved_calls,
@@ -456,8 +516,10 @@ impl CoreDoor {
                         let previous = observed
                             .insert(id.to_owned(), after.clone())
                             .unwrap_or(before);
-                        let title = after["entity"]["title"]
+                        let title = after["title"]
                             .as_str()
+                            .or(after["entity"]["title"].as_str())
+                            .or(previous["title"].as_str())
                             .or(previous["entity"]["title"].as_str())
                             .unwrap_or("Item");
                         if observed_title.is_empty() && title != "Item" {
@@ -469,36 +531,127 @@ impl CoreDoor {
                         }
                         Ok(())
                     })?;
+                    if command == "note.edit" {
+                        if let Some(SlotValue::Text(item)) = call.slots.get("append") {
+                            row_changes.push(format!("Adds to note: \"{}\"", item.trim()));
+                        }
+                        if let Some(SlotValue::Text(item)) = call.slots.get("remove_item") {
+                            row_changes.push(format!("Removes from note: \"{}\"", item.trim()));
+                        }
+                        if let Some(SlotValue::Text(item)) = call.slots.get("toggle_item") {
+                            row_changes.push(format!("Toggles on note: \"{}\"", item.trim()));
+                        }
+                    }
                     let destructive = is_destructive_op(&command);
                     **any_destructive |= destructive;
-                    let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
-                    let kind = command.split('.').next().unwrap_or("item").to_owned();
+                    let is_undo = command == "history.restore_many";
+                    let verb = if is_undo {
+                        "undo".to_owned()
+                    } else {
+                        command.split('.').nth(1).unwrap_or(&command).to_owned()
+                    };
+                    let raw_kind = command.split('.').next().unwrap_or("item");
+                    let kind = if is_undo {
+                        pre_entity
+                            .as_ref()
+                            .map_or_else(|| "change".to_owned(), |e| e.kind.clone())
+                    } else if matches!(raw_kind, "entity" | "flag" | "tag")
+                        && let Some(ent) = &pre_entity
+                    {
+                        ent.kind.clone()
+                    } else {
+                        raw_kind.to_owned()
+                    };
                     let title = input_map
                         .get("title")
                         .or_else(|| input_map.get("name"))
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
-                        .unwrap_or(observed_title);
-                    let summary = if title.is_empty() {
+                        .or_else(|| (!observed_title.is_empty()).then_some(observed_title))
+                        .or_else(|| pre_entity.as_ref().map(|e| e.title.clone()))
+                        .unwrap_or_default();
+                    let summary = if is_undo {
+                        if title.is_empty() {
+                            "Undo last change".to_owned()
+                        } else {
+                            format!("Undo last change on \"{title}\"")
+                        }
+                    } else if command == "note.edit"
+                        && let Some(SlotValue::Text(item)) = call.slots.get("append")
+                    {
+                        if title.is_empty() {
+                            format!("add \"{}\"", item.trim())
+                        } else {
+                            format!("add \"{}\" to \"{title}\"", item.trim())
+                        }
+                    } else if command == "note.edit"
+                        && let Some(SlotValue::Text(item)) = call.slots.get("remove_item")
+                    {
+                        if title.is_empty() {
+                            format!("remove \"{}\"", item.trim())
+                        } else {
+                            format!("remove \"{}\" from \"{title}\"", item.trim())
+                        }
+                    } else if title.is_empty() {
                         format!("{verb} {kind}")
                     } else {
                         format!("{verb} {kind} \"{title}\"")
                     };
+                    if is_undo && row_changes.is_empty() {
+                        if input_map.contains_key("trash_items") {
+                            row_changes.push("Moves the newly created item to Trash.".to_owned());
+                        } else {
+                            row_changes.push("Restores the previous state.".to_owned());
+                        }
+                    }
+                    let said = super::said::Said::new(tz, vault.clock().now_ms());
+                    let mut when_parts = Vec::new();
+                    if command.starts_with("event.") {
+                        if let Some(starts) = input_map.get("starts").and_then(Value::as_str) {
+                            let ends = input_map.get("ends").and_then(Value::as_str);
+                            let formatted = said
+                                .as_ref()
+                                .and_then(|s| s.event_span(starts, ends))
+                                .unwrap_or_else(|| starts.to_owned());
+                            when_parts.push(formatted);
+                        }
+                    } else if let Some(raw_when) = input_map
+                        .get("due")
+                        .or_else(|| input_map.get("starts"))
+                        .and_then(Value::as_str)
+                    {
+                        let formatted = said
+                            .as_ref()
+                            .and_then(|s| s.when(raw_when))
+                            .unwrap_or_else(|| raw_when.to_owned());
+                        when_parts.push(formatted);
+                    }
+                    if let Some(rule) = input_map
+                        .get("rrule")
+                        .or_else(|| input_map.get("rule"))
+                        .and_then(Value::as_str)
+                    {
+                        when_parts.extend(super::said::Said::human_rule(rule));
+                    }
+                    if let Some(secs) = input_map.get("moving_s").and_then(Value::as_i64) {
+                        when_parts.extend(super::said::Said::human_duration_s(secs));
+                    }
+                    let when = when_parts.join(" · ");
                     verbs.push(verb.clone());
-                    summary_lines.push(summary.clone());
+                    let summary_line = if when.is_empty() {
+                        summary.clone()
+                    } else {
+                        format!("{summary} · {when}")
+                    };
+                    summary_lines.push(summary_line);
                     steps.push(wire::AssistPendingStep {
                         verb,
                         kind,
                         title,
                         summary,
                         destructive,
-                        when: input_map
-                            .get("due")
-                            .or_else(|| input_map.get("starts"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
+                        when,
                         changes: row_changes.join("\n"),
                     });
                 }
@@ -553,9 +706,9 @@ impl CoreDoor {
         &self,
         calls: &[ActCall],
         tz: &str,
-    ) -> Result<DetailedPreview, String> {
+    ) -> Result<DetailedPreview, CheckError> {
         if calls.is_empty() {
-            return Err("no actions to preview".to_owned());
+            return Err(CheckError::Other("no actions to preview".to_owned()));
         }
 
         let _locker_guard = self
@@ -573,7 +726,7 @@ impl CoreDoor {
         let mut verbs: Vec<String> = Vec::new();
         let mut summary_lines: Vec<String> = Vec::new();
         let mut any_destructive = false;
-        let mut dry_run_error: Option<String> = None;
+        let mut dry_run_error: Option<CheckError> = None;
         let mut resolved_calls = Vec::new();
         let mut observed = BTreeMap::new();
 
@@ -594,6 +747,7 @@ impl CoreDoor {
                 match expand_bulk_calls(outer.connection(), calls, &sets, tz, now_ms) {
                     Ok(expanded) => {
                         let mut mode = ExecutionMode::Preview {
+                            tz,
                             pre_images: &mut pre_images,
                             observed: &mut observed,
                             resolved_calls: &mut resolved_calls,
@@ -630,7 +784,8 @@ impl CoreDoor {
                 Err(err) => Err(err.to_string()),
                 Ok(_) => Err("The preview did not roll back".into()),
             }
-        })?;
+        })
+        .map_err(CheckError::Other)?;
 
         if let Some(err) = dry_run_error {
             return Err(err);
@@ -720,7 +875,7 @@ impl CoreDoor {
                     {
                         Ok(expanded) => expanded,
                         Err(err) => {
-                            refused_reason = Some(err);
+                            refused_reason = Some(err.member_message());
                             return Err(atomic_abort());
                         }
                     };
@@ -739,7 +894,7 @@ impl CoreDoor {
                 if let Some(reason) =
                     self.execute_steps(vault, outer, &expanded, &changes, &mut mode)?
                 {
-                    refused_reason = Some(reason);
+                    refused_reason = Some(reason.member_message());
                     return Err(atomic_abort());
                 }
 
@@ -796,7 +951,25 @@ impl CoreDoor {
 }
 
 impl VaultDoor for CoreDoor {
-    fn dry_run_savepoint(&self, calls: &[ActCall], tz: &str) -> Result<SavepointPreview, String> {
+    fn turn_source(&self) -> TurnSource {
+        self.source
+    }
+
+    fn starter_read(&self, question: &str, tz: &str) -> Result<StarterRead, String> {
+        self.with(|vault| {
+            let now = vault.clock().now_ms();
+            vault
+                .read(|conn| Ok(super::starters::resolve(conn, now, tz, question)))
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "This suggestion is no longer available.".to_owned())
+        })
+    }
+
+    fn dry_run_savepoint(
+        &self,
+        calls: &[ActCall],
+        tz: &str,
+    ) -> Result<SavepointPreview, CheckError> {
         let detailed = self.dry_run_savepoint_detailed(calls, tz)?;
         *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(wire::AssistPending {
             pending_id: detailed.preview.proposal.id.clone(),
@@ -871,6 +1044,38 @@ impl VaultDoor for CoreDoor {
         })
     }
 
+    fn note_body(&self, id: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::note_body(conn, id)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+        self.with(|v| {
+            let now_ms = v.clock().now_ms();
+            v.read(|conn| {
+                Ok(super::query::full_record_text(
+                    conn, kind, id, "UTC", now_ms,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn trashed_match(&self, kind: &str, query: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::trashed_match(conn, kind, query)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
+
     fn grounded_cards(
         &self,
         context: &Handle,
@@ -878,8 +1083,34 @@ impl VaultDoor for CoreDoor {
         tz: &str,
     ) -> Result<Vec<Card>, String> {
         self.with(|v| {
-            v.read(|conn| Ok(super::query::grounded_cards(conn, context, state, tz)))
-                .map_err(|e| e.to_string())?
+            v.read(|conn| {
+                Ok(super::query::grounded_cards(
+                    conn,
+                    context,
+                    state,
+                    tz,
+                    v.clock().now_ms(),
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        })
+    }
+
+    fn answer_from_document(&self, id: &str, query: &str) -> Result<Option<Vec<String>>, String> {
+        self.with(|v| {
+            let now_ms = v.clock().now_ms();
+            let body = v
+                .read(|conn| {
+                    Ok(super::query::full_record_text(
+                        conn, "document", id, "UTC", now_ms,
+                    ))
+                })
+                .map_err(|e| e.to_string())??;
+            let Some(text) = body else {
+                return Ok(None);
+            };
+            let ans = super::doc_answer::extract_answer(&text, query);
+            Ok(Some(ans.blocks))
         })
     }
 
@@ -912,6 +1143,29 @@ impl VaultDoor for CoreDoor {
                 .map_err(|e| e.to_string())
         });
     }
+
+    fn vault_now_iso(&self, tz: &str) -> Option<String> {
+        self.with(|v| {
+            let zone =
+                centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
+                    .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+                    .map_err(|e| e.to_string())?;
+            Ok(Some(centraid_domain::civil::civil_minute(
+                zone.zoned_parts(v.clock().now_ms()),
+            )))
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn read_scalar_time(&self, kind: &str, id: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::read_scalar_time(conn, kind, id)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
 }
 
 fn extract_query_ids(result: &QueryResult) -> Vec<String> {
@@ -932,9 +1186,9 @@ fn resolve_set_ids(
     sets: &[WorkingSet],
     tz: &str,
     now_ms: i64,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, CheckError> {
     let Some(set) = sets.iter().find(|s| s.handle == set_handle) else {
-        return Err("That result set has expired.".to_owned());
+        return Err(CheckError::Other("That result set has expired.".to_owned()));
     };
     if !set.entity_ids.is_empty() {
         let ids: Vec<String> = set
@@ -958,7 +1212,7 @@ fn resolve_set_ids(
         aggregate: None,
         page: None,
     };
-    let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+    let res = super::query::run(conn, &query, &state, tz, now_ms).map_err(CheckError::Other)?;
     Ok(extract_query_ids(&res))
 }
 
@@ -968,7 +1222,7 @@ fn expand_bulk_calls(
     sets: &[WorkingSet],
     tz: &str,
     now_ms: i64,
-) -> Result<Vec<ActCall>, String> {
+) -> Result<Vec<ActCall>, CheckError> {
     let state = SessionState {
         working_sets: sets.to_vec(),
         ..SessionState::default()
@@ -986,10 +1240,13 @@ fn expand_bulk_calls(
             })
             .collect();
         for (key, query) in non_id_finds {
-            let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+            let res =
+                super::query::run(conn, &query, &state, tz, now_ms).map_err(CheckError::Other)?;
             let ids = extract_query_ids(&res);
             if ids.is_empty() {
-                return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                return Err(CheckError::Other(
+                    centraid_assist::turn::NOTHING_FOUND.to_owned(),
+                ));
             }
             let bound = if ids.len() == 1 {
                 SlotValue::Handle(Handle::Entity(ids[0].clone()))
@@ -1021,10 +1278,13 @@ fn expand_bulk_calls(
                     continue;
                 }
                 Some(SlotValue::Find(inner)) => {
-                    let res = super::query::run(conn, &inner, &state, tz, now_ms)?;
+                    let res = super::query::run(conn, &inner, &state, tz, now_ms)
+                        .map_err(CheckError::Other)?;
                     let ids = extract_query_ids(&res);
                     if ids.is_empty() {
-                        return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                        return Err(CheckError::Other(
+                            centraid_assist::turn::NOTHING_FOUND.to_owned(),
+                        ));
                     }
                     for id in ids {
                         let mut single = call.clone();
@@ -1039,7 +1299,9 @@ fn expand_bulk_calls(
                 Some(SlotValue::Handle(Handle::Set(set_handle))) => {
                     let ids = resolve_set_ids(conn, &set_handle, sets, tz, now_ms)?;
                     if ids.is_empty() {
-                        return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                        return Err(CheckError::Other(
+                            centraid_assist::turn::NOTHING_FOUND.to_owned(),
+                        ));
                     }
                     for id in ids {
                         let mut single = call.clone();
@@ -1057,7 +1319,9 @@ fn expand_bulk_calls(
         out.push(call);
     }
     if out.len() > MAX_ATOMIC_STEPS {
-        return Err("action chain exceeds maximum step limit".to_owned());
+        return Err(CheckError::Other(
+            "action chain exceeds maximum step limit".to_owned(),
+        ));
     }
     Ok(out)
 }
@@ -1077,23 +1341,27 @@ fn resolve_slots(
     command: &str,
     slots: &BTreeMap<String, SlotValue>,
     chain_ids: &[String],
-) -> Result<Map<String, Value>, String> {
+    tz: &str,
+    now_ms: i64,
+) -> Result<Map<String, Value>, CheckError> {
     let mut out = Map::new();
     for (key, value) in slots {
         let resolved = match value {
             SlotValue::Text(s) | SlotValue::Enum(s) => Value::String(s.clone()),
             SlotValue::Bool(b) => Value::Bool(*b),
             SlotValue::Json(json) => json.clone(),
-            SlotValue::Handle(h) => resolve_handle(h, chain_ids)?,
+            SlotValue::Handle(h) => resolve_handle(h, chain_ids).map_err(CheckError::Other)?,
             SlotValue::HandleList(list) => {
                 let mut arr = Vec::with_capacity(list.len());
                 for h in list {
-                    arr.push(resolve_handle(h, chain_ids)?);
+                    arr.push(resolve_handle(h, chain_ids).map_err(CheckError::Other)?);
                 }
                 Value::Array(arr)
             }
             SlotValue::Find(_) => {
-                return Err("Nested find must be expanded before execution.".to_owned());
+                return Err(CheckError::Other(
+                    "Nested find must be expanded before execution.".to_owned(),
+                ));
             }
         };
         out.insert(key.clone(), resolved);
@@ -1112,6 +1380,373 @@ fn resolve_slots(
                 out.insert(fixed_key.to_owned(), parsed);
             }
         }
+        if matches!(command, "event.propose" | "event.edit")
+            && let Some(raw_guests) = out.remove("guests")
+        {
+            let guest_obj = |s: &str| -> Value {
+                let trimmed = s.trim();
+                if centraid_vault::id::try_parse_id_bytes(trimmed).is_some() {
+                    serde_json::json!({ "person_id": trimmed })
+                } else if trimmed.contains('@') {
+                    serde_json::json!({ "address": trimmed })
+                } else {
+                    serde_json::json!({ "name": trimmed })
+                }
+            };
+            let normalized: Vec<Value> = match raw_guests {
+                Value::String(s) if !s.trim().is_empty() => vec![guest_obj(&s)],
+                Value::Array(items) => items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        obj @ Value::Object(_) => Some(obj),
+                        Value::String(s) if !s.trim().is_empty() => Some(guest_obj(&s)),
+                        _ => None,
+                    })
+                    .collect(),
+                obj @ Value::Object(_) => vec![obj],
+                _ => Vec::new(),
+            };
+            if !normalized.is_empty() {
+                out.insert("guests".to_owned(), Value::Array(normalized));
+            }
+        }
+        let args = |id: &str| centraid_domain::read::Args::new().text("id", id);
+        let existing_wall = |id: &str| -> Option<String> {
+            use centraid_domain::read::door::run_on;
+            match command {
+                "event.edit" => run_on(
+                    conn,
+                    &centraid_domain::apps::calendar::EVENT_START,
+                    &args(id),
+                )
+                .ok()?
+                .rows
+                .into_iter()
+                .next(),
+                "task.edit" => run_on(conn, &centraid_domain::apps::reminders::TASK_DUE, &args(id))
+                    .ok()?
+                    .rows
+                    .into_iter()
+                    .next()
+                    .flatten(),
+                _ => None,
+            }
+        };
+        for field in ["starts", "due", "ends"] {
+            if let Some(raw) = out.get(field).and_then(Value::as_str)
+                && let Some((lo, hi)) = raw.split_once("..")
+                && lo.len() == 16
+                && hi.len() == 16
+                && lo.as_bytes()[10] == b'T'
+            {
+                let hm = match (&lo[11..16], &hi[11..16]) {
+                    ("06:00", "12:00") => "T09:00",
+                    ("12:00", "17:00") => "T14:00",
+                    ("17:00", "21:00") => "T18:00",
+                    ("20:00", "23:59") => "T20:00",
+                    _ => &lo[10..16],
+                };
+                out.insert(
+                    field.to_owned(),
+                    Value::String(format!("{}{hm}", &lo[..10])),
+                );
+            }
+        }
+        let date_field = match command {
+            "event.edit" => Some("starts"),
+            "task.edit" => Some("due"),
+            _ => None,
+        };
+        if let Some(field) = date_field
+            && let Some(new_day) = out
+                .get(field)
+                .and_then(Value::as_str)
+                .filter(|s| s.len() == 10 && !s.contains('T'))
+                .map(str::to_owned)
+            && let Some(id) = out.get("id").and_then(Value::as_str)
+            && let Some(existing) = existing_wall(id)
+            && let Some(time_part) = existing.get(10..16).filter(|t| t.starts_with('T'))
+        {
+            out.insert(
+                field.to_owned(),
+                Value::String(format!("{new_day}{time_part}")),
+            );
+        }
+        if matches!(command, "event.propose" | "event.edit")
+            && let Some(raw_dur) = out.remove("duration_min")
+        {
+            let resolved_start = out
+                .get("starts")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| {
+                    (command == "event.edit")
+                        .then(|| {
+                            out.get("id")
+                                .and_then(Value::as_str)
+                                .and_then(existing_wall)
+                        })
+                        .flatten()
+                });
+            if resolved_start.as_deref().is_none_or(|s| !s.contains('T')) {
+                return Err(CheckError::NeedsTime);
+            }
+            let mins = raw_dur
+                .as_f64()
+                .or_else(|| raw_dur.as_str().and_then(parse_duration_min));
+            if let Some(m) = mins.filter(|m| m.is_finite() && *m > 0.0 && *m <= 1440.0)
+                && !out.contains_key("ends")
+                && let Some(starts_str) = resolved_start.as_deref()
+                && let Some(ends_str) = add_minutes_iso(starts_str, m.round() as i64)
+            {
+                out.insert("ends".to_owned(), Value::String(ends_str));
+            }
+        }
+        if matches!(command, "document.edit" | "document.create")
+            && let Some(exp) = out.get("expires_on").and_then(Value::as_str)
+            && !is_iso_day(exp)
+        {
+            return Err(CheckError::NeedsDate {
+                field: "expires_on".to_owned(),
+            });
+        }
+        if matches!(command, "event.propose" | "event.edit") {
+            let timing = out.get("timing").and_then(Value::as_str);
+            for field in ["starts", "ends"] {
+                if let Some(val) = out.get(field).and_then(Value::as_str) {
+                    if timing == Some("all_day") && val.contains('T') {
+                        return Err(CheckError::NeedsDate {
+                            field: field.to_owned(),
+                        });
+                    }
+                    if timing == Some("floating") && !val.contains('T') {
+                        return Err(CheckError::NeedsTime);
+                    }
+                }
+            }
+        }
+        if command == "note.edit" {
+            let raw_append = out.remove("append");
+            let raw_remove = out.remove("remove_item");
+            let raw_toggle = out.remove("toggle_item");
+            let has_patch = raw_append.is_some() || raw_remove.is_some() || raw_toggle.is_some();
+            if out.contains_key("body") && !has_patch {
+                return Err(CheckError::WholeNoteReplace);
+            }
+            if has_patch && let Some(id) = out.get("id").and_then(Value::as_str) {
+                let mut current = super::query::note_body(conn, id)
+                    .map_err(CheckError::Other)?
+                    .unwrap_or_default();
+                let strip_marker = |line: &str| -> String {
+                    line.trim()
+                        .trim_start_matches("- [ ] ")
+                        .trim_start_matches("- [x] ")
+                        .trim_start_matches("- [X] ")
+                        .trim_start_matches("- ")
+                        .trim_start_matches("* ")
+                        .trim()
+                        .to_lowercase()
+                };
+                if let Some(item) = raw_append
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let item_lower = item.to_lowercase();
+                    if current.lines().any(|line| strip_marker(line) == item_lower) {
+                        return Err(CheckError::DuplicateItem {
+                            item: item.to_owned(),
+                        });
+                    }
+                    let is_checklist = current.contains("- [ ] ")
+                        || current.contains("- [x] ")
+                        || current.contains("- [X] ");
+                    let line = if is_checklist {
+                        format!("- [ ] {item}")
+                    } else {
+                        item.to_owned()
+                    };
+                    current = if current.trim().is_empty() {
+                        line
+                    } else if current.ends_with('\n') {
+                        format!("{current}{line}")
+                    } else {
+                        format!("{current}\n{line}")
+                    };
+                }
+                if let Some(item) = raw_remove
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let item_lower = item.to_lowercase();
+                    let mut removed = false;
+                    let kept: Vec<&str> = current
+                        .lines()
+                        .filter(|line| {
+                            if !removed && strip_marker(line) == item_lower {
+                                removed = true;
+                                false
+                            } else {
+                                true
+                            }
+                        })
+                        .collect();
+                    if !removed {
+                        return Err(CheckError::MissingItem {
+                            item: item.to_owned(),
+                        });
+                    }
+                    current = kept.join("\n");
+                }
+                if let Some(item) = raw_toggle
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let item_lower = item.to_lowercase();
+                    let mut toggled = false;
+                    let lines: Vec<String> = current
+                        .lines()
+                        .map(|line| {
+                            if !toggled && strip_marker(line) == item_lower {
+                                toggled = true;
+                                let trimmed = line.trim_start();
+                                let indent = &line[..line.len() - trimmed.len()];
+                                if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
+                                    format!("{indent}- [x] {rest}")
+                                } else if let Some(rest) = trimmed
+                                    .strip_prefix("- [x] ")
+                                    .or_else(|| trimmed.strip_prefix("- [X] "))
+                                {
+                                    format!("{indent}- [ ] {rest}")
+                                } else if let Some(rest) = trimmed
+                                    .strip_prefix("- ")
+                                    .or_else(|| trimmed.strip_prefix("* "))
+                                {
+                                    format!("{indent}- [x] {rest}")
+                                } else {
+                                    format!("{indent}- [x] {trimmed}")
+                                }
+                            } else {
+                                line.to_owned()
+                            }
+                        })
+                        .collect();
+                    if !toggled {
+                        return Err(CheckError::MissingItem {
+                            item: item.to_owned(),
+                        });
+                    }
+                    current = lines.join("\n");
+                }
+                out.insert("body".to_owned(), Value::String(current));
+            }
+        }
+        if matches!(command, "workout.log" | "workout.edit")
+            && let Some(raw_with) = out.remove("with")
+        {
+            let ids: Vec<Value> = match raw_with {
+                Value::String(s) if !s.trim().is_empty() => vec![Value::String(s)],
+                Value::Array(arr) => arr
+                    .into_iter()
+                    .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !ids.is_empty() {
+                out.insert("with".to_owned(), Value::Array(ids));
+            }
+        }
+        if command == "event.add_guest"
+            && !out.contains_key("person_id")
+            && !out.contains_key("address")
+            && let Some(raw_name) = out
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        {
+            let mut filters = BTreeMap::new();
+            filters.insert("query".to_owned(), SlotValue::Text(raw_name.clone()));
+            let person_query = QueryCall {
+                kind: "person".to_owned(),
+                within: None,
+                exclude: Vec::new(),
+                filters,
+                aggregate: None,
+                page: Some(0),
+            };
+            let matches =
+                super::query::run(conn, &person_query, &SessionState::default(), "UTC", 0)
+                    .map(|res| res.cards)
+                    .unwrap_or_default();
+            if matches.len() == 1 {
+                out.insert("person_id".to_owned(), Value::String(matches[0].id.clone()));
+            } else if matches.is_empty() {
+                return Err(CheckError::Other(format!(
+                    "I couldn't find a person named \"{raw_name}\" in People. Give their email address or add them to People first."
+                )));
+            } else {
+                let names: Vec<&str> = matches.iter().take(4).map(|c| c.title.as_str()).collect();
+                return Err(CheckError::Other(format!(
+                    "Multiple people match \"{raw_name}\" ({}). Which one should I add?",
+                    names.join(", ")
+                )));
+            }
+        }
+        if command == "txn.add" {
+            let needs_account = out
+                .get("account_id")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if needs_account {
+                let accounts = centraid_domain::read::door::run_on(
+                    conn,
+                    &centraid_domain::apps::money::ACCOUNTS,
+                    &centraid_domain::read::Args::new(),
+                )
+                .map_err(|e| CheckError::Other(e.to_string()))?
+                .rows;
+                let picked = accounts
+                    .iter()
+                    .find(|a| {
+                        !a.account_type.eq_ignore_ascii_case("cash")
+                            && !a.title.to_ascii_lowercase().contains("cash")
+                    })
+                    .or_else(|| accounts.first())
+                    .map(|a| a.id.clone());
+                let Some(acct_id) = picked else {
+                    return Err(CheckError::Other(
+                        "Create an account in Money first so I can log transactions.".to_owned(),
+                    ));
+                };
+                out.insert("account_id".to_owned(), Value::String(acct_id));
+            }
+            if let Some(day) = out
+                .get("posted_on")
+                .and_then(Value::as_str)
+                .and_then(|s| s.get(..10))
+                .map(str::to_owned)
+            {
+                out.insert("posted_on".to_owned(), Value::String(day));
+            } else {
+                let zone = centraid_vault::time::zone::FireZone::named(if tz.is_empty() {
+                    "UTC"
+                } else {
+                    tz
+                })
+                .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+                .map_err(|e| CheckError::Other(e.to_string()))?;
+                let iso = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
+                let today = iso.get(..10).unwrap_or(&iso).to_owned();
+                out.insert("posted_on".to_owned(), Value::String(today));
+            }
+        }
         for field in action.input {
             let Some(text) = out.get(field.name).and_then(Value::as_str) else {
                 continue;
@@ -1119,8 +1754,9 @@ fn resolve_slots(
             use centraid_domain::action::Ty;
             let typed = match field.ty {
                 Ty::Int if field.name.ends_with("_minor") && text.contains(' ') => {
-                    let (amount, code) =
-                        text.split_once(' ').ok_or("Use one currency per amount.")?;
+                    let (amount, code) = text
+                        .split_once(' ')
+                        .ok_or_else(|| CheckError::Other("Use one currency per amount.".into()))?;
                     let named = |key: &str| {
                         out.get(key)
                             .and_then(Value::as_str)
@@ -1138,7 +1774,7 @@ fn resolve_slots(
                                 .text("account", named("account_id"))
                                 .text("id", named("id")),
                         )
-                        .map_err(|e| e.to_string())?
+                        .map_err(|e| CheckError::Other(e.to_string()))?
                         .rows
                         .into_iter()
                         .next()
@@ -1146,14 +1782,17 @@ fn resolve_slots(
                         .unwrap_or_default()
                     };
                     if actual != code {
-                        return Err(format!(
+                        return Err(CheckError::Other(format!(
                             "The amount is in {code}, but this record uses {actual}."
-                        ));
+                        )));
                     }
-                    Value::from(super::query::minor_value(
-                        amount,
-                        centraid_domain::money::minor_units(code),
-                    )?)
+                    Value::from(
+                        super::query::minor_value(
+                            amount,
+                            centraid_domain::money::minor_units(code),
+                        )
+                        .map_err(CheckError::Other)?,
+                    )
                 }
                 Ty::Int if action.kind == "task" && field.name == "priority" => {
                     Value::from(match text.trim().to_ascii_lowercase().as_str() {
@@ -1161,32 +1800,159 @@ fn resolve_slots(
                         "medium" | "normal" => 5i64,
                         "low" => 7i64,
                         "none" => 0i64,
-                        other => other
-                            .parse::<i64>()
-                            .map_err(|_| format!("{} needs a whole number.", field.name))?,
+                        other => other.parse::<i64>().map_err(|_| CheckError::TypeMismatch {
+                            field: field.name.to_owned(),
+                            kind: action.kind.to_owned(),
+                        })?,
                     })
                 }
-                Ty::Int => Value::from(
-                    text.parse::<i64>()
-                        .map_err(|_| format!("{} needs a whole number.", field.name))?,
-                ),
-                Ty::Num => Value::Number(
+                Ty::Int if field.name == "moving_s" => {
+                    Value::from(parse_duration_s(text, field.name).map_err(CheckError::Other)?)
+                }
+                Ty::Num if field.name == "distance_m" => Value::Number(
                     serde_json::Number::from_f64(
-                        text.parse()
-                            .map_err(|_| format!("{} needs a number.", field.name))?,
+                        parse_distance_m(text, field.name).map_err(CheckError::Other)?,
                     )
-                    .ok_or("The number must be finite.")?,
+                    .ok_or_else(|| CheckError::Other("The number must be finite.".into()))?,
                 ),
-                Ty::Bool => Value::Bool(
-                    text.parse()
-                        .map_err(|_| format!("{} needs true or false.", field.name))?,
+                Ty::Int => {
+                    Value::from(text.parse::<i64>().map_err(|_| CheckError::TypeMismatch {
+                        field: field.name.to_owned(),
+                        kind: action.kind.to_owned(),
+                    })?)
+                }
+                Ty::Num => Value::Number(
+                    serde_json::Number::from_f64(text.parse().map_err(|_| {
+                        CheckError::TypeMismatch {
+                            field: field.name.to_owned(),
+                            kind: action.kind.to_owned(),
+                        }
+                    })?)
+                    .ok_or_else(|| CheckError::Other("The number must be finite.".into()))?,
                 ),
+                Ty::Bool => Value::Bool(text.parse().map_err(|_| CheckError::TypeMismatch {
+                    field: field.name.to_owned(),
+                    kind: action.kind.to_owned(),
+                })?),
                 _ => continue,
             };
             out.insert(field.name.into(), typed);
         }
     }
     Ok(out)
+}
+
+fn split_qty_unit(raw: &str) -> Option<(f64, String)> {
+    let trimmed = raw.trim();
+    let end_num = trimmed
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(trimmed.len());
+    if end_num == 0 {
+        return None;
+    }
+    let val: f64 = trimmed[..end_num].parse().ok()?;
+    if !val.is_finite() || val < 0.0 {
+        return None;
+    }
+    let unit = trimmed[end_num..].trim().to_ascii_lowercase();
+    Some((val, unit))
+}
+
+fn add_minutes_iso(starts: &str, add_mins: i64) -> Option<String> {
+    if starts.len() < 16 || starts.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let year: i32 = starts.get(0..4)?.parse().ok()?;
+    let month: u32 = starts.get(5..7)?.parse().ok()?;
+    let day: u32 = starts.get(8..10)?.parse().ok()?;
+    let hour: i64 = starts.get(11..13)?.parse().ok()?;
+    let min: i64 = starts.get(14..16)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..24).contains(&hour)
+        || !(0..60).contains(&min)
+    {
+        return None;
+    }
+    let total_mins = hour * 60 + min + add_mins;
+    let day_delta = total_mins.div_euclid(1440);
+    let rem_mins = total_mins.rem_euclid(1440);
+    let (mut y, mut m, mut d) = (year, month, day);
+    let days_in_month = |yr: i32, mo: u32| -> u32 {
+        match mo {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0 {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 30,
+        }
+    };
+    for _ in 0..day_delta {
+        d += 1;
+        if d > days_in_month(y, m) {
+            d = 1;
+            m += 1;
+            if m > 12 {
+                m = 1;
+                y += 1;
+            }
+        }
+    }
+    Some(format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}",
+        rem_mins / 60,
+        rem_mins % 60
+    ))
+}
+
+fn is_iso_day(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && text[0..4].parse::<i32>().is_ok()
+        && matches!(text[5..7].parse::<u32>(), Ok(1..=12))
+        && matches!(text[8..10].parse::<u32>(), Ok(1..=31))
+}
+
+fn parse_duration_min(raw: &str) -> Option<f64> {
+    let (val, unit) = split_qty_unit(raw)?;
+    let mult = match unit.as_str() {
+        "" | "m" | "min" | "mins" | "minute" | "minutes" => 1.0,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 60.0,
+        "s" | "sec" | "secs" | "second" | "seconds" => 1.0 / 60.0,
+        _ => return None,
+    };
+    Some(val * mult)
+}
+
+fn parse_duration_s(raw: &str, field_name: &str) -> Result<i64, String> {
+    let (val, unit) =
+        split_qty_unit(raw).ok_or_else(|| format!("{field_name} needs a valid duration."))?;
+    let mult = match unit.as_str() {
+        "" | "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+        "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+        _ => return Err(format!("{field_name} needs a valid duration unit.")),
+    };
+    Ok((val * mult).round() as i64)
+}
+
+fn parse_distance_m(raw: &str, field_name: &str) -> Result<f64, String> {
+    let (val, unit) =
+        split_qty_unit(raw).ok_or_else(|| format!("{field_name} needs a valid distance."))?;
+    let mult = match unit.as_str() {
+        "" | "m" | "meter" | "meters" | "metre" | "metres" => 1.0,
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => 1000.0,
+        "mi" | "mile" | "miles" => 1609.344,
+        _ => return Err(format!("{field_name} needs a valid distance unit.")),
+    };
+    Ok(val * mult)
 }
 
 fn resolve_handle(handle: &Handle, chain_ids: &[String]) -> Result<Value, String> {
@@ -1580,5 +2346,598 @@ mod tests {
             })
             .unwrap();
         assert_eq!(prio, Some(1));
+    }
+
+    #[test]
+    fn event_propose_normalizes_guests_handle_into_guest_objects() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let add_person = vec![ActCall {
+            op: "person.add".to_owned(),
+            slots: BTreeMap::from([("title".to_owned(), SlotValue::Text("Ana Diaz".to_owned()))]),
+        }];
+        let p_preview = door.dry_run_savepoint(&add_person, "Asia/Kolkata").unwrap();
+        let CommitOutcome::Applied {
+            committed_entities, ..
+        } = door
+            .commit_pending(&p_preview.proposal, "Asia/Kolkata")
+            .unwrap()
+        else {
+            panic!("expected person commit");
+        };
+        let ana_id = committed_entities[0].entity_id.clone();
+
+        let event_call = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Coffee with Ana".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-18T15:00".to_owned()),
+                ),
+                (
+                    "ends".to_owned(),
+                    SlotValue::Text("2026-12-18T16:00".to_owned()),
+                ),
+                (
+                    "guests".to_owned(),
+                    SlotValue::Handle(Handle::Entity(ana_id)),
+                ),
+            ]),
+        }];
+        let preview = door.dry_run_savepoint(&event_call, "Asia/Kolkata").unwrap();
+        assert!(preview.proposal.ready);
+        let committed = door
+            .commit_pending(&preview.proposal, "Asia/Kolkata")
+            .unwrap();
+        assert!(matches!(committed, CommitOutcome::Applied { .. }));
+    }
+
+    #[test]
+    fn preview_formats_human_task_when_and_repeat_rule() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let calls = vec![ActCall {
+            op: "task.add".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Send report".to_owned()),
+                ),
+                (
+                    "due".to_owned(),
+                    SlotValue::Text("2026-12-21T09:00".to_owned()),
+                ),
+                (
+                    "rule".to_owned(),
+                    SlotValue::Text("FREQ=WEEKLY;BYDAY=MO".to_owned()),
+                ),
+            ]),
+        }];
+        let detailed = door
+            .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed.preview.proposal.ready);
+        let when = &detailed.steps[0].when;
+        assert!(when.contains("at 09:00"), "unexpected when: {when}");
+        assert!(
+            when.contains("Repeats weekly on Mon"),
+            "unexpected when: {when}"
+        );
+    }
+
+    #[test]
+    fn workout_log_normalizes_duration_and_distance_and_formats_when() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let calls = vec![ActCall {
+            op: "workout.log".to_owned(),
+            slots: BTreeMap::from([
+                ("title".to_owned(), SlotValue::Text("Walk".to_owned())),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-15T09:00".to_owned()),
+                ),
+                (
+                    "moving_s".to_owned(),
+                    SlotValue::Text("30 minute".to_owned()),
+                ),
+                ("distance_m".to_owned(), SlotValue::Text("5 km".to_owned())),
+            ]),
+        }];
+        let detailed = door
+            .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed.preview.proposal.ready);
+        let when = &detailed.steps[0].when;
+        assert!(when.contains("09:00"), "unexpected when: {when}");
+        assert!(when.contains("30 min"), "unexpected when: {when}");
+
+        let CommitOutcome::Applied {
+            committed_entities, ..
+        } = door
+            .commit_pending(&detailed.preview.proposal, "Asia/Kolkata")
+            .unwrap()
+        else {
+            panic!("expected workout commit");
+        };
+        let workout_id = &committed_entities[0].entity_id;
+        let (moving_s, distance_m): (i64, f64) = handle
+            .with_vault(|v| {
+                Ok(v.read(|conn| {
+                    let ans = centraid_domain::read::door::run_on(
+                        conn,
+                        &centraid_domain::apps::health::WORKOUT_BY_ID,
+                        &centraid_domain::read::Args::new().text("id", workout_id),
+                    )
+                    .unwrap();
+                    let row = ans.rows.first().unwrap();
+                    Ok((row.moving_s.unwrap(), row.distance_m.unwrap()))
+                })?)
+            })
+            .unwrap();
+        assert_eq!(moving_s, 1800);
+        assert!((distance_m - 5000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn event_propose_preview_formats_same_day_event_span() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let calls = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Coffee with Ana".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-18T15:00".to_owned()),
+                ),
+                (
+                    "ends".to_owned(),
+                    SlotValue::Text("2026-12-18T16:00".to_owned()),
+                ),
+            ]),
+        }];
+        let detailed = door
+            .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed.preview.proposal.ready);
+        let when = &detailed.steps[0].when;
+        assert!(when.contains("15:00–16:00"), "unexpected when: {when}");
+        assert!(!when.contains('T'), "raw ISO leaked in when: {when}");
+    }
+
+    #[test]
+    fn note_edit_append_preserves_checklist_and_event_edit_preserves_wall_time() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+
+        let create_note = vec![ActCall {
+            op: "note.create".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Camping kit".to_owned()),
+                ),
+                (
+                    "body".to_owned(),
+                    SlotValue::Text("- [x] Tent\n- [ ] Headlamp".to_owned()),
+                ),
+            ]),
+        }];
+        let p0 = door
+            .dry_run_savepoint(&create_note, "Asia/Kolkata")
+            .unwrap();
+        let CommitOutcome::Applied {
+            committed_entities, ..
+        } = door.commit_pending(&p0.proposal, "Asia/Kolkata").unwrap()
+        else {
+            panic!("expected note create commit");
+        };
+        let note_id = committed_entities[0].entity_id.clone();
+
+        let append_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                ("append".to_owned(), SlotValue::Text("Compass".to_owned())),
+            ]),
+        }];
+        let detailed = door
+            .dry_run_savepoint_detailed(&append_call, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed.preview.proposal.ready);
+        door.commit_pending(&detailed.preview.proposal, "Asia/Kolkata")
+            .unwrap();
+
+        let read_body = || {
+            handle
+                .with_vault(|v| {
+                    Ok(v.read(|conn| {
+                        Ok(crate::assist::query::note_body(conn, &note_id)
+                            .unwrap()
+                            .unwrap_or_default())
+                    })?)
+                })
+                .unwrap()
+        };
+        let body = read_body();
+        assert!(body.contains("- [x] Tent"), "lost existing item: {body}");
+        assert!(
+            body.contains("- [ ] Headlamp"),
+            "lost existing item: {body}"
+        );
+        assert!(
+            body.contains("- [ ] Compass"),
+            "missing appended item: {body}"
+        );
+
+        let dup_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                ("append".to_owned(), SlotValue::Text("headlamp".to_owned())),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint(&dup_call, "Asia/Kolkata")
+            .unwrap_err();
+        assert!(
+            matches!(err, CheckError::DuplicateItem { ref item } if item.eq_ignore_ascii_case("headlamp")),
+            "unexpected err: {err:?}"
+        );
+
+        let replace_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                ("body".to_owned(), SlotValue::Text("wiped".to_owned())),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint(&replace_call, "Asia/Kolkata")
+            .unwrap_err();
+        assert_eq!(err, CheckError::WholeNoteReplace);
+
+        let toggle_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "toggle_item".to_owned(),
+                    SlotValue::Text("headlamp".to_owned()),
+                ),
+            ]),
+        }];
+        let pt = door
+            .dry_run_savepoint(&toggle_call, "Asia/Kolkata")
+            .unwrap();
+        door.commit_pending(&pt.proposal, "Asia/Kolkata").unwrap();
+        let body = read_body();
+        assert!(
+            body.contains("- [x] Headlamp"),
+            "expected ticked item: {body}"
+        );
+
+        let remove_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "remove_item".to_owned(),
+                    SlotValue::Text("compass".to_owned()),
+                ),
+            ]),
+        }];
+        let pr = door
+            .dry_run_savepoint(&remove_call, "Asia/Kolkata")
+            .unwrap();
+        door.commit_pending(&pr.proposal, "Asia/Kolkata").unwrap();
+        let body = read_body();
+        assert!(!body.contains("Compass"), "expected removed item: {body}");
+        assert!(
+            body.contains("- [x] Tent"),
+            "lost other items on remove: {body}"
+        );
+
+        let create_ev = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Clinic visit".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-17T17:30".to_owned()),
+                ),
+                (
+                    "ends".to_owned(),
+                    SlotValue::Text("2026-12-17T18:15".to_owned()),
+                ),
+            ]),
+        }];
+        let pe0 = door.dry_run_savepoint(&create_ev, "Asia/Kolkata").unwrap();
+        let CommitOutcome::Applied {
+            committed_entities: ev_ents,
+            ..
+        } = door.commit_pending(&pe0.proposal, "Asia/Kolkata").unwrap()
+        else {
+            panic!("expected event create commit");
+        };
+        let ev_id = ev_ents[0].entity_id.clone();
+
+        let move_ev = vec![ActCall {
+            op: "event.edit".to_owned(),
+            slots: BTreeMap::from([
+                ("id".to_owned(), SlotValue::Handle(Handle::Entity(ev_id))),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-18".to_owned()),
+                ),
+            ]),
+        }];
+        let detailed_ev = door
+            .dry_run_savepoint_detailed(&move_ev, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed_ev.preview.proposal.ready);
+        assert!(
+            detailed_ev.steps[0].when.contains("17:30"),
+            "expected preserved 17:30 in when, got: {}",
+            detailed_ev.steps[0].when
+        );
+
+        let create_task = vec![ActCall {
+            op: "task.add".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Electricity bill".to_owned()),
+                ),
+                (
+                    "due".to_owned(),
+                    SlotValue::Text("2026-12-17T09:00".to_owned()),
+                ),
+            ]),
+        }];
+        let pt0 = door
+            .dry_run_savepoint(&create_task, "Asia/Kolkata")
+            .unwrap();
+        let CommitOutcome::Applied {
+            committed_entities: task_ents,
+            ..
+        } = door.commit_pending(&pt0.proposal, "Asia/Kolkata").unwrap()
+        else {
+            panic!("expected task commit");
+        };
+        let task_id = task_ents[0].entity_id.clone();
+
+        let move_task = vec![ActCall {
+            op: "task.edit".to_owned(),
+            slots: BTreeMap::from([
+                ("id".to_owned(), SlotValue::Handle(Handle::Entity(task_id))),
+                ("due".to_owned(), SlotValue::Text("2026-12-21".to_owned())),
+            ]),
+        }];
+        let detailed_task = door
+            .dry_run_savepoint_detailed(&move_task, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            detailed_task.steps[0].when.contains("09:00"),
+            "expected preserved 09:00 in task when, got: {}",
+            detailed_task.steps[0].when
+        );
+        assert!(
+            !detailed_task.steps[0].changes.contains("timing"),
+            "must not leak internal timing field in diff: {}",
+            detailed_task.steps[0].changes
+        );
+
+        let dateless_dur = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Coffee with Leo".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-19".to_owned()),
+                ),
+                (
+                    "duration_min".to_owned(),
+                    SlotValue::Text("60 min".to_owned()),
+                ),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint_detailed(&dateless_dur, "Asia/Kolkata")
+            .unwrap_err();
+        assert_eq!(err, CheckError::NeedsTime);
+
+        let bad_doc_expiry = vec![ActCall {
+            op: "document.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Text("01900000-0000-7000-8000-000000000202".to_owned()),
+                ),
+                (
+                    "expires_on".to_owned(),
+                    SlotValue::Text("2026-12-17T08:00".to_owned()),
+                ),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint_detailed(&bad_doc_expiry, "Asia/Kolkata")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CheckError::NeedsDate {
+                field: "expires_on".to_owned(),
+            }
+        );
+        assert!(err.member_message().contains("expiry date"));
+
+        let wrong_kind = vec![ActCall {
+            op: "document.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "expires_on".to_owned(),
+                    SlotValue::Text("2026-12-19".to_owned()),
+                ),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint_detailed(&wrong_kind, "Asia/Kolkata")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CheckError::TypeMismatch {
+                field: "id".to_owned(),
+                kind: "document".to_owned(),
+            }
+        );
+
+        let timed_dur = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Coffee with Leo".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-19T10:00".to_owned()),
+                ),
+                (
+                    "duration_min".to_owned(),
+                    SlotValue::Text("60 min".to_owned()),
+                ),
+            ]),
+        }];
+        let timed_preview = door
+            .dry_run_savepoint_detailed(&timed_dur, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            timed_preview.steps[0].when.contains("10:00–11:00"),
+            "expected time+duration span in when, got: {}",
+            timed_preview.steps[0].when
+        );
+        assert!(
+            timed_preview.preview.summary_lines[0].contains("10:00–11:00"),
+            "expected time+duration in summary_lines, got: {}",
+            timed_preview.preview.summary_lines[0]
+        );
+
+        let note_edit = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "append".to_owned(),
+                    SlotValue::Text("sunglasses".to_owned()),
+                ),
+            ]),
+        }];
+        let note_prev = door
+            .dry_run_savepoint_detailed(&note_edit, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            note_prev.preview.summary_lines[0].contains("sunglasses"),
+            "expected appended item on note card summary: {}",
+            note_prev.preview.summary_lines[0]
+        );
+        assert!(
+            note_prev.steps[0].changes.contains("sunglasses"),
+            "expected appended item in step changes: {}",
+            note_prev.steps[0].changes
+        );
+
+        let fresh_task = vec![ActCall {
+            op: "task.add".to_owned(),
+            slots: BTreeMap::from([("title".to_owned(), SlotValue::Text("Buy stamps".to_owned()))]),
+        }];
+        let fresh_prev = door.dry_run_savepoint(&fresh_task, "Asia/Kolkata").unwrap();
+        let fresh_commit = door
+            .commit_pending_detailed(&fresh_prev.proposal, "Asia/Kolkata")
+            .unwrap();
+        let undo_calls = super::super::inverse_calls(&fresh_commit.undo);
+        assert!(!undo_calls.is_empty(), "expected real inverse calls");
+        let undo_prev = door
+            .dry_run_savepoint_detailed(&undo_calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            !undo_prev.preview.summary_lines[0].contains("restore_many")
+                && undo_prev.preview.summary_lines[0].contains("Undo"),
+            "undo card must never leak restore_many: {:?}",
+            undo_prev.preview.summary_lines
+        );
+        assert!(
+            !undo_prev.steps[0].changes.is_empty(),
+            "undo card must explain what changes"
+        );
+    }
+
+    #[test]
+    fn transaction_add_defaults_account_and_date_through_savepoint() {
+        let (_dir, handle) = open_test_core();
+        let acc = handle
+            .command(
+                "account.add",
+                &serde_json::json!({ "title": "HDFC Bank", "type": "checking", "currency": "INR" }),
+                "acc-hdfc",
+            )
+            .unwrap();
+        assert!(acc.output["id"].is_string(), "{acc:?}");
+        let door = handle.assist_door();
+        let calls = vec![ActCall {
+            op: "transaction.add".to_owned(),
+            slots: BTreeMap::from([
+                ("title".to_owned(), SlotValue::Text("Lunch".to_owned())),
+                (
+                    "amount_minor".to_owned(),
+                    SlotValue::Text("-45000".to_owned()),
+                ),
+            ]),
+        }];
+        let preview = door.dry_run_savepoint(&calls, "Asia/Kolkata").unwrap();
+        assert!(
+            preview.proposal.ready,
+            "transaction.add should default account_id and posted_on: {:?}",
+            preview.summary_lines
+        );
+        let committed = door
+            .commit_pending(&preview.proposal, "Asia/Kolkata")
+            .unwrap();
+        assert!(matches!(committed, CommitOutcome::Applied { .. }));
     }
 }
