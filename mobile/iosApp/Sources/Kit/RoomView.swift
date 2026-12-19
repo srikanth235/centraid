@@ -799,7 +799,7 @@ struct RoomView: View {
             if case .ready(let ready)? = room.state {
                 ForEach(Array(ready.blocks.enumerated()), id: \.offset) { _, block in
                     if case .section(let section)? = block.kind, section.pinned {
-                        let ruled = section.blocks.contains { if case .prose? = $0.kind { true } else { false } }
+                        let ruled = section.ruled
                         RoomBlockView(block: block, callbacks: callbacks)
                             .padding(.bottom, ruled ? 6 : 0)
                             .background {

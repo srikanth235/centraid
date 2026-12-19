@@ -293,6 +293,7 @@ message RoomBlock {
     RoomActions actions = 84;
     RoomSetup setup = 85;
     RoomBanner banner = 86;
+    RoomSteps steps = 87;
   }
 }
 
@@ -301,6 +302,17 @@ message RoomBlock {
 message RoomBanner {
   string title = 1;
   string body = 2;
+  // WARNING draws the band in amber, with `icon` before the title (an export's unencrypted notice).
+  RoomTone tone = 3;
+  string icon = 4;
+}
+
+// THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them
+// filled, and the words after them.
+message RoomSteps {
+  uint32 total = 1;
+  uint32 reached = 2;
+  string label = 3;
 }
 
 // A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
@@ -951,6 +963,8 @@ message RoomSection {
   string icon = 64;
   // The app whose colour draws the glyph before the heading; empty draws it in the heading's ink.
   string icon_hue_key = 65;
+  // A hairline across the top of a pinned section: the foot of an earlier-version page.
+  bool ruled = 66;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -978,6 +992,8 @@ message RoomHero {
   reserved 7;
   // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
   bool carded = 9;
+  // A star drawn after the title, spoken as this label ("Starred"); empty when the item is not starred.
+  string starred = 10;
 }
 
 enum RoomFactKind {
@@ -1002,6 +1018,8 @@ message RoomFact {
   string copy_selector_id = 5;
   bool sealed = 6;
   string reveal_selector_id = 7;
+  // A quiet line under the value (what an export's "What leaves" includes).
+  string note = 8;
 }
 
 message RoomFacts {

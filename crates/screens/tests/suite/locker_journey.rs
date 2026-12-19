@@ -8,8 +8,8 @@ use centraid_screens::room::snapshot;
 use centraid_vault::commands::locker::field_id_of;
 
 use super::room_support::{
-    add_login, background, cancelled, first, foreground, open, passed, phone, refused, tap, text,
-    unlock_wall,
+    add_login, background, cancelled, first, foreground, open, owner_answer, owner_prompt, passed,
+    phone, refused, tap, text, unlock_wall,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
@@ -131,4 +131,195 @@ fn the_login_editor_lists_its_fields_in_the_boards_order() {
         ]
     );
     assert!(!format!("{room:?}").contains(SECRET));
+}
+
+fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
+    let room = shown.room.as_ref().expect("room");
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("not ready: {room:?}");
+    };
+    &ready.blocks
+}
+
+fn steps_of(shown: &wire::RoomShown) -> Option<(u32, u32, String)> {
+    ready_blocks(shown)
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Steps(steps)) => {
+                Some((steps.total, steps.reached, steps.label.clone()))
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-first-use");
+    let wall = open(&handle, "locker", true);
+    assert_eq!(
+        steps_of(&wall),
+        Some((2, 1, "Step 1 of 2".to_owned())),
+        "{}",
+        text(&wall)
+    );
+    assert_eq!(
+        wall.room
+            .as_ref()
+            .unwrap()
+            .header
+            .as_ref()
+            .unwrap()
+            .subtitle,
+        "",
+        "the pills carry the step, not the subtitle"
+    );
+    let home = unlock_wall(&handle, &wall, passed());
+    assert_eq!(steps_of(&home), Some((2, 2, "Step 2 of 2".to_owned())));
+    let header = home.room.as_ref().unwrap().header.as_ref().unwrap();
+    assert_eq!(header.subtitle, "Unlocked · locks after 5 minutes idle");
+    let empty = ready_blocks(&home)
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Empty(empty)) => Some(empty),
+            _ => None,
+        })
+        .expect("the first item card");
+    assert_eq!(empty.title, "Add your first item.");
+    assert!(empty.body.is_empty());
+    assert_eq!(
+        empty.hint,
+        "A password, a card, a Wi\u{2011}Fi network or a code."
+    );
+    assert_eq!(empty.action.as_ref().unwrap().label, "Add item");
+}
+
+#[test]
+fn a_phone_without_a_passcode_says_so_once_on_the_wall() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-no-passcode");
+    let wall = open(&handle, "locker", true);
+    let ask = tap(&handle, wall.instance, "wall/unlock");
+    let effect = owner_prompt(&ask).expect("unlock asks the phone owner");
+    let answered = owner_answer(
+        &handle,
+        wall.instance,
+        effect,
+        wire::ShellOwner {
+            no_passcode: true,
+            ..Default::default()
+        },
+    );
+    let shown = first(answered);
+    let sentence = "Set a passcode on this phone to open Locker.";
+    assert_eq!(
+        text(&shown).matches(sentence).count(),
+        1,
+        "{}",
+        text(&shown)
+    );
+    assert!(
+        shown.room.as_ref().unwrap().status_line.is_none(),
+        "no second line in the status bar"
+    );
+}
+
+#[test]
+fn the_export_page_warns_in_amber_and_holds_one_card_of_what_leaves_the_format_and_where() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-export");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "GitHub",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    let _home = unlock_wall(&handle, &wall, passed());
+    let export = open(&handle, "locker/export", false);
+    let blocks = ready_blocks(&export);
+    let Some(wire::room_block::Kind::Banner(notice)) = blocks[0].kind.as_ref() else {
+        panic!("the notice leads: {}", text(&export));
+    };
+    assert_eq!(notice.tone, wire::RoomTone::Warning as i32);
+    assert_eq!(notice.icon, "AlertCircle");
+    assert_eq!(
+        notice.title,
+        "This file is not encrypted. Anything that opens it can read it."
+    );
+    let Some(wire::room_block::Kind::Facts(card)) = blocks[1].kind.as_ref() else {
+        panic!("one card follows: {}", text(&export));
+    };
+    let lines: Vec<(&str, &str, bool)> = card
+        .facts
+        .iter()
+        .map(|fact| {
+            (
+                fact.label.as_str(),
+                fact.value.as_str(),
+                !fact.note.is_empty(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("What leaves", "1 item", true),
+            ("Format", "JSON", false),
+            ("Where", "Where you choose", true),
+        ]
+    );
+    let room = export.room.as_ref().unwrap();
+    assert_eq!(room.foot.as_ref().unwrap().label, "Write the file");
+    assert_eq!(
+        room.foot_caption,
+        "Confirm it\u{2019}s you, then choose where to save."
+    );
+    assert!(!format!("{export:?}").contains(SECRET));
+}
+
+#[test]
+fn a_starred_item_wears_its_star_beside_the_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-star");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "GitHub",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    let star = |item: &str| {
+        super::room_support::command(
+            &handle,
+            "flag.set",
+            serde_json::json!({ "flag": "starred", "ids": [item] }),
+            "star-it",
+        )
+    };
+    let hero = |shown: &wire::RoomShown| {
+        ready_blocks(shown)
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::Hero(hero)) => Some(hero.starred.clone()),
+                _ => None,
+            })
+            .expect("the hero")
+    };
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    let _home = unlock_wall(&handle, &wall, passed());
+    assert_eq!(
+        hero(&open(&handle, &format!("locker/item/{ITEM}"), false)),
+        ""
+    );
+    star(ITEM);
+    assert_eq!(
+        hero(&open(&handle, &format!("locker/item/{ITEM}"), false)),
+        "Starred"
+    );
 }

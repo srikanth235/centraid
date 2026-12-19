@@ -691,6 +691,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("mark", mark_of(hero.mark.as_ref())),
                     ("chips", chips_of(&hero.chips)),
                     ("leading", set(hero.leading)),
+                    ("starred", q(&hero.starred)),
                 ],
             );
             for line in &hero.lines {
@@ -710,6 +711,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("count", q(&section.count_label)),
                     ("next", sel(&section.next_page_selector_id)),
                     ("rail", flag(section.rail)),
+                    ("ruled", set(section.ruled)),
                     (
                         "style",
                         wire::RoomSectionStyle::try_from(section.style)
@@ -742,6 +744,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("", q(&fact.value)),
                         ("kind", kind),
                         ("sealed", flag(fact.sealed)),
+                        ("note", q(&fact.note)),
                         ("open", sel(&fact.open_selector_id)),
                         ("copy", sel(&fact.copy_selector_id)),
                         ("reveal", sel(&fact.reveal_selector_id)),
@@ -984,7 +987,25 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             out.line(
                 depth,
                 "banner",
-                &[("", q(&banner.title)), ("body", q(&banner.body))],
+                &[
+                    ("", q(&banner.title)),
+                    ("body", q(&banner.body)),
+                    (
+                        "warning",
+                        set(banner.tone == wire::RoomTone::Warning as i32),
+                    ),
+                ],
+            );
+        }
+        B::Steps(steps) => {
+            out.line(
+                depth,
+                "steps",
+                &[
+                    ("", q(&steps.label)),
+                    ("reached", num(steps.reached)),
+                    ("of", num(steps.total)),
+                ],
             );
         }
         B::Tags(tags) => tags_of(out, depth, tags),

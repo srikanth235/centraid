@@ -88,3 +88,31 @@ fn a_workout_the_member_changed_says_what_the_phone_holds_and_offers_it_back() {
     assert!(after.contains("says"), "{after}");
     assert!(after.contains("take/distance"), "{after}");
 }
+
+#[test]
+fn a_workout_that_is_gone_says_so_and_a_connected_phone_with_nothing_to_compare_says_so_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "health-gone");
+    let gone = rendered(&open(
+        &handle,
+        "health/workout/019a2222-2222-7222-8222-333333333333",
+    ));
+    assert_eq!(
+        gone.matches("This workout is no longer here.").count(),
+        1,
+        "{gone}"
+    );
+
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "run", "starts": "2020-01-01T07:00:00.000Z", "ends": "2020-01-01T07:30:00.000Z", "title": "Old loop" }),
+        "ancient",
+    );
+    let trends = rendered(&open(&handle, "health/trends"));
+    assert_eq!(
+        trends.matches("Nothing to compare yet.").count(),
+        1,
+        "{trends}"
+    );
+}

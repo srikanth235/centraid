@@ -778,27 +778,16 @@ impl RoomScreen for VersionPage {
                     ("section/legend", blocks::rich_prose("", vec![legend()])),
                     ("section/words", words),
                 ] {
-                    let mut section = blocks::section(&mut b.sel, id, "").block(held);
-                    if id == "section/words" {
-                        section = section.style(wire::RoomSectionStyle::Card);
-                    }
-                    content.push(section.into_block());
+                    content.push(
+                        blocks::section(&mut b.sel, id, "")
+                            .style(wire::RoomSectionStyle::Card)
+                            .block(held)
+                            .into_block(),
+                    );
                 }
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
-                let mut hero = blocks::hero(&super::versions::when(b.door, &entry.ended))
-                    .line(&size_words(entry.size));
-                if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
-                    hero = hero.line(&fill(
-                        &doc_words::version_replaced_by(EN),
-                        &[
-                            ("next", &size_words(newer.size)),
-                            ("day", &day_and_month(b.door, &newer.ended)),
-                        ],
-                    ));
-                }
-                content.push(hero.block());
                 content.push(
                     blocks::section(&mut b.sel, "section/version-note", "")
                         .style(wire::RoomSectionStyle::Card)
@@ -831,12 +820,25 @@ impl RoomScreen for VersionPage {
                     Handler::Tag("file".to_owned()),
                 );
                 card.caption.clone_from(&entry.title);
-                content.push(blocks::media_block(card));
+                let mut file = blocks::section(&mut b.sel, "section/version-file", "")
+                    .style(wire::RoomSectionStyle::Card)
+                    .block(blocks::media_block(card))
+                    .block(blocks::footer(&size_words(entry.size)));
+                if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
+                    file = file.block(blocks::footer(&fill(
+                        &doc_words::version_replaced_by(EN),
+                        &[
+                            ("next", &size_words(newer.size)),
+                            ("day", &day_and_month(b.door, &newer.ended)),
+                        ],
+                    )));
+                }
+                content.push(file.into_block());
             }
         }
         let mut foot = Vec::new();
         if entry.seq.is_some() {
-            foot.push(blocks::prose(&shared::history_restore_line(EN)));
+            foot.push(blocks::footer(&shared::history_restore_line(EN)));
         }
         let mut pills = Vec::new();
         if self.kind == Kind::Note {
@@ -864,6 +866,7 @@ impl RoomScreen for VersionPage {
             content.push(
                 blocks::section(&mut b.sel, "section/version-foot", "")
                     .pinned()
+                    .ruled()
                     .blocks(foot)
                     .into_block(),
             );

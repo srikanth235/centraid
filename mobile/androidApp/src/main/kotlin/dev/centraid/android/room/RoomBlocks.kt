@@ -221,6 +221,7 @@ internal fun RoomBlockView(
         block.tags != null -> RoomTagsBlock(block.tags!!, onTap, onChange, modifier)
         block.notice != null -> RoomNoticeBlock(block.notice!!, modifier)
         block.banner != null -> RoomBannerBlock(block.banner!!, modifier)
+        block.steps != null -> RoomStepsBlock(block.steps!!, modifier)
         block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
         block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)
     }
@@ -425,7 +426,24 @@ internal fun RoomHeroBlock(
                     hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
                 }
             }
-            KitText(hero.title, if (beside) KitType.Key else KitType.Hero, Surface.ink, Modifier.semantics { heading() })
+            val titleRung = if (beside) KitType.Key else KitType.Hero
+            if (hero.starred.isEmpty()) {
+                KitText(hero.title, titleRung, Surface.ink, Modifier.semantics { heading() })
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KitText(hero.title, titleRung, Surface.ink, Modifier.weight(1f, fill = false).semantics { heading() })
+                    CentraidIcon(
+                        "Star",
+                        tint = appAccent().text,
+                        size = 18.dp,
+                        solid = true,
+                        modifier = Modifier.semantics { contentDescription = hero.starred },
+                    )
+                }
+            }
             val heroLines = when {
                 hero.noun.isEmpty() || hero.carded -> hero.lines
                 hero.lines.isEmpty() -> listOf(hero.noun)
@@ -1211,6 +1229,7 @@ internal fun RoomFactsBlock(
                         ),
                         color = if (beside) Surface.meta else Surface.ink,
                     )
+                    if (fact.note.isNotEmpty()) KitText(fact.note, KitType.Meta, Surface.meta)
                 }
                 if (fact.reveal_selector_id.isNotEmpty()) {
                     val actionLabel = fact.label.ifBlank { KitWords.DETAILS }
@@ -1856,7 +1875,7 @@ internal fun RoomProseBlock(
         )
         return
     }
-    if (prose.mark == null && prose.rich.any { line -> line.spans.any { it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED } }) {
+    if (prose.mark == null && prose.rich.isNotEmpty() && editSelector.isEmpty()) {
         RoomMarkedLines(prose.rich, modifier.then(editTap), tag)
         return
     }

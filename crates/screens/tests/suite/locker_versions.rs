@@ -206,3 +206,37 @@ fn locked_the_versions_route_lands_on_the_wall_and_reads_nothing_of_the_item() {
     }
     assert_ne!(back_label(&landed).as_deref(), Some("GitHub"));
 }
+
+#[test]
+fn the_earlier_version_page_closes_on_a_ruled_foot_with_close_beside_restore_this_version() {
+    let (_dir, handle) = seeded();
+    let preview = open(&handle, &format!("locker/item/{ITEM}/versions/1"), false);
+    let room = preview.room.as_ref().expect("room");
+    assert!(
+        room.action_bar.is_none(),
+        "the foot is pills, not an icon bar"
+    );
+    let foot = blocks(&preview)
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Section(section)) if section.pinned => Some(section),
+            _ => None,
+        })
+        .expect("a pinned foot");
+    assert!(foot.ruled, "a hairline above the foot");
+    let Some(wire::room_block::Kind::Actions(pills)) = foot.blocks[0].kind.as_ref() else {
+        panic!("the foot holds the pills: {foot:?}");
+    };
+    let labels: Vec<(&str, bool)> = pills
+        .actions
+        .iter()
+        .map(|action| (action.label.as_str(), action.primary))
+        .collect();
+    assert_eq!(
+        labels,
+        [("Close", false), ("Restore this version", true)],
+        "{}",
+        text(&preview)
+    );
+    assert!(!pills.stacked && !pills.keys);
+}

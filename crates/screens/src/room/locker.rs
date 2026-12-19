@@ -494,16 +494,16 @@ impl RoomScreen for LockerItemsRoom {
                     &failure,
                 )
             };
+            let mut content = Vec::new();
+            if first_use {
+                content.push(blocks::steps(2, 1, &home_words::locker_step_one(EN)));
+            }
+            content.push(wall);
             return room(wire::RoomKind::AppPlace, LOCKER)
                 .title(&words::title(EN))
-                .subtitle(&if first_use {
-                    home_words::locker_step_one(EN)
-                } else {
-                    String::new()
-                })
                 .secure()
                 .band(locker_band(&mut b.sel, LOCKER, false, false))
-                .ready(vec![wall])
+                .ready(content)
                 .build();
         }
 
@@ -579,18 +579,22 @@ impl RoomScreen for LockerItemsRoom {
         let blocks_out = if searching {
             super::search_view::rows(&mut b.sel, b.ui, selecting)
         } else if filtered.is_empty() {
-            vec![blocks::empty(
+            let mut first = vec![blocks::empty_hinted(
                 glyph("Lock", "app.locker"),
                 &home_words::locker_step_two_title(EN),
                 &home_words::locker_step_two_body(EN),
-                Some(blocks::action(
+                blocks::action(
                     &mut b.sel,
                     "empty/add",
                     &words::item_add(EN),
                     "Plus",
                     Handler::Open(NEW_ITEM.to_owned()),
-                )),
-            )]
+                ),
+            )];
+            if filtered_empty_first {
+                first.insert(0, blocks::steps(2, 2, &home_words::locker_step_two(EN)));
+            }
+            first
         } else {
             let mut out = Vec::new();
             if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
@@ -657,11 +661,7 @@ impl RoomScreen for LockerItemsRoom {
 
         room(wire::RoomKind::AppPlace, LOCKER)
             .title(&words::title(EN))
-            .subtitle(&if filtered_empty_first {
-                home_words::locker_step_two(EN)
-            } else {
-                words::unlocked_subtitle(EN)
-            })
+            .subtitle(&words::unlocked_subtitle(EN))
             .secure()
             .key(
                 &mut b.sel,
@@ -707,7 +707,7 @@ impl RoomScreen for LockerItemsRoom {
                     }
                     Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.no_passcode => {
                         self.unlock_failure = words::wall_no_passcode(EN);
-                        Outcome::refuse(&self.unlock_failure)
+                        Outcome::default()
                     }
                     Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
                         match e.door.locker_unlock() {
@@ -735,7 +735,7 @@ impl RoomScreen for LockerItemsRoom {
                         match e.door.locker_unlock_failed() {
                             Ok(_) => {
                                 self.unlock_failure = words::wall_unlock_failed(EN);
-                                Outcome::refuse(&self.unlock_failure)
+                                Outcome::default()
                             }
                             Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
                         }
@@ -940,6 +940,9 @@ impl RoomScreen for LockerDetailRoom {
             "",
             false,
         ));
+        if item.starred_at.is_some() {
+            hero = hero.starred(&words::tab_starred(EN));
+        }
         if item.compromised {
             hero = hero.chip(blocks::chip(
                 &words::chip_compromised(EN),
@@ -3025,38 +3028,38 @@ impl RoomScreen for LockerVersionPreviewRoom {
                 .into_block(),
             );
         }
-        let restore = Handler::Act(
-            Act::new(
-                "history.restore_version",
-                json!({ "id": self.id, "seq": self.seq }),
-            )
-            .then_back(),
+        let close = blocks::action(
+            &mut b.sel,
+            "version/close",
+            &shared::version_close(EN),
+            "",
+            Handler::Back,
+        );
+        let mut restore = blocks::action(
+            &mut b.sel,
+            "version/restore",
+            &shared::version_restore_this(EN),
+            "",
+            Handler::Act(
+                Act::new(
+                    "history.restore_version",
+                    json!({ "id": self.id, "seq": self.seq }),
+                )
+                .then_back(),
+            ),
+        );
+        restore.primary = true;
+        content.push(
+            blocks::section(&mut b.sel, "section/version-foot", "")
+                .pinned()
+                .ruled()
+                .block(blocks::action_pills(vec![close, restore]))
+                .into_block(),
         );
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&shared::version_title(EN))
             .secure()
             .back(&mut b.sel, &words::versions_title(EN))
-            .action_bar(
-                &mut b.sel,
-                vec![
-                    (
-                        "version/close",
-                        "X",
-                        &shared::version_close(EN),
-                        false,
-                        false,
-                        Handler::Back,
-                    ),
-                    (
-                        "version/restore",
-                        "History",
-                        &shared::version_restore_this(EN),
-                        false,
-                        false,
-                        restore,
-                    ),
-                ],
-            )
             .ready(content)
             .build()
     }
@@ -3095,17 +3098,25 @@ impl RoomScreen for LockerExport {
             }
         };
         let leaves = words::export_items(EN, u64::try_from(items).unwrap_or_default());
-        let rows = vec![
-            blocks::still_row(&mut b.sel, "export/what", &leaves)
-                .meta(&words::export_what_note(EN))
-                .into_block(),
-            blocks::still_row(&mut b.sel, "export/format", &words::export_format(EN))
-                .trailing(&words::export_format_json(EN), wire::RoomTone::Neutral)
-                .into_block(),
-            blocks::still_row(&mut b.sel, "export/where", &words::export_where(EN))
-                .meta(&words::export_where_note(EN))
-                .into_block(),
-        ];
+        let facts = blocks::facts(vec![
+            blocks::noted(
+                blocks::fact(&words::export_leaves(EN), &leaves, wire::RoomFactKind::Text),
+                &words::export_what_note(EN),
+            ),
+            blocks::fact(
+                &words::export_format(EN),
+                &words::export_format_json(EN),
+                wire::RoomFactKind::Text,
+            ),
+            blocks::noted(
+                blocks::fact(
+                    &words::export_where_label(EN),
+                    &words::export_where(EN),
+                    wire::RoomFactKind::Text,
+                ),
+                &words::export_where_note(EN),
+            ),
+        ]);
         let mut write = blocks::action(
             &mut b.sel,
             "export/write",
@@ -3116,10 +3127,8 @@ impl RoomScreen for LockerExport {
         write.primary = true;
         write.enabled = items > 0;
         let content = vec![
-            blocks::prose(&words::export_warning(EN)),
-            blocks::section(&mut b.sel, "section/export", &words::export_leaves(EN))
-                .blocks(rows)
-                .into_block(),
+            blocks::warning("AlertCircle", &words::export_warning(EN)),
+            facts,
         ];
         page.foot(write)
             .foot_text(&words::export_confirm_note(EN), "")
