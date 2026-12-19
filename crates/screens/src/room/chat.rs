@@ -6,7 +6,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use zeroize::Zeroizing;
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, Confirm};
 use super::chat_live::AssistChatState;
 use super::chat_stored::{self, Parts};
 use super::door::Door;
@@ -173,6 +173,86 @@ pub(super) fn app_words(app: &str) -> String {
     }
 }
 
+/// What the vault knows about a card's item that the title does not say: when a task is due, when
+/// and where an event is. Empty for a kind with nothing to add or an item that is gone.
+pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
+    use centraid_domain::apps::{calendar, reminders};
+    let args = Args::new().text("id", id);
+    match kind {
+        "task" => b
+            .run(&reminders::BY_ID, &args)
+            .ok()
+            .and_then(|page| page.rows.into_iter().next())
+            .filter(|task| task.status == "open")
+            .map(|task| {
+                let (due, timing, zone) = (
+                    task.due.as_deref(),
+                    task.due_timing.as_deref(),
+                    task.zone.as_deref(),
+                );
+                let day = super::reminders::task_due_day(due, timing, zone).unwrap_or_default();
+                let time = super::reminders::task_due_time(due, timing, zone);
+                day_and_time(b.door, &day, &clock(b.door, &time))
+            })
+            .unwrap_or_default(),
+        "event" => b
+            .run(&calendar::BY_ID, &args)
+            .ok()
+            .and_then(|page| page.rows.into_iter().next())
+            .map(|event| {
+                let when = event_when(b.door, &event);
+                match event.location.filter(|place| !place.trim().is_empty()) {
+                    Some(place) => format!("{when} · {place}"),
+                    None => when,
+                }
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn clock(door: &dyn Door, hhmm: &str) -> String {
+    if hhmm.is_empty() {
+        String::new()
+    } else {
+        door.time_at(hhmm)
+    }
+}
+
+fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
+    if day.is_empty() {
+        return String::new();
+    }
+    let day = crate::kit::civil::relative_day(EN, day, &door.today());
+    if time.is_empty() {
+        return day;
+    }
+    fill(
+        &crate::strings::shared::version_when(EN),
+        &[("day", &day), ("time", time)],
+    )
+}
+
+fn event_when(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
+    let local = |value: &str| {
+        super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
+    };
+    let start = local(&event.starts);
+    let day = start.get(..10).unwrap_or_default();
+    if event.timing == "all-day" {
+        return day_and_time(door, day, "");
+    }
+    let at = |wall: &str| clock(door, wall.get(11..16).unwrap_or_default());
+    let mut time = at(&start);
+    if let Some(end) = event.ends.as_deref().map(local)
+        && end.get(..10) == Some(day)
+        && !time.is_empty()
+    {
+        time = format!("{time}–{}", at(&end));
+    }
+    day_and_time(door, day, &time)
+}
+
 /// A vault item an answer named, as a card in its app's colour.
 pub(super) fn chat_item(
     sel: &mut Sel,
@@ -263,13 +343,14 @@ fn thread_menu(
     pinned: bool,
     leaves: bool,
 ) -> wire::RoomMenu {
-    let rename = blocks::menu_item(
+    let mut rename = blocks::menu_item(
         sel,
         &format!("{id}/rename"),
         &words::rename_action(EN),
         Handler::Open(format!("chat/{thread}/rename")),
     );
-    let pin = blocks::menu_item(
+    rename.icon = "Pencil".to_owned();
+    let mut pin = blocks::menu_item(
         sel,
         &format!("{id}/pin"),
         &if pinned {
@@ -286,6 +367,7 @@ fn thread_menu(
             json!({"ids":[thread],"flag":"starred"}),
         )),
     );
+    pin.icon = "Pin".to_owned();
     let mut trash = Act::new("entity.trash", json!({ "ids": [thread] }));
     if leaves {
         trash = trash.then_replace(CHAT);
@@ -297,6 +379,7 @@ fn thread_menu(
         Handler::Act(trash),
     );
     delete.destructive = true;
+    delete.icon = "Trash".to_owned();
     blocks::menu(
         id,
         vec![blocks::menu_section("", vec![rename, pin, delete])],
@@ -342,7 +425,12 @@ impl RoomScreen for ChatRootRoom {
                 self.assist.thread_title = Some(thread.title);
             }
         }
-        let title = self.assist.thread_title.clone().unwrap_or_default();
+        let title = self
+            .assist
+            .thread_title
+            .clone()
+            .or_else(|| self.assist.first_question_title())
+            .unwrap_or_default();
         let saved = self.assist.thread_id.clone();
         chat_frame(
             b,
@@ -494,6 +582,18 @@ fn day_section(door: &dyn Door, at: &str) -> usize {
     }
 }
 
+fn settings_foot(b: &mut Build<'_>) -> wire::RoomBlock {
+    let mut action = blocks::action(
+        &mut b.sel,
+        "threads/settings",
+        &words::settings_title(EN),
+        "Sliders",
+        Handler::Open(SETTINGS.to_owned()),
+    );
+    action.quiet = true;
+    blocks::action_stack(vec![action])
+}
+
 struct Group {
     id: &'static str,
     title: String,
@@ -522,13 +622,12 @@ impl RoomScreen for DrawerRoom {
             }
             let mut content = thread_hits(b);
             if content.is_empty() {
-                content.push(blocks::empty(
-                    glyph("History", ""),
-                    &fill(&words::threads_no_match(EN), &[("term", &query)]),
-                    "",
-                    None,
-                ));
+                content.push(blocks::quiet(&fill(
+                    &words::threads_no_match(EN),
+                    &[("term", &query)],
+                )));
             }
+            content.push(settings_foot(b));
             return room(wire::RoomKind::Drawer, &self.key())
                 .title(&words::threads_title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -633,21 +732,10 @@ impl RoomScreen for DrawerRoom {
             blocks_out.push(section.into_block());
         }
         if chats.is_empty() {
-            blocks_out.push(blocks::empty(
-                glyph("History", ""),
-                &words::threads_empty_title(EN),
-                "",
-                None,
-            ));
+            blocks_out.push(blocks::quiet(&words::threads_empty_title(EN)));
         }
         b.ui.list(chats);
-        blocks_out.push(blocks::action_stack(vec![blocks::action(
-            &mut b.sel,
-            "threads/settings",
-            &words::settings_title(EN),
-            "",
-            Handler::Open(SETTINGS.to_owned()),
-        )]));
+        blocks_out.push(settings_foot(b));
         room(wire::RoomKind::Drawer, &self.key())
             .title(&words::threads_title(EN))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))

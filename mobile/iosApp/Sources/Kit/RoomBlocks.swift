@@ -931,7 +931,7 @@ struct RoomSectionBlock: View {
 
 // MARK: - Row
 
-private func searchHighlighted(
+func searchHighlighted(
     _ text: String,
     _ spans: [Centraid_Core_V1_RoomHighlight],
     size: CGFloat = CentraidScale.rowSize

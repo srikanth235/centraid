@@ -40,8 +40,8 @@ catalog! {
     plain model_remove_confirm = ("Remove", "Remove");
     plain model_busy = ("Chat is busy. Try again in a moment.", "Chat is busy. Try again in a moment.");
     plain delete_all_chats = ("Delete all chats", "Delete all chats");
-    plain empty_title = ("Chat isn’t available", "Chat isn’t available");
-    plain empty_body = ("Saved chats stay on this phone. You can ask again when Chat is ready.", "Saved chats stay on this phone. You can ask again when Chat is ready.");
+    plain empty_title = ("Chat isn’t available yet", "Chat isn’t available yet");
+    plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when Chat is ready.", "Saved chats stay on this phone. Sending a question will be available when Chat is ready.");
     plain threads_empty_title = ("Your chats appear here.", "Your chats appear here.");
     plain threads_no_match = ("No chats match “{term}”.", "No chats match “{term}”.");
     plain just_now = ("Just now", "Just now");
@@ -173,7 +173,7 @@ catalog! {
     plain download_wifi = ("Download on Wi‑Fi", "Download on Wi‑Fi");
     plain use_mobile_data = ("Use mobile data instead", "Use mobile data instead");
     plain cellular_title = ("Use mobile data?", "Use mobile data?");
-    plain cellular_body = ("Downloading it now uses that much of your mobile data.", "Downloading it now uses that much of your mobile data.");
+    plain cellular_body = ("The model is {size}. Downloading it now uses that much of your mobile data.", "The model is {size}. Downloading it now uses that much of your mobile data.");
     plain download_now = ("Download now", "Download now");
     plain wait_for_wifi = ("Wait for Wi‑Fi", "Wait for Wi‑Fi");
     plain waiting_title = ("Waiting for Wi‑Fi", "Waiting for Wi‑Fi");
@@ -192,7 +192,7 @@ catalog! {
     plain update_ready = ("A newer model is ready", "A newer model is ready");
     plain update = ("Update", "Update");
     plain update_needed_title = ("Chat needs a newer model", "Chat needs a newer model");
-    plain update_needed_body = ("This version can’t use the model on this phone any more. The old one goes once the new one arrives.", "This version can’t use the model on this phone any more. The old one goes once the new one arrives.");
+    plain update_needed_body = ("This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.", "This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.");
     plain photo_unavailable = ("This model cannot read photos.", "This model cannot read photos.");
     plain load_failed = ("Chat could not open the model on this phone.", "Chat could not open the model on this phone.");
     plain image_attachment = ("Photo", "Photo");

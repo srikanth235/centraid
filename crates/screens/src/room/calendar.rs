@@ -482,7 +482,7 @@ fn read_all_pages<R: 'static>(
     }
 }
 
-fn local_wall(door: &dyn Door, value: &str, timing: &str) -> Option<String> {
+pub(super) fn local_wall(door: &dyn Door, value: &str, timing: &str) -> Option<String> {
     if timing == "zoned" {
         door.wall_time(value)
     } else {

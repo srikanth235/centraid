@@ -829,7 +829,7 @@ impl AssistChatState {
             P::AskMobileData => {
                 setup.icon = "Smartphone".to_owned();
                 setup.title = words::cellular_title(EN);
-                setup.body = words::cellular_body(EN);
+                setup.body = fill(&words::cellular_body(EN), &[("size", &size)]);
                 setup.size_label = size;
                 setup.actions = vec![
                     tag(
@@ -849,8 +849,7 @@ impl AssistChatState {
             P::UpdateNeeded => {
                 setup.icon = "Refresh".to_owned();
                 setup.title = words::update_needed_title(EN);
-                setup.body = words::update_needed_body(EN);
-                setup.size_label = size;
+                setup.body = fill(&words::update_needed_body(EN), &[("size", &size)]);
                 setup.actions = vec![wifi(sel), mobile(sel)];
             }
             P::WaitingWifi => {
@@ -949,6 +948,11 @@ impl AssistChatState {
     }
 
     /// The composer: disabled while Chat is getting ready, absent while a question is edited in place.
+    pub(super) fn first_question_title(&self) -> Option<String> {
+        let title = centraid_vault::chat::title_of(&self.live_turns.first()?.question);
+        (!title.is_empty()).then_some(title)
+    }
+
     pub(super) fn composer(
         &mut self,
         sel: &mut Sel,
@@ -1132,7 +1136,14 @@ impl AssistChatState {
                 }),
                 ..wire::RoomChatMessage::default()
             });
-            out.push(self.answer_message(&mut b.sel, &turn, is_newest));
+            let details: Vec<String> = turn
+                .answer
+                .as_ref()
+                .map_or(turn.cards.as_slice(), |a| a.cards.as_slice())
+                .iter()
+                .map(|card| super::chat::card_detail(b, &card.entity, &card.id))
+                .collect();
+            out.push(self.answer_message(&mut b.sel, &turn, &details, is_newest));
         }
         out
     }
@@ -1141,6 +1152,7 @@ impl AssistChatState {
         &self,
         sel: &mut Sel,
         turn: &LiveTurn,
+        details: &[String],
         is_newest: bool,
     ) -> wire::RoomChatMessage {
         let id = turn.turn_id;
@@ -1160,7 +1172,10 @@ impl AssistChatState {
                 sel,
                 &format!("live/{id}/card/{idx}"),
                 &card.title,
-                &card.meta,
+                details
+                    .get(idx)
+                    .filter(|detail| !detail.is_empty())
+                    .unwrap_or(&card.meta),
                 &card.entity,
                 &card.id,
             ));
@@ -1498,6 +1513,23 @@ impl AssistChatState {
         Outcome::effect(&format!("chat:download:{}", self.download_gen), effect)
     }
 
+    fn download_ended(
+        &mut self,
+        door: &dyn Door,
+        outcome: Option<&wire::shell_effect_result::Outcome>,
+    ) -> Outcome {
+        match outcome {
+            Some(wire::shell_effect_result::Outcome::Done(_)) => self.finished(door, true),
+            Some(wire::shell_effect_result::Outcome::Failed(failed))
+                if failed.cancelled || self.paused =>
+            {
+                self.paused = true;
+                Outcome::default()
+            }
+            _ => self.finished(door, false),
+        }
+    }
+
     fn finished(&mut self, door: &dyn Door, ok: bool) -> Outcome {
         let which = self
             .active_file
@@ -1757,14 +1789,7 @@ impl AssistChatState {
             if generation != self.download_gen {
                 return Some(Outcome::default());
             }
-            return Some(match &result.outcome {
-                Some(wire::shell_effect_result::Outcome::Done(_)) => self.finished(door, true),
-                Some(wire::shell_effect_result::Outcome::Failed(f)) if f.cancelled => {
-                    self.paused = true;
-                    Outcome::default()
-                }
-                _ => self.finished(door, false),
-            });
+            return Some(self.download_ended(door, result.outcome.as_ref()));
         }
         match tag {
             "chat:download:pause" => {
@@ -2453,6 +2478,14 @@ pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<S
     })
 }
 
+pub(super) fn capitalised(title: &str) -> String {
+    let mut chars = title.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => title.to_owned(),
+    }
+}
+
 fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatChange {
     let total = change.pending.steps.len() + change.pending.more as usize;
     let words_of = if total > 1 {
@@ -2500,9 +2533,12 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 None if !step.summary.is_empty() => step.summary.clone(),
                 Some(one) if total > 1 && change.state == ChangeState::Proposed => fill(
                     &words::change_step(EN),
-                    &[("action", &one.heading), ("name", &step.title)],
+                    &[
+                        ("action", &one.heading),
+                        ("name", &capitalised(&step.title)),
+                    ],
                 ),
-                _ => step.title.clone(),
+                _ => capitalised(&step.title),
             },
             meta,
             changes: shown_changes(&step.changes),
@@ -2798,6 +2834,87 @@ mod tests {
         assert_eq!(state.done_bytes, 10);
         assert!(fetched(&state.download_active()));
         assert_eq!(state.phase(&door), Some(wire::RoomChatPhase::Downloading));
+    }
+
+    #[test]
+    fn a_download_that_ends_after_pause_keeps_the_paused_card_even_if_the_platform_says_failed() {
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: wire::AssistPending::default(),
+        };
+        let mut state = AssistChatState::default();
+        let _ = state.start_download(vec![wire::AssistFile {
+            file_name: "model.gguf".to_owned(),
+            bytes: 10,
+            waits_for_wifi: true,
+            ..Default::default()
+        }]);
+        state.paused = true;
+        let failed = wire::shell_effect_result::Outcome::Failed(wire::ShellFailed::default());
+        let _ = state.download_ended(&door, Some(&failed));
+        assert_eq!(state.phase(&door), Some(wire::RoomChatPhase::Paused));
+        assert!(state.active_file.is_some());
+        assert!(
+            state.download_active().effect.is_some(),
+            "Resume downloads again"
+        );
+
+        state.paused = false;
+        let _ = state.download_ended(&door, Some(&failed));
+        assert!(
+            state.active_file.is_none(),
+            "a failure nobody asked for ends the download"
+        );
+    }
+
+    fn a_turn(question: &str) -> LiveTurn {
+        LiveTurn {
+            turn_id: 1,
+            saved_ordinal: None,
+            retry_of: None,
+            question: question.to_owned(),
+            attachments: Vec::new(),
+            text: String::new(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Streaming,
+            answer: None,
+            cards: Vec::new(),
+            change: None,
+        }
+    }
+
+    #[test]
+    fn a_question_too_long_comes_back_into_an_empty_field_and_never_over_new_words() {
+        let too_long = wire::AssistRefusal {
+            reason: wire::AssistRefusalReason::TooLong as i32,
+            ..Default::default()
+        };
+        let mut fields = Fields::default();
+        let mut state = AssistChatState::default();
+        state.live_turns.push(a_turn("A very long question"));
+        let _ = state.failed(&mut fields, 1, &too_long);
+        assert!(state.live_turns.is_empty());
+        assert_eq!(
+            fields.value(DRAFT).unwrap_or_default(),
+            "A very long question"
+        );
+        assert!(state.too_long);
+
+        let mut fields = Fields::default();
+        set_draft(&mut fields, "Something I typed meanwhile");
+        let mut state = AssistChatState::default();
+        state.live_turns.push(a_turn("A very long question"));
+        let _ = state.failed(&mut fields, 1, &too_long);
+        assert_eq!(state.live_turns[0].end, End::Failed);
+        assert_eq!(
+            fields.value(DRAFT).unwrap_or_default(),
+            "Something I typed meanwhile"
+        );
     }
 
     fn incomplete_pending() -> wire::AssistPending {
