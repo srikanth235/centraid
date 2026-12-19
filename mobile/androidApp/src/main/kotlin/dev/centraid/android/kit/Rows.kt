@@ -132,10 +132,10 @@ public fun CentraidRow(
             Text(
                 trailing,
                 // A tally in the app's colour ("2 of 5 done") is a note beside the title, not its rival.
-                style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure)) KitType.Meta else KitType.Row)
+                style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure && LocalRowGround.current == null)) KitType.Meta else KitType.Row)
                     .copy(fontWeight = if (word) FontWeight.Normal else FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
-                modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) {
+                modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure && LocalRowGround.current == null) {
                     Modifier.background(Surface.card, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 3.dp)
                 } else {
                     Modifier
@@ -193,7 +193,7 @@ public fun CentraidRow(
                     } else {
                         Text(title, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     }
-                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp)
+                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp, solid = true)
                 }
                 if (snippet.isNotEmpty()) {
                     if (snippetRuns != null) {

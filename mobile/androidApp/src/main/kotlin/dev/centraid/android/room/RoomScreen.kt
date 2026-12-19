@@ -746,8 +746,11 @@ internal fun RoomSheetBody(
             (blocks.firstOrNull()?.hero != null && sheetSave == null)
         val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
+        val headerMark = room.header_?.mark
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
+        } else if (headerMark != null && title.isNotEmpty() && dismissSelector.isNotEmpty()) {
+            RoomSheetMarkHeader(title, headerMark, dismissSelector, room.header_?.back?.label.orEmpty(), onTap)
         } else if (title.isNotEmpty() && dismissSelector.isNotEmpty()) {
             RoomSheetHeader(
                 title,

@@ -531,7 +531,8 @@ struct RoomView: View {
                     title: room.header.title,
                     save: close,
                     cancelFallback: room.header.back.selectorID,
-                    onTap: callbacks.tap
+                    onTap: callbacks.tap,
+                    mark: room.header.hasMark ? room.header.mark : nil
                 )
             } else if !hasStandaloneConfirm {
                 HStack(spacing: 8) {
