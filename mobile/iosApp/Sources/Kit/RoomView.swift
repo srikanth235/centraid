@@ -213,11 +213,9 @@ struct RoomView: View {
         guard !title.isEmpty || !shownHeader.subtitle.isEmpty || !shownHeader.crumbs.isEmpty || chip else { return nil }
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
-                if !shownHeader.crumbs.isEmpty {
-                    RoomCrumbBar(crumbs: shownHeader.crumbs, onTap: callbacks.tap)
-                }
                 KitHeader(title: title)
                 if !shownHeader.crumbs.isEmpty {
+                    RoomCrumbBar(crumbs: shownHeader.crumbs, onTap: callbacks.tap)
                     Text(shownHeader.crumbsCaption)
                         .kitType(.meta)
                         .foregroundStyle(Surface.meta)
