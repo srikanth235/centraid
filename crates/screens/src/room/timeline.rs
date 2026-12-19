@@ -561,7 +561,7 @@ impl RoomScreen for HistoryPage {
             .enumerate()
             .map(|(at, (heading, rows))| {
                 blocks::section(&mut b.sel, &format!("section/day/{at}"), &heading)
-                    .style(wire::RoomSectionStyle::Day)
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(rows)
                     .into_block()
             })
@@ -778,7 +778,11 @@ impl RoomScreen for VersionPage {
                     ("section/legend", blocks::rich_prose("", vec![legend()])),
                     ("section/words", words),
                 ] {
-                    content.push(blocks::section(&mut b.sel, id, "").block(held).into_block());
+                    let mut section = blocks::section(&mut b.sel, id, "").block(held);
+                    if id == "section/words" {
+                        section = section.style(wire::RoomSectionStyle::Card);
+                    }
+                    content.push(section.into_block());
                 }
             }
             Kind::Doc => {

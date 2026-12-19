@@ -497,6 +497,7 @@ fn build_doc_row(
 }
 
 fn build_doc_card(
+    door: &dyn Door,
     sel: &mut Sel,
     doc: &reads::DocRow,
     selecting: bool,
@@ -511,8 +512,11 @@ fn build_doc_card(
     };
     let badge = badge(&doc.media_type, &doc.title);
     let meta = fill(
-        &shared::footer_kind_size(EN),
-        &[("kind", &badge), ("size", &format_bytes(doc.size))],
+        &shared::footer_date_size(EN),
+        &[
+            ("date", &when(door, &doc.at)),
+            ("size", &format_bytes(doc.size)),
+        ],
     );
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
     let mark = kind_icon(kind);
@@ -528,6 +532,8 @@ fn build_doc_card(
         thumb: preview(doc),
     }
 }
+
+const TEXT_CARD_LINES: usize = 12;
 
 pub(super) const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
 
@@ -891,7 +897,7 @@ impl RoomScreen for DocsList {
                     .iter()
                     .map(|row| {
                         let on = b.ui.is_picked(&row.id);
-                        build_doc_card(&mut b.sel, row, selecting, on)
+                        build_doc_card(b.door, &mut b.sel, row, selecting, on)
                     })
                     .collect();
                 vec![blocks::doc_cards(cards)]
@@ -2132,7 +2138,13 @@ fn mentioned_in(
     (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_mentioned(EN), rows))
 }
 
-fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::RoomMenu {
+fn doc_menu(
+    sel: &mut Sel,
+    id: &str,
+    starred: bool,
+    missing: bool,
+    editable: bool,
+) -> wire::RoomMenu {
     let star_label = if starred {
         words::menu_unstar(EN)
     } else {
@@ -2151,6 +2163,12 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::Room
             "header/menu/star",
             &star_label,
             Handler::Act(star_act(id, starred)),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/tag",
+            &shared::organize(EN),
+            Handler::Open(super::organize::route(&[id])),
         ),
         blocks::menu_item(
             sel,
@@ -2175,9 +2193,20 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::Room
         ),
         trash,
     ];
+    if editable {
+        items.insert(
+            0,
+            blocks::menu_item(
+                sel,
+                "header/menu/edit",
+                &words::menu_edit(EN),
+                Handler::Tag("edit".to_owned()),
+            ),
+        );
+    }
     if !missing {
         items.insert(
-            3,
+            if editable { 5 } else { 4 },
             blocks::menu_item(
                 sel,
                 "header/menu/share",
@@ -2227,7 +2256,7 @@ impl RoomScreen for DocDetail {
                 .ok()
                 .and_then(|head| head.rows.first().map(|row| row.seq.to_string()))
                 .unwrap_or_default();
-            let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false);
+            let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false, false);
             if let Some(editing) = self.editing_room(b, base_rev, menu) {
                 return editing;
             }
@@ -2267,7 +2296,18 @@ impl RoomScreen for DocDetail {
         }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
-        let body = doc.body_text.as_deref().unwrap_or_default();
+        let whole = doc.body_text.as_deref().unwrap_or_default();
+        let capped = if text_doc && whole.lines().count() > TEXT_CARD_LINES {
+            let head: Vec<&str> = whole.lines().take(TEXT_CARD_LINES).collect();
+            format!("{}\n…", head.join("\n"))
+        } else {
+            String::new()
+        };
+        let body = if capped.is_empty() {
+            whole
+        } else {
+            capped.as_str()
+        };
         if !missing && (text_doc || !body.is_empty()) {
             let mut prose = if markdown && !body.is_empty() {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
@@ -2419,7 +2459,13 @@ impl RoomScreen for DocDetail {
         } else {
             words::menu_star(EN)
         };
-        let menu = doc_menu(&mut b.sel, &self.id, doc.starred, missing);
+        let menu = doc_menu(
+            &mut b.sel,
+            &self.id,
+            doc.starred,
+            missing,
+            !missing && doc.media_type.to_ascii_lowercase().starts_with("text/"),
+        );
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),

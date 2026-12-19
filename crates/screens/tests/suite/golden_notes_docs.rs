@@ -517,3 +517,92 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
     let reopened = open(&handle, &route);
     assert!(editor(&reopened).rich.iter().any(|line| line.done));
 }
+
+#[test]
+fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-tag");
+    let id = doc_with_bytes(&handle, "Packing list.txt", "doc-tag");
+    let page = rendered(&open(&handle, &format!("docs/doc/{id}")));
+    assert!(page.contains("item \"Tag\" #header/menu/tag"), "{page}");
+    assert!(page.contains("item \"Edit\" #header/menu/edit"), "{page}");
+    assert!(
+        !bar_ids(&page).contains(&"bar/organize".to_owned()),
+        "{page}"
+    );
+
+    let tiles = rendered(&open(&handle, "docs"));
+    let tile = tiles
+        .lines()
+        .find(|line| line.contains("Packing list.txt"))
+        .unwrap_or_else(|| panic!("{tiles}"));
+    assert!(tile.contains("meta=\"Today · 17 bytes\""), "{tile}");
+}
+
+fn byline_of(page: &str) -> Option<String> {
+    page.lines()
+        .find_map(|line| line.trim().strip_prefix("byline "))
+        .map(|rest| rest.trim_matches('"').to_owned())
+}
+
+#[test]
+fn a_note_says_where_it_lives_and_when_it_was_edited() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "notes-byline");
+    let created = send(
+        &handle,
+        &open(&handle, "notes/new"),
+        note_edit("Lisbon trip", "Flights", 1),
+    );
+    let key = created
+        .shown
+        .last()
+        .and_then(|shown| shown.room.as_ref())
+        .expect("note editor")
+        .key
+        .clone();
+    let page = rendered(&open(&handle, &key));
+    let line = byline_of(&page).unwrap_or_else(|| panic!("{page}"));
+    assert!(line.contains("Edited"), "{line}");
+    assert!(!line.starts_with(" ·"), "{line}");
+    assert!(!page.contains("Saved · Edited"), "{page}");
+
+    let journal = rendered(&open(&handle, "notes/new/journal/2026-01-05"));
+    let line = byline_of(&journal).unwrap_or_default();
+    assert!(!line.contains("Journal"), "{journal}");
+}
+
+#[test]
+fn notes_after_starred_are_headed_notes_and_alone_they_have_no_heading() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "notes-heading");
+    let first = command(
+        &handle,
+        "note.create",
+        json!({"title":"Lisbon trip","body":"Flights"}),
+        "note-1",
+    );
+    command(
+        &handle,
+        "note.create",
+        json!({"title":"Groceries","body":"Milk"}),
+        "note-2",
+    );
+    let alone = rendered(&open(&handle, "notes"));
+    assert!(alone.contains("section #section/notes"), "{alone}");
+    assert!(!alone.contains("section #section/starred"), "{alone}");
+    assert!(!alone.contains("\"Notes\" #section/notes"), "{alone}");
+
+    command(
+        &handle,
+        "flag.set",
+        json!({"flag":"starred","ids":[first["id"]]}),
+        "star-1",
+    );
+    let both = rendered(&open(&handle, "notes"));
+    assert!(both.contains("#section/starred"), "{both}");
+    assert!(
+        both.contains("\"Notes\" #section/notes") || both.contains("\"Notes\""),
+        "{both}"
+    );
+}

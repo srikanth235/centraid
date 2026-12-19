@@ -82,6 +82,7 @@ catalog! {
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
     plain menu_star = ("Star", "Star");
+    plain menu_edit = ("Edit", "Edit");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");

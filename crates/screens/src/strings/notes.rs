@@ -31,6 +31,7 @@ catalog! {
     plain sort_title = ("Title", "Title");
 
     plain section_starred = ("Starred", "Starred");
+    plain section_notes = ("Notes", "Notes");
     plain section_notebooks = ("Notebooks", "Notebooks");
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");
@@ -88,7 +89,7 @@ catalog! {
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_rename = ("Rename", "Rename");
-    plain menu_merge = ("Merge into…", "Merge into…");
+    plain menu_merge = ("Merge", "Merge");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("History", "History");

@@ -818,7 +818,7 @@ struct NoteEditorCanvasView: View {
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 if editor.starred {
-                    CentraidIconView(iconKey: "Star", tint: Surface.meta, size: 14)
+                    CentraidIconView(iconKey: "Star", tint: AppAccent("notes").text, size: 14)
                 }
                 Text(editor.byline).kitType(.meta).foregroundStyle(Surface.meta)
             }

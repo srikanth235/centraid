@@ -76,14 +76,27 @@ final class DocumentPreview: ObservableObject {
 }
 
 struct DocumentViewer: View {
+    private enum Content {
+        case loading
+        case pages(PDFDocument)
+        case picture(UIImage)
+        case written(String)
+        case message(String)
+    }
+
+    private static let writtenLimit = 256 * 1024
+
     let showing: DocumentPreview.Showing
     let close: () -> Void
 
     @State private var page = 1
     @State private var pages = 0
+    @State private var content = Content.loading
 
-    private var isPDF: Bool { showing.mediaType.lowercased().hasPrefix("application/pdf") }
-    private var isImage: Bool { showing.mediaType.lowercased().hasPrefix("image/") }
+    private var bare: String {
+        (showing.mediaType.split(separator: ";").first.map(String.init) ?? showing.mediaType)
+            .trimmingCharacters(in: .whitespaces).lowercased()
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -111,33 +124,117 @@ struct DocumentViewer: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             Group {
-                if isPDF {
-                    DocumentPDFView(url: showing.url, page: $page, pages: $pages)
-                } else if isImage, let image = UIImage(contentsOfFile: showing.url.path) {
-                    ScrollView([.horizontal, .vertical]) {
-                        Image(uiImage: image).resizable().scaledToFit().padding(16)
-                            .accessibilityHidden(true)
+                switch content {
+                case .loading:
+                    Color.clear
+                case .pages(let document):
+                    DocumentPDFView(document: document, page: $page)
+                case .picture(let image):
+                    ZoomableImage(image: image)
+                case .written(let text):
+                    ScrollView {
+                        Text(text).kitType(.row).foregroundStyle(Surface.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(20)
+                            .background(RoundedRectangle(cornerRadius: 22).fill(Surface.card))
+                            .padding(16)
+                            .textSelection(.enabled)
                     }
-                } else {
+                    .accessibilityIdentifier("doc-preview-text")
+                case .message(let words):
                     VStack(spacing: 12) {
                         CentraidIconView(iconKey: "FileText", tint: Surface.meta, size: 48)
-                        Text(showing.name).kitType(.row).foregroundStyle(Surface.ink)
+                        Text(words).kitType(.row).foregroundStyle(Surface.body).multilineTextAlignment(.center)
                     }
+                    .padding(32)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("doc-preview-message")
                 }
             }
         }
         .background(Surface.page.ignoresSafeArea())
         .accessibilityIdentifier("doc-preview")
+        .task { await load() }
+    }
+
+    private func load() async {
+        let url = showing.url
+        let kind = bare
+        if kind == "application/pdf" {
+            if let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 {
+                pages = document.pageCount
+                content = .pages(document)
+            } else {
+                content = .message(KitWords.VIEWER_UNREADABLE)
+            }
+        } else if kind.hasPrefix("image/") {
+            let side = await MainActor.run { Int(UIScreen.main.bounds.size.height * UIScreen.main.scale * 2) }
+            let image = await Task.detached(priority: .userInitiated) { Self.downsampled(url, side: side) }.value
+            content = image.map(Content.picture) ?? .message(KitWords.VIEWER_UNREADABLE)
+        } else if kind.hasPrefix("text/") {
+            let text = await Task.detached(priority: .userInitiated) { Self.written(url) }.value
+            content = text.map(Content.written) ?? .message(KitWords.VIEWER_UNREADABLE)
+        } else {
+            content = .message(KitWords.VIEWER_CANT_DRAW)
+        }
+    }
+
+    nonisolated private static func downsampled(_ url: URL, side: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: side,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+    }
+
+    nonisolated private static func written(_ url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: writtenLimit) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private struct ZoomableImage: View {
+    let image: UIImage
+    @State private var zoom: CGFloat = 1
+    @State private var settled: CGFloat = 1
+    @State private var pan = CGSize.zero
+    @State private var panned = CGSize.zero
+
+    var body: some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .padding(16)
+            .scaleEffect(zoom)
+            .offset(pan)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .accessibilityHidden(true)
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { zoom = min(max(settled * $0.magnification, 1), 6) }
+                    .onEnded { _ in
+                        settled = zoom
+                        if zoom == 1 { pan = .zero; panned = .zero }
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture()
+                    .onChanged { if zoom > 1 { pan = CGSize(width: panned.width + $0.translation.width, height: panned.height + $0.translation.height) } }
+                    .onEnded { _ in panned = pan }
+            )
     }
 }
 
 private struct DocumentPDFView: UIViewRepresentable {
-    let url: URL
+    let document: PDFDocument
     @Binding var page: Int
-    @Binding var pages: Int
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
@@ -145,7 +242,7 @@ private struct DocumentPDFView: UIViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.backgroundColor = .clear
-        view.document = PDFDocument(url: url)
+        view.document = document
         NotificationCenter.default.addObserver(
             context.coordinator,
             selector: #selector(Coordinator.pageChanged),
@@ -153,24 +250,20 @@ private struct DocumentPDFView: UIViewRepresentable {
             object: view
         )
         context.coordinator.view = view
-        DispatchQueue.main.async {
-            pages = view.document?.pageCount ?? 0
-            page = 1
-        }
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {}
 
     final class Coordinator: NSObject {
-        var parent: DocumentPDFView
+        let page: Binding<Int>
         weak var view: PDFView?
 
-        init(_ parent: DocumentPDFView) { self.parent = parent }
+        init(page: Binding<Int>) { self.page = page }
 
         @objc func pageChanged() {
             guard let view, let current = view.currentPage, let document = view.document else { return }
-            parent.page = document.index(for: current) + 1
+            page.wrappedValue = document.index(for: current) + 1
         }
     }
 }

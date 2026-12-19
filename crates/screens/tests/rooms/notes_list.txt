@@ -26,7 +26,7 @@ room app_place key="notes"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    section #section/starred "Starred" style=eyebrow
+    section #section/starred "Starred"
       row #starred/01900000-0000-7000-8000-000000001020 "Trip Plan" snippet="Pack boots, map, and call Priya Nair." meta="Edited today · Field Notes" swipe="Move to trash" #starred/01900000-0000-7000-8000-000000001020/swipe
         menu #starred/01900000-0000-7000-8000-000000001020/menu
           section
@@ -35,7 +35,7 @@ room app_place key="notes"
             item "Share" #starred/01900000-0000-7000-8000-000000001020/menu/share
             item "Select" #starred/01900000-0000-7000-8000-000000001020/menu/select
             item "Move to trash" destructive #starred/01900000-0000-7000-8000-000000001020/menu/trash
-    section #section/notes
+    section #section/notes "Notes"
       row #note/01900000-0000-7000-8000-000000001032 "Call about the lease" snippet="Ask about the renewal." meta="Edited today" chips="About · Priya Nair":accent chips_inline swipe="Move to trash" #note/01900000-0000-7000-8000-000000001032/swipe
         menu #note/01900000-0000-7000-8000-000000001032/menu
           section

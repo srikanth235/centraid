@@ -72,6 +72,8 @@ catalog! {
     plain kit_band_more = ("More", "More");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
+    plain viewer_cant_draw = ("Centraid can't show this kind of file yet. Share it to open it in another app.", "Centraid can't show this kind of file yet. Share it to open it in another app.");
+    plain viewer_unreadable = ("This file can't be read. It may be locked with a password or damaged. Share it to open it in another app.", "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app.");
     plain page_of = ("Page {n} of {m}", "Page {n} of {m}");
     plain field_required = ("Required", "Required");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
@@ -257,6 +259,7 @@ catalog! {
     plain footer_add_file = ("Files", "Files");
     plain footer_camera = ("Camera", "Camera");
     plain footer_photo = ("Photo", "Photo");
+    plain footer_date_size = ("{date} · {size}", "{date} · {size}");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
     plain attachment_unavailable = ("The attachment could not be added. Try choosing it again.", "The attachment could not be added. Try choosing it again.");
     plain link_remove_named = ("Remove link to {title}", "Remove link to {title}");
@@ -272,7 +275,13 @@ catalog! {
     plain link_kind_transaction = ("Transaction", "Transaction");
     plain link_kind_workout = ("Workout", "Workout");
     plain link_kind_locker_item = ("Locker item", "Locker item");
-    plain link_kind_item = ("Item", "Item");
+    plain link_kind_touch = ("Touch", "Touch");
+    plain link_kind_chat = ("Chat", "Chat");
+    plain link_kind_notebook = ("Notebook", "Notebook");
+    plain link_kind_folder = ("Folder", "Folder");
+    plain link_kind_album = ("Album", "Album");
+    plain link_kind_calendar = ("Calendar", "Calendar");
+    plain link_kind_list = ("List", "List");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_unlinked = ("Unlinked mentions", "Unlinked mentions");
     plain link_it = ("Link it", "Link it");

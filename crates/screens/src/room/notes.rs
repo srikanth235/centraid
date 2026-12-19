@@ -1128,7 +1128,7 @@ impl RoomScreen for NotesList {
                     .collect();
                 content.push(
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
-                        .style(wire::RoomSectionStyle::Eyebrow)
+                        .icon("Star")
                         .blocks(blocks_starred)
                         .into_block(),
                 );
@@ -1144,8 +1144,14 @@ impl RoomScreen for NotesList {
                         )
                     })
                     .collect();
+                let heading = if starred_rows.is_empty() {
+                    String::new()
+                } else {
+                    words::section_notes(EN)
+                };
                 let mut sec =
-                    blocks::section(&mut b.sel, "section/notes", "").blocks(blocks_regular);
+                    blocks::section(&mut b.sel, "section/notes", &heading).blocks(blocks_regular);
+
                 if answer.next.is_some() {
                     sec = sec.next_page(&mut b.sel, "section/notes/more");
                 }

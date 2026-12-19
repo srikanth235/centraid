@@ -24,6 +24,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,13 +61,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class PreviewKind { PDF, IMAGE, OTHER }
+internal enum class PreviewKind { PDF, IMAGE, TEXT, OTHER }
 
 internal fun previewKind(mediaType: String): PreviewKind {
     val bare = mediaType.substringBefore(';').trim().lowercase()
     return when {
         bare == "application/pdf" -> PreviewKind.PDF
         bare.startsWith("image/") -> PreviewKind.IMAGE
+        bare.startsWith("text/") -> PreviewKind.TEXT
         else -> PreviewKind.OTHER
     }
 }
@@ -64,7 +76,8 @@ internal fun previewKind(mediaType: String): PreviewKind {
 internal sealed interface PreviewView {
     data class Pages(val count: Int) : PreviewView
     data class Picture(val width: Int, val height: Int) : PreviewView
-    data object Named : PreviewView
+    data class Written(val text: String) : PreviewView
+    data class Message(val words: String) : PreviewView
 }
 
 internal fun fitSampleSize(width: Int, height: Int, boxWidth: Int, boxHeight: Int): Int {
@@ -83,12 +96,17 @@ internal fun pdfPageScale(pageWidth: Int, pageHeight: Int, targetWidth: Int, max
     return minOf(targetWidth.toFloat() / pageWidth, maxSide.toFloat() / maxOf(pageWidth, pageHeight))
 }
 
+private const val WRITTEN_LIMIT_BYTES = 256 * 1024
+
 private fun previewView(file: File, kind: PreviewKind): PreviewView? {
     if (!file.isFile || !file.canRead()) return null
     return when (kind) {
-        PreviewKind.PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages)
-        PreviewKind.IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Named
-        PreviewKind.OTHER -> PreviewView.Named
+        PreviewKind.PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        PreviewKind.IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        PreviewKind.TEXT -> runCatching {
+            file.inputStream().use { input -> String(input.readNBytes(WRITTEN_LIMIT_BYTES), Charsets.UTF_8) }
+        }.getOrNull()?.let(PreviewView::Written) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        PreviewKind.OTHER -> PreviewView.Message(KitWords.VIEWER_CANT_DRAW)
     }
 }
 
@@ -180,7 +198,8 @@ internal class DocumentPreviewDoor {
                 when (val view = current.view) {
                     is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
                     is PreviewView.Picture -> DocumentPicture(file, view, body)
-                    PreviewView.Named -> DocumentNamed(current.file.name, body)
+                    is PreviewView.Written -> DocumentWritten(view.text, body)
+                    is PreviewView.Message -> DocumentMessage(view.words, body)
                 }
             }
         }
@@ -234,11 +253,21 @@ private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: 
                 decodeSampled(file, fitSampleSize(picture.width, picture.height, boxWidth, boxHeight))?.asImageBitmap()
             }
         }
+        var zoom by remember(file) { mutableFloatStateOf(1f) }
+        var pan by remember(file) { mutableStateOf(Offset.Zero) }
         image?.let {
             Image(
                 bitmap = it,
                 contentDescription = null, // decorative
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(file) {
+                        detectTransformGestures { _, drag, change, _ ->
+                            zoom = (zoom * change).coerceIn(1f, 6f)
+                            pan = if (zoom == 1f) Offset.Zero else pan + drag
+                        }
+                    }
+                    .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
                 contentScale = ContentScale.Fit,
             )
         }
@@ -246,13 +275,28 @@ private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: 
 }
 
 @Composable
-private fun DocumentNamed(name: String, modifier: Modifier) {
+private fun DocumentWritten(text: String, modifier: Modifier) {
     Column(
-        modifier.padding(16.dp),
+        modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Surface.card)
+            .padding(20.dp)
+            .testTag("doc-preview-text"),
+    ) {
+        KitText(text, KitType.Row, Surface.ink)
+    }
+}
+
+@Composable
+private fun DocumentMessage(words: String, modifier: Modifier) {
+    Column(
+        modifier.padding(32.dp).testTag("doc-preview-message"),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         CentraidIcon(iconKey = "FileText", tint = Surface.meta, size = 48.dp)
-        KitText(name, KitType.Row, Surface.ink)
+        androidx.compose.material3.Text(words, style = kitTextStyle(KitType.Row), color = Surface.body, textAlign = TextAlign.Center)
     }
 }
