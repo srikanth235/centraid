@@ -41,8 +41,7 @@ struct PhotoViewerInfoPanel: View {
             Text(viewer.info.whenLine)
                 .kitType(.row)
                 .foregroundStyle(Surface.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("photo-viewer-when")
             Spacer(minLength: 8)
             if viewer.info.hasAdjust {

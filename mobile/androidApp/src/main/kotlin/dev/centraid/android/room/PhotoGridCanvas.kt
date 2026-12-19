@@ -498,6 +498,7 @@ internal fun PhotoGridCanvas(
                                 resolvedPath = resolvedPaths[tile.thumb?.ref.orEmpty()],
                                 onTap = onTap,
                                 selecting = grid.selecting,
+                                picker = grid.selecting && !grid.library,
                                 modifier = Modifier
                                     .size(item.row.sideDp.dp)
                                     .then(
@@ -629,6 +630,7 @@ private fun PhotoTileCell(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
+    picker: Boolean = false,
 ) {
     val accent = appAccent("photos")
     val ref = tile.thumb?.ref.orEmpty()
@@ -723,10 +725,19 @@ private fun PhotoTileCell(
                 CentraidIcon("Check", tint = Surface.page, size = 13.dp)
             }
         }
+        if (picker && !tile.selected && !tile.existing) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .border(2.dp, Color.White, CircleShape),
+            )
+        }
         if (tile.selected) {
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(if (picker) Alignment.TopEnd else Alignment.BottomEnd)
                     .padding(6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
@@ -782,7 +793,7 @@ private fun PhotoViewerCanvas(
     val toggleDetails: () -> Unit = { viewer.current?.let { onTap(it.selector_id) } }
 
     // The details are read on the page's own ground, so the black stage never sits behind them.
-    val ground = if (viewer.slideshow || (chromeHidden && !detailsOpen)) centraidColor("stage") else Surface.page
+    val ground = if (viewer.slideshow) centraidColor("stage") else if (chromeHidden && !detailsOpen) Color.Black else Surface.page
     val fg = if (viewer.slideshow) Color.White else Surface.ink
     val current = viewer.current
     val ref = current?.thumb?.ref.orEmpty()
@@ -903,7 +914,7 @@ private fun PhotoViewerCanvas(
                         Modifier.weight(1f)
                     },
                 )
-                .background(mediaTint.copy(alpha = 0.25f))
+                .background(if (chromeHidden && !detailsOpen && !viewer.slideshow) Color.Transparent else mediaTint.copy(alpha = 0.25f))
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
                         onTap = { if (!viewer.slideshow) chromeHidden = !chromeHidden },
