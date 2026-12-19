@@ -152,7 +152,7 @@ struct WordsEntryView: View {
                         .padding(.top, 24)
                         .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard)
+                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, hero: true)
 
                 if !state.steps.isEmpty {
                     WordsRestoreSteps(steps: state.steps)

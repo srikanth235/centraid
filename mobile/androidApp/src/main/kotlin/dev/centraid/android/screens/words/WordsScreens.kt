@@ -419,7 +419,7 @@ internal fun WordsEntryScreen(
                     }
                 }
                 if (state.another_label.isNotEmpty()) {
-                    WordsOutlineButton(state.another_label, testTag = "words-another", iconKey = "Maximize", enabled = !working) {
+                    WordsOutlineButton(state.another_label, testTag = "words-another", enabled = !working) {
                         onEvent(WordsEnterEvent(another = WordsAnother()))
                     }
                 }
@@ -446,7 +446,7 @@ internal fun WordsEntryScreen(
                 CourtyardMarkView(mark, size = RESTORE_MARK, fillIn = true, description = state.accessibility_label)
             }
         }
-        WordsHead(state.title, state.body, centered = state.courtyard != null)
+        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true)
         if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
         if (state.footer.isNotEmpty()) {
             Text(
@@ -736,7 +736,7 @@ private fun EndpointField(
                         // THE CODE IS NOT ONE LINE (#1202, S2-6): it has no word breaks, so it wraps
                         // anywhere in a field that grows to five lines; a name stays on one.
                         singleLine = name,
-                        minLines = if (name) 1 else 2,
+                        minLines = 1,
                         maxLines = if (name) 1 else 5,
                         keyboardOptions = KeyboardOptions(
                             capitalization = if (name) KeyboardCapitalization.Words else KeyboardCapitalization.None,
@@ -744,7 +744,7 @@ private fun EndpointField(
                             keyboardType = if (name) KeyboardType.Text else KeyboardType.Uri,
                             imeAction = ImeAction.Done,
                         ),
-                        textStyle = (if (mono) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
+                        textStyle = (if (mono || !name) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
                         cursorBrush = SolidColor(Surface.ink),
                         decorationBox = { field ->
                             if (text.first.value.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -875,7 +875,7 @@ internal fun WordsHead(title: String, lead: String, centered: Boolean = false, h
         if (title.isNotEmpty()) {
             Text(
                 title,
-                style = kitTextStyle(if (hero) KitType.Hero else KitType.Title),
+                style = kitTextStyle(if (hero || centered) KitType.Hero else KitType.Title),
                 color = Surface.ink,
                 textAlign = align,
                 modifier = Modifier.testTag("words-title").semantics { heading() },
