@@ -347,9 +347,7 @@ message WordsShowState {
   string accessibility_label = 9;
   // SHOW: "Save a copy" (`SaveCopy`). Empty in every other phase.
   string save_label = 10;
-  // ASK, just opened: the owner check is up and nothing is drawn until it
-  // answers. Every label is empty while this is set.
-  bool check_now = 11;
+  reserved 11;
   // The flow is over; the shell pops the screen.
   bool finished = 12;
   // SHOW: the 24 words in four groups of six, A to D.
@@ -357,8 +355,8 @@ message WordsShowState {
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
-    // The owner check; after a failed one, drawn with its notice and a primary
-    // to try again.
+    // Why the phone checks it is the owner, with a primary that raises the
+    // check; after a refused or cancelled one, drawn with its notice.
     PHASE_ASK = 1;
     // The words are being read from the store.
     PHASE_LOADING = 2;

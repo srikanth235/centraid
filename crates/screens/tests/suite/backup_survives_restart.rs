@@ -425,6 +425,13 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
         .driver
         .push("home", centraid_screens::custody::routes::show());
     phone.driver.serve(&mut phone.shell);
+    phone.driver.send(
+        page,
+        wire::screen_event::Kind::WordsShow(wire::WordsShowEvent {
+            kind: Some(wire::words_show_event::Kind::Primary(wire::WordsPrimary {})),
+        }),
+    );
+    phone.driver.serve(&mut phone.shell);
     // The screen asked for the owner check; other effects of the launch and the pairing may be
     // waiting in front of it, and the shell answers the one that was asked.
     let at = phone

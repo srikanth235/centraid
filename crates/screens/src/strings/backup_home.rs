@@ -59,6 +59,7 @@ catalog! {
     plain device_full = ("{name} is full", "{name} is full");
     plain device_older = ("{name} has an older backup", "{name} has an older backup");
     plain device_silent_since = ("{name} hasn’t answered since {day}. Check it’s awake and on the same network as this phone.", "{name} hasn’t answered since {day}. Check it’s awake and on the same network as this phone.");
+    plain device_silent_today = ("{name} hasn’t answered today. Check it’s awake and on the same network as this phone.", "{name} hasn’t answered today. Check it’s awake and on the same network as this phone.");
     plain device_too_large = ("{name} refused a file", "{name} refused a file");
     plain device_refusing = ("{name} is refusing the backup", "{name} is refusing the backup");
     plain device_unknown = ("{name} doesn’t know this phone", "{name} doesn’t know this phone");

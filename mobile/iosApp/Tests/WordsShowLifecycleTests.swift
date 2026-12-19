@@ -3,10 +3,10 @@ import XCTest
 
 @testable import CentraidApp
 
-/// Completion belongs to the page, including the background drawn under the owner prompt.
+/// Completion belongs to the page, including a finish that arrives while the explanation is up.
 @MainActor
 final class WordsShowLifecycleTests: XCTestCase {
-    func testFinishedOwnerCheckBackgroundLeavesOnAppearance() async throws {
+    func testFinishedPageLeavesOnAppearance() async throws {
         let finished = expectation(description: "Finished words page leaves")
         let model = Model(finished: true)
         let page = try host(model: model, onDone: { finished.fulfill() })
@@ -16,8 +16,8 @@ final class WordsShowLifecycleTests: XCTestCase {
         close(page)
     }
 
-    func testOwnerCheckCancellationLeavesWithoutShowingWords() async throws {
-        let appeared = expectation(description: "Owner check background appears")
+    func testFinishingLeavesWithoutShowingWords() async throws {
+        let appeared = expectation(description: "Page appears")
         let finished = expectation(description: "Cancelled words page leaves")
         let model = Model(finished: false)
         var completions = 0
@@ -29,14 +29,12 @@ final class WordsShowLifecycleTests: XCTestCase {
         let appearedResult = await XCTWaiter.fulfillment(of: [appeared, page.appeared], timeout: 5)
         XCTAssertEqual(appearedResult, .completed)
         XCTAssertEqual(completions, 0)
-        XCTAssertTrue(model.state.checkNow)
         XCTAssertTrue(model.state.words.isEmpty)
         model.state.finished = true
 
         let finishedResult = await XCTWaiter.fulfillment(of: [finished], timeout: 5)
         XCTAssertEqual(finishedResult, .completed)
         XCTAssertEqual(completions, 1)
-        XCTAssertTrue(model.state.checkNow)
         XCTAssertTrue(model.state.words.isEmpty)
         close(page)
     }
@@ -96,7 +94,6 @@ final class WordsShowLifecycleTests: XCTestCase {
 
         init(finished: Bool) {
             state = .with {
-                $0.checkNow = true
                 $0.finished = finished
             }
         }

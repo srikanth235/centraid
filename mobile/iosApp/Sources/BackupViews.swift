@@ -181,6 +181,49 @@ struct BackupHomeView: View {
         if model.hasUnpaired { return AnyView(unpairedPage(model)) }
         return AnyView(
             pagePaired(model)
+                // THE ONE-TIME ASKS are sheets over this page, one at a time (Rust names at most
+                // one), and only while no other sheet is up.
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.hasKeyPrompt && shell.sheet == nil },
+                        set: { open in
+                            if !open, model.hasKeyPrompt { send(event { $0.keyPromptAnswered = .init() }) }
+                        }
+                    )
+                ) {
+                    AskSheet(
+                        icon: "Key",
+                        title: model.keyPrompt.title,
+                        message: model.keyPrompt.body,
+                        accept: model.keyPrompt.saveLabel,
+                        decline: model.keyPrompt.notNowLabel,
+                        identifier: "backup-key-prompt",
+                        onAccept: {
+                            send(event { $0.keyPromptAnswered = .init() })
+                            open(model.keyPrompt.save)
+                        },
+                        onDecline: { send(event { $0.keyPromptAnswered = .init() }) }
+                    )
+                }
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.hasNotifyAsk && shell.sheet == nil },
+                        set: { open in
+                            if !open, model.hasNotifyAsk { send(event { $0.notifyNotNow = .init() }) }
+                        }
+                    )
+                ) {
+                    AskSheet(
+                        icon: "Bell",
+                        title: model.notifyAsk.title,
+                        message: model.notifyAsk.body,
+                        accept: model.notifyAsk.allowLabel,
+                        decline: model.notifyAsk.notNowLabel,
+                        identifier: "backup-notify",
+                        onAccept: { send(event { $0.notifyAllow = .init() }) },
+                        onDecline: { send(event { $0.notifyNotNow = .init() }) }
+                    )
+                }
                 // MOVING THE RECOVERY KEY ASKS FIRST (BackupKeyMove): Rust holds the ask; a swipe
                 // away is Cancel.
                 .sheet(
@@ -441,70 +484,10 @@ struct BackupHomeView: View {
         .accessibilityIdentifier("backup-progress")
     }
 
-    /// THE ONE-TIME ASKS the card carries: the recovery key prompt after the first confirmed backup
-    /// (#1188, NB5), the notifications ask after the first pairing (NB2), and the sentence when
-    /// backup alerts cannot arrive.
+    /// THE SENTENCE when backup alerts cannot arrive, with Settings when Settings mends it. The
+    /// recovery key prompt and the notifications ask are sheets over the page (`askSheets`).
     @ViewBuilder
     private func asks(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        if model.hasKeyPrompt {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(model.keyPrompt.title).kitType(.section).foregroundStyle(Surface.ink).fixedSize(horizontal: false, vertical: true)
-                sentence(model.keyPrompt.body)
-                askKeys {
-                    Button {
-                        send(event { $0.keyPromptAnswered = .init() })
-                        open(model.keyPrompt.save)
-                    } label: {
-                        Text(model.keyPrompt.saveLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("backup-key-prompt-save")
-                    Button {
-                        send(event { $0.keyPromptAnswered = .init() })
-                    } label: {
-                        Text(model.keyPrompt.notNowLabel).kitType(.row).foregroundStyle(Surface.meta)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("backup-key-prompt-not-now")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("backup-key-prompt")
-        }
-        if model.hasNotifyAsk {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(model.notifyAsk.title).kitType(.section).foregroundStyle(Surface.ink).fixedSize(horizontal: false, vertical: true)
-                sentence(model.notifyAsk.body)
-                askKeys {
-                    Button {
-                        send(event { $0.notifyAllow = .init() })
-                    } label: {
-                        Text(model.notifyAsk.allowLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("backup-notify-allow")
-                    Button {
-                        send(event { $0.notifyNotNow = .init() })
-                    } label: {
-                        Text(model.notifyAsk.notNowLabel).kitType(.row).foregroundStyle(Surface.meta)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("backup-notify-not-now")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("backup-notify-ask")
-        }
         if !model.notifyOff.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 sentence(model.notifyOff, id: "backup-notify-off")
@@ -522,14 +505,6 @@ struct BackupHomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    /// THE CARD'S TWO ANSWERS: side by side, one under the other once the text is large.
-    private func askKeys<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let layout = dynamicTypeSize >= Theme.reflowSize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(spacing: 16))
-        return layout { content() }
     }
 
     // MARK: groups
@@ -1025,5 +1000,55 @@ private struct RuleMark: View {
         }
         .frame(width: 22, height: 22)
         .accessibilityHidden(true)
+    }
+}
+
+/// THE ONE-TIME ASKS (RecoveryKeyPrompt, BackupNotifyAsk): a mark, the question, the one ink key and
+/// "Not now" as a text key under it. A swipe away is "Not now".
+private struct AskSheet: View {
+    let icon: String
+    let title: String
+    let message: String
+    let accept: String
+    let decline: String
+    let identifier: String
+    let onAccept: () -> Void
+    let onDecline: () -> Void
+
+    var bodyView: some View {
+        VStack(spacing: 8) {
+            CentraidIconView(iconKey: icon, tint: StateColor.amber.text, size: 26)
+                .frame(width: 52, height: 52)
+                .background(StateColor.amber.tint, in: Circle())
+                .accessibilityHidden(true)
+            Text(title)
+                .kitType(.section)
+                .foregroundStyle(Surface.ink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(message)
+                .kitType(.row)
+                .foregroundStyle(Surface.body)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("\(identifier)-ask")
+    }
+
+    var body: some View {
+        SheetRoom(
+            title: "",
+            primary: SheetPrimary(
+                label: accept,
+                identifier: identifier == "backup-notify" ? "backup-notify-allow" : "\(identifier)-save",
+                action: onAccept
+            ),
+            outlines: [SheetOutline(label: decline, link: true, ink: true, identifier: "\(identifier)-not-now", action: onDecline)],
+            fit: true
+        ) {
+            bodyView
+        }
     }
 }
