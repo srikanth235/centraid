@@ -894,9 +894,8 @@ message RoomRow {
   string move_selector_id = 78;
   // How many leading characters of `title` are drawn in the state red (a priority's "!!").
   uint32 title_alert_chars = 79;
-  // The row's menu items are drawn as quiet buttons under the row, not behind a "…" (a photo's place:
-  // Change, Remove, Copy exact location).
-  bool menu_inline = 83;
+  reserved 83;
+  reserved "menu_inline";
   // The run of `meta` that names a person, drawn in People's colour ("@ Ana Díaz").
   string meta_person = 80;
   // A repeat glyph beside the meta line.
@@ -1062,6 +1061,8 @@ message RoomText {
   string submit_selector_id = 8;
   // Drawn as a row of the card it sits in: the label leads, the value follows on the same line.
   bool row = 9;
+  // A paragraph that starts as one line and grows (a photo's caption), not the three-line box.
+  bool compact = 10;
 }
 
 message RoomMoney {
@@ -1814,6 +1815,22 @@ message RoomPhotoInfo {
   RoomAction adjust = 3;
   string file_name = 4;
   RoomPhotoCamera camera = 5;
+  // Place and Albums, then the tags, in one white card under the camera card.
+  repeated RoomPhotoFact facts = 6;
+  RoomTags tags = 7;
+}
+
+// One row of the details card: a small glyph, a grey label over the value, and plain links under
+// it (Place: Change, Remove, Copy exact location).
+message RoomPhotoFact {
+  string icon = 1;
+  string label = 2;
+  string value = 3;
+  // Opens the value (the place); empty when it is only read.
+  string selector_id = 4;
+  repeated RoomAction links = 5;
+  // Drawn in the Photos tint, as the place glyph is; the others stay grey.
+  bool accent = 6;
 }
 
 // The camera card: every part is empty when the file did not carry it.

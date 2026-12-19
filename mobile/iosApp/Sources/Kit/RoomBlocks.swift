@@ -1045,24 +1045,6 @@ struct RoomRowBlock: View {
                     onTap(markSelectorID)
                 }
             }
-            if row.menuInline, row.hasMenu {
-                KitWrapLayout(spacing: 20, lineSpacing: 0) {
-                    ForEach(Array(row.menu.sections.flatMap(\.items).enumerated()), id: \.offset) { _, item in
-                        Button { onTap(item.selectorID) } label: {
-                            Text(item.label)
-                                .kitType(.key)
-                                .foregroundStyle(item.destructive ? StateColor.red.text : AppAccent("photos").text)
-                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!item.enabled)
-                        .accessibilityIdentifier(item.selectorID)
-                    }
-                }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.bottom, 12)
-            }
         }
     }
 

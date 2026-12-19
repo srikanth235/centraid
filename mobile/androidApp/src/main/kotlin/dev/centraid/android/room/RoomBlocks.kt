@@ -815,7 +815,7 @@ internal fun RoomRowBlock(
                 ),
             )
         }
-        if (!row.menu_inline) row.menu?.sections?.forEach { section ->
+        row.menu?.sections?.forEach { section ->
             section.items.filterNot { item -> any { it.label == item.label } }.forEach { item ->
                 add(
                     KitRowAction(
@@ -942,32 +942,6 @@ internal fun RoomRowBlock(
             }
         }
     }
-    val withInline: @Composable () -> Unit = {
-        Column {
-            content()
-            val inline = if (row.menu_inline) row.menu?.sections?.flatMap { it.items }.orEmpty() else emptyList()
-            if (inline.isNotEmpty()) {
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    inline.forEach { item ->
-                        Text(
-                            item.label,
-                            style = kitTextStyle(KitType.Key),
-                            color = if (item.destructive) StateColor.Red.text else appAccent().text,
-                            modifier = Modifier
-                                .heightIn(min = KitGeometry.ROW_MIN)
-                                .wrapContentHeight(Alignment.CenterVertically)
-                                .clickable(enabled = item.enabled, role = Role.Button) { onTap(item.selector_id) }
-                                .testTag(item.selector_id),
-                        )
-                    }
-                }
-            }
-        }
-    }
     // A boxed row is a rounded block of its own, tinted by its hue.
     val ground = when (row.box_hue) {
         "" -> null
@@ -990,7 +964,7 @@ internal fun RoomRowBlock(
                     modifier = Modifier.fillMaxWidth(),
                     lift = lift,
                     menuActions = menuOrdered(swipeActions, row.menu?.sections.orEmpty().flatMap { it.items }.map { it.label }),
-                    content = withInline,
+                    content = content,
                 )
                 submenu?.let { parent ->
                     RoomDropdownMenu(
@@ -1003,7 +977,7 @@ internal fun RoomRowBlock(
                 }
             }
         } else {
-            Box(modifier.fillMaxWidth()) { withInline() }
+            Box(modifier.fillMaxWidth()) { content() }
         }
     }
 }

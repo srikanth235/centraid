@@ -63,16 +63,17 @@ internal fun RoomTagsBlock(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
     inset: Boolean = true,
+    onCard: Boolean = false,
 ) {
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (inset) KitGeometry.GUTTER else 0.dp, vertical = 4.dp)
+            .padding(horizontal = if (inset) KitGeometry.GUTTER else 0.dp, vertical = if (onCard) 0.dp else 4.dp)
             .semantics { contentDescription = tags.a11y_label }
             .testTag(tags.selector_id.ifEmpty { "block-tags" }),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TagChipRow(tags, onTap)
+        TagChipRow(tags, onTap, onCard)
         val input = tags.input
         if (input != null) {
             var hadFocus by remember { mutableStateOf(false) }
@@ -97,12 +98,12 @@ internal fun RoomTagsBlock(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit) {
+private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onCard: Boolean) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        tags.chips.forEach { chip -> TagChip(chip, onTap) }
+        tags.chips.forEach { chip -> TagChip(chip, onTap, onCard) }
         val add = tags.add
         if (add != null && add.label.isNotEmpty()) {
             val shape = RoundedCornerShape(percent = 50)
@@ -135,15 +136,20 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit) {
 }
 
 @Composable
-internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit) {
+internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = false) {
     val shape = RoundedCornerShape(percent = 50)
     val removable = chip.remove_selector_id.isNotEmpty()
     Row(
         Modifier
             .heightIn(min = 32.dp)
             .clip(shape)
-            .background(Surface.card)
-            .border(KitGeometry.HAIRLINE, Surface.border, shape)
+            .then(
+                if (onCard) {
+                    Modifier.background(Surface.fill)
+                } else {
+                    Modifier.background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, shape)
+                },
+            )
             .then(
                 if (chip.selector_id.isEmpty()) {
                     Modifier

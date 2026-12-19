@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
@@ -752,6 +754,17 @@ private fun PhotoTileCell(
     }
 }
 
+/** The viewer with its controls hidden is black to the screen's edges: the activity paints the bars to match. */
+internal object PhotoViewerChrome {
+    var hidden by mutableStateOf(false)
+
+    fun barsHidden(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean): Boolean =
+        chromeHidden && !detailsOpen && !slideshow
+
+    fun showsStrip(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean, video: Boolean, neighbours: Int): Boolean =
+        !slideshow && !chromeHidden && !detailsOpen && !video && neighbours > 1
+}
+
 @Composable
 private fun PhotoViewerCanvas(
     viewer: RoomPhotoViewer,
@@ -768,6 +781,9 @@ private fun PhotoViewerCanvas(
     var pan by remember(viewerSelectorId, viewer.index) { mutableStateOf(Offset.Zero) }
     var pull by remember(viewerSelectorId, viewer.index) { mutableFloatStateOf(0f) }
     var chromeHidden by remember(viewerSelectorId) { mutableStateOf(false) }
+    val barsHidden = PhotoViewerChrome.barsHidden(chromeHidden, detailsOpen, viewer.slideshow)
+    SideEffect { PhotoViewerChrome.hidden = barsHidden }
+    DisposableEffect(Unit) { onDispose { PhotoViewerChrome.hidden = false } }
 
     val pageTo: (Int) -> Unit = { target ->
         if (viewer.count > 0 && target in 0 until viewer.count && target != viewer.index) {
@@ -809,6 +825,7 @@ private fun PhotoViewerCanvas(
         }
     }
     val video = videoPath?.let { rememberPhotoVideo(it) }
+    val isVideo = current?.kind == RoomMediaKind.ROOM_MEDIA_KIND_VIDEO
     val showTransport = video != null && !viewer.slideshow && (!chromeHidden || detailsOpen)
 
     Column(
@@ -909,12 +926,18 @@ private fun PhotoViewerCanvas(
                 .fillMaxWidth()
                 .then(
                     if (detailsOpen) {
-                        Modifier.height(300.dp)
+                        Modifier.height(220.dp)
                     } else {
                         Modifier.weight(1f)
                     },
                 )
-                .background(if (chromeHidden && !detailsOpen && !viewer.slideshow) Color.Transparent else mediaTint.copy(alpha = 0.25f))
+                .background(
+                    when {
+                        isVideo && !viewer.slideshow -> Color.Black
+                        chromeHidden && !detailsOpen && !viewer.slideshow -> Color.Transparent
+                        else -> mediaTint.copy(alpha = 0.25f)
+                    },
+                )
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
                         onTap = { if (!viewer.slideshow) chromeHidden = !chromeHidden },
@@ -1021,7 +1044,7 @@ private fun PhotoViewerCanvas(
             PhotoVideoTransport(video, current?.thumb?.alt.orEmpty())
         }
 
-        if (!viewer.slideshow && !chromeHidden && !detailsOpen && viewer.strip.size > 1) {
+        if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, isVideo, viewer.strip.size)) {
             PhotoStrip(
                 items = viewer.strip,
                 resolvedPaths = resolvedPaths,

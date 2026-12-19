@@ -1789,89 +1789,7 @@ impl RoomScreen for PhotoViewer {
                     None,
                 )]));
             }
-            if let (Some(place_id), Some(place_title)) =
-                (photo.place_id.as_deref(), photo.place_title.as_deref())
-            {
-                let place_menu = blocks::menu(
-                    "fact/place/menu",
-                    vec![blocks::menu_section(
-                        "",
-                        vec![
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "fact/place/change",
-                                &words::place_change(EN),
-                                Handler::Open(format!("photos/photo/{}/place", self.id)),
-                            ),
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "fact/place/remove",
-                                &words::place_remove(EN),
-                                Handler::Tag("place:remove".to_owned()),
-                            ),
-                        ]
-                        .into_iter()
-                        .chain(exact_location(photo.lat, photo.lon).map(|_| {
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "fact/place/copy",
-                                &words::place_copy_exact(EN),
-                                Handler::Tag("place:copy".to_owned()),
-                            )
-                        }))
-                        .collect(),
-                    )],
-                    &mut b.sel,
-                );
-                let locality = b
-                    .run(&reads::PLACE_BY_ID, &Args::new().text("id", place_id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .and_then(|place| place.locality)
-                    .filter(|locality| !locality.trim().is_empty());
-                let here = b
-                    .run(&reads::PLACE_TALLY, &Args::new().text("place", place_id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map(|tally| words::photos_here(EN, u64::try_from(tally.count).unwrap_or(0)));
-                let place_line = locality
-                    .into_iter()
-                    .chain(here)
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let place_line = if place_line.is_empty() {
-                    words::fact_place(EN)
-                } else {
-                    place_line
-                };
-                details_blocks.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "fact/place",
-                        place_title,
-                        Handler::Open(format!("photos/place/{place_id}")),
-                    )
-                    .meta(&place_line)
-                    .mark(blocks::glyph_mark("MapPin", "photos"))
-                    .menu_inline(place_menu)
-                    .into_block(),
-                );
-            }
             let mut kept_in = Vec::new();
-            if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &Args::new().text("id", &self.id))
-                && !albums.rows.is_empty()
-            {
-                let titles: Vec<&str> = albums
-                    .rows
-                    .iter()
-                    .map(|album| album.title.as_str())
-                    .collect();
-                kept_in.push(blocks::fact(
-                    &words::fact_albums(EN),
-                    &titles.join(" · "),
-                    wire::RoomFactKind::Text,
-                ));
-            }
             if photo
                 .companion_blob
                 .as_deref()
@@ -1891,10 +1809,6 @@ impl RoomScreen for PhotoViewer {
             }
             if !kept_in.is_empty() {
                 details_blocks.push(blocks::inline_facts(kept_in));
-            }
-            if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false)
-            {
-                details_blocks.push(block);
             }
             if let Ok(att) = b.run(
                 &entity_reads::ATTACHMENTS,
@@ -2133,7 +2047,7 @@ impl RoomScreen for PhotoViewer {
             next_ref: position.next.clone().unwrap_or_default(),
             menu: Some(menu.clone()),
             details: details_blocks,
-            info: Some(info::build(b, &self.id, &photo, &local)),
+            info: Some(info::build(b, &self.id, &photo, &local, self.details_open)),
             original_note,
             original_load,
             original_error: self.original_error.clone().unwrap_or_default(),

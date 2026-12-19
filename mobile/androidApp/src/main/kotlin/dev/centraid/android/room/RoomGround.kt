@@ -15,5 +15,8 @@ internal fun roomOnPlainPage(room: Room): Boolean {
 
 /** THE ONE PAGE GROUND: the room draws it and the window paints the same behind the system bars. */
 @Composable
-internal fun roomGround(room: Room?): Color =
-    if (room != null && roomOnPlainPage(room)) Surface.plainPage else Surface.page
+internal fun roomGround(room: Room?): Color = when {
+    PhotoViewerChrome.hidden -> Color.Black
+    room != null && roomOnPlainPage(room) -> Surface.plainPage
+    else -> Surface.page
+}

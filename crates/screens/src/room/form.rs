@@ -79,6 +79,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             suggest: None,
             submit_selector_id: String::new(),
             row: false,
+            compact: false,
         }),
     )
 }
@@ -364,6 +365,15 @@ impl Field {
             text.row = true;
         }
         self.0.hint = hint.to_owned();
+        self
+    }
+
+    /// A paragraph that starts as one line and grows.
+    #[must_use]
+    pub fn compact(mut self) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.compact = true;
+        }
         self
     }
 

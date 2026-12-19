@@ -26,6 +26,7 @@ struct PhotoViewerInfoPanel: View {
                 if viewer.info.hasCamera {
                     cameraCard(viewer.info.camera)
                 }
+                detailsCard
             }
             ForEach(Array(viewer.details.enumerated()), id: \.offset) { _, block in
                 RoomBlockView(block: block, callbacks: callbacks)
@@ -101,9 +102,77 @@ struct PhotoViewerInfoPanel: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .kitBorderedCard()
+        .kitCard()
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("photo-viewer-camera")
+    }
+
+    @ViewBuilder
+    private var detailsCard: some View {
+        let info = viewer.info
+        if !info.facts.isEmpty || info.hasTags {
+            VStack(spacing: 0) {
+                ForEach(Array(info.facts.enumerated()), id: \.offset) { index, fact in
+                    if index > 0 { Divider().overlay(Surface.line) }
+                    factRow(fact)
+                }
+                if info.hasTags {
+                    if !info.facts.isEmpty { Divider().overlay(Surface.line) }
+                    HStack(alignment: .center, spacing: 12) {
+                        CentraidIconView(iconKey: "Tag", tint: Surface.meta, size: 18)
+                        RoomTagsBlock(tags: info.tags, callbacks: callbacks, inset: false)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .kitCard()
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .accessibilityIdentifier("photo-viewer-facts")
+        }
+    }
+
+    private func factRow(_ fact: Centraid_Core_V1_RoomPhotoFact) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            let content = HStack(alignment: .center, spacing: 12) {
+                CentraidIconView(iconKey: fact.icon, tint: fact.accent ? AppAccent("photos").text : Surface.meta, size: 18)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(fact.label).kitType(.meta).foregroundStyle(Surface.meta)
+                    Text(fact.value).kitType(.row).foregroundStyle(Surface.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            if fact.selectorID.isEmpty {
+                content
+            } else {
+                Button { callbacks.tap(fact.selectorID) } label: { content }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(fact.selectorID)
+            }
+            if !fact.links.isEmpty {
+                KitWrapLayout(spacing: 16, lineSpacing: 0) {
+                    ForEach(fact.links, id: \.selectorID) { link in
+                        Button { callbacks.tap(link.selectorID) } label: {
+                            Text(link.label)
+                                .kitType(.key)
+                                .foregroundStyle(AppAccent("photos").text)
+                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(link.selectorID)
+                    }
+                }
+                .padding(.leading, 44)
+                .padding(.trailing, 14)
+                .padding(.bottom, 4)
+            }
+        }
     }
 }

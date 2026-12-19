@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -42,6 +43,7 @@ import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
 import dev.centraid.android.notify.NotifyTaps
+import dev.centraid.android.room.PhotoViewerChrome
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.screens.RustRoot
 import dev.centraid.android.screens.words.VaultDamagedScreen
@@ -192,13 +194,14 @@ public class MainActivity : FragmentActivity() {
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
-                val ground = rust.pageGround()
+                val barsHidden = PhotoViewerChrome.hidden
+                val ground = if (barsHidden) Color.Black else rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
                     WindowCompat.getInsetsController(window, view).apply {
-                        val light = !onStage && !darkScheme
+                        val light = !onStage && !darkScheme && !barsHidden
                         isAppearanceLightStatusBars = light && !underStatusBar
                         isAppearanceLightNavigationBars = light
                     }

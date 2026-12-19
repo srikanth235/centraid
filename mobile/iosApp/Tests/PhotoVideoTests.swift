@@ -10,4 +10,17 @@ final class PhotoVideoTests: XCTestCase {
         XCTAssertEqual(PhotoVideoMath.progress(position: -5, duration: 60), 0)
         XCTAssertEqual(PhotoVideoMath.progress(position: .nan, duration: 60), 0)
     }
+
+    func testTheBarsGoBlackOnlyWhileTheControlsAreHiddenAndNothingElseIsOpen() {
+        XCTAssertTrue(PhotoGridMath.barsHidden(chromeHidden: true, detailsOpen: false, slideshow: false))
+        XCTAssertFalse(PhotoGridMath.barsHidden(chromeHidden: false, detailsOpen: false, slideshow: false))
+        XCTAssertFalse(PhotoGridMath.barsHidden(chromeHidden: true, detailsOpen: true, slideshow: false))
+        XCTAssertFalse(PhotoGridMath.barsHidden(chromeHidden: true, detailsOpen: false, slideshow: true))
+    }
+
+    func testAVideoHasNoStripUnderIt() {
+        XCTAssertTrue(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: true, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 1))
+    }
 }
