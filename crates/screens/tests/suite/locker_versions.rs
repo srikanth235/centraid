@@ -106,15 +106,16 @@ fn an_earlier_version_previews_its_fields_in_the_items_order_and_masks_each_secr
         "{rendered}"
     );
     assert!(!rendered.contains("JBSWY3DPEHPK3PXP") && !rendered.contains("first-password"));
+    assert!(
+        blocks(&preview)
+            .iter()
+            .any(|block| matches!(&block.kind, Some(wire::room_block::Kind::Banner(_)))),
+        "{rendered}"
+    );
     let otp = blocks(&preview)
         .iter()
         .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Section(section)) => {
-                section.blocks.iter().find_map(|inner| match &inner.kind {
-                    Some(wire::room_block::Kind::Facts(facts)) => Some(facts),
-                    _ => None,
-                })
-            }
+            Some(wire::room_block::Kind::Facts(facts)) => Some(facts),
             _ => None,
         })
         .and_then(|facts| {

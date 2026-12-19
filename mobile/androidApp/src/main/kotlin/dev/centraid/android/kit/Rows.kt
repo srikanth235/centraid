@@ -467,6 +467,7 @@ internal fun listColor(key: String): Color? {
 
 @Composable
 public fun hueColor(key: String, initials: Boolean = false): Color {
+    StateColor.entries.firstOrNull { key == "state.${it.name.lowercase()}" }?.let { return it.fill }
     if (!initials || key !in PARTY_HUES) listColor(key.removePrefix("app."))?.let { return it }
     if (key == "red") return StateColor.Red.text
     if (key == "green") return StateColor.Green.text

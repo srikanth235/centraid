@@ -95,6 +95,7 @@ extension KitHue {
 
     /// The colour a glyph, thumb or mark wears: an app's own accent, else a wheel role.
     static func color(_ key: String, scheme: ColorScheme) -> Color? {
+        if let state = StateColor.allCases.first(where: { key == "state.\($0)" }) { return state.fill }
         if let app = appId(key) { return AppAccent(app).fill }
         if let list = listColor(key) { return list }
         return role(key).map { Theme.color($0, scheme) }

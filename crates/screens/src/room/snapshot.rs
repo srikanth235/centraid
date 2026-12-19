@@ -980,6 +980,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ],
             );
         }
+        B::Banner(banner) => {
+            out.line(
+                depth,
+                "banner",
+                &[("", q(&banner.title)), ("body", q(&banner.body))],
+            );
+        }
         B::Tags(tags) => tags_of(out, depth, tags),
         B::Actions(pills) => {
             out.line(

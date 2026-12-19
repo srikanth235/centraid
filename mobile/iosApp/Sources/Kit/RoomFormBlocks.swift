@@ -248,27 +248,27 @@ struct RoomFieldView: View {
         return field.hasAccessory && !field.note.isEmpty
     }
 
-    /// THE NOTIFICATION NOTICE lives inside the Alert row's card: amber words, then an outlined pill.
+    /// THE NOTIFICATION NOTICE lives inside the Alert row's card: amber words over a hairline pill.
     private var notice: some View {
-        HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(field.note)
                 .kitType(.meta)
                 .foregroundStyle(StateColor.amber.text)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
             Button { callbacks.tap(field.accessory.selectorID) } label: {
                 Text(field.accessory.label)
-                    .kitType(.meta)
-                    .fontWeight(.semibold)
+                    .kitType(.action)
                     .foregroundStyle(Surface.ink)
                     .padding(.horizontal, 14)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                    .overlay(Capsule().stroke(Surface.ink, lineWidth: 1.5))
+                    .background(Surface.card, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(field.accessory.selectorID)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .accessibilityIdentifier("\(field.selectorID)-notice")
     }

@@ -61,6 +61,8 @@ struct RoomBlockView: View {
             RoomTagsBlock(tags: tags, callbacks: callbacks)
         case .notice(let notice)?:
             RoomNoticeBlock(notice: notice)
+        case .banner(let banner)?:
+            RoomBannerBlock(banner: banner)
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
@@ -1705,6 +1707,8 @@ struct RoomChoiceBlock: View {
                     segmentID: { id, _ in id },
                     onSelect: { pick($0) }
                 )
+                .padding(choice.carded ? 4 : 0)
+                .modifier(CardedTrack(carded: choice.carded))
                 .padding(.horizontal, margin)
 
             case .menu:
@@ -2947,5 +2951,13 @@ private struct RoomRowDrag: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct CardedTrack: ViewModifier {
+    let carded: Bool
+
+    func body(content: Content) -> some View {
+        if carded { content.kitCard() } else { content }
     }
 }

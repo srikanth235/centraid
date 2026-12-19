@@ -288,7 +288,15 @@ message RoomBlock {
     RoomDocCards doc_cards = 83;
     RoomActions actions = 84;
     RoomSetup setup = 85;
+    RoomBanner banner = 86;
   }
+}
+
+// THE BAND ON AN EARLIER VERSION ("As it was on Mon 3 March · 09:30", the read-only line under it):
+// a violet wash with the title in bold. Locker, Notes and Docs draw their versions with it.
+message RoomBanner {
+  string title = 1;
+  string body = 2;
 }
 
 // A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
@@ -1032,6 +1040,8 @@ message RoomChoice {
   repeated RoomOption options = 5;
   // A tile leading a menu choice drawn as a row of its own (Settings' Lock Locker).
   RoomMark mark = 6;
+  // A segmented track sits in a white card of its own (Settings' Appearance and Units).
+  bool carded = 7;
 }
 
 enum RoomTextKind {

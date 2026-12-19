@@ -122,6 +122,15 @@ pub fn notice(
     }))
 }
 
+/// The violet band on an earlier version: what moment it shows, and that it is read only.
+#[must_use]
+pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: title.to_owned(),
+        body: body.to_owned(),
+    }))
+}
+
 /// A colour dot (a tag's colour): `hue_key` is a colour key.
 #[must_use]
 pub fn dot_mark(hue_key: &str) -> wire::RoomMark {
@@ -823,6 +832,24 @@ pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
     }))
 }
 
+/// An inline card whose sealed rows carry text keys ("Show", "Hide", "Copy").
+#[must_use]
+pub fn inline_text_key_facts(
+    facts: Vec<wire::RoomFact>,
+    copy: &str,
+    reveal: &str,
+    hide: &str,
+) -> wire::RoomBlock {
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        inline: true,
+        copy_label: copy.to_owned(),
+        reveal_label: reveal.to_owned(),
+        hide_label: hide.to_owned(),
+        ..wire::RoomFacts::default()
+    }))
+}
+
 /// Facts whose copy, reveal and hide controls are text keys ("Copy", "Show", "Hide").
 #[must_use]
 pub fn text_key_facts(
@@ -866,6 +893,7 @@ pub fn choice(
         multiple,
         options,
         mark: None,
+        carded: false,
     }
 }
 
