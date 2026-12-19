@@ -358,7 +358,7 @@ mod tests {
             cand_preds.push(PredictionRecord { id, pred_ir: ir });
         }
 
-        let money_ir = "do(transaction.add(title='Coffee', amount_minor=42))";
+        let money_ir = "do(transaction.add(title='Coffee', amount=42))";
         gold.push(make_case(
             "m0",
             Slice::S1,
