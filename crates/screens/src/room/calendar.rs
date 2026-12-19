@@ -4072,9 +4072,10 @@ impl RoomScreen for OccurrenceTimeForm {
         let selected_day = self
             .original_start
             .get(..10)
-            .map(day_label)
+            .map(|day| civil::long_day(EN, day))
             .unwrap_or_else(|| self.original_start.clone());
         let note = blocks::section(&mut b.sel, "section/scope", "")
+            .style(wire::RoomSectionStyle::Card)
             .block(blocks::prose(&words::occurrence_timing_scope(EN)))
             .into_block();
         room(wire::RoomKind::Editor, &self.key())

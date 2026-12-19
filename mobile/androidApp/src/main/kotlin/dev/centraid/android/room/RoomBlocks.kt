@@ -1288,7 +1288,9 @@ internal fun RoomChoiceBlock(
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK
         ) {
             val grouped = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES ||
-                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO
             KitText(
                 choice.label,
                 if (grouped) KitType.Group else KitType.Meta,
@@ -1499,7 +1501,7 @@ internal fun RoomChoiceBlock(
                 }
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO -> {
-                val ink = appAccent("").fill
+                val ink = appAccent().fill
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     choice.options.forEachIndexed { index, option ->
                         Row(
@@ -1519,10 +1521,14 @@ internal fun RoomChoiceBlock(
                             Box(
                                 Modifier
                                     .size(22.dp)
-                                    .border(1.5.dp, if (option.selected) ink else Surface.meta, CircleShape),
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (option.selected) Modifier.background(ink)
+                                        else Modifier.border(1.5.dp, Surface.meta, CircleShape),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (option.selected) Box(Modifier.size(12.dp).clip(CircleShape).background(ink))
+                                if (option.selected) CentraidIcon(iconKey = "Check", tint = appAccent().onFill, size = 14.dp)
                             }
                             KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
                         }

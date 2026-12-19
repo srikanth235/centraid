@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarCreateAt
 import centraid.core.v1.RoomCalendarDay
@@ -953,7 +954,6 @@ private fun CalendarYearView(
     grid: RoomCalendarGrid,
     onPickDay: (String) -> Unit,
 ) {
-    val accent = appAccent("calendar")
     val monthsPerRow = if (rememberLargestText()) 1 else 3
     val months = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
         .groupBy { runCatching { LocalDate.parse(it.day).withDayOfMonth(1) }.getOrNull() }
@@ -975,12 +975,13 @@ private fun CalendarYearView(
                 ) {
                     rowMonths.forEach { (_, monthDays) ->
                         val firstDay = monthDays.minByOrNull { it.day } ?: return@forEach
-                        val hasToday = monthDays.any { it.today }
                         val monthTitle = firstDay.month_label.ifEmpty { monthLabel(firstDay) }
                         Column(
                             Modifier
                                 .weight(1f)
-                                .kitCard()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Surface.card)
+                                .border(KitGeometry.HAIRLINE, Surface.border, RoundedCornerShape(14.dp))
                                 .heightIn(min = KitGeometry.ROW_MIN)
                                 .clickable { onPickDay(firstDay.day) }
                                 .testTag("calendar-month-${firstDay.day}")
@@ -992,11 +993,7 @@ private fun CalendarYearView(
                                 .padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            KitText(
-                                text = monthTitle,
-                                rung = KitType.Badge,
-                                color = if (hasToday) accent.text else Surface.ink,
-                            )
+                            KitText(text = monthTitle, rung = KitType.Action, color = Surface.ink, maxLines = 1)
                             Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
                                 grid.weekday_header.forEach { initial ->
                                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1012,23 +1009,13 @@ private fun CalendarYearView(
                                             return@dayCell
                                         }
                                         Box(
-                                            Modifier
-                                                .weight(1f)
-                                                .clip(CircleShape)
-                                                .background(if (day.today) accent.fill else Color.Transparent)
-                                                .padding(vertical = 2.dp)
-                                                .clearAndSetSemantics { },
+                                            Modifier.weight(1f).clearAndSetSemantics { },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
                                                 text = extractDayNumber(day),
-                                                style = kitTextStyle(KitType.Badge),
-                                                color = when {
-                                                    day.today -> Color.White
-                                                    day.items.isNotEmpty() -> accent.text
-                                                    day.in_scope -> Surface.ink
-                                                    else -> Surface.meta.copy(alpha = 0.5f)
-                                                },
+                                                style = kitTextStyle(KitType.Badge).copy(fontFamily = FontFamily.Monospace),
+                                                color = if (day.in_scope) Surface.meta else Surface.meta.copy(alpha = 0.4f),
                                                 maxLines = 1,
                                             )
                                         }

@@ -579,12 +579,6 @@ pub(super) fn task_row_full(
     }
     if overdue {
         row = row.meta_tone(wire::RoomTone::Alert);
-        if !in_day_group {
-            row = row.chip(blocks::chip(
-                &words::chip_overdue(EN),
-                wire::RoomTone::Alert,
-            ));
-        }
     }
     if starred {
         row = row.starred();
@@ -2582,6 +2576,10 @@ struct TaskDetailRoom {
 }
 
 impl RoomScreen for TaskDetailRoom {
+    fn leaves_for_app_page(&self) -> bool {
+        true
+    }
+
     fn key(&self) -> String {
         format!("reminders/task/{}", self.id)
     }
@@ -2780,7 +2778,7 @@ impl RoomScreen for TaskDetailRoom {
                 }),
             )),
         )
-        .mark(blocks::glyph_mark("Calendar", "rose"));
+        .mark(blocks::glyph_mark("Calendar", "raspberry"));
         if !is_done && due_day.as_deref().is_some_and(|day| day < today.as_str()) {
             date_row = date_row.meta_tone(wire::RoomTone::Alert);
         }
@@ -2810,7 +2808,7 @@ impl RoomScreen for TaskDetailRoom {
                     }),
                 )),
             )
-            .mark(blocks::glyph_mark("Clock", "indigo"))
+            .mark(blocks::glyph_mark("Clock", "blue"))
             .into_block(),
         );
         if task.due.is_some() {
@@ -2832,7 +2830,7 @@ impl RoomScreen for TaskDetailRoom {
                 )
                 .trailing(&early, wire::RoomTone::Neutral)
                 .chevron()
-                .mark(blocks::glyph_mark("Bell", "slate"))
+                .mark(blocks::glyph_mark("Bell", "graphite"))
                 .into_block(),
             );
         }
@@ -2849,7 +2847,7 @@ impl RoomScreen for TaskDetailRoom {
             )
             .trailing(&repeat, wire::RoomTone::Neutral)
             .chevron()
-            .mark(blocks::glyph_mark("Repeat", "slate"))
+            .mark(blocks::glyph_mark("Repeat", "graphite"))
             .into_block(),
         );
         if let Some(sched) = &task.scheduled_on {
@@ -2857,7 +2855,7 @@ impl RoomScreen for TaskDetailRoom {
                 blocks::still_row(&mut b.sel, "when/scheduled", &words::fact_scheduled(EN))
                     .trailing(&civil::long_day(EN, sched), wire::RoomTone::Neutral)
                     .chevron()
-                    .mark(blocks::glyph_mark("CalendarBlank", "slate"))
+                    .mark(blocks::glyph_mark("CalendarBlank", "graphite"))
                     .into_block(),
             );
         }
@@ -2868,7 +2866,7 @@ impl RoomScreen for TaskDetailRoom {
                         &super::said::moment(EN, b.door, &sn.until),
                         wire::RoomTone::Neutral,
                     )
-                    .mark(blocks::glyph_mark("Clock", "slate"))
+                    .mark(blocks::glyph_mark("Clock", "graphite"))
                     .into_block(),
             );
         }
@@ -2877,7 +2875,7 @@ impl RoomScreen for TaskDetailRoom {
                 blocks::still_row(&mut b.sel, "when/location", &words::fact_location(EN))
                     .trailing(&place, wire::RoomTone::Neutral)
                     .chevron()
-                    .mark(blocks::glyph_mark("MapPin", "slate"))
+                    .mark(blocks::glyph_mark("MapPin", "graphite"))
                     .into_block(),
             );
         }

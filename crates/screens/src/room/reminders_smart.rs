@@ -155,6 +155,7 @@ mod tests {
                 scheduled: 2,
                 all: 3,
                 starred: 4,
+                overdue: 0,
             },
         );
         let Some(wire::room_block::Kind::CategoryGrid(grid)) = block.kind else {

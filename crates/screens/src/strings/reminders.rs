@@ -122,7 +122,6 @@ catalog! {
     plain trash_list_title = ("Move list to trash?", "Move list to trash?");
     counted trash_list_body = ("This list and its 1 task move to trash.", "This list and its {n} tasks move to trash.");
     plain trash_list_empty_body = ("This list moves to trash.", "This list moves to trash.");
-    plain chip_overdue = ("Overdue", "Overdue");
     plain chip_starred = ("Starred", "Starred");
     plain origin_labeled = ("From {label}", "From {label}");
     plain status_open = ("Open", "Open");

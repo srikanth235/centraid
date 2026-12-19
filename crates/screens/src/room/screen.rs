@@ -360,6 +360,11 @@ pub trait RoomScreen: Send {
         false
     }
 
+    /// A sheet that is a page's details: opened alone, Back leaves for the app's first page.
+    fn leaves_for_app_page(&self) -> bool {
+        false
+    }
+
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
 

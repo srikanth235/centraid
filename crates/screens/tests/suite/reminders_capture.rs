@@ -400,3 +400,61 @@ fn a_photo_picked_from_the_photo_key_is_a_card_and_is_attached_when_the_reminder
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].kind, "photo");
 }
+
+#[test]
+fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-both");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
+        "lisbon",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Plan the trip");
+    let shown = tapped(&handle, &shown, "capture/key/link");
+    let shown = tapped(&handle, &shown, &format!("mention:quick/{note}"));
+    let asked = send_all(&handle, shown.instance, tap("capture/key/photo"));
+    let effect = asked
+        .effects
+        .iter()
+        .find_map(|effect| match effect.kind.as_ref() {
+            Some(wire::shell_effect::Kind::PickPhoto(_)) => Some(effect.effect_id),
+            _ => None,
+        })
+        .expect("the Photo key opens the photo picker");
+    let bytes = b"\x89PNG both";
+    let picked = wire::shell_effect_result::Outcome::Picked(wire::ShellPicked {
+        items: vec![wire::ShellPickedItem {
+            name: "map.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            size: bytes.len() as u64,
+            stage_handle: Some(stage_bytes(&handle, "image/png", bytes)),
+            ..Default::default()
+        }],
+    });
+    let shown = last(send_all(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: effect,
+            outcome: Some(picked),
+        }),
+    ));
+    let page = rendered(&shown);
+    assert!(
+        page.contains("Link · Note") && page.contains("1 photo"),
+        "{page}"
+    );
+    let _ = added(&handle, &shown);
+    let row = task(&handle, "Plan the trip");
+    let linked = read(&handle, &LINKED, &Args::new().text("id", &row.id));
+    assert_eq!(linked, [note]);
+    let held = read(&handle, &ATTACHMENTS, &Args::new().text("id", &row.id));
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].kind, "photo");
+}

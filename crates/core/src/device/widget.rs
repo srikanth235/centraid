@@ -10,7 +10,7 @@ use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::zone::FireZone;
 use serde_json::{Value, json};
 
-use centraid_domain::apps::calendar;
+use centraid_domain::apps::{calendar, reminders};
 use centraid_domain::read::{Args, door::run_on};
 
 use super::open_url;
@@ -40,6 +40,10 @@ pub trait Words {
     /// "3 events · 2 tasks".
     fn counts(&self, events: u64, tasks: u64) -> String;
     fn reminders(&self, count: u64) -> String;
+    /// "2 overdue".
+    fn overdue(&self, count: u64) -> String;
+    /// "1 starred".
+    fn starred(&self, count: u64) -> String;
     /// Health is connected, but no steps have been recorded on the current day.
     fn health_nothing_yet(&self) -> String;
     /// Up next, once today's last item has started: "Nothing else today".
@@ -103,6 +107,14 @@ pub fn today(
     } else {
         words.counts(event_count, task_count)
     };
+    let counts = run_on(
+        connection,
+        &reminders::SMART_COUNTS,
+        &Args::new().day("today", &day),
+    )
+    .ok()
+    .and_then(|answer| answer.rows.into_iter().next())
+    .unwrap_or_default();
     let line = |Line {
                     kind,
                     item,
@@ -132,6 +144,8 @@ pub fn today(
         "lines": lines.iter().take(MOST_TODAY).map(line).collect::<Vec<_>>(),
         "reminders": lines.iter().filter(|row| row.kind == "task").take(4).map(line).collect::<Vec<_>>(),
         "reminder_count": task_count,
+        "reminder_overdue": u64::try_from(counts.overdue).ok().filter(|n| *n > 0).map(|n| words.overdue(n)),
+        "reminder_starred": u64::try_from(counts.starred).ok().filter(|n| *n > 0).map(|n| words.starred(n)),
         "reminder_summary": words.reminders(task_count),
         "quick_add_url": open_url::link_owned("task", "new", owner_vault_id),
         "tomorrow": tomorrow.iter().map(line).collect::<Vec<_>>(),
@@ -567,6 +581,12 @@ mod tests {
         fn reminders(&self, count: u64) -> String {
             format!("{count} today")
         }
+        fn overdue(&self, count: u64) -> String {
+            format!("{count} overdue")
+        }
+        fn starred(&self, count: u64) -> String {
+            format!("{count} starred")
+        }
         fn health_nothing_yet(&self) -> String {
             "Nothing yet today".to_owned()
         }
@@ -599,6 +619,79 @@ mod tests {
         let (day, from, to) = day_parts(&zone, now);
         assert_eq!(day, "2026-03-08");
         assert_eq!(to - from, 23 * 60 * 60 * 1000);
+    }
+
+    #[test]
+    fn today_lines_carry_an_events_place_and_counts_carry_what_is_overdue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::create(dir.path().join("vault.db")).expect("vault");
+        vault.found("Test", "Test Owner").expect("found");
+        let registry = Registry::with_system_commands().expect("registry");
+        let now_ms = 1_795_773_600_000; // 2026-11-27T10:00:00Z
+        commit(
+            &vault,
+            &registry,
+            "event.propose",
+            json!({
+                "id": "0194c5d0-0000-7000-8000-000000000001",
+                "title": "Dentist",
+                "starts": "2026-11-27T14:00:00.000Z",
+                "timing": "zoned",
+                "zone": "UTC",
+                "location": "Main St Clinic"
+            }),
+        );
+        commit(
+            &vault,
+            &registry,
+            "event.propose",
+            json!({
+                "id": "0194c5d0-0000-7000-8000-000000000002",
+                "title": "Call",
+                "starts": "2026-11-27T15:00:00.000Z",
+                "timing": "zoned",
+                "zone": "UTC"
+            }),
+        );
+        commit(
+            &vault,
+            &registry,
+            "task.add",
+            json!({
+                "id": "0194c5d0-0000-7000-8000-000000000003",
+                "title": "Pay rent",
+                "due": "2026-11-27T16:00:00.000Z",
+                "zone": "UTC"
+            }),
+        );
+        commit(
+            &vault,
+            &registry,
+            "task.add",
+            json!({
+                "id": "0194c5d0-0000-7000-8000-000000000004",
+                "title": "Old one",
+                "due": "2026-11-25T09:00:00.000Z",
+                "zone": "UTC"
+            }),
+        );
+        let snapshot = vault
+            .read(|c| Ok(today(c, now_ms, "UTC", "vault-test", &TestWords, false)))
+            .expect("read")
+            .expect("today");
+        let lines = snapshot["lines"].as_array().expect("lines");
+        let place = |title: &str| {
+            lines
+                .iter()
+                .find(|line| line["text"] == title)
+                .map(|line| line["place"].clone())
+                .expect("line")
+        };
+        assert_eq!(place("Dentist"), "Main St Clinic");
+        assert!(place("Call").is_null());
+        assert!(place("Pay rent").is_null());
+        assert_eq!(snapshot["reminder_overdue"], "1 overdue");
+        assert!(snapshot["reminder_starred"].is_null());
     }
 
     #[test]

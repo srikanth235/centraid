@@ -34,6 +34,8 @@ internal data class GlanceSnapshot(
     val reminders: List<GlanceLine>,
     val reminderSummary: String,
     val reminderCount: Int,
+    val reminderOverdue: String,
+    val reminderStarred: String,
 ) {
     fun stale(nowMs: Long): Boolean = refreshAfterMs > 0L && nowMs >= refreshAfterMs
 
@@ -105,6 +107,8 @@ internal data class GlanceSnapshot(
                     reminders = lines(root.optJSONArray("reminders")),
                     reminderSummary = root.optString("reminder_summary", KitWords.OPEN_DAY_PROMPT),
                     reminderCount = root.optInt("reminder_count"),
+                    reminderOverdue = root.optString("reminder_overdue"),
+                    reminderStarred = root.optString("reminder_starred"),
                 )
             }
         } catch (_: JSONException) {

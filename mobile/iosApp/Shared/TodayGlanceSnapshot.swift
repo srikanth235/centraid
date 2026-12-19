@@ -20,6 +20,8 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
     var reminders: [Line]?
     var reminderCount: Int?
     var reminderSummary: String?
+    var reminderOverdue: String?
+    var reminderStarred: String?
     var quickAddUrl: String?
 
     var quickAdd: URL? {

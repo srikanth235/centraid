@@ -725,11 +725,14 @@ struct KitKeyboardToolbar<Key: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                if index > 0 { Spacer() }
-                key(action)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                        key(action)
+                    }
+                }
             }
-            if !actions.isEmpty { Spacer() }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
