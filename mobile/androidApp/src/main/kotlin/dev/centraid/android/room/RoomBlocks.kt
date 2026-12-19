@@ -300,10 +300,12 @@ internal fun RoomMarkView(
         }
         mark.initials != null -> {
             val initials = mark.initials!!
-            val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key, initials = true)
-            val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
+            val state = StateColor.entries.firstOrNull { initials.hue_key == "state.${it.name.lowercase()}" }
+            val solid = state != null
+            val hue = if (initials.hue_key.isEmpty() || solid) null else hueColor(initials.hue_key, initials = true)
+            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
-            val letter = appInk ?: hue ?: if (initials.round) Surface.body else Color.White
+            val letter = if (solid) Color.White else appInk ?: hue ?: if (initials.round) Surface.body else Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
             Box(
                 modifier
@@ -445,7 +447,11 @@ internal fun RoomHeroBlock(
 
 @Composable
 private fun RoomSection.headingInk(ordinary: Color): Color =
-    if (tone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else ordinary
+    when (tone) {
+        RoomTone.ROOM_TONE_ALERT -> StateColor.Red.text
+        RoomTone.ROOM_TONE_ACCENT -> appAccent().text
+        else -> ordinary
+    }
 
 /** A section drew the card: a figure inside it keeps off its own card and margins. */
 internal val LocalBlockInCard = compositionLocalOf { false }
@@ -480,6 +486,15 @@ private fun RoomCardSectionBlock(
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             KitText(section.count_label, KitType.Meta, Surface.meta, Modifier.padding(start = 8.dp))
+            listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
+                KitLink(
+                    label = trailing.label,
+                    onClick = { onTap(trailing.selector_id) },
+                    dense = true,
+                    enabled = trailing.enabled,
+                    modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                )
+            }
         }
         CompositionLocalProvider(LocalBlockInCard provides true) {
             section.blocks.forEachIndexed { index, child ->
@@ -857,7 +872,7 @@ internal fun RoomRowBlock(
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
-                hairline = hairline,
+                hairline = hairline && row.box_hue.isEmpty(),
                 modifier = Modifier.weight(1f),
                 accessory = row.toggle?.let { toggle ->
                     {
@@ -943,6 +958,7 @@ internal fun RoomRowBlock(
     val ground = when (row.box_hue) {
         "" -> null
         "neutral" -> if (LocalOnPlainPage.current) Surface.fill else Surface.card
+        "amber" -> StateColor.Amber.tint
         else -> hueColor(row.box_hue).copy(alpha = 0.14f).compositeOver(Surface.page)
     }
     @Suppress("NAME_SHADOWING")
@@ -1078,9 +1094,10 @@ internal fun RoomActionsBlock(
             val filled = action.primary && action.enabled
             val tonal = action.tonal && action.enabled && !filled
             val accent = appAccent("")
+            val appTone = appAccent()
             val ink = when {
                 filled -> accent.onFill
-                tonal -> accent.text
+                tonal -> appTone.text
                 action.destructive -> StateColor.Red.text
                 else -> Surface.ink
             }
@@ -1088,7 +1105,7 @@ internal fun RoomActionsBlock(
                 (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
-                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else if (tonal) Modifier.background(accent.tint ?: accent.wash(centraidDark()), CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
+                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else if (tonal) Modifier.background(appTone.tint ?: appTone.wash(centraidDark()), CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
                     .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                     .semantics { role = Role.Button }
                     .testTag(action.selector_id.ifEmpty { "pill" }),
@@ -1563,7 +1580,10 @@ internal fun RoomFigureBlock(
     val placed = when {
         inCard -> Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
         figure.bare -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitCard().padding(16.dp)
+        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)
+            .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
+            .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
+            .padding(16.dp)
     }
     Column(
         modifier
@@ -1578,7 +1598,15 @@ internal fun RoomFigureBlock(
             .testTag(figure.selector_id.ifEmpty { "block-figure" }),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (figure.label.isNotEmpty()) {
+        val headline = figure.compact && figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty()
+        val labelledColumns = figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty() && figure.columns.isNotEmpty() && !headline
+        if (labelledColumns) Box(Modifier.fillMaxWidth().height(1.dp).background(Surface.line))
+        if (headline) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KitText(figure.label, KitType.Key, Surface.ink, Modifier.weight(1f))
+                if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
+            }
+        } else if (figure.label.isNotEmpty()) {
             KitText(figure.label, if (figure.bare) KitType.Group else KitType.Meta, Surface.meta)
         }
         if (figure.value_parts.isNotEmpty()) {
@@ -1603,7 +1631,7 @@ internal fun RoomFigureBlock(
                     }
                 }
             }
-        } else {
+        } else if (figure.value_.isNotEmpty()) {
             FigureText(
                 figure.value_,
                 (if (figure.compact) kitTextStyle(KitType.Key) else kitTextStyle(KitType.Title))
@@ -1618,20 +1646,23 @@ internal fun RoomFigureBlock(
         }
         if (figure.segments.isNotEmpty()) FigureShareBar(figure.segments)
         figure.plan_bp?.let { plan -> FigurePlanBar(plan, figure.pace_bp) }
-        if (figure.caption.isNotEmpty() || figure.trailing.isNotEmpty()) {
+        if (figure.caption.isNotEmpty() || (figure.trailing.isNotEmpty() && !headline)) {
             Row(Modifier.fillMaxWidth()) {
                 KitText(figure.caption, KitType.Meta, Surface.meta, Modifier.weight(1f))
-                if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
+                if (figure.trailing.isNotEmpty() && !headline) KitText(figure.trailing, KitType.Meta, Surface.meta)
             }
         }
         if (figure.note.isNotEmpty()) {
             KitText(figure.note, KitType.Meta, if (figure.note_tone == RoomTone.ROOM_TONE_UNSPECIFIED) Surface.meta else roomToneColor(figure.note_tone))
         }
         if (figure.columns.isNotEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
+            val headed = figure.label.isNotEmpty() || figure.value_.isNotEmpty() || figure.value_parts.isNotEmpty() ||
+                figure.chips.isNotEmpty() || figure.segments.isNotEmpty() || figure.plan_bp != null ||
+                figure.caption.isNotEmpty() || figure.trailing.isNotEmpty() || figure.note.isNotEmpty()
+            if (headed && !labelledColumns) Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
             val oneColumn = rememberLargestText()
             figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp)) {
                     line.forEach { column ->
                         Column(Modifier.weight(1f)) {
                             KitText(column.label, KitType.Meta, Surface.meta)

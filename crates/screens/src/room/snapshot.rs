@@ -1694,6 +1694,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("readout", q(&chart.readout_point_id)),
                     ("empty", q(&chart.empty_sentence)),
                     ("bare", set(chart.bare)),
+                    ("compact", set(chart.compact)),
                 ],
             );
             for series in &chart.series {

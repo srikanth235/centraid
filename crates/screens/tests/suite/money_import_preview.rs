@@ -89,21 +89,25 @@ fn ofx_preview(handle: &centraid_core::Handle, bytes: &str) -> wire::RoomShown {
 }
 
 fn explicit_save(shown: &wire::RoomShown) -> wire::RoomExplicitSave {
-    let room = shown.room.as_ref().expect("import preview");
-    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
-        panic!("import preview is ready: {}", rendered(shown));
-    };
-    ready
-        .blocks
-        .iter()
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Form(form)) => match form.save.as_ref() {
-                Some(wire::room_form::Save::Explicit(save)) => Some(save.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("preview has an explicit action")
+    let foot = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.foot.as_ref())
+        .expect("preview has a foot action");
+    wire::RoomExplicitSave {
+        save_label: foot.label.clone(),
+        save_selector_id: foot.selector_id.clone(),
+        save_enabled: foot.enabled,
+        ..Default::default()
+    }
+}
+
+fn foot_note(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .map(|room| room.foot_note.clone())
+        .unwrap_or_default()
 }
 
 fn import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> String {
@@ -163,7 +167,7 @@ fn known_csv_rows_stay_actionable_update_matches_and_keep_the_saved_layout() {
     assert_eq!(repeated_save.save_label, "Check for changes");
     assert!(repeated_save.save_enabled, "{repeated_text}");
     assert!(
-        repeated_text.contains("No new rows. Existing matches will be checked for changes."),
+        foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{repeated_text}"
     );
     assert!(
@@ -234,7 +238,8 @@ fn mixed_csv_preview_counts_new_rows_and_explains_existing_matches() {
     assert_eq!(save.save_label, "Import 1 new row");
     assert!(save.save_enabled, "{text}");
     assert!(
-        text.contains("New rows will be added. Existing matches will be checked for changes."),
+        foot_note(&mixed)
+            .contains("New rows will be added. Existing matches will be checked for changes."),
         "{text}"
     );
     let receipt = import(&handle, &mixed);
@@ -278,7 +283,7 @@ fn known_ofx_rows_remain_actionable_for_a_changed_checkpoint() {
     assert_eq!(explicit_save(&repeated).save_label, "Check for changes");
     assert!(explicit_save(&repeated).save_enabled, "{text}");
     assert!(
-        text.contains("No new rows. Existing matches will be checked for changes."),
+        foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{text}"
     );
     assert!(import(&handle, &repeated).contains("1 updated"));
@@ -437,4 +442,75 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
         "{text}"
     );
     assert!(!explicit_save(&unknown).save_enabled, "{text}");
+}
+
+fn foot_caption(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .map(|room| room.foot_caption.clone())
+        .unwrap_or_default()
+}
+
+fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wire::RoomShown {
+    let save = explicit_save(preview);
+    last(send_all(
+        handle,
+        preview.instance,
+        tap(&save.save_selector_id),
+    ))
+}
+
+#[test]
+fn an_import_that_added_rows_pins_done_with_the_count() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-done");
+    account(&handle, None);
+    let done = after_import(&handle, &csv_preview(&handle, &csv("004", "")));
+    let text = rendered(&done);
+    assert!(text.contains("Your rows are in."), "{text}");
+    assert_eq!(explicit_save(&done).save_label, "Done");
+    assert_eq!(foot_caption(&done), "Imported 1 row");
+}
+
+#[test]
+fn the_same_file_twice_says_no_new_rows_and_then_no_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-twice");
+    account(&handle, None);
+    after_import(&handle, &csv_preview(&handle, &csv("004", "")));
+
+    let again = csv_preview(&handle, &csv("004", ""));
+    let text = rendered(&again);
+    assert!(text.contains("No new rows."), "{text}");
+    assert!(text.contains("Already in"), "{text}");
+    assert_eq!(explicit_save(&again).save_label, "Check for changes");
+
+    let unchanged = after_import(&handle, &again);
+    let text = rendered(&unchanged);
+    assert!(text.contains("No transactions changed"), "{text}");
+    assert!(
+        text.contains("0 added, 0 matched, 0 updated, 1 unchanged"),
+        "{text}"
+    );
+    assert_eq!(explicit_save(&unchanged).save_label, "Done");
+    assert_eq!(foot_caption(&unchanged), "");
+}
+
+#[test]
+fn ambiguous_dates_ask_and_choose_nothing_for_the_member() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-ambiguous");
+    account(&handle, None);
+    let asked = csv_preview(
+        &handle,
+        "Date,Description,Amount\n03/04/2026,Train fare,-12.34\n05/06/2026,Coffee,-3.50\n",
+    );
+    let text = rendered(&asked);
+    assert!(text.contains("Date order"), "{text}");
+    assert!(!explicit_save(&asked).save_enabled, "{text}");
+    assert!(
+        !text.contains("id=\"mdy\" selected") && !text.contains("id=\"dmy\" selected"),
+        "no order may be chosen for the member: {text}"
+    );
 }

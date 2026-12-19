@@ -907,7 +907,8 @@ private struct RoomRepeatView: View {
                             .kitType(.action)
                             .foregroundStyle(Surface.ink)
                     }
-                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: repeatGroup.add.quiet ? .center : .leading)
+                    .overlay { if repeatGroup.add.quiet { Capsule().stroke(Surface.border, lineWidth: 1) } }
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .contentShape(Rectangle())
                 }

@@ -2042,6 +2042,8 @@ message RoomChart {
   string empty_sentence = 8;
   // No card behind the chart, and the page scrolls as a whole around it.
   bool bare = 9;
+  // A short strip with the months directly under the bars and no legend (Money's cash flow).
+  bool compact = 10;
 }
 
 message RoomEvent {

@@ -3,7 +3,7 @@ use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use super::promise_support::{command, open, phone, push, read, rendered};
+use super::promise_support::{command, last, open, phone, push, read, rendered, send, tap};
 
 #[test]
 fn a_transaction_lists_and_previews_its_earlier_versions() {
@@ -115,4 +115,99 @@ fn every_row_of_a_versions_page_reads_its_title_strongly() {
         "{}",
         rendered(&page)
     );
+}
+
+#[test]
+fn a_budget_row_and_a_transaction_category_row_open_their_pages() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-open-rows");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
+        "account",
+    )["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned();
+    let category = command(&handle, "category.add", json!({"title": "Books"}), "books")["id"]
+        .as_str()
+        .expect("category id")
+        .to_owned();
+    let txn = command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        "txn",
+    )["id"]
+        .as_str()
+        .expect("txn id")
+        .to_owned();
+    command(
+        &handle,
+        "txn.categorize",
+        json!({"ids": [txn], "category_id": category}),
+        "categorize",
+    );
+    command(
+        &handle,
+        "budget.set",
+        json!({"month": "2026-11", "category_id": category, "amount_minor": 12345}),
+        "budget",
+    );
+
+    let detail = open(&handle, &format!("money/txn/{txn}"));
+    let picker = last(send(&handle, &detail, tap("category/set")));
+    assert_eq!(
+        picker.room.as_ref().expect("room").key,
+        format!("money/txn/{txn}/category")
+    );
+
+    let budgets = open(&handle, "money/budgets");
+    let target = last(send(&handle, &budgets, tap(&format!("budget/{category}"))));
+    assert_eq!(
+        target.room.as_ref().expect("room").key,
+        format!("money/target/{category}/2026-11")
+    );
+}
+
+fn root_text(handle: &centraid_core::Handle, platform: &str) -> String {
+    let shown = super::room_support::first(super::room_support::room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "money".to_owned(),
+            root: true,
+            platform: platform.to_owned(),
+            ..Default::default()
+        }),
+    ));
+    rendered(&shown)
+}
+
+#[test]
+fn the_totals_note_sits_above_the_review_banner_on_iphone_and_below_it_on_android() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-note-order");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({ "title": "Amex", "type": "checking", "currency": "USD" }),
+        "account",
+    )["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned();
+    command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        "txn",
+    );
+    let order = |text: &str| {
+        let note = text.find("Monthly totals count").expect("the note shows");
+        let banner = text.find("Need a category").expect("the banner shows");
+        note < banner
+    };
+    assert!(order(&root_text(&handle, "ios")));
+    assert!(!order(&root_text(&handle, "android")));
 }

@@ -1749,6 +1749,7 @@ impl RoomScreen for MetricRoom {
             readout_point_id: readout,
             empty_sentence: words::period_empty(EN),
             bare: true,
+            compact: false,
         }));
 
         let by_month = self.period.months().is_some();
@@ -3382,6 +3383,7 @@ impl RoomScreen for VitalsRoom {
             readout_point_id: self.readout_point_id.clone(),
             empty_sentence: fill(&words::vitals_chart_empty(EN), &[("metric", &mlabel)]),
             bare: false,
+            compact: false,
         }));
 
         if page.rows.is_empty() {
