@@ -79,6 +79,10 @@ public object KitWords {
     public const val SEARCH: String = "Search"
     public const val SELECT: String = "Select"
     public const val SELECTION_LIMIT: String = "Select no more than 500 items at once."
+    public const val SHARE: String = "Share"
+    public const val VIEWER_CANT_DRAW: String = "Centraid can't show this kind of file yet. Share it to open it in another app."
+    public const val VIEWER_UNREADABLE: String = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public const val VIEWER_CUT: String = "Only the start is shown. Share the file to get all of it."
     public const val SHARE_IN_FAILED_ONE: String = "1 shared item could not be added."
     public const val SHOW_MORE: String = "Show more"
     public const val SNOOZE: String = "Snooze"
@@ -135,6 +139,9 @@ public object KitWords {
 
     public fun photoCounter(index: String, count: String): String =
         "{index} of {count}".replace("{index}", index).replace("{count}", count)
+
+    public fun pageOf(n: String, m: String): String =
+        "Page {n} of {m}".replace("{n}", n).replace("{m}", m)
 
     public fun shareInFailed(count: Int): String =
         if (count == 1) SHARE_IN_FAILED_ONE else "{n} shared items could not be added.".replace("{n}", count.toString())

@@ -459,7 +459,14 @@ pub(super) fn kind_word(kind: &str) -> String {
         "transaction" | "txn" => shared::link_kind_transaction(EN),
         "workout" => shared::link_kind_workout(EN),
         "locker_item" => shared::link_kind_locker_item(EN),
-        _ => shared::link_kind_item(EN),
+        "touch" => shared::link_kind_touch(EN),
+        "thread" => shared::link_kind_chat(EN),
+        "notebook" => shared::link_kind_notebook(EN),
+        "folder" => shared::link_kind_folder(EN),
+        "album" => shared::link_kind_album(EN),
+        "calendar" => shared::link_kind_calendar(EN),
+        "list" | "task_list" => shared::link_kind_list(EN),
+        _ => String::new(),
     }
 }
 

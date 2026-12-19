@@ -392,7 +392,6 @@ private fun RoomStandardLayout(
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
                         heroLed = readyBlocks.firstOrNull()?.hero != null,
-                        starred = readyBlocks.any { it.note_editor?.starred == true },
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && !photoLibrary }.orEmpty(),
                     )
                 }
@@ -813,7 +812,6 @@ internal fun RoomHeaderSlot(
     search: RoomSearch? = null,
     heroLed: Boolean = false,
     appMark: String = "",
-    starred: Boolean = false,
     compactTitle: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
@@ -908,7 +906,6 @@ internal fun RoomHeaderSlot(
             val line = if (header.crumbs.isEmpty()) header.subtitle else header.crumbs_caption
             if (line.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (starred) CentraidIcon("Star", tint = Surface.meta, size = 12.dp, solid = true)
                     KitText(
                         line,
                         if (pageLine) KitType.Subtitle else KitType.Meta,

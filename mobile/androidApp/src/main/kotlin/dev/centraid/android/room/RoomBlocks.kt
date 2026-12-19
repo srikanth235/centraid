@@ -551,7 +551,7 @@ internal fun RoomSectionBlock(
             val headline: @Composable (Modifier) -> Unit = { headModifier ->
                 if (section.heading.isNotEmpty()) {
                     if (section.icon.isNotEmpty()) {
-                        CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
+                        CentraidIcon(section.icon, tint = if (section.icon_hue_key.isEmpty()) section.headingInk(Surface.ink) else appAccent(section.icon_hue_key).text, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
                     }
                     when (section.style) {
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> Text(
@@ -2055,7 +2055,7 @@ internal fun RoomEmptyBlock(
             .testTag("block-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        empty.glyph?.let {
+        empty.glyph?.takeIf { it.icon.isNotEmpty() }?.let {
             RoomGlyphWash(it)
             Spacer(Modifier.height(12.dp))
         }

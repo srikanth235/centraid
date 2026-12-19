@@ -413,6 +413,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn icon_hue(mut self, hue_key: &str) -> Self {
+        self.0.icon_hue_key = hue_key.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn pinned(mut self) -> Self {
         self.0.pinned = true;
         self

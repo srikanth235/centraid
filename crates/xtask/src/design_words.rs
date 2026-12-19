@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 88] = [
+const CONSTANTS: [(&str, &str); 92] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -123,6 +123,10 @@ const CONSTANTS: [(&str, &str); 88] = [
     ("SEARCH", "kit_search"),
     ("SELECT", "kit_select"),
     ("SELECTION_LIMIT", "selection_limit"),
+    ("SHARE", "kit_share"),
+    ("VIEWER_CANT_DRAW", "viewer_cant_draw"),
+    ("VIEWER_UNREADABLE", "viewer_unreadable"),
+    ("VIEWER_CUT", "viewer_cut"),
     ("SHARE_IN_FAILED_ONE", "share_in_failed_one"),
     ("SHOW_MORE", "kit_show_more"),
     ("SNOOZE", "room::notify_snooze"),
@@ -185,6 +189,7 @@ pub struct KitWords {
     pub create_event_on_day: String,
     pub create_event_at_time: String,
     pub photo_counter: String,
+    pub page_of: String,
     pub share_in_failed_many: String,
 }
 
@@ -378,6 +383,10 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
             PHOTO_COUNTER.3
         );
     }
+    let page_of = lookup(&words, "page_of", WORDS_SOURCE)?;
+    if !page_of.contains("{n}") || !page_of.contains("{m}") {
+        bail!("design: `page_of` must have both {{n}} and {{m}} slots: {page_of}");
+    }
     let share_in_failed_many = slotted(
         lookup(&words, "share_in_failed_many", WORDS_SOURCE)?,
         "n",
@@ -425,6 +434,7 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
         )?,
         create_event_at_time,
         photo_counter,
+        page_of,
         share_in_failed_many,
     })
 }
@@ -526,6 +536,9 @@ pub fn kotlin(words: &KitWords) -> String {
         String::new(),
         "    public fun photoCounter(index: String, count: String): String =".to_owned(),
         format!("        {}.replace(\"{{index}}\", index).replace(\"{{count}}\", count)", kotlin_quote(&words.photo_counter)),
+        String::new(),
+        "    public fun pageOf(n: String, m: String): String =".to_owned(),
+        format!("        {}.replace(\"{{n}}\", n).replace(\"{{m}}\", m)", kotlin_quote(&words.page_of)),
         String::new(),
         "    public fun shareInFailed(count: Int): String =".to_owned(),
         format!("        if (count == 1) SHARE_IN_FAILED_ONE else {}.replace(\"{{n}}\", count.toString())", kotlin_quote(&words.share_in_failed_many)),
@@ -652,6 +665,10 @@ pub fn swift(words: &KitWords) -> String {
         String::new(),
         "    public static func photoCounter(index: String, count: String) -> String {".to_owned(),
         format!("        {}.replacingOccurrences(of: \"{{index}}\", with: index).replacingOccurrences(of: \"{{count}}\", with: count)", quote(&words.photo_counter)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func pageOf(n: String, m: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{n}}\", with: n).replacingOccurrences(of: \"{{m}}\", with: m)", quote(&words.page_of)),
         "    }".to_owned(),
         String::new(),
         "    public static func shareInFailed(count: Int) -> String {".to_owned(),
@@ -854,6 +871,8 @@ mod tests {
         assert!(words.create_event_at_time.contains("{time}"));
         assert!(words.photo_counter.contains("{index}"));
         assert!(words.photo_counter.contains("{count}"));
+        assert!(words.page_of.contains("{n}"));
+        assert!(words.page_of.contains("{m}"));
         assert!(
             words
                 .constants

@@ -70,7 +70,10 @@ struct CentraidApp: App {
                     .kitRootTint()
             }
             .kitRootTint()
-            .quickLookPreview(documentPreview.binding)
+            .fullScreenCover(item: documentPreview.binding) { showing in
+                DocumentViewer(showing: showing) { documentPreview.binding.wrappedValue = nil }
+                    .kitRootTint()
+            }
             .onOpenURL { shell.handleOpenURL($0) }
             // THE SWITCHER MASK. Leaving the foreground paints an opaque mask
             // — not cosmetic: the snapshot iOS keeps for the app switcher is

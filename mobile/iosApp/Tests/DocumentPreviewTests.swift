@@ -26,6 +26,29 @@ final class DocumentPreviewTests: XCTestCase {
         XCTAssertEqual(text, lines.prefix(8).joined(separator: "\n"))
     }
 
+    func testAShortTextIsWholeAndALongOneIsCutOnACharacter() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("Café\nbread".utf8).write(to: file)
+        let whole = DocumentViewer.written(file)
+        XCTAssertEqual(whole?.text, "Café\nbread")
+        XCTAssertEqual(whole?.cut, false)
+        try Data(String(repeating: "é", count: 100).utf8).write(to: file)
+        let part = DocumentViewer.written(file, limit: 101)
+        XCTAssertEqual(part?.cut, true)
+        XCTAssertEqual(part?.text.count, 50)
+        XCTAssertFalse(part?.text.contains("\u{FFFD}") ?? true)
+    }
+
+    func testAnEmptyTextFileReadsAsEmptyNotUnreadable() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data().write(to: file)
+        let empty = DocumentViewer.written(file)
+        XCTAssertEqual(empty?.text, "")
+        XCTAssertEqual(empty?.cut, false)
+    }
+
     func testAPDFsFirstPageIsDrawnAsItsFace() {
         let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
         let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
