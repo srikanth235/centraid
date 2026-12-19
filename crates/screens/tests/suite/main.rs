@@ -14,6 +14,7 @@ mod backup_survives_restart;
 mod calendar_ics_import;
 mod calendar_today;
 mod chat_rename;
+mod chat_undone_title;
 mod chats_error;
 mod courtyard;
 mod design_rulings;

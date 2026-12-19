@@ -44,4 +44,14 @@ final class ChatAttachmentTests: XCTestCase {
         XCTAssertEqual(ChatPlusItem.items(attachSelectorID: "", voiceAvailable: true), [.voice])
         XCTAssertEqual(ChatPlusItem.items(attachSelectorID: "", voiceAvailable: false), [])
     }
+
+    func testAPauseThatMetNoTransferStopsOnlyTheFileThatFollows() {
+        var idle = PausedIdle()
+        idle.note(directory: "/models", fileName: "first.gguf")
+        XCTAssertTrue(idle.stops(directory: "/models", fileName: "second.gguf"))
+        XCTAssertFalse(idle.stops(directory: "/models", fileName: "second.gguf"))
+        idle.note(directory: "/models", fileName: "first.gguf")
+        XCTAssertFalse(idle.stops(directory: "/models", fileName: "first.gguf"))
+        XCTAssertFalse(idle.stops(directory: "/other", fileName: "second.gguf"))
+    }
 }

@@ -86,6 +86,34 @@ enum ChatSendKey: Equatable {
     }
 }
 
+enum ChatDraft {
+    /// The field is drawn again beside a draft the core already holds: its next edit carries on after the
+    /// core's count, or the core drops every keystroke as stale and the field keeps text it never took.
+    static func appear(remote: String, acceptedSeq: UInt64, sync: inout RoomTextSync) -> String {
+        sync.resume(after: acceptedSeq)
+        return remote
+    }
+
+    /// A sent draft leaves the field at once, ordered after the send, so Return cannot leave it behind
+    /// whatever the core's answer does. The count of the clearing edit, or none when nothing was typed.
+    static func afterSend(draft: String, sync: inout RoomTextSync) -> UInt64? {
+        draft.isEmpty ? nil : sync.nextSeq()
+    }
+}
+
+/// How a setup card draws its keys: a choice of two sits side by side, one outlined key stands alone.
+enum ChatSetupKeys: Equatable {
+    case stacked
+    case choice
+    case outlinedOnly
+
+    static func of(phase: Centraid_Core_V1_RoomChatPhase, actions: Int) -> ChatSetupKeys {
+        if phase == .askMobileData, actions == 2 { return .choice }
+        if phase == .lowStorage { return .outlinedOnly }
+        return .stacked
+    }
+}
+
 enum ChatBand {
     /// The shell band stands under the composer and gives way to the keyboard.
     static func shown(hasBand: Bool, isChat: Bool, keyboardUp: Bool) -> Bool {

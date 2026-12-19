@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import centraid.core.v1.AssistFile
 import centraid.core.v1.AssistLoadRequest
+import centraid.core.v1.AssistNetwork
 import centraid.core.v1.AssistOffer
 import centraid.core.v1.AssistRequest
 import centraid.core.v1.ModelDownload
@@ -69,12 +70,30 @@ internal object ModelFileTransfer {
     @Volatile var onProgress: ((ModelDownload, Long, Boolean) -> Unit)? = null
 
     private val pauses = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val pausedIdle = ConcurrentHashMap<String, String>()
 
     private fun key(transfer: ModelDownload) = "${transfer.models_dir}/${transfer.file_name}"
 
     /** Stop the running transfer of `fileName`, keeping what arrived so the next download resumes it. */
     fun pause(modelsDir: String, fileName: String) {
-        pauses["$modelsDir/$fileName"]?.complete(Unit)
+        val running = pauses["$modelsDir/$fileName"]
+        if (running != null) running.complete(Unit) else pausedIdle[modelsDir] = fileName
+    }
+
+    internal enum class Route { DEFAULT, APPROVED_NETWORK, HOLD }
+
+    /** The page and the downloader read the one network the core was told, so a held download never starts. */
+    internal fun route(allowCellular: Boolean, told: AssistNetwork?): Route = when {
+        allowCellular -> Route.DEFAULT
+        told == null -> Route.APPROVED_NETWORK
+        told == AssistNetwork.ASSIST_NETWORK_WIFI -> Route.DEFAULT
+        else -> Route.HOLD
+    }
+
+    /** A pause that met no running transfer stops the next file of that folder, the one that would have followed. */
+    internal fun pausedBefore(modelsDir: String, fileName: String): Boolean {
+        val held = pausedIdle.remove(modelsDir) ?: return false
+        return held != fileName
     }
 
     suspend fun download(context: Context, transfer: ModelDownload): Boolean =
@@ -82,21 +101,28 @@ internal object ModelFileTransfer {
 
     suspend fun downloadOutcome(context: Context, transfer: ModelDownload): Outcome {
         if (File(transfer.models_dir).canonicalFile != ChatModelStore.directory(context).canonicalFile) return Outcome.FAILED
+        if (pausedBefore(transfer.models_dir, transfer.file_name)) return Outcome.PAUSED
         val paused = CompletableDeferred<Unit>()
         pauses.put(key(transfer), paused)?.complete(Unit)
         try {
             // Without the member's consent to mobile data every redirect and byte read is pinned to
             // the unmetered network approved here: a Wi-Fi loss fails this attempt rather than
             // silently moving the socket onto mobile data.
-            val approved = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context, transfer, paused)
+            val route = route(transfer.allow_cellular, ChatDeviceFacts.debugOverride.network)
+            if (route == Route.HOLD) {
+                onProgress?.invoke(transfer, 0L, true)
+                paused.await()
+                return Outcome.PAUSED
+            }
+            val approved = if (route == Route.APPROVED_NETWORK) awaitUnmeteredNetwork(context, transfer, paused) else null
             if (paused.isCompleted) return Outcome.PAUSED
-            if (!transfer.allow_cellular && approved == null) return Outcome.FAILED
+            if (route == Route.APPROVED_NETWORK && approved == null) return Outcome.FAILED
             val kept = downloadTo(
                 transfer,
-                unmetered = transfer.allow_cellular || approved != null,
+                unmetered = route == Route.DEFAULT || approved != null,
                 open = connectionOpener(
                     transfer,
-                    openApproved = { url -> checkNotNull(approved).openConnection(url) as HttpURLConnection },
+                    openApproved = { url -> (approved?.openConnection(url) ?: url.openConnection()) as HttpURLConnection },
                     openDefault = { url -> url.openConnection() as HttpURLConnection },
                 ),
                 paused = paused,

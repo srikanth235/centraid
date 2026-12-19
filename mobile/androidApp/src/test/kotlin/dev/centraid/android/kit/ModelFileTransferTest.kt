@@ -1,5 +1,6 @@
 package dev.centraid.android.kit
 
+import centraid.core.v1.AssistNetwork
 import centraid.core.v1.ModelDownload
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -131,6 +132,26 @@ class ModelFileTransferTest {
         assertEquals(3_000L, ModelFileTransfer.retryDelayMillis("3", 0))
         assertEquals(2_000L, ModelFileTransfer.retryDelayMillis("Thu, 01 Jan 1970 00:00:04 GMT", 0, 2_000L))
         assertEquals(null, ModelFileTransfer.retryDelayMillis("3600", 0))
+    }
+
+    @Test
+    fun theDownloaderObeysTheNetworkThePageWasTold() {
+        val cellular = AssistNetwork.ASSIST_NETWORK_CELLULAR
+        assertEquals(ModelFileTransfer.Route.HOLD, ModelFileTransfer.route(allowCellular = false, told = cellular))
+        assertEquals(ModelFileTransfer.Route.HOLD, ModelFileTransfer.route(allowCellular = false, told = AssistNetwork.ASSIST_NETWORK_OFFLINE))
+        assertEquals(ModelFileTransfer.Route.DEFAULT, ModelFileTransfer.route(allowCellular = false, told = AssistNetwork.ASSIST_NETWORK_WIFI))
+        assertEquals(ModelFileTransfer.Route.DEFAULT, ModelFileTransfer.route(allowCellular = true, told = cellular))
+        assertEquals(ModelFileTransfer.Route.APPROVED_NETWORK, ModelFileTransfer.route(allowCellular = false, told = null))
+    }
+
+    @Test
+    fun aPauseThatMetNoTransferStopsTheFileThatFollows() {
+        val dir = temp.root.path
+        ModelFileTransfer.pause(dir, "first.gguf")
+        assertTrue(ModelFileTransfer.pausedBefore(dir, "second.gguf"))
+        assertFalse(ModelFileTransfer.pausedBefore(dir, "second.gguf"))
+        ModelFileTransfer.pause(dir, "first.gguf")
+        assertFalse(ModelFileTransfer.pausedBefore(dir, "first.gguf"))
     }
 
     private fun request(url: String, bytes: ByteArray) = ModelDownload(

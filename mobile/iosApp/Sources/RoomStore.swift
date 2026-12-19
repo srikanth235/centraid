@@ -2973,7 +2973,7 @@ final class RoomStore: ObservableObject {
                 }
             }
         case .modelDownloadPause(let pause)?:
-            ChatModelDownloader.shared.pause(fileName: pause.name)
+            ChatModelDownloader.shared.pause(fileName: pause.name, directory: pause.modelsDir)
             answer(effect, instance: instance, done: true)
         case .deleteModelFile(let gone)?:
             if ChatModelStore.deleteFile(named: gone.fileName, in: gone.modelsDir) {

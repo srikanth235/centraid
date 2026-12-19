@@ -12,6 +12,18 @@ extension Notification.Name {
 // size and directory). Everything else is iOS's and is here: where the file lands, the session,
 // the hash, and the iCloud exclusion.
 
+/// A pause that met no running transfer, remembered so the file that follows it does not start.
+struct PausedIdle: Equatable, Sendable {
+    private var held: [String: String] = [:]
+
+    mutating func note(directory: String, fileName: String) { held[directory] = fileName }
+
+    mutating func stops(directory: String, fileName: String) -> Bool {
+        guard let paused = held.removeValue(forKey: directory) else { return false }
+        return paused != fileName
+    }
+}
+
 /// WHICH FILE A TRANSFER IS, as the effect named it. It rides on the task
 /// (`taskDescription`, encoded), so the delegate knows what landed without a table of its own.
 struct ChatAsset: Codable, Hashable, Sendable {
@@ -241,6 +253,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     /// Bytes so far for a running transfer, and whether it is held for Wi-Fi.
     @MainActor var onProgress: ((ChatAsset, UInt64, UInt64, Bool) -> Void)?
     @MainActor private var pausedKeys: Set<String> = []
+    @MainActor private var pausedIdle = PausedIdle()
     /// Transfers kept off the network until Wi-Fi comes or the member allows mobile data. A task's
     /// `suspend()` does not stop bytes already on their way, so a held transfer has no task: it is
     /// cancelled with its resume data kept, and started again from it.
@@ -355,6 +368,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     @MainActor func startAndWait(_ asset: ChatAsset) async -> WaitResult {
         guard asset.isValid, asset.encoded != nil else { return .failed }
         guard !Task.isCancelled else { return .cancelled }
+        if pausedIdle.stops(directory: asset.directory, fileName: asset.fileName) { return .cancelled }
         let final = asset.directoryURL.appendingPathComponent(asset.fileName)
         let id = UUID()
         let check = Task { await Self.verification.run { Self.verified(final, asset: asset) } }
@@ -441,7 +455,13 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     }
 
     /// Stop the transfer of `fileName`, keeping what arrived so the next start resumes it.
-    @MainActor func pause(fileName: String) {
+    @MainActor func pause(fileName: String, directory: String) {
+        let running = checks.values.contains { $0.fileName == fileName }
+            || held.values.contains { $0.fileName == fileName }
+            || starting.values.contains { $0.fileName == fileName }
+            || waiting.values.contains { $0.asset.fileName == fileName }
+            || activeTransferIDs.keys.contains { $0.hasPrefix("\(directory)|\(fileName)|") }
+        if !running { pausedIdle.note(directory: directory, fileName: fileName) }
         for check in checks.values where check.fileName == fileName { check.task.cancel() }
         if let (key, asset) = held.first(where: { $0.value.fileName == fileName }) {
             held[key] = nil
