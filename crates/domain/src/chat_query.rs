@@ -1116,20 +1116,29 @@ impl Matched {
         })
     }
 
-    /// Transaction totals grouped by category and currency, largest first.
+    /// Transaction totals grouped by `category`, `account`, or `title` and currency, largest first.
     ///
     /// # Errors
-    /// Returns an error if the kind is not `transaction`.
-    pub fn grouped_txn_sum(&self, limit: usize) -> Result<Compiled> {
+    /// Returns an error if the kind is not `transaction` or the group column is unsupported.
+    pub fn grouped_txn_sum(&self, group_by: &str, limit: usize) -> Result<Compiled> {
         if self.kind.id != "transaction" {
-            return Err("Category breakdown is only supported for transactions.".into());
+            return Err("Breakdown is only supported for transactions.".into());
         }
         let lim = limit.clamp(1, 50);
-        let cat_expr = "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')";
+        let key_expr = match group_by {
+            "category" => {
+                "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')"
+            }
+            "account" => {
+                "COALESCE(NULLIF((SELECT a.title FROM entity a WHERE a.id=t.account_id), ''), 'Account')"
+            }
+            "title" => "COALESCE(NULLIF(e.title, ''), 'Untitled')",
+            _ => return Err("Unsupported transaction grouping.".into()),
+        };
         let cur_expr = "(SELECT currency FROM account WHERE id=t.account_id)";
         Ok(Compiled {
             sql: format!(
-                "SELECT {cat_expr} AS cat, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY cat, cur ORDER BY total DESC LIMIT {lim}",
+                "SELECT {key_expr} AS grp, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY grp, cur ORDER BY total DESC LIMIT {lim}",
                 self.from
             ),
             binds: self.binds.clone(),

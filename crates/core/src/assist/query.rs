@@ -843,8 +843,12 @@ fn query_rows(
             });
         }
         let group_by = q.filters.get("group_by").and_then(|v| literal(v).ok());
-        if group_by.as_deref() == Some("category") && kind.id == "transaction" && op == "sum" {
-            let compiled = matched.grouped_txn_sum(20).map_err(|e| e.0)?;
+        if let Some(group_col) = group_by.as_deref()
+            && matches!(group_col, "category" | "account" | "title")
+            && kind.id == "transaction"
+            && op == "sum"
+        {
+            let compiled = matched.grouped_txn_sum(group_col, 20).map_err(|e| e.0)?;
             let mut stmt = conn
                 .prepare_cached(&compiled.sql)
                 .map_err(|e| e.to_string())?;

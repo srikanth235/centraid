@@ -505,15 +505,23 @@ impl TurnEngine {
                         && let Some(Statement::Select(SelectStmt::Table(alt_sel))) = alternate_stmt
                         && alt_sel.table == table_sel.table
                     {
+                        let (primary, secondary) =
+                            if select_has_ungrounded_temporal(&table_sel, user_text)
+                                && !select_has_ungrounded_temporal(&alt_sel, user_text)
+                            {
+                                (alt_sel, table_sel)
+                            } else {
+                                (table_sel, alt_sel)
+                            };
                         self.run_table_select(
-                            &table_sel,
+                            &primary,
                             user_text,
                             &hits,
                             &now,
                             door,
                             state,
                             tz,
-                            Some(&alt_sel),
+                            Some(&secondary),
                             &mut executed_query,
                             on_event,
                         )
@@ -1228,14 +1236,34 @@ impl TurnEngine {
             CompiledSelect::Single(query, header) => {
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
-                if let TurnOutcome::Answered {
-                    ref mut text,
-                    ref mut cards,
-                    ..
-                } = outcome
-                    && cards.is_empty()
-                    && text.contains(NOTHING_FOUND)
+                if table.kind_id == "account"
+                    && matches!(outcome, TurnOutcome::Answered { ref text, ref cards, .. } if cards.is_empty() && text.contains(NOTHING_FOUND))
+                    && let Some(person_q) = extract_who_is_query(user_text)
                 {
+                    let mut p_filters = BTreeMap::new();
+                    p_filters.insert("query".to_owned(), SlotValue::Text(person_q.clone()));
+                    let pq = QueryCall {
+                        kind: "person".to_owned(),
+                        within: None,
+                        exclude: Vec::new(),
+                        filters: p_filters,
+                        aggregate: None,
+                        page: Some(CARD_CAP as u32),
+                    };
+                    let p_header = format!("People · \"{person_q}\"");
+                    let p_out = self.run_query(&pq, door, state, tz, Some(&p_header), on_event);
+                    if matches!(p_out, TurnOutcome::Answered { ref cards, .. } if !cards.is_empty())
+                    {
+                        outcome = p_out;
+                    }
+                }
+                let is_empty_or_err = matches!(&outcome, TurnOutcome::Refused { .. })
+                    || matches!(
+                        &outcome,
+                        TurnOutcome::Answered { text, cards, .. }
+                        if cards.is_empty() && text.contains(NOTHING_FOUND)
+                    );
+                if is_empty_or_err {
                     let kind_hits: Vec<&CeixHit> = hints
                         .iter()
                         .filter(|h| h.kind == table.kind_id)
@@ -1248,14 +1276,21 @@ impl TurnEngine {
                             .map_or("vault", |k| k.app);
                         let titles: Vec<&str> =
                             kind_hits.iter().map(|h| h.title.as_str()).collect();
+                        let mut cards = Vec::with_capacity(kind_hits.len());
                         for h in kind_hits {
                             cards.push(Card::new(app, &h.kind, &h.entity_id, &h.title));
                         }
                         on_event(TurnEvent::Cards(cards.clone()));
-                        *text = format!(
-                            "{header}\n\nNo exact match, but these relate to that: {}.",
-                            titles.join(", ")
-                        );
+                        outcome = TurnOutcome::Answered {
+                            text: format!(
+                                "{header}\n\nNo exact match, but these relate to that: {}.",
+                                titles.join(", ")
+                            ),
+                            cards,
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        };
                     }
                 }
                 if let Some(alt) = alt_sel
@@ -1676,6 +1711,15 @@ impl TurnEngine {
             && p < threshold
         {
             *guard_status = Some("low_margin_write".to_owned());
+            if destructive || p < 0.52 {
+                return TurnOutcome::Answered {
+                    text: "I wasn't confident about the exact change you wanted. Could you rephrase with the item or time?".to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+            }
         }
 
         self.preview_write(calls, door, state, tz, on_event)
@@ -1695,7 +1739,7 @@ impl TurnEngine {
     ) -> Result<TurnOutcome, ModelError> {
         const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. Use plain text without LaTeX markup.\n<|im_end|>\n";
         const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, or draft messages directly. You have no live internet access for current weather, news, or prices, so never invent live forecasts or ask for dates or locations to look them up.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, or draft messages directly. You have no live internet access for current weather, news, or prices, so never invent live forecasts, never offer to look up current weather or live data, and never ask for dates or locations to look them up.\n<|im_end|>\n";
 
         if vision.is_none() && !is_compose_request(user_text) && is_external_send_request(user_text)
         {
@@ -1781,7 +1825,8 @@ impl TurnEngine {
                 emitted_len = clean.len();
             }
         })?;
-        let reply = strip_wiki_links(strip_thinking(out.text.trim()).trim());
+        let reply =
+            strip_false_live_lookup(&strip_wiki_links(strip_thinking(out.text.trim()).trim()));
         Ok(TurnOutcome::Answered {
             text: if reply.is_empty() {
                 "I'm here offline on your device and ready to help with your vault.".to_owned()
@@ -2006,13 +2051,32 @@ fn apply_bool_expr(
     header_parts: &mut Vec<String>,
 ) -> Result<(), String> {
     let normalize_temporal = |raw: &str| -> String {
+        let mut candidate = raw.to_owned();
+        if let Ok(TemporalSpec::MonthDay {
+            month,
+            day,
+            year: None,
+        }) = TemporalSpec::parse(&candidate)
+            && !user_mentions_day_number(user_text, day)
+        {
+            candidate = month_name_for_num(month).to_owned();
+        }
+        if let Ok(TemporalSpec::MonthOnly { month, year: None }) = TemporalSpec::parse(&candidate) {
+            if matches!(table.kind_id.as_str(), "event" | "task")
+                && !is_past_tense_question(user_text)
+                && month < now.date().month()
+            {
+                return format!("{} {}", month_name_for_num(month), now.date().year() + 1);
+            }
+            return candidate;
+        }
         if table.kind_id == "daily_figure"
             && is_past_tense_question(user_text)
-            && is_bare_weekday(raw)
+            && is_bare_weekday(&candidate)
         {
-            format!("last {}", raw.trim().to_ascii_lowercase())
+            format!("last {}", candidate.trim().to_ascii_lowercase())
         } else {
-            raw.to_owned()
+            candidate
         }
     };
     match expr {
@@ -2108,6 +2172,16 @@ fn apply_bool_expr(
             RefTarget::Step(_) => {}
         },
         BoolExpr::Cmp { column, op, value } => {
+            if column == "in_notebook" && table.kind_id == "note" {
+                if !filters.contains_key("query")
+                    && let PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) = value
+                    && !n.trim().is_empty()
+                {
+                    filters.insert("query".to_owned(), SlotValue::Text(n.clone()));
+                    header_parts.push(format!("\"{n}\""));
+                }
+                return Ok(());
+            }
             if *op != CmpOp::Eq && column != "amount" {
                 // Keep comparative filters as text hints where supported.
             }
@@ -2456,6 +2530,9 @@ fn lower_do_step(
             pending_shift = Some(IntervalSpec::parse(raw).map_err(|e| e.to_string())?);
             continue;
         }
+        if k == "rule" && !user_asks_for_repeat(user_text) {
+            continue;
+        }
         let val = match v {
             DoValue::Ref(target) => resolve_ref_slot(
                 step_idx, &step.op, k, target, hints, state, ambiguous, missing,
@@ -2501,9 +2578,16 @@ fn lower_do_step(
         "transaction.add" | "transaction.edit" | "budget.set"
     ) && let Some(SlotValue::Text(raw_amt)) = slots.remove("amount")
     {
-        let Some(minor) = parse_human_amount_to_minor(&raw_amt) else {
+        let Some(mut minor) = parse_human_amount_to_minor(&raw_amt) else {
             return Err(format!("I couldn't parse the amount \"{raw_amt}\"."));
         };
+        if step.op == "transaction.add"
+            && minor > 0
+            && !raw_amt.trim_start().starts_with('+')
+            && !user_mentions_income(user_text)
+        {
+            minor = -minor;
+        }
         slots.insert(
             "amount_minor".to_owned(),
             SlotValue::Text(minor.to_string()),
@@ -2531,11 +2615,12 @@ fn lower_do_step(
             Some(SlotValue::Handle(Handle::Entity(id))) => Some(id.clone()),
             _ => None,
         };
+        let target_field = if kind == "event" { "starts" } else { "due" };
+        slots.remove(target_field);
         if let Some(id) = entity_id
             && let Some(base_iso) = door.read_scalar_time(kind, &id)
         {
             let shifted = apply_interval_shift(&base_iso, interval).map_err(|e| e.to_string())?;
-            let target_field = if kind == "event" { "starts" } else { "due" };
             slots
                 .entry(target_field.to_owned())
                 .or_insert_with(|| SlotValue::Text(shifted));
@@ -3124,6 +3209,244 @@ fn classify_locker_secret_request(user_text: &str) -> Option<&'static str> {
     })
 }
 
+fn expr_has_ungrounded_temporal(expr: &BoolExpr, user_lower: &str, user_words: &str) -> bool {
+    match expr {
+        BoolExpr::During(t) => temporal_str_is_ungrounded(t, user_lower, user_words),
+        BoolExpr::Cmp {
+            value: PredValue::At(t),
+            ..
+        } => temporal_str_is_ungrounded(t, user_lower, user_words),
+        BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
+            expr_has_ungrounded_temporal(l, user_lower, user_words)
+                || expr_has_ungrounded_temporal(r, user_lower, user_words)
+        }
+        BoolExpr::About(_) | BoolExpr::Ref(_) | BoolExpr::Cmp { .. } => false,
+    }
+}
+
+fn temporal_str_is_ungrounded(raw: &str, user_lower: &str, user_words: &str) -> bool {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.contains("year") && !user_words.contains(" year ") && !user_words.contains(" annual ") {
+        return true;
+    }
+    if t.contains("month") && !user_words.contains(" month ") {
+        return true;
+    }
+    if t.contains("week") && !user_words.contains(" week ") && !user_words.contains(" weekend ") {
+        return true;
+    }
+    if t.contains("yesterday") && !user_words.contains(" yesterday ") {
+        return true;
+    }
+    if t.contains("tomorrow") && !user_words.contains(" tomorrow ") {
+        return true;
+    }
+    if t.contains("today")
+        && !user_words.contains(" today ")
+        && !user_words.contains(" tonight ")
+        && !user_words.contains(" now ")
+    {
+        return true;
+    }
+    for (full, abbr) in [
+        ("january", "jan"),
+        ("february", "feb"),
+        ("march", "mar"),
+        ("april", "apr"),
+        ("may", "may"),
+        ("june", "jun"),
+        ("july", "jul"),
+        ("august", "aug"),
+        ("september", "sep"),
+        ("october", "oct"),
+        ("november", "nov"),
+        ("december", "dec"),
+    ] {
+        if t.contains(full)
+            && !user_lower.contains(full)
+            && !user_words.contains(&format!(" {abbr} "))
+        {
+            return true;
+        }
+    }
+    for wd in [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ] {
+        if t.contains(wd) && !user_lower.contains(wd) {
+            return true;
+        }
+    }
+    false
+}
+
+fn select_has_ungrounded_temporal(sel: &TableSelect, user_text: &str) -> bool {
+    let Some(filter) = sel.filter.as_ref() else {
+        return false;
+    };
+    let user_lower = user_text.to_ascii_lowercase();
+    let user_words = normalize_spaced_words(user_text);
+    expr_has_ungrounded_temporal(filter, &user_lower, &user_words)
+}
+
+fn extract_who_is_query(user_text: &str) -> Option<String> {
+    let trimmed = user_text.trim().trim_end_matches(['?', '.', '!']).trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let rest_len = if lower.starts_with("who is ") {
+        "who is ".len()
+    } else if lower.starts_with("who's ") {
+        "who's ".len()
+    } else if lower.starts_with("whos ") {
+        "whos ".len()
+    } else if lower.starts_with("who are ") {
+        "who are ".len()
+    } else {
+        return None;
+    };
+    let mut rest = trimmed[rest_len..].trim();
+    let rest_lower = rest.to_ascii_lowercase();
+    for prefix in ["my ", "the ", "our ", "an ", "a "] {
+        if rest_lower.starts_with(prefix) {
+            rest = rest[prefix.len()..].trim();
+            break;
+        }
+    }
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest.to_owned())
+    }
+}
+
+fn strip_false_live_lookup(text: &str) -> String {
+    let mut kept = Vec::new();
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if matches!(ch, '.' | '!' | '?') {
+            let end = idx + ch.len_utf8();
+            let sentence = text[start..end].trim();
+            if !sentence.is_empty() && !sentence_claims_false_live_lookup(sentence) {
+                kept.push(sentence);
+            }
+            start = end;
+        }
+    }
+    let tail = text[start..].trim();
+    if !tail.is_empty() && !sentence_claims_false_live_lookup(tail) {
+        kept.push(tail);
+    }
+    kept.join(" ")
+}
+
+fn sentence_claims_false_live_lookup(sentence: &str) -> bool {
+    let lower = sentence.to_ascii_lowercase();
+    let offers = lower.contains("i can ")
+        || lower.contains("i could ")
+        || lower.contains("let me ")
+        || lower.contains("would you like me to ")
+        || lower.contains("want me to ")
+        || lower.contains("i'd be happy to ")
+        || lower.contains("i am able to ");
+    let live_action = lower.contains("look up the current")
+        || lower.contains("look up current")
+        || lower.contains("look up live")
+        || lower.contains("check the current")
+        || lower.contains("check live")
+        || lower.contains("browse the web")
+        || lower.contains("search the web")
+        || lower.contains("search the internet");
+    if live_action {
+        return true;
+    }
+    offers
+        && (lower.contains("look up")
+            || lower.contains("check the weather")
+            || lower.contains("search online")
+            || lower.contains("draft an email")
+            || lower.contains("send an email")
+            || lower.contains("plan a route"))
+}
+
+fn user_mentions_day_number(user_text: &str, day: i8) -> bool {
+    user_text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|tok| !tok.is_empty())
+        .filter_map(|tok| tok.parse::<i16>().ok())
+        .any(|num| num == i16::from(day))
+}
+
+fn month_name_for_num(month: i8) -> &'static str {
+    match month {
+        1 => "january",
+        2 => "february",
+        3 => "march",
+        4 => "april",
+        5 => "may",
+        6 => "june",
+        7 => "july",
+        8 => "august",
+        9 => "september",
+        10 => "october",
+        11 => "november",
+        12 => "december",
+        _ => "january",
+    }
+}
+
+fn user_asks_for_repeat(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "every"
+                | "daily"
+                | "weekly"
+                | "monthly"
+                | "yearly"
+                | "annually"
+                | "repeat"
+                | "repeats"
+                | "repeating"
+                | "recurring"
+                | "recurrence"
+        )
+    })
+}
+
+fn user_mentions_income(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    if words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "income"
+                | "salary"
+                | "paycheck"
+                | "wage"
+                | "wages"
+                | "earned"
+                | "received"
+                | "refund"
+                | "refunded"
+                | "reimbursement"
+                | "reimbursed"
+                | "deposit"
+                | "deposited"
+                | "credited"
+                | "bonus"
+                | "dividend"
+                | "cashback"
+        )
+    }) {
+        return true;
+    }
+    normalize_spaced_words(user_text).contains(" got paid ")
+}
+
 fn is_external_send_request(user_text: &str) -> bool {
     let words = normalized_words(user_text);
     if words.is_empty() {
@@ -3144,6 +3467,26 @@ fn is_external_send_request(user_text: &str) -> bool {
     if lower.contains("don't send") || lower.contains("do not send") {
         return false;
     }
+    let tells_person = words.first().map(String::as_str) == Some("tell")
+        && words.len() >= 3
+        && !matches!(
+            words.get(1).map(String::as_str),
+            Some(
+                "me" | "us"
+                    | "about"
+                    | "the"
+                    | "a"
+                    | "an"
+                    | "what"
+                    | "how"
+                    | "why"
+                    | "when"
+                    | "where"
+                    | "which"
+                    | "if"
+                    | "yourself"
+            )
+        );
     words
         .iter()
         .any(|w| matches!(w.as_str(), "send" | "email" | "dm" | "whatsapp" | "sms"))
@@ -3151,6 +3494,7 @@ fn is_external_send_request(user_text: &str) -> bool {
             words.first().map(String::as_str),
             Some("text" | "message" | "mail" | "reply")
         )
+        || tells_person
         || lower.contains("send a message")
         || (lower.contains("text ") && words.iter().any(|w| w == "saying" || w == "that"))
 }

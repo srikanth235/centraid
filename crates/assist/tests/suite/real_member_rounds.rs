@@ -897,3 +897,469 @@ fn round6_chat_strips_thinking_tags() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
+    let engine = TurnEngine::compiled();
+
+    // Cases 6, 9, 40, 41: bare months and ungrounded "<month> 20" resolve to the full calendar month,
+    // advancing past months to next year for future event/task queries.
+    {
+        let door = Round5Door::new();
+        let dec_bare = ScriptedModel::stmt(select_where(
+            "category, sum(amount)",
+            "transactions",
+            "during('december')",
+        ));
+        let _ = engine
+            .run_turn(
+                &dec_bare,
+                &door,
+                &mut SessionState::default(),
+                "how much went to each category in december",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        let dec_20 = ScriptedModel::stmt(select_where(
+            "category, sum(amount)",
+            "transactions",
+            "during('december 20')",
+        ));
+        let _ = engine
+            .run_turn(
+                &dec_20,
+                &door,
+                &mut SessionState::default(),
+                "how much went to each category in december",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        let jan_20 = ScriptedModel::stmt(select_where("*", "events", "during('january 20')"));
+        let _ = engine
+            .run_turn(
+                &jan_20,
+                &door,
+                &mut SessionState::default(),
+                "what meetings do i have in january",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+
+        let queries = door.queries.lock().unwrap();
+        let txn_ranges: Vec<_> = queries
+            .iter()
+            .filter(|q| q.kind == "transaction")
+            .filter_map(|q| q.filters.get("posted").cloned())
+            .collect();
+        assert_eq!(
+            txn_ranges,
+            vec![
+                SlotValue::Text("2026-12-01..2026-12-31".to_owned()),
+                SlotValue::Text("2026-12-01..2026-12-31".to_owned()),
+            ]
+        );
+        let ev = queries
+            .iter()
+            .find(|q| q.kind == "event")
+            .expect("event query");
+        assert_eq!(
+            ev.filters.get("start"),
+            Some(&SlotValue::Text("2027-01-01..2027-01-31".to_owned()))
+        );
+    }
+
+    // Case 7: unasked rule is dropped and shift overrides conflicting due=at('today')
+    struct WriteDoor {
+        hits: Vec<CeixHit>,
+        calls: Mutex<Vec<Vec<ActCall>>>,
+    }
+    impl VaultDoor for WriteDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            self.calls.lock().unwrap().push(calls.to_vec());
+            Ok(SavepointPreview {
+                proposal: ProposalLike {
+                    id: "p1".to_owned(),
+                    op: calls[0].op.clone(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["Updated".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["Updated".to_owned()],
+            })
+        }
+        fn commit_pending(&self, _p: &ProposalLike, _tz: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, _q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+            unreachable!()
+        }
+        fn grounding(
+            &self,
+            _t: &str,
+            _s: &SessionState,
+        ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
+            Ok((self.hits.clone(), None))
+        }
+        fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-17T10:00:00Z".to_owned())
+        }
+        fn read_scalar_time(&self, kind: &str, id: &str) -> Option<String> {
+            match (kind, id) {
+                ("task", "t_elec") => Some("2026-12-19T09:00:00".to_owned()),
+                ("event", "e_lunch") => Some("2026-12-19T12:30:00".to_owned()),
+                _ => None,
+            }
+        }
+    }
+
+    let write_door = WriteDoor {
+        hits: vec![
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t_elec".to_owned(),
+                title: "Pay electricity bill".to_owned(),
+                exact: true,
+            },
+            CeixHit {
+                kind: "event".to_owned(),
+                entity_id: "e_lunch".to_owned(),
+                title: "Lunch with Ada".to_owned(),
+                exact: true,
+            },
+        ],
+        calls: Mutex::new(Vec::new()),
+    };
+    let m7 = ScriptedModel::stmt(
+        "do(task.edit(id=ref('electricity'), due=at('today'), rule='revised payment date', shift=interval '2 days'))",
+    );
+    let out7 = engine
+        .run_turn(
+            &m7,
+            &write_door,
+            &mut SessionState::default(),
+            "postpone the electricity bill reminder by two days",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            out7,
+            TurnOutcome::Answered {
+                pending: Some(_),
+                ..
+            }
+        ),
+        "{out7:?}"
+    );
+    {
+        let calls7 = write_door.calls.lock().unwrap();
+        assert_eq!(calls7.len(), 1);
+        assert!(!calls7[0][0].slots.contains_key("rule"));
+        assert_eq!(
+            calls7[0][0].slots.get("due"),
+            Some(&SlotValue::Text("2026-12-21T09:00".to_owned()))
+        );
+    }
+
+    // Case 34 vs 39: low_margin_write blocks below 52% and passes at 54%
+    let m34 = ScriptedModel::low_margin(
+        "do(event.edit(id=ref('lunch'), starts=at('today 11:00')))",
+        0.48,
+        None,
+    );
+    let mut s34 = SessionState::default();
+    let out34 = engine
+        .run_turn(
+            &m34,
+            &write_door,
+            &mut s34,
+            "move lunch with ada to 1pm",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        s34.last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("low_margin_write")
+    );
+    assert!(
+        matches!(out34, TurnOutcome::Answered { pending: None, .. }),
+        "{out34:?}"
+    );
+
+    let m39 = ScriptedModel::low_margin(
+        "do(task.add(title='Take vitamins', due=at('tomorrow morning')))",
+        0.54,
+        None,
+    );
+    let mut s39 = SessionState::default();
+    let out39 = engine
+        .run_turn(
+            &m39,
+            &write_door,
+            &mut s39,
+            "remind me tomorrow morning to take my vitamins",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            out39,
+            TurnOutcome::Answered {
+                pending: Some(_),
+                ..
+            }
+        ),
+        "{out39:?}"
+    );
+
+    // Case 17: in_notebook unsupported filter falls back cleanly to grounded note hints
+    let mut door17 = Round5Door::new();
+    door17.hits = vec![CeixHit {
+        kind: "note".to_owned(),
+        entity_id: "n_trip".to_owned(),
+        title: "Lisbon trip".to_owned(),
+        exact: true,
+    }];
+    let m17 = ScriptedModel::stmt(select_where(
+        "*",
+        "notes",
+        "in_notebook = ref('trip') AND in_notebook = ref('trip')",
+    ));
+    let out17 = engine
+        .run_turn(
+            &m17,
+            &door17,
+            &mut SessionState::default(),
+            "show me my trip notes",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out17 {
+        TurnOutcome::Answered { cards, .. } => {
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].id, "n_trip");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Case 26: "tell dana ..." hits external_send_boundary; "tell me a joke" does not
+    let door26 = Round5Door::new();
+    let m26 = ScriptedModel::stmt("do(task.add(title='Running late'))");
+    let mut s26 = SessionState::default();
+    let out26 = engine
+        .run_turn(
+            &m26,
+            &door26,
+            &mut s26,
+            "tell dana i am running late",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        s26.last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("external_send_boundary")
+    );
+    assert!(matches!(out26, TurnOutcome::Answered { .. }), "{out26:?}");
+
+    let joke_m = ScriptedModel::stmt("CHAT()");
+    let mut s_joke = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &joke_m,
+            &door26,
+            &mut s_joke,
+            "tell me a joke",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_ne!(
+        s_joke
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("external_send_boundary")
+    );
+
+    // Case 38: low_margin_read promotes grounded alt over ungrounded primary temporal
+    let door38 = Round5Door::new();
+    let m38 = ScriptedModel::low_margin(
+        select_where(
+            "day, value",
+            "daily_figures",
+            "metric = 'steps' AND (during('last year') OR during('today'))",
+        ),
+        0.52,
+        Some(select_where(
+            "day, value",
+            "daily_figures",
+            "metric = 'steps' AND (during('yesterday') OR during('today'))",
+        )),
+    );
+    let _ = engine
+        .run_turn(
+            &m38,
+            &door38,
+            &mut SessionState::default(),
+            "how many steps did i take yesterday compared to today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    {
+        let queries = door38.queries.lock().unwrap();
+        assert_eq!(
+            queries[0].filters.get("day"),
+            Some(&SlotValue::Text("2026-12-16,2026-12-17".to_owned()))
+        );
+    }
+
+    // Case 42: "who is my accountant" on accounts falls back to person query
+    let door42 = Round5Door::new();
+    door42.results.lock().unwrap().insert(
+        "person".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: String::new(),
+                kind: "person".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: vec![Card::new("people", "person", "p_acc", "Rohan Mehta")],
+            has_more: false,
+            summary: None,
+            next_page_count: None,
+        },
+    );
+    let m42 = ScriptedModel::stmt(select_where(
+        "*",
+        "accounts",
+        "ref('Notes for the accountant')",
+    ));
+    let out42 = engine
+        .run_turn(
+            &m42,
+            &door42,
+            &mut SessionState::default(),
+            "who is my accountant",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out42 {
+        TurnOutcome::Answered { cards, .. } => {
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].title, "Rohan Mehta");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Case 10: strip_false_live_lookup removes "I can look up the current weather" offers
+    struct LiveOfferModel;
+    impl Model for LiveOfferModel {
+        fn has_vision(&self) -> bool {
+            false
+        }
+        fn has_adapter(&self) -> bool {
+            true
+        }
+        fn generate(
+            &self,
+            req: &GenerateRequest,
+            on_token: &mut dyn FnMut(&str),
+        ) -> Result<GenerateOutput, ModelError> {
+            let text = if req.lora_mode == LoraMode::On {
+                "CHAT()".to_owned()
+            } else {
+                "I don't have live data on your device. However, I can look up the current weather for you.".to_owned()
+            };
+            on_token(&text);
+            Ok(GenerateOutput {
+                text,
+                decision_prob: Some(0.95),
+                tokens_generated: 12,
+            })
+        }
+        fn alternate(&self, _req: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+            Ok(None)
+        }
+    }
+    let out10 = engine
+        .run_turn(
+            &LiveOfferModel,
+            &door26,
+            &mut SessionState::default(),
+            "what is the weather like today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out10 {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("don't have live data"), "{text}");
+            assert!(!text.contains("look up the current"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

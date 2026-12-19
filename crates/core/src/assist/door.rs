@@ -133,15 +133,21 @@ fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
 }
 
 pub(super) fn resolve_op(op: &str) -> (&'static str, String, String) {
-    if let Some(decl) = centraid_domain::ACTIONS
-        .iter()
-        .find(|a| a.command == op || a.name() == op)
-    {
+    let canonical_op = op
+        .strip_prefix("transaction.")
+        .map(|rest| format!("txn.{rest}"));
+    if let Some(decl) = centraid_domain::ACTIONS.iter().find(|a| {
+        a.command == op
+            || canonical_op.as_deref() == Some(a.command)
+            || a.name() == op
+            || canonical_op.as_deref() == Some(a.name().as_str())
+    }) {
         let app = app_for_prefix(decl.kind);
         return (app, decl.name().to_owned(), decl.command.to_owned());
     }
-    let app = app_for_prefix(op.split('.').next().unwrap_or_default());
-    (app, String::new(), op.to_owned())
+    let resolved = canonical_op.unwrap_or_else(|| op.to_owned());
+    let app = app_for_prefix(resolved.split('.').next().unwrap_or_default());
+    (app, String::new(), resolved)
 }
 
 fn proposal_option_to_wire(opt: &ProposalOption) -> wire::AssistProposalOption {
@@ -370,12 +376,18 @@ impl CoreDoor {
                 }));
             }
 
+            let step_tz = match mode {
+                ExecutionMode::Preview { tz, .. } => *tz,
+                ExecutionMode::Commit { .. } => "UTC",
+            };
             let mut input_map = match resolve_slots(
                 outer.connection(),
                 &action_name,
                 &command,
                 &call.slots,
                 &chain_ids,
+                step_tz,
+                vault.clock().now_ms(),
             ) {
                 Ok(map) => map,
                 Err(err) => return Ok(Some(err)),
@@ -1300,6 +1312,8 @@ fn resolve_slots(
     command: &str,
     slots: &BTreeMap<String, SlotValue>,
     chain_ids: &[String],
+    tz: &str,
+    now_ms: i64,
 ) -> Result<Map<String, Value>, CheckError> {
     let mut out = Map::new();
     for (key, value) in slots {
@@ -1654,6 +1668,74 @@ fn resolve_slots(
                     "Multiple people match \"{raw_name}\" ({}). Which one should I add?",
                     names.join(", ")
                 )));
+            }
+        }
+        if command == "txn.add" {
+            let needs_account = !out
+                .get("account_id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if needs_account {
+                let mut picked: Option<String> = None;
+                let mut first_id: Option<String> = None;
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT e.id, e.title, a.type \
+                         FROM entity e \
+                         JOIN account a ON a.id = e.id \
+                         WHERE e.kind = 'account' AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                         ORDER BY e.title ASC, e.id ASC LIMIT 20",
+                    )
+                    .map_err(|e| CheckError::Other(format!("account lookup prepare: {e}")))?;
+                let mut rows = stmt
+                    .query([])
+                    .map_err(|e| CheckError::Other(format!("account lookup query: {e}")))?;
+                while let Some(row) = rows
+                    .next()
+                    .map_err(|e| CheckError::Other(format!("account lookup row: {e}")))?
+                {
+                    let id = centraid_vault::id::get_id(row, 0)
+                        .map_err(|e| CheckError::Other(format!("account id: {e}")))?;
+                    let title: String = row.get(1).unwrap_or_default();
+                    let acct_type: String = row.get(2).unwrap_or_default();
+                    if id.is_empty() {
+                        continue;
+                    }
+                    if first_id.is_none() {
+                        first_id = Some(id.clone());
+                    }
+                    if acct_type.to_ascii_lowercase() != "cash"
+                        && !title.to_ascii_lowercase().contains("cash")
+                    {
+                        picked = Some(id);
+                        break;
+                    }
+                }
+                let Some(acct_id) = picked.or(first_id) else {
+                    return Err(CheckError::Other(
+                        "Create an account in Money first so I can log transactions.".to_owned(),
+                    ));
+                };
+                out.insert("account_id".to_owned(), Value::String(acct_id));
+            }
+            if let Some(day) = out
+                .get("posted_on")
+                .and_then(Value::as_str)
+                .and_then(|s| s.get(..10))
+                .map(str::to_owned)
+            {
+                out.insert("posted_on".to_owned(), Value::String(day));
+            } else {
+                let zone = centraid_vault::time::zone::FireZone::named(if tz.is_empty() {
+                    "UTC"
+                } else {
+                    tz
+                })
+                .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+                .map_err(|e| CheckError::Other(e.to_string()))?;
+                let iso = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
+                let today = iso.get(..10).unwrap_or(&iso).to_owned();
+                out.insert("posted_on".to_owned(), Value::String(today));
             }
         }
         for field in action.input {
@@ -2814,5 +2896,39 @@ mod tests {
             !undo_prev.steps[0].changes.is_empty(),
             "undo card must explain what changes"
         );
+    }
+
+    #[test]
+    fn transaction_add_defaults_account_and_date_through_savepoint() {
+        let (_dir, handle) = open_test_core();
+        let acc = handle
+            .command(
+                "account.add",
+                &serde_json::json!({ "title": "HDFC Bank", "type": "checking", "currency": "INR" }),
+                "acc-hdfc",
+            )
+            .unwrap();
+        assert!(acc.output["id"].is_string(), "{acc:?}");
+        let door = handle.assist_door();
+        let calls = vec![ActCall {
+            op: "transaction.add".to_owned(),
+            slots: BTreeMap::from([
+                ("title".to_owned(), SlotValue::Text("Lunch".to_owned())),
+                (
+                    "amount_minor".to_owned(),
+                    SlotValue::Text("-45000".to_owned()),
+                ),
+            ]),
+        }];
+        let preview = door.dry_run_savepoint(&calls, "Asia/Kolkata").unwrap();
+        assert!(
+            preview.proposal.ready,
+            "transaction.add should default account_id and posted_on: {:?}",
+            preview.summary_lines
+        );
+        let committed = door
+            .commit_pending(&preview.proposal, "Asia/Kolkata")
+            .unwrap();
+        assert!(matches!(committed, CommitOutcome::Applied { .. }));
     }
 }

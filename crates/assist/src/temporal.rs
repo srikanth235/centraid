@@ -35,6 +35,10 @@ pub enum TemporalSpec {
     ExactDate(Date),
     ExactDateWithTime(Date, Time),
     ExactMonth(i16, i8),
+    MonthOnly {
+        month: i8,
+        year: Option<i16>,
+    },
     ExactYear(i16),
     MonthDay {
         month: i8,
@@ -307,6 +311,19 @@ impl TemporalSpec {
             });
         }
 
+        if tokens.len() == 1
+            && let Some(month) = parse_month_name(tokens[0])
+        {
+            return Ok(Self::MonthOnly { month, year: None });
+        }
+
+        if tokens.len() == 2
+            && let Some(month) = parse_month_name(tokens[0])
+            && let Some(y) = parse_year(tokens[1])
+        {
+            return Ok(Self::ExactMonth(y, month));
+        }
+
         if (2..=3).contains(&tokens.len())
             && let Some(month) = parse_month_name(tokens[0])
             && let Ok(day) = tokens[1].parse::<i8>()
@@ -463,6 +480,17 @@ impl TemporalSpec {
                     end: format_date(end),
                 })
             }
+            Self::MonthOnly { month, year } => {
+                let y = year.unwrap_or(today.year());
+                let start =
+                    Date::new(y, *month, 1).map_err(|_| TemporalError::Overflow(label.clone()))?;
+                let end = Date::new(y, *month, start.days_in_month())
+                    .map_err(|_| TemporalError::Overflow(label.clone()))?;
+                Ok(EvaluatedTemporal::DateRange {
+                    start: format_date(start),
+                    end: format_date(end),
+                })
+            }
             Self::ExactYear(y) => Ok(EvaluatedTemporal::DateRange {
                 start: format!("{y:04}-01-01"),
                 end: format!("{y:04}-12-31"),
@@ -606,7 +634,7 @@ pub fn gbnf_temporal_rules() -> String {
         r#"temporal-dd ::= "0" [1-9] | [12] [0-9] | "3" [01]"#,
         r#"temporal-month-name ::= "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december""#,
         r#"temporal-day-int ::= [1-9] | [12] [0-9] | "3" [01]"#,
-        r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-year "-" temporal-mm | temporal-year | temporal-month-name " " temporal-day-int (" " temporal-year)? | "day " temporal-day-int"#,
+        r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
         r#"temporal-holiday ::= ("christmas" | "new year" | "new years eve") (" " temporal-year)?"#,
     ]
     .join("\n")
