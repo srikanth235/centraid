@@ -515,10 +515,12 @@ fn month_overview(
             } as i32,
         },
     ];
-    let mut out = vec![
-        blocks::figure_block(figure),
-        small_note(&words::pending_total_policy(EN)),
-    ];
+    let mut out = vec![blocks::figure_block(figure)];
+    let note = small_note(&words::pending_total_policy(EN));
+    let note_first = b.door.platform() == "ios";
+    if note_first {
+        out.push(note.clone());
+    }
 
     if let Ok(uncategorized) = read_all_currency_pages(
         b,
@@ -545,6 +547,9 @@ fn month_overview(
             .boxed("amber")
             .into_block(),
         );
+    }
+    if !note_first {
+        out.push(note);
     }
     out
 }
@@ -699,7 +704,7 @@ fn matched_account(
     }
 }
 
-fn fmt_minor_signed(minor: i64, currency: &str) -> String {
+pub(super) fn fmt_minor_signed(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
     crate::kit::money::display_signed(&fmt_money::Amount::new(minor, currency, exp), LOCALE_TAG)
 }
@@ -4057,26 +4062,23 @@ impl CsvImportRoom {
 
     /// The Import start page: the file card, the privacy line and what happens next.
     fn start_page(b: &mut Build<'_>) -> wire::Room {
-        let pick = blocks::action(
+        let mut pick = blocks::action(
             &mut b.sel,
             "csv/pick",
             &words::csv_choose_file(EN),
-            "Upload",
+            "",
             Handler::Tag("csv:pick".to_owned()),
         );
+        pick.primary = true;
         room(wire::RoomKind::PushedPage, IMPORT_CSV)
             .title(&words::csv_start_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::section(&mut b.sel, "section/invite", "")
+                blocks::section(&mut b.sel, "section/invite", &words::csv_start_heading(EN))
                     .style(wire::RoomSectionStyle::Card)
                     .blocks(vec![
-                        blocks::empty(
-                            glyph("Upload", "app.money"),
-                            &words::csv_start_heading(EN),
-                            &words::csv_start_body(EN),
-                            Some(pick),
-                        ),
+                        blocks::prose(&words::csv_start_body(EN)),
+                        blocks::action_stack(vec![pick]),
                         blocks::prose(&words::csv_start_privacy(EN)),
                     ])
                     .into_block(),
@@ -4513,6 +4515,9 @@ impl RoomScreen for CsvImportRoom {
                         .count(),
                 )
                 .unwrap_or_default();
+                if new_row_count == 0 && !self.import_rows.is_empty() {
+                    blocks_out.push(blocks::prose(&words::csv_no_new_rows(EN)));
+                }
                 blocks_out.extend(Self::summary(&parsed, account_title, &currency, &known));
                 let mut rows = Vec::new();
                 for row in &parsed.rows {
@@ -4875,22 +4880,29 @@ impl ImportDone {
     }
 
     fn page(&self, b: &mut Build<'_>, file: &str) -> wire::Room {
-        let finish = blocks::action(
+        let mut finish = blocks::action(
             &mut b.sel,
             "csv/done",
             &words::csv_done(EN),
             "",
             Handler::Tag("csv:done".to_owned()),
         );
-        let mut out = if self.changed {
+        finish.primary = true;
+        let out = if self.changed {
             self.added(b)
         } else {
             self.unchanged(b, file)
         };
-        out.push(blocks::action_stack(vec![finish]));
+        let caption = if self.changed {
+            words::csv_imported_rows(EN, self.tally[0])
+        } else {
+            String::new()
+        };
         room(wire::RoomKind::PushedPage, IMPORT_CSV)
             .title(&words::csv_title(EN))
             .back(&mut b.sel, &words::title(EN))
+            .foot(finish)
+            .foot_text(&caption, "")
             .ready(out)
             .build()
     }
@@ -4991,11 +5003,11 @@ impl ImportDone {
         })
         .collect();
         vec![
-            blocks::section(&mut b.sel, "section/result", "")
+            blocks::section(&mut b.sel, "section/result", &words::csv_file_heading(EN))
                 .style(wire::RoomSectionStyle::Card)
                 .blocks(vec![
                     blocks::still_row(&mut b.sel, "csv/file", file)
-                        .meta(&self.account)
+                        .meta(&format!("{} · {}", words::csv_into(EN), self.account))
                         .into_block(),
                     blocks::empty(
                         glyph("Check", "app.money"),
@@ -7401,24 +7413,22 @@ impl RoomScreen for RuleEditForm {
                 &words::rule_position_line(EN),
                 &[("position", &self.position.to_string())],
             )))
-            .block(
-                blocks::row(
+            .block(blocks::round_actions(vec![
+                blocks::action(
                     &mut b.sel,
                     "rule/position-up",
                     &words::rule_move_earlier(EN),
+                    "ArrowUp",
                     Handler::Tag("rule:position-up".to_owned()),
-                )
-                .into_block(),
-            )
-            .block(
-                blocks::row(
+                ),
+                blocks::action(
                     &mut b.sel,
                     "rule/position-down",
                     &words::rule_move_later(EN),
+                    "ArrowDown",
                     Handler::Tag("rule:position-down".to_owned()),
-                )
-                .into_block(),
-            )
+                ),
+            ]))
             .into_block(),
         );
         room(wire::RoomKind::Editor, &self.key())

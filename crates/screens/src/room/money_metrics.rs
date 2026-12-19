@@ -529,7 +529,7 @@ impl RoomScreen for MatchCandidatesRoom {
                 &format!(
                     "{} · {}",
                     hand.title,
-                    money::fmt_minor(hand.amount_minor, &hand.currency)
+                    money::fmt_minor_signed(hand.amount_minor, &hand.currency)
                 ),
                 "",
                 wire::RoomTone::Neutral,
@@ -553,7 +553,7 @@ impl RoomScreen for MatchCandidatesRoom {
                 )
                 .meta(&meta)
                 .amount(
-                    &money::fmt_minor(candidate.statement_amount_minor, &hand.currency),
+                    &money::fmt_minor_signed(candidate.statement_amount_minor, &hand.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block()
@@ -661,14 +661,14 @@ impl RoomScreen for MatchConfirmRoom {
             blocks::still_row(&mut b.sel, "hand", &hand.title)
                 .meta(&hand_meta)
                 .amount(
-                    &money::fmt_minor(hand.amount_minor, &hand.currency),
+                    &money::fmt_minor_signed(hand.amount_minor, &hand.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block(),
             blocks::still_row(&mut b.sel, "statement", &statement.title)
                 .meta(&statement_meta)
                 .amount(
-                    &money::fmt_minor(statement.amount_minor, &statement.currency),
+                    &money::fmt_minor_signed(statement.amount_minor, &statement.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block(),

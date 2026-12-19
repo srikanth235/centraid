@@ -378,18 +378,17 @@ struct KitCheckBox: View {
 
 // MARK: - Switch
 
-/// THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the app's colour (the ink in the shell) when on and a grey track (3:1 against the
+/// THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
 /// card) when off. The knob is the on-accent colour on the ink and white on the grey. VoiceOver still reads a switch.
 private struct KitSwitchStyle: ToggleStyle {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.appAccent) private var accent
 
     func makeBody(configuration: Configuration) -> some View {
         let on = configuration.isOn
         let track = on
-            ? accent.fill
+            ? AppAccent.shell.fill
             : Theme.color(scheme == .dark ? "textFaint" : "textGhost", scheme)
         return HStack(spacing: 12) {
             configuration.label
@@ -399,7 +398,7 @@ private struct KitSwitchStyle: ToggleStyle {
                     .fill(track)
                     .frame(width: 50, height: 30)
                     .overlay(alignment: on ? .trailing : .leading) {
-                        Circle().fill(on ? accent.onFill : Color.white).frame(width: 26, height: 26).padding(2)
+                        Circle().fill(on ? AppAccent.shell.onFill : Color.white).frame(width: 26, height: 26).padding(2)
                     }
                     .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())

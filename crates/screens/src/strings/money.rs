@@ -219,6 +219,7 @@ catalog! {
     plain csv_range = ("{from} – {to}", "{from} – {to}");
     plain csv_statement_balance = ("Statement balance", "Statement balance");
     plain csv_new = ("New", "New");
+    plain csv_no_new_rows = ("No new rows.", "No new rows.");
     plain csv_already_in = ("Already in", "Already in");
     plain csv_twice = ("Twice in file", "Twice in file");
     plain csv_cant_read = ("Can’t read", "Can’t read");

@@ -443,3 +443,74 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
     );
     assert!(!explicit_save(&unknown).save_enabled, "{text}");
 }
+
+fn foot_caption(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .map(|room| room.foot_caption.clone())
+        .unwrap_or_default()
+}
+
+fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wire::RoomShown {
+    let save = explicit_save(preview);
+    last(send_all(
+        handle,
+        preview.instance,
+        tap(&save.save_selector_id),
+    ))
+}
+
+#[test]
+fn an_import_that_added_rows_pins_done_with_the_count() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-done");
+    account(&handle, None);
+    let done = after_import(&handle, &csv_preview(&handle, &csv("004", "")));
+    let text = rendered(&done);
+    assert!(text.contains("Your rows are in."), "{text}");
+    assert_eq!(explicit_save(&done).save_label, "Done");
+    assert_eq!(foot_caption(&done), "Imported 1 row");
+}
+
+#[test]
+fn the_same_file_twice_says_no_new_rows_and_then_no_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-twice");
+    account(&handle, None);
+    after_import(&handle, &csv_preview(&handle, &csv("004", "")));
+
+    let again = csv_preview(&handle, &csv("004", ""));
+    let text = rendered(&again);
+    assert!(text.contains("No new rows."), "{text}");
+    assert!(text.contains("Already in"), "{text}");
+    assert_eq!(explicit_save(&again).save_label, "Check for changes");
+
+    let unchanged = after_import(&handle, &again);
+    let text = rendered(&unchanged);
+    assert!(text.contains("No transactions changed"), "{text}");
+    assert!(
+        text.contains("0 added, 0 matched, 0 updated, 1 unchanged"),
+        "{text}"
+    );
+    assert_eq!(explicit_save(&unchanged).save_label, "Done");
+    assert_eq!(foot_caption(&unchanged), "");
+}
+
+#[test]
+fn ambiguous_dates_ask_and_choose_nothing_for_the_member() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-ambiguous");
+    account(&handle, None);
+    let asked = csv_preview(
+        &handle,
+        "Date,Description,Amount\n03/04/2026,Train fare,-12.34\n05/06/2026,Coffee,-3.50\n",
+    );
+    let text = rendered(&asked);
+    assert!(text.contains("Date order"), "{text}");
+    assert!(!explicit_save(&asked).save_enabled, "{text}");
+    assert!(
+        !text.contains("id=\"mdy\" selected") && !text.contains("id=\"dmy\" selected"),
+        "no order may be chosen for the member: {text}"
+    );
+}
