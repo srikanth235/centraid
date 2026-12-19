@@ -878,7 +878,6 @@ pub fn inline_text_key_facts(
         copy_label: copy.to_owned(),
         reveal_label: reveal.to_owned(),
         hide_label: hide.to_owned(),
-        ..wire::RoomFacts::default()
     }))
 }
 

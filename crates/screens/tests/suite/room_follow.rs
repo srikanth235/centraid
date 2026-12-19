@@ -1187,7 +1187,7 @@ fn a_followed_contact_offers_add_back_for_a_number_the_phone_still_has_and_only_
         ]),
     );
     shell.pump();
-    let (id_again, shown) = person_page(&handle, &"Grace Hopper".to_owned());
+    let (id_again, shown) = person_page(&handle, "Grace Hopper");
     assert_eq!(id, id_again);
     let page = snapshot::render(shown.room.as_ref().unwrap());
     assert!(

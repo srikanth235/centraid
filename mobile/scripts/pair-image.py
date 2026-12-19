@@ -16,7 +16,7 @@ from pathlib import Path
 PAD, GAP, LABEL = 16, 24, 28
 
 
-def chrome():
+def chrome() -> str:
     env = os.environ.get("CENTRAID_CHROME")
     if env:
         return env
@@ -30,14 +30,14 @@ def chrome():
     sys.exit("no Chrome or Chromium found; install one or set CENTRAID_CHROME to its binary")
 
 
-def size(path):
+def size(path: Path) -> tuple[int, int]:
     head = Path(path).read_bytes()[:24]
     if head[:8] != b"\x89PNG\r\n\x1a\n":
         sys.exit(f"{path}: not a PNG")
     return struct.unpack(">II", head[16:24])
 
 
-def main():
+def main() -> None:
     if len(sys.argv) != 4:
         sys.exit(__doc__)
     board, app, out = (Path(a).resolve() for a in sys.argv[1:])
@@ -55,7 +55,8 @@ html,body{{margin:0;background:#fff}}
 body{{padding:{PAD}px;display:flex;gap:{GAP}px;font:600 20px/{LABEL}px system-ui,sans-serif;color:#555}}
 div{{width:max-content}}
 img{{display:block;height:{h}px;border:0}}
-</style><div>Board<img src="{board.as_uri()}"></div><div>App<img src="{app.as_uri()}"></div>"""
+</style><div>Board<img src="{board.as_uri()}"></div><div>App<img src="{app.as_uri()}"></div>""",
+            encoding="utf-8",
         )
         if out.exists():
             out.unlink()
