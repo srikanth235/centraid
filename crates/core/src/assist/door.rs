@@ -1671,47 +1671,27 @@ fn resolve_slots(
             }
         }
         if command == "txn.add" {
-            let needs_account = !out
+            let needs_account = out
                 .get("account_id")
                 .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty());
+                .is_none_or(|s| s.trim().is_empty());
             if needs_account {
-                let mut picked: Option<String> = None;
-                let mut first_id: Option<String> = None;
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT e.id, e.title, a.type \
-                         FROM entity e \
-                         JOIN account a ON a.id = e.id \
-                         WHERE e.kind = 'account' AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                         ORDER BY e.title ASC, e.id ASC LIMIT 20",
-                    )
-                    .map_err(|e| CheckError::Other(format!("account lookup prepare: {e}")))?;
-                let mut rows = stmt
-                    .query([])
-                    .map_err(|e| CheckError::Other(format!("account lookup query: {e}")))?;
-                while let Some(row) = rows
-                    .next()
-                    .map_err(|e| CheckError::Other(format!("account lookup row: {e}")))?
-                {
-                    let id = centraid_vault::id::get_id(row, 0)
-                        .map_err(|e| CheckError::Other(format!("account id: {e}")))?;
-                    let title: String = row.get(1).unwrap_or_default();
-                    let acct_type: String = row.get(2).unwrap_or_default();
-                    if id.is_empty() {
-                        continue;
-                    }
-                    if first_id.is_none() {
-                        first_id = Some(id.clone());
-                    }
-                    if acct_type.to_ascii_lowercase() != "cash"
-                        && !title.to_ascii_lowercase().contains("cash")
-                    {
-                        picked = Some(id);
-                        break;
-                    }
-                }
-                let Some(acct_id) = picked.or(first_id) else {
+                let accounts = centraid_domain::read::door::run_on(
+                    conn,
+                    &centraid_domain::apps::money::ACCOUNTS,
+                    &centraid_domain::read::Args::new(),
+                )
+                .map_err(|e| CheckError::Other(e.to_string()))?
+                .rows;
+                let picked = accounts
+                    .iter()
+                    .find(|a| {
+                        !a.account_type.eq_ignore_ascii_case("cash")
+                            && !a.title.to_ascii_lowercase().contains("cash")
+                    })
+                    .or_else(|| accounts.first())
+                    .map(|a| a.id.clone());
+                let Some(acct_id) = picked else {
                     return Err(CheckError::Other(
                         "Create an account in Money first so I can log transactions.".to_owned(),
                     ));
