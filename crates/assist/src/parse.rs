@@ -22,6 +22,66 @@ pub enum ParseError {
     Schema(String),
 }
 
+pub(crate) fn calculation(text: &str) -> Option<ScalarExpr> {
+    if text.len() > 96 {
+        return None;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    let question = lower.strip_suffix('?').unwrap_or(&lower).trim();
+    let body = ["what is ", "what's ", "calculate "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .unwrap_or(question);
+    let expression = body.replace('×', "*").replace('÷', "/").replace('−', "-");
+    let parse = |input: &str| {
+        if !input
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b" .+-*/()".contains(&b))
+        {
+            return None;
+        }
+        for number in input.split(|c: char| !c.is_ascii_digit() && c != '.') {
+            if number.len() > 16
+                || number
+                    .split_once('.')
+                    .is_some_and(|(_, f)| f.len() > 6 || f.is_empty())
+            {
+                return None;
+            }
+        }
+        let mut parser = Parser::new(input);
+        let expr = parser.parse_arith_expr().ok()?;
+        parser.skip_ws();
+        parser.is_eof().then_some(expr)
+    };
+    if let Some((part, whole)) = expression
+        .split_once("% of ")
+        .or_else(|| expression.split_once(" percent of "))
+    {
+        let (part, whole) = (parse(part)?, parse(whole)?);
+        if !matches!(
+            (&part, &whole),
+            (ArithExpr::Number(_), ArithExpr::Number(_))
+        ) {
+            return None;
+        }
+        return Some(ScalarExpr::Percent {
+            part: Box::new(part),
+            whole: Box::new(whole),
+        });
+    }
+    if !body.contains(['÷', '−'])
+        && !expression.contains(['+', '*'])
+        && !expression.contains(" - ")
+        && !expression.contains(" / ")
+        && !question.starts_with("calculate ")
+    {
+        return None;
+    }
+    let expr = parse(&expression)?;
+    matches!(expr, ArithExpr::Binary { .. }).then_some(ScalarExpr::Arith(expr))
+}
+
 pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
     let mut p = Parser::new(input);
     let stmt = p.parse_statement()?;
@@ -983,6 +1043,34 @@ mod tests {
     use centraid_domain::chat_dialect as dialect;
 
     use super::*;
+
+    #[test]
+    fn only_complete_unambiguous_calculations_are_direct() {
+        for input in [
+            "16 + 9",
+            "What is 12.5% of 200?",
+            "calculate 144/12",
+            "(35 + 15) × 4",
+            "8÷2",
+            "20 percent of 5",
+        ] {
+            assert!(calculation(input).is_some(), "{input}");
+        }
+        for input in [
+            "2026-12-19",
+            "12/05",
+            "2026",
+            "1+2 and add a task",
+            "18% of 50 + 5",
+            "5 +",
+            "0.0000001 * 2",
+            "20% of rent",
+            "1+2; CHAT()",
+            "1..0 + 2",
+        ] {
+            assert!(calculation(input).is_none(), "{input}");
+        }
+    }
 
     #[test]
     fn round5_statements_parse_and_validate_against_schema() {

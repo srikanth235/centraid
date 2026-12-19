@@ -290,6 +290,7 @@ message AssistSendRequest {
   // Room context captured when opening Chat. Core resolves permitted, live rows itself.
   string focused_entity_id = 8;
   repeated string visible_entity_ids = 9;
+  bool starter = 10;
 }
 
 message AssistAttachment {

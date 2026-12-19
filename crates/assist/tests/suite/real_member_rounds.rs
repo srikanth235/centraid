@@ -195,6 +195,11 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
         other => panic!("{other:?}"),
     }
 
+    let trace = state.last_trace.as_ref().unwrap();
+    assert_eq!(trace.guard_status.as_deref(), Some("calculation"));
+    assert!(trace.raw_primary_ir.is_none());
+    assert!(door.queries.lock().unwrap().is_empty());
+
     // Fabricated number not in utterance triggers provenance block
     let fabricated = ScriptedModel::stmt(select_scalar("percent(19, 2450)"));
     let bad_out = engine
@@ -202,7 +207,7 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
             &fabricated,
             &door,
             &mut SessionState::default(),
-            "what is 18 percent of 2450",
+            "please work out 18 percent of 2450 for me",
             &[],
             None,
             "UTC",
@@ -216,6 +221,56 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn standalone_math_uses_decimal_evaluation_but_ocr_keeps_model_routing() {
+    let engine = TurnEngine::compiled();
+    let door = Round5Door::new();
+    let model = ScriptedModel::stmt(select_scalar("2 + 2"));
+    for (question, expected) in [
+        ("What is 12.5% of 200?", "25"),
+        ("(35 + 15) × 4", "(35 + 15) * 4\n\n200"),
+        ("0.1 + 0.2", "0.3"),
+        ("144 / 12", "12"),
+        ("1 / 0", "couldn't compute"),
+    ] {
+        let mut state = SessionState::default();
+        let out = engine
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                question,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(
+            matches!(&out, TurnOutcome::Answered {text, ..} if text.contains(expected)),
+            "{out:?}"
+        );
+        assert!(state.last_trace.unwrap().raw_primary_ir.is_none());
+        assert_eq!(state.recent_turns.len(), 1);
+    }
+    let mut state = SessionState::default();
+    engine
+        .run_turn(
+            &model,
+            &door,
+            &mut state,
+            "2 + 2",
+            &["Invoice".to_owned()],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(state.last_trace.unwrap().raw_primary_ir.is_some());
 }
 
 #[test]

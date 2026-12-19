@@ -15,7 +15,9 @@ use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{
     EntityHandle, Proposal, ProposalField, ProposalOption, SessionState, WorkingSet,
 };
-use centraid_assist::turn::{CommitOutcome, QueryResult, SavepointPreview, VaultDoor};
+use centraid_assist::turn::{
+    CommitOutcome, QueryResult, SavepointPreview, StarterRead, TurnSource, VaultDoor,
+};
 use centraid_vault::commands::Registry;
 use centraid_vault::{Principal, Vault};
 use serde_json::{Map, Value};
@@ -263,6 +265,7 @@ pub struct CoreDoor {
     owner: Principal,
     plane: crate::phone::Plane,
     seq: AtomicU64,
+    source: TurnSource,
     focused: String,
     visible: Vec<String>,
     working_sets: Mutex<Vec<WorkingSet>>,
@@ -286,11 +289,23 @@ impl CoreDoor {
             owner,
             plane,
             seq: AtomicU64::new(0),
+            source: TurnSource::Text,
             focused: String::new(),
             visible: Vec::new(),
             working_sets: Mutex::default(),
             pending: Mutex::default(),
         }
+    }
+
+    pub(super) fn with_source(mut self, request: &wire::AssistSendRequest) -> Self {
+        self.source = if !request.attachments.is_empty() {
+            TurnSource::Attachment
+        } else if request.starter && !request.regenerate {
+            TurnSource::Starter
+        } else {
+            TurnSource::Text
+        };
+        self
     }
 
     pub(super) fn with_focus(mut self, focused: &str, visible: &[String]) -> Self {
@@ -936,6 +951,20 @@ impl CoreDoor {
 }
 
 impl VaultDoor for CoreDoor {
+    fn turn_source(&self) -> TurnSource {
+        self.source
+    }
+
+    fn starter_read(&self, question: &str, tz: &str) -> Result<StarterRead, String> {
+        self.with(|vault| {
+            let now = vault.clock().now_ms();
+            vault
+                .read(|conn| Ok(super::starters::resolve(conn, now, tz, question)))
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "This suggestion is no longer available.".to_owned())
+        })
+    }
+
     fn dry_run_savepoint(
         &self,
         calls: &[ActCall],

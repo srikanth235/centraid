@@ -91,6 +91,11 @@ struct Starter {
     app: String,
 }
 
+enum Question {
+    Typed(String),
+    Starter(String),
+}
+
 /// Which earlier question an Edit or a Try again replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Last {
@@ -1640,11 +1645,15 @@ impl AssistChatState {
         &mut self,
         door: &dyn Door,
         thread: Option<&str>,
-        question: String,
+        question: Question,
         attachments: Vec<wire::AssistAttachment>,
         retry: Option<Last>,
         origin: &super::ui::ChatOrigin,
     ) -> Outcome {
+        let (question, starter) = match question {
+            Question::Starter(text) => (text, true),
+            Question::Typed(text) => (text, false),
+        };
         let Some(session_id) = self.ensure_session(door, thread) else {
             return Outcome::refuse(&words::failed_notice(EN));
         };
@@ -1707,6 +1716,7 @@ impl AssistChatState {
             wire::assist_request::Kind::Send(wire::AssistSendRequest {
                 session_id,
                 text: question,
+                starter,
                 tz: tz(door),
                 regenerate,
                 turn_id,
@@ -1956,7 +1966,14 @@ impl AssistChatState {
                 self.in_place = false;
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(
+                    door,
+                    thread,
+                    Question::Typed(text),
+                    attachments,
+                    retry,
+                    &e.ui.chat_origin,
+                ));
             }
             "chat:send" => {
                 if self.streaming() {
@@ -1978,7 +1995,14 @@ impl AssistChatState {
                 set_draft(&mut e.ui.fields, "");
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(
+                    door,
+                    thread,
+                    Question::Typed(text),
+                    attachments,
+                    retry,
+                    &e.ui.chat_origin,
+                ));
             }
             _ => {}
         }
@@ -1992,7 +2016,14 @@ impl AssistChatState {
                 .get(i.parse::<usize>().ok()?)?
                 .question
                 .clone();
-            return Some(self.send(door, thread, question, Vec::new(), None, &e.ui.chat_origin));
+            return Some(self.send(
+                door,
+                thread,
+                Question::Starter(question),
+                Vec::new(),
+                None,
+                &e.ui.chat_origin,
+            ));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;
@@ -2058,7 +2089,7 @@ impl AssistChatState {
             return Some(self.send(
                 door,
                 thread,
-                question,
+                Question::Typed(question),
                 attachments,
                 Some(last),
                 &e.ui.chat_origin,

@@ -279,6 +279,10 @@ fn choose_bundle<T>(
         if candidate.digests().iter().all(|digest| {
             *verified.entry(digest.clone()).or_insert_with(|| {
                 let path = asset::digest_path(models_dir, digest);
+                #[cfg(test)]
+                if let Some(state) = state {
+                    state.digest_checks.fetch_add(1, Ordering::Relaxed);
+                }
                 let ok = is_sha256_hex(digest)
                     && sha256_file(&path).is_ok_and(|actual| &actual == digest);
                 if !ok
@@ -412,11 +416,24 @@ fn file_of(asset: &AssetPin, allow: bool, waits: bool) -> wire::AssistFile {
     }
 }
 
-type FileStamp = (u64, std::time::SystemTime);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FileStamp {
+    size: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
 type BundleStamp = Vec<(std::path::PathBuf, Option<FileStamp>)>;
 fn file_stamp(path: &Path) -> Option<FileStamp> {
     let file = fs::metadata(path).ok()?;
-    Some((file.len(), file.modified().ok()?))
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(FileStamp {
+        size: file.len(),
+        modified: file.modified().ok()?,
+        #[cfg(unix)]
+        identity: (file.dev(), file.ino(), file.ctime(), file.ctime_nsec()),
+    })
 }
 fn bundle_stamp(dir: &Path, bundle: &ActiveBundlePointer) -> BundleStamp {
     bundle
@@ -424,16 +441,29 @@ fn bundle_stamp(dir: &Path, bundle: &ActiveBundlePointer) -> BundleStamp {
         .iter()
         .map(|d| {
             let p = asset::digest_path(dir, d);
-            let stamp = file_stamp(&p);
+            let stamp = if is_sha256_hex(d) {
+                file_stamp(&p)
+            } else {
+                None
+            };
             (p, stamp)
         })
         .collect()
 }
 
+struct VerifiedLoad {
+    pointer: ActiveBundlePointer,
+    paths: centraid_assist::model::BundlePaths,
+    stamp: BundleStamp,
+    engine: std::sync::Weak<dyn centraid_assist::model::Model>,
+}
+
 /// Core state remembered between `AssistPlanRequest` and `AssistFinishedRequest`.
 #[derive(Default)]
 pub struct State {
-    lifecycle: Mutex<()>,
+    lifecycle: Mutex<Option<VerifiedLoad>>,
+    #[cfg(test)]
+    digest_checks: std::sync::atomic::AtomicUsize,
     corrupt: Mutex<BTreeMap<std::path::PathBuf, FileStamp>>,
     unhealthy: Mutex<BTreeSet<BundleStamp>>,
     at_process_start: OnceLock<Option<ActiveBundlePointer>>,
@@ -643,11 +673,12 @@ impl State {
             plan.delete.clear();
             return Ok(plan);
         }
-        let _guard = self
+        let mut verified = self
             .lifecycle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let dir = Path::new(models_dir);
+        *verified = None;
         let selected = activate_with_state(dir, target, compatible, host, Some(self))?;
         plan = self
             .plan_for_spec(
@@ -693,14 +724,31 @@ impl State {
         host: &ModelHost,
         asked: centraid_assist::model::BundlePaths,
     ) -> Result<centraid_assist::model::BundlePaths, String> {
-        let _guard = self
+        let mut verified = self
             .lifecycle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let prior = read_active_pointer(dir);
         let paths = |p: &ActiveBundlePointer| p.to_bundle_paths(dir, asked.kv_cache_dir.clone());
         let prefer_existing = prior.as_ref().is_some_and(|p| paths(p) == asked);
-        let (selected, ()) = choose_bundle(
+        let expected = prior
+            .clone()
+            .filter(|_| prefer_existing)
+            .unwrap_or_else(|| from_spec(target));
+        let before = bundle_stamp(dir, &expected);
+        if cfg!(unix)
+            && prefer_existing
+            && let Some(saved) = verified.as_ref()
+            && saved.pointer == expected
+            && saved.paths == asked
+            && saved.stamp == before
+            && let Some(engine) = host.engine()
+            && saved.engine.ptr_eq(&std::sync::Arc::downgrade(&engine))
+        {
+            return Ok(asked);
+        }
+        *verified = None;
+        let (selected, engine) = choose_bundle(
             dir,
             target,
             prior.as_ref(),
@@ -709,7 +757,6 @@ impl State {
             Some(self),
             |candidate| {
                 host.load_verified(paths(candidate))
-                    .map(|_| ())
                     .map_err(|e| e.to_string())
             },
         )?;
@@ -720,7 +767,19 @@ impl State {
                 .is_some_and(|saved| saved.same_assets(current))
         });
         let actual = paths(&selected);
-        commit_pointer(dir, prior.as_ref(), selected, confirmed_cold)?;
+        let pointer = commit_pointer(dir, prior.as_ref(), selected, confirmed_cold)?;
+        if cfg!(unix)
+            && pointer.same_assets(&expected)
+            && before.iter().all(|(_, stamp)| stamp.is_some())
+            && bundle_stamp(dir, &pointer) == before
+        {
+            *verified = Some(VerifiedLoad {
+                pointer,
+                paths: actual.clone(),
+                stamp: before,
+                engine: std::sync::Arc::downgrade(&engine),
+            });
+        }
         Ok(actual)
     }
 }
@@ -922,6 +981,41 @@ mod tests {
         let paths = from_spec(&spec).to_bundle_paths(dir.path(), Some(dir.path().join("kv-cache")));
         state.load(&host, paths).unwrap();
         assert!(Arc::ptr_eq(&verified, &host.engine().unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_chat_reuses_only_the_same_live_engine_and_unchanged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"projector"),
+            None,
+        );
+        let state = State::default();
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        let paths = from_spec(&spec).to_bundle_paths(dir.path(), None);
+        let load = || state.load_managed(dir.path(), &spec, &[], &host, paths.clone());
+        let checks = || state.digest_checks.load(Ordering::Relaxed);
+        load().unwrap();
+        assert_eq!(checks(), 2);
+        load().unwrap();
+        assert_eq!(checks(), 2);
+        let mut pointer = read_active_pointer(dir.path()).unwrap();
+        pointer.cold_reopened = !pointer.cold_reopened;
+        write_active_pointer_atomic(dir.path(), &pointer).unwrap();
+        load().unwrap();
+        assert_eq!(checks(), 4);
+        host.unload();
+        load().unwrap();
+        assert_eq!(checks(), 6);
+        let replacement = dir.path().join("changed");
+        fs::write(&replacement, b"fake").unwrap();
+        fs::rename(replacement, &paths.base_path).unwrap();
+        assert!(load().is_err());
+        assert!(checks() > 6);
     }
 
     #[test]

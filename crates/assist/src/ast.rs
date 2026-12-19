@@ -214,7 +214,16 @@ impl fmt::Display for ArithExpr {
                     ArithOp::Mul => "*",
                     ArithOp::Div => "/",
                 };
-                write!(f, "{left} {sym} {right}")
+                let operand = |f: &mut fmt::Formatter<'_>, expr: &Self| {
+                    if matches!(expr, Self::Binary { .. }) {
+                        write!(f, "({expr})")
+                    } else {
+                        write!(f, "{expr}")
+                    }
+                };
+                operand(f, left)?;
+                write!(f, " {sym} ")?;
+                operand(f, right)
             }
         }
     }

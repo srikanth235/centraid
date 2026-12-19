@@ -94,6 +94,19 @@ pub struct QueryResult {
     pub next_page_count: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnSource {
+    Text,
+    Attachment,
+    Starter,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StarterRead {
+    Query(QueryCall),
+    Summary { app: String, text: String },
+}
+
 pub trait VaultDoor: Send + Sync {
     fn dry_run_savepoint(
         &self,
@@ -112,6 +125,14 @@ pub trait VaultDoor: Send + Sync {
         tz: &str,
     ) -> Result<QueryResult, String> {
         self.execute_query(query, tz)
+    }
+
+    fn turn_source(&self) -> TurnSource {
+        TurnSource::Text
+    }
+
+    fn starter_read(&self, _question: &str, _tz: &str) -> Result<StarterRead, String> {
+        Err("This suggestion is no longer available.".to_owned())
     }
 
     fn note_body(&self, _id: &str) -> Option<String> {
@@ -250,8 +271,37 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        door.revalidate_entities(&mut state.salience_ring);
         state.retain_ocr(ocr_lines);
+        let source = door.turn_source();
+        if source == TurnSource::Starter {
+            let outcome = match door.starter_read(user_text, tz) {
+                Ok(StarterRead::Query(query)) => {
+                    trace.executed_query = Some(query.kind.clone());
+                    self.run_query(&query, door, state, tz, None, on_event)
+                }
+                Ok(StarterRead::Summary { app, text }) => {
+                    on_event(TurnEvent::Activity {
+                        app,
+                        op: "summary".into(),
+                    });
+                    TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
+                }
+                Err(detail) => TurnOutcome::Refused {
+                    reason: "unavailable".to_owned(),
+                    detail,
+                },
+            };
+            trace.guard_status = Some("starter".to_owned());
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
 
         if let Some(capacity) = model.context_capacity() {
             let inputs = std::iter::once(user_text).chain(
@@ -284,6 +334,37 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
+        if source == TurnSource::Text
+            && vision.is_none()
+            && state.ocr_retention.is_empty()
+            && state.pending_proposal.is_none()
+            && let Some(scalar) = crate::parse::calculation(user_text)
+        {
+            let stmt = Statement::Select(SelectStmt::Scalar(scalar.clone()));
+            let numbers = LexedTurn::extract(user_text, &[], None);
+            if validate_statement(&stmt, &self.schema).is_ok()
+                && check_number_provenance(&stmt, &numbers).is_none()
+            {
+                trace.selected_ir = Some(stmt.to_string());
+                state.prev_stmt.clone_from(&trace.selected_ir);
+                trace.guard_status = Some("calculation".to_owned());
+                let mut executed = None;
+                let outcome = Self::run_scalar(
+                    &scalar,
+                    &resolve_now(None, tz),
+                    None,
+                    door,
+                    state,
+                    tz,
+                    &mut trace.guard_status,
+                    &mut executed,
+                );
+                finalize_trace(&mut trace, &outcome, executed);
+                record_trace(state, trace);
+                return Ok(outcome);
+            }
+        }
+        door.revalidate_entities(&mut state.salience_ring);
         let (hits, focus) = door
             .grounding(user_text, state)
             .unwrap_or_else(|_| (Vec::new(), None));
@@ -1083,7 +1164,7 @@ impl TurnEngine {
             ScalarExpr::Arith(expr) => match eval_arith(expr) {
                 Some(res) => {
                     *executed_query = Some(expr.to_string());
-                    let text = format!("Calculation\n\n{}", res.format_human());
+                    let text = format!("Calculation · {expr}\n\n{}", res.format_human());
                     TurnOutcome::Answered {
                         text,
                         cards: Vec::new(),

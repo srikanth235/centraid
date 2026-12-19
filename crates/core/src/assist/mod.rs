@@ -954,6 +954,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
     let prompt_state = branch.as_mut().unwrap_or(&mut state);
     let door = handle
         .assist_door()
+        .with_source(asked)
         .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids)
         .with_working_sets(&prompt_state.working_sets);
     let engine = TurnEngine::compiled();

@@ -384,7 +384,11 @@ pub(super) fn run(
     Ok(result)
 }
 
-fn sum_per_currency(totals: BTreeMap<String, (i64, i64)>, mean: bool, abs_outflow: bool) -> String {
+pub(super) fn sum_per_currency(
+    totals: BTreeMap<String, (i64, i64)>,
+    mean: bool,
+    abs_outflow: bool,
+) -> String {
     let amounts: Vec<String> = totals
         .into_iter()
         .filter(|(_, (_, rows))| *rows > 0)
