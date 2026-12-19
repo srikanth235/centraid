@@ -435,10 +435,9 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
         ),
         Footing::PairAgain => words::backup_line_pair_again(locale),
         _ if device.reach == wire::WaitReason::Gateway as i32 => match device.last_seen_ms {
-            Some(at) if same_day(locale, zone, at, now_ms) => fill(
-                &words_home::device_silent_today(locale),
-                &[("name", &name)],
-            ),
+            Some(at) if same_day(locale, zone, at, now_ms) => {
+                fill(&words_home::device_silent_today(locale), &[("name", &name)])
+            }
             Some(at) => fill(
                 &words_home::device_silent_since(locale),
                 &[("name", &name), ("day", &since(locale, zone, at, now_ms))],

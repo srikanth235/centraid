@@ -39,7 +39,10 @@ fn answer_check(phone: &mut Phone, outcome: Checked) {
 #[test]
 fn opening_explains_the_check_and_asks_nothing_until_show_recovery_key_is_pressed() {
     let mut phone = opened_phone();
-    assert!(phone.pending().is_empty(), "no prompt before the member asks");
+    assert!(
+        phone.pending().is_empty(),
+        "no prompt before the member asks"
+    );
     let state = phone.show();
     assert_eq!(state.phase, Phase::Ask as i32);
     assert!(!state.secure && !state.finished);
@@ -215,12 +218,12 @@ fn saved_it_ends_when_the_shell_fails_the_claim_write() {
     );
     assert_eq!(phone.show().phase, Phase::Loading as i32);
     assert_eq!(phone.show().secondary_label, "Cancel");
-    phone.driver.answer_effect(wire::effect_result::Outcome::Failed(
-        wire::EffectFailed {
+    phone
+        .driver
+        .answer_effect(wire::effect_result::Outcome::Failed(wire::EffectFailed {
             reason: "failed".to_owned(),
             ..Default::default()
-        },
-    ));
+        }));
     phone.serve();
     assert!(phone.show().finished);
 }
