@@ -1501,6 +1501,20 @@ fn android_says_when_the_key_comes_back_and_what_a_member_who_skips_that_step_ne
 }
 
 #[test]
+fn android_never_says_google_holds_a_key_it_does_not_carry() {
+    let mut page = Page::over(paired());
+    page.env.platform = "android".to_owned();
+    page.shell.synchronizing = false;
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    assert!(data.key_synced, "the phone's own store still holds it");
+    assert_eq!(data.key_line, words::backup_key_phone_only(EN));
+    assert_eq!(data.key_summary, "Only on this phone");
+    assert!(data.key_warning);
+}
+
+#[test]
 fn the_page_has_one_ink_button_and_the_screen_names_it() {
     use wire::BackupInk as I;
     let ink = |page: &Page| page.data().ink;

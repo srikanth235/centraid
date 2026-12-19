@@ -57,20 +57,23 @@ impl KeyCustody {
             words_here: secrets.words().is_some(),
             sentence: if secrets.seed().is_none() {
                 words::key_saved_unknown(locale)
-            } else if !secrets.seed_synced() {
-                if secrets.words_saved() {
-                    crate::strings::backup::backup_key_phone_only_saved(locale)
-                } else {
-                    crate::strings::backup::backup_key_phone_only(locale)
-                }
             } else {
+                let here_only = || {
+                    if secrets.words_saved() {
+                        crate::strings::backup::backup_key_phone_only_saved(locale)
+                    } else {
+                        crate::strings::backup::backup_key_phone_only(locale)
+                    }
+                };
                 match (android, probe) {
+                    _ if !secrets.seed_synced() => here_only(),
+                    (_, None) => words::key_saved_unknown(locale),
                     // ANDROID SAYS THE UNCOMFORTABLE THING: Block Store hands the key
                     // back during the new-phone setup and at no other time.
-                    (true, Some(_)) => words::key_saved_android(locale),
+                    (true, Some(_)) if synchronizing => words::key_saved_android(locale),
+                    (true, Some(_)) => here_only(),
                     (false, Some(_)) if synchronizing => words::key_saved_ios(locale),
                     (false, Some(_)) => words::key_saved_ios_off(locale),
-                    (_, None) => words::key_saved_unknown(locale),
                 }
             },
             place: if !synchronizing {
