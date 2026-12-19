@@ -28,6 +28,7 @@ enum RoomToneStyle {
         case .warning: return StateColor.amber.text
         case .accent: return accent.text
         case .alert: return StateColor.red.text
+        case .pending: return Surface.meta
         case .neutral, .unspecified, .UNRECOGNIZED: return neutral
         }
     }
@@ -37,7 +38,7 @@ enum RoomToneStyle {
         case .seam, .warning: return .amber
         case .net: return .green
         case .alert: return .red
-        case .neutral, .accent, .unspecified, .UNRECOGNIZED: return nil
+        case .neutral, .accent, .pending, .unspecified, .UNRECOGNIZED: return nil
         }
     }
 }
