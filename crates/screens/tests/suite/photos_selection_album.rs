@@ -87,3 +87,25 @@ fn the_album_picker_says_its_sentence_once_whether_or_not_something_is_chosen() 
     assert_eq!(room.foot_note, sentence);
     assert_eq!(room.foot_caption, "1 chosen");
 }
+
+#[test]
+fn the_album_picker_draws_every_tile_with_its_ring() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "picker-rings");
+    let album = command(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Rings" }),
+        "album",
+    )["id"]
+        .as_str()
+        .expect("an album")
+        .to_owned();
+    photo(&handle, "ring-a");
+    let picker = open(&handle, &format!("photos/album/{album}/add"));
+    assert!(
+        rendered(&picker).contains("photo_grid unspecified selecting"),
+        "{}",
+        rendered(&picker)
+    );
+}

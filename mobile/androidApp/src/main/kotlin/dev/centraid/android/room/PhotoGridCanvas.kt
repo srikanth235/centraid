@@ -289,7 +289,7 @@ internal fun PhotoGridCanvas(
         modifier.fillMaxWidth().testTag("canvas-photo-grid"),
     ) {
         val rows = remember(grid.sections, maxWidth, columns, grid.library) {
-            if (columns == photoGridColumns(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL)) {
+            if (columns == photoGridColumns(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL) || (!grid.library && grid.sections.none { it.heading.isNotEmpty() })) {
                 val flat = grid.sections.flatMap { section -> section.tiles.map { it to section.date } }
                 val dateOf = flat.associate { it.first.selector_id to it.second }
                 val packed = packFlowRows(
@@ -898,7 +898,7 @@ private fun PhotoViewerCanvas(
                 .fillMaxWidth()
                 .then(
                     if (detailsOpen) {
-                        Modifier.height(220.dp)
+                        Modifier.height(300.dp)
                     } else {
                         Modifier.weight(1f)
                     },
@@ -1010,7 +1010,7 @@ private fun PhotoViewerCanvas(
             PhotoVideoTransport(video, current?.thumb?.alt.orEmpty())
         }
 
-        if (!viewer.slideshow && !chromeHidden && viewer.strip.size > 1) {
+        if (!viewer.slideshow && !chromeHidden && !detailsOpen && viewer.strip.size > 1) {
             PhotoStrip(
                 items = viewer.strip,
                 resolvedPaths = resolvedPaths,

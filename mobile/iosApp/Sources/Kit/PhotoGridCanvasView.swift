@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 typealias PhotoSlideshowSleep = @MainActor (Duration) async throws -> Void
@@ -811,10 +812,15 @@ private struct PhotoViewerView: View {
             .task(id: "\(callbacks.photoScope)|\(viewer.hasCurrent && viewer.current.kind == .video)|\(currentRef)") {
                 releaseVideo()
                 guard viewer.hasCurrent, viewer.current.kind == .video, !currentRef.isEmpty,
-                      let resolve = callbacks.videoSource,
-                      let location = await resolve(currentRef),
-                      let item = await PhotoVideoModel.playerItem(for: location), !Task.isCancelled
+                      let resolve = callbacks.videoSource
                 else { return }
+                let location = await resolve(currentRef)
+                let item = if let location { await PhotoVideoModel.playerItem(for: location) } else { nil as AVPlayerItem? }
+                guard !Task.isCancelled else { return }
+                guard let item else {
+                    callbacks.tap("viewer/original-unavailable")
+                    return
+                }
                 video = PhotoVideoModel(item: item)
             }
             .onDisappear { releaseVideo() }

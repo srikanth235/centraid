@@ -189,3 +189,14 @@ fn cancelling_the_question_keeps_the_photo_where_it_was() {
     let cancelled = last(send(&handle, &asked, tap("delete/cancel")));
     assert_eq!(cancelled.room.as_ref().expect("a room").key, "photos");
 }
+
+#[test]
+fn a_video_the_phone_cannot_produce_says_so_under_the_photo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "video-unavailable");
+    let photo = add_photo(&handle, Some("library-item-3"), "icloud-video");
+    let viewer = viewer_of(&handle, &photo, true);
+    let said = last(send(&handle, &viewer, tap("viewer/original-unavailable")));
+    let text = rendered(&said);
+    assert!(text.contains("original_error"), "{text}");
+}

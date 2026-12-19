@@ -255,6 +255,7 @@ internal fun RoomTextField(
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
                         quietNote -> 0.dp
+                        multiline && field.selector_id.endsWith("caption") -> KitGeometry.ROW_MIN
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },

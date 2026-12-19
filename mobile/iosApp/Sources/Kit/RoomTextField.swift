@@ -252,7 +252,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(text.row || quiet ? 1... : 3...)
+                .lineLimit(text.row || quiet || selectorID.hasSuffix("caption") ? 1... : 3...)
         case .source:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)
