@@ -1213,6 +1213,7 @@ impl RoomScreen for ActivityRoom {
 
         let (filter_menu, filters) = super::frame::split_filters(filter_menu, usize::MAX);
         let mut frame = room(wire::RoomKind::AppPlace, MONEY)
+            .plain_page()
             .title(&words::title(EN))
             .filter(&mut b.sel, filter_menu, filters, b.ui)
             .key(
@@ -1942,41 +1943,45 @@ impl RoomScreen for TargetSheet {
                 drafted: false,
             },
         ));
-        let mut entry = blocks::section(&mut b.sel, "section/target", "");
-        entry = entry.block(form::form(
-            vec![amount_field.build(), carry_field.build()],
-            Vec::new(),
-            save,
-        ));
-        let preview = blocks::figure(
+        let amount_form = form::form(vec![amount_field.build()], Vec::new(), save);
+        let carry_form = form::form(vec![carry_field.build()], Vec::new(), Save::None);
+        let preview = blocks::still_row(
+            &mut b.sel,
+            "target/next",
             &fill(
                 &words::target_next(EN),
                 &[("month", &month_title(next_y, next_m))],
             ),
-            &fmt_minor(next, &currency),
-            &if carry {
-                words::target_next_carries(EN)
-            } else {
-                words::target_next_plain(EN)
-            },
-            wire::RoomTone::Neutral,
-        );
-        let mut content = vec![facts, entry.into_block(), preview];
+        )
+        .meta(&if carry {
+            words::target_next_carries(EN)
+        } else {
+            words::target_next_plain(EN)
+        })
+        .amount(&fmt_minor(next, &currency), wire::RoomTone::Neutral)
+        .boxed("neutral")
+        .into_block();
+        let heading = blocks::hero(&fill(
+            &words::target_title(EN),
+            &[("category", &category.title)],
+        ))
+        .line(&month_title(self.ym.0, self.ym.1))
+        .leading()
+        .block();
+        let mut content = vec![heading, facts, amount_form, carry_form, preview];
         if self.had_target {
-            content.push(blocks::action_stack(vec![blocks::destructive(
+            let mut remove = blocks::destructive(
                 &mut b.sel,
                 "target/remove",
                 &words::target_remove(EN),
                 "",
                 Handler::Tag("target:remove".to_owned()),
-            )]));
+            );
+            remove.link = true;
+            content.push(blocks::action_stack(vec![remove]));
         }
         room(wire::RoomKind::Sheet, &self.key())
-            .title(&fill(
-                &words::target_title(EN),
-                &[("category", &category.title)],
-            ))
-            .subtitle(&month_title(self.ym.0, self.ym.1))
+            .title(&words::target_sheet_title(EN))
             .ready(content)
             .build()
     }
@@ -3497,6 +3502,7 @@ impl RoomScreen for TxnForm {
             "",
             MAX_TEXT,
         )
+        .hint(&words::field_memo_hint(EN))
         .mentions(memo_sheet);
         let check_field = form::text(
             &mut b.sel,
@@ -3585,7 +3591,7 @@ impl RoomScreen for TxnForm {
             })
             .collect();
 
-        let splits_repeat = form::repeat(
+        let mut splits_repeat = form::repeat(
             &mut b.sel,
             "repeat/splits",
             &words::repeat_splits(EN),
@@ -3593,6 +3599,9 @@ impl RoomScreen for TxnForm {
             &words::add_split(EN),
             Handler::Tag("split:add".to_owned()),
         );
+        if let Some(add) = splits_repeat.add.as_mut() {
+            add.quiet = true;
+        }
 
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
@@ -4589,26 +4598,15 @@ impl RoomScreen for CsvImportRoom {
             );
         }
 
-        let save = Save::Explicit(form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &if choosing_statement && self.ofx_statement.is_none() {
-                    words::csv_review_rows(EN)
-                } else if self.import_rows.is_empty() || !can_import {
-                    words::csv_import(EN)
-                } else if new_row_count == 0 {
-                    words::csv_check_for_changes(EN)
-                } else {
-                    words::csv_import_rows(EN, new_row_count)
-                },
-                save: Handler::Tag("csv:import".to_owned()),
-                cancel_label: &words::csv_start_over(EN),
-                cancel: Handler::Tag("csv:reset".to_owned()),
-                save_enabled: can_import,
-                dirty: has_input,
-                drafted: false,
-            },
-        ));
+        let import_label = if choosing_statement && self.ofx_statement.is_none() {
+            words::csv_review_rows(EN)
+        } else if self.import_rows.is_empty() || !can_import {
+            words::csv_import(EN)
+        } else if new_row_count == 0 {
+            words::csv_check_for_changes(EN)
+        } else {
+            words::csv_import_rows(EN, new_row_count)
+        };
         let explanation = if has_input && can_import {
             if new_row_count == 0 {
                 words::csv_no_new_rows_explanation(EN)
@@ -4618,12 +4616,39 @@ impl RoomScreen for CsvImportRoom {
         } else {
             words::csv_nothing_saved(EN)
         };
-        blocks_out.push(blocks::prose(&explanation));
-        blocks_out.push(form::form(form_fields, Vec::new(), save));
+        if !form_fields.is_empty() {
+            blocks_out.push(form::form(form_fields, Vec::new(), Save::None));
+        }
+        let mut import = blocks::action(
+            &mut b.sel,
+            "csv/import",
+            &import_label,
+            "",
+            Handler::Tag("csv:import".to_owned()),
+        );
+        import.primary = true;
+        import.enabled = can_import;
+        if has_input {
+            let mut start_over = blocks::action(
+                &mut b.sel,
+                "csv/reset",
+                &words::csv_start_over(EN),
+                "",
+                Handler::Tag("csv:reset".to_owned()),
+            );
+            start_over.link = true;
+            blocks_out.push(blocks::action_stack(vec![start_over]));
+        }
 
         let mut frame = room(wire::RoomKind::PushedPage, IMPORT_CSV)
-            .title(&words::csv_title(EN))
-            .back(&mut b.sel, &words::title(EN));
+            .title(&if choosing_statement && self.ofx_statement.is_none() {
+                words::csv_choose_account_title(EN)
+            } else {
+                words::csv_title(EN)
+            })
+            .back(&mut b.sel, &words::title(EN))
+            .foot(import)
+            .foot_text("", &explanation);
         if !has_input {
             frame = frame.subtitle(&words::csv_eyebrow(EN));
         }
@@ -7622,15 +7647,25 @@ impl RoomScreen for CategoryMergeConfirm {
                         .build();
                 }
             };
-            let mut blocks_out = vec![blocks::prose(&fill(
-                &words::category_merge_budget_scope(EN),
-                &[("currency", &currency)],
-            ))];
+            let mut blocks_out = vec![blocks::figure_block(wire::RoomFigure {
+                bare: true,
+                chips: vec![
+                    blocks::chip(&currency, wire::RoomTone::Neutral),
+                    blocks::chip(
+                        &words::category_merge_budget_chip(EN),
+                        wire::RoomTone::Neutral,
+                    ),
+                ],
+                ..Default::default()
+            })];
             let mut all_resolved = true;
-            blocks_out.push(blocks::prose(&fill(
-                &words::category_merge_explain(EN),
-                &[("from", &from_name), ("into", &into_name)],
-            )));
+            blocks_out.insert(
+                0,
+                blocks::prose(&fill(
+                    &words::category_merge_explain(EN),
+                    &[("from", &from_name), ("into", &into_name)],
+                )),
+            );
             for conflict in &conflicts {
                 let month = conflict.month.clone();
                 let row_currency = &conflict.currency;
@@ -7700,6 +7735,7 @@ impl RoomScreen for CategoryMergeConfirm {
                 }
                 let mut group =
                     blocks::section(&mut b.sel, &format!("budget/{state_key}"), &heading)
+                        .style(wire::RoomSectionStyle::Card)
                         .block(blocks::facts(vec![
                             blocks::fact(
                                 &fill(&words::category_merge_source(EN), &[("name", &from_name)]),
@@ -7741,11 +7777,25 @@ impl RoomScreen for CategoryMergeConfirm {
                             carry == Some(true),
                         ),
                     ];
+                    let state_word = |on: bool| {
+                        if on {
+                            words::category_merge_state_on(EN)
+                        } else {
+                            words::category_merge_state_off(EN)
+                        }
+                    };
+                    group = group.block(blocks::prose(&fill(
+                        &words::category_merge_carry_sentence(EN),
+                        &[
+                            ("source", &state_word(conflict.source_carry)),
+                            ("destination", &state_word(conflict.destination_carry)),
+                        ],
+                    )));
                     group = group.block(blocks::choice_block(blocks::choice(
                         &mut b.sel,
                         &format!("budget/{state_key}/carry"),
                         &words::category_merge_carry_choice(EN),
-                        wire::RoomChoiceStyle::Segmented,
+                        wire::RoomChoiceStyle::Radio,
                         false,
                         carry_options,
                         &format!("budget-carry:{state_key}"),
@@ -7774,13 +7824,17 @@ impl RoomScreen for CategoryMergeConfirm {
                     note_tone: wire::RoomTone::Alert as i32,
                     ..Default::default()
                 }));
-                blocks_out.push(blocks::figure_block(wire::RoomFigure {
-                    bare: true,
-                    compact: true,
-                    value: words::category_merge_unresolved(EN),
-                    caption: words::category_merge_unresolved_note(EN),
-                    ..Default::default()
-                }));
+                let mut resolve = blocks::action(
+                    &mut b.sel,
+                    "merge/unresolved",
+                    &words::category_merge_unresolved(EN),
+                    "",
+                    Handler::Tag("merge:unresolved".to_owned()),
+                );
+                resolve.enabled = false;
+                resolve.primary = true;
+                blocks_out.push(blocks::action_stack(vec![resolve]));
+                blocks_out.push(small_note(&words::category_merge_unresolved_note(EN)));
             }
             return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::category_merge_budget_title(EN))

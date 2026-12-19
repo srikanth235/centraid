@@ -849,9 +849,10 @@ private fun RoomRepeatView(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = KitGeometry.ROW_MIN)
+                    .then(if (action.quiet) Modifier.clip(CircleShape).border(1.dp, Surface.border, CircleShape) else Modifier)
                     .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                     .testTag(action.selector_id.ifEmpty { "repeat-add" }),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = if (action.quiet) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CentraidIcon(action.icon.ifEmpty { "Plus" }, tint = Surface.ink, size = 18.dp)

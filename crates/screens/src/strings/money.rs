@@ -14,7 +14,7 @@ catalog! {
     plain overview_in = ("In", "In");
     plain overview_out = ("Out", "Out");
     plain overview_net = ("Net", "Net");
-    plain need_category = ("Need a category · {amount}", "Need a category · {amount}");
+    plain need_category = ("Need a category\u{a0}·\u{a0}{amount}", "Need a category\u{a0}·\u{a0}{amount}");
     plain need_category_review = ("Review", "Review");
     plain no_category_chip = ("No category", "No category");
     plain transfer_meta = ("Transfer · not counted as spending", "Transfer · not counted as spending");
@@ -141,6 +141,7 @@ catalog! {
     plain field_title = ("Title", "Title");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
+    plain field_memo_hint = ("Add a note", "Add a note");
     plain field_check_number = ("Check number", "Check number");
     plain field_value_date = ("Value date", "Value date");
     plain field_status = ("Status", "Status");
@@ -196,6 +197,7 @@ catalog! {
     plain cashflow_chart_summary = ("Inflow and outflow · last 6 months", "Inflow and outflow · last 6 months");
 
     plain csv_title = ("Import statement", "Import statement");
+    plain csv_choose_account_title = ("Choose an account", "Choose an account");
     plain csv_choose_file = ("Choose statement file", "Choose statement file");
     plain csv_ofx_account = ("Choose an account", "Choose an account");
     plain csv_ofx_no_match = ("No account matches this statement. Choose where it goes.", "No account matches this statement. Choose where it goes.");
@@ -379,7 +381,11 @@ catalog! {
     plain category_merge_carry_choice = ("Carry forward", "Carry forward");
     plain category_merge_carry_off = ("Off", "Off");
     plain category_merge_carry_on = ("On", "On");
-    plain category_merge_unresolved = ("Resolve every month to continue", "Resolve every month to continue");
+    plain category_merge_unresolved = ("Resolve all choices to continue", "Resolve all choices to continue");
+    plain category_merge_budget_chip = ("Monthly budget", "Monthly budget");
+    plain category_merge_carry_sentence = ("If you combine, choose carry forward: source is {source} · destination is {destination}", "If you combine, choose carry forward: source is {source} · destination is {destination}");
+    plain category_merge_state_on = ("on", "on");
+    plain category_merge_state_off = ("off", "off");
     plain category_merge_unresolved_note = ("No budgets change until every month is resolved.", "No budgets change until every month is resolved.");
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 

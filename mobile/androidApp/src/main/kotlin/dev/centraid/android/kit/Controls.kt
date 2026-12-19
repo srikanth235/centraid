@@ -258,7 +258,7 @@ public fun KitCheckBox(
 }
 
 /**
- * THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
+ * THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the app's colour (the ink in the shell) when on and a grey track (3:1 against the
  * card) when off. The knob is the on-accent colour on the ink and white on the grey. The hit area is 48dp tall; TalkBack reads a switch.
  */
 @Composable
@@ -270,7 +270,8 @@ public fun KitSwitch(
     label: String = "",
 ) {
     val dark = Surface.ink.luminance() > 0.5f
-    val track = if (checked) appAccent("").fill else centraidColor(if (dark) "textFaint" else "textGhost")
+    val accent = appAccent()
+    val track = if (checked) accent.fill else centraidColor(if (dark) "textFaint" else "textGhost")
     Box(
         modifier
             .size(width = 50.dp, height = 48.dp)
@@ -286,7 +287,7 @@ public fun KitSwitch(
             Modifier.size(width = 50.dp, height = 30.dp).clip(RoundedCornerShape(15.dp)).background(track),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(if (checked) appAccent("").onFill else Color.White))
+            Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(if (checked) accent.onFill else Color.White))
         }
     }
 }

@@ -300,9 +300,10 @@ internal fun RoomMarkView(
         }
         mark.initials != null -> {
             val initials = mark.initials!!
-            val solid = initials.hue_key == "state.amber"
+            val state = StateColor.entries.firstOrNull { initials.hue_key == "state.${it.name.lowercase()}" }
+            val solid = state != null
             val hue = if (initials.hue_key.isEmpty() || solid) null else hueColor(initials.hue_key, initials = true)
-            val ground = if (solid) StateColor.Amber.fill else hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
+            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
             val letter = if (solid) Color.White else appInk ?: hue ?: if (initials.round) Surface.body else Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
@@ -446,7 +447,11 @@ internal fun RoomHeroBlock(
 
 @Composable
 private fun RoomSection.headingInk(ordinary: Color): Color =
-    if (tone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else ordinary
+    when (tone) {
+        RoomTone.ROOM_TONE_ALERT -> StateColor.Red.text
+        RoomTone.ROOM_TONE_ACCENT -> appAccent().text
+        else -> ordinary
+    }
 
 /** A section drew the card: a figure inside it keeps off its own card and margins. */
 internal val LocalBlockInCard = compositionLocalOf { false }
@@ -867,7 +872,7 @@ internal fun RoomRowBlock(
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
-                hairline = hairline,
+                hairline = hairline && row.box_hue.isEmpty(),
                 modifier = Modifier.weight(1f),
                 accessory = row.toggle?.let { toggle ->
                     {
@@ -1575,7 +1580,10 @@ internal fun RoomFigureBlock(
     val placed = when {
         inCard -> Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
         figure.bare -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitCard().padding(16.dp)
+        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)
+            .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
+            .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
+            .padding(16.dp)
     }
     Column(
         modifier
@@ -1591,6 +1599,8 @@ internal fun RoomFigureBlock(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val headline = figure.compact && figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty()
+        val labelledColumns = figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty() && figure.columns.isNotEmpty() && !headline
+        if (labelledColumns) Box(Modifier.fillMaxWidth().height(1.dp).background(Surface.line))
         if (headline) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KitText(figure.label, KitType.Key, Surface.ink, Modifier.weight(1f))
@@ -1649,7 +1659,7 @@ internal fun RoomFigureBlock(
             val headed = figure.label.isNotEmpty() || figure.value_.isNotEmpty() || figure.value_parts.isNotEmpty() ||
                 figure.chips.isNotEmpty() || figure.segments.isNotEmpty() || figure.plan_bp != null ||
                 figure.caption.isNotEmpty() || figure.trailing.isNotEmpty() || figure.note.isNotEmpty()
-            if (headed) Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
+            if (headed && !labelledColumns) Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
             val oneColumn = rememberLargestText()
             figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
                 Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp)) {

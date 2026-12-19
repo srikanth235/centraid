@@ -741,9 +741,10 @@ internal fun RoomSheetBody(
     ) {
         // A confirm block or a leading hero draws its own title.
         val blocks = room.ready?.blocks.orEmpty()
-        val selfTitled = blocks.any { it.confirm?.title?.isNotEmpty() == true } || blocks.firstOrNull()?.hero != null
-        val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val sheetSave = explicitSaveOf(room.ready?.blocks.orEmpty())
+        val selfTitled = blocks.any { it.confirm?.title?.isNotEmpty() == true } ||
+            (blocks.firstOrNull()?.hero != null && sheetSave == null)
+        val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
@@ -768,7 +769,7 @@ internal fun RoomSheetBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
-            CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null)) {
+            CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null), LocalOnPlainPage provides roomOnPlainPage(room)) {
                 blocks.forEach { block ->
                     RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                 }

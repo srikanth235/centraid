@@ -221,10 +221,11 @@ private struct RoomInitialsMark: View {
     }
 
     var body: some View {
-        let solid = initials.hueKey == "state.amber"
+        let state = StateColor.allCases.first { initials.hueKey == "state.\($0)" }
+        let solid = state != nil
         let hue = solid ? nil : KitHue.role(initials.hueKey).map { Theme.color($0, scheme) }
             ?? KitHue.color(initials.hueKey, scheme: scheme)
-        let ground: Color = solid ? StateColor.amber.fill : hue.map { $0.opacity(0.16) } ?? Surface.fill
+        let ground: Color = state?.fill ?? hue.map { $0.opacity(0.16) } ?? Surface.fill
         let letter: Color = solid ? .white : KitHue.appId(initials.hueKey).map { AppAccent($0).text } ?? (hue == nil ? Surface.body : Surface.ink)
         Group {
             if initials.round {
@@ -1977,8 +1978,10 @@ struct RoomFigureBlock: View {
 
     var body: some View {
         let headline = figure.compact && !figure.label.isEmpty && figure.value.isEmpty && figure.valueParts.isEmpty
+        let labelledColumns = !figure.label.isEmpty && figure.value.isEmpty && figure.valueParts.isEmpty && !figure.columns.isEmpty && !headline
         let stack = VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
+                if labelledColumns { KitHairline(inset: 0) }
                 if headline {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(figure.label)
@@ -2039,7 +2042,7 @@ struct RoomFigureBlock: View {
                     .foregroundStyle(RoomToneStyle.color(figure.noteTone, scheme: scheme, accent: accent, neutral: Surface.meta))
             }
             if !figure.columns.isEmpty {
-                if !figure.value.isEmpty || !figure.label.isEmpty {
+                if !figure.value.isEmpty || (!figure.label.isEmpty && !labelledColumns) {
                     KitHairline(inset: 0)
                         .padding(.top, 8)
                 }

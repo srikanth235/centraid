@@ -89,21 +89,25 @@ fn ofx_preview(handle: &centraid_core::Handle, bytes: &str) -> wire::RoomShown {
 }
 
 fn explicit_save(shown: &wire::RoomShown) -> wire::RoomExplicitSave {
-    let room = shown.room.as_ref().expect("import preview");
-    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
-        panic!("import preview is ready: {}", rendered(shown));
-    };
-    ready
-        .blocks
-        .iter()
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Form(form)) => match form.save.as_ref() {
-                Some(wire::room_form::Save::Explicit(save)) => Some(save.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("preview has an explicit action")
+    let foot = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.foot.as_ref())
+        .expect("preview has a foot action");
+    wire::RoomExplicitSave {
+        save_label: foot.label.clone(),
+        save_selector_id: foot.selector_id.clone(),
+        save_enabled: foot.enabled,
+        ..Default::default()
+    }
+}
+
+fn foot_note(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .map(|room| room.foot_note.clone())
+        .unwrap_or_default()
 }
 
 fn import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> String {
@@ -163,7 +167,7 @@ fn known_csv_rows_stay_actionable_update_matches_and_keep_the_saved_layout() {
     assert_eq!(repeated_save.save_label, "Check for changes");
     assert!(repeated_save.save_enabled, "{repeated_text}");
     assert!(
-        repeated_text.contains("No new rows. Existing matches will be checked for changes."),
+        foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{repeated_text}"
     );
     assert!(
@@ -234,7 +238,8 @@ fn mixed_csv_preview_counts_new_rows_and_explains_existing_matches() {
     assert_eq!(save.save_label, "Import 1 new row");
     assert!(save.save_enabled, "{text}");
     assert!(
-        text.contains("New rows will be added. Existing matches will be checked for changes."),
+        foot_note(&mixed)
+            .contains("New rows will be added. Existing matches will be checked for changes."),
         "{text}"
     );
     let receipt = import(&handle, &mixed);
@@ -278,7 +283,7 @@ fn known_ofx_rows_remain_actionable_for_a_changed_checkpoint() {
     assert_eq!(explicit_save(&repeated).save_label, "Check for changes");
     assert!(explicit_save(&repeated).save_enabled, "{text}");
     assert!(
-        text.contains("No new rows. Existing matches will be checked for changes."),
+        foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{text}"
     );
     assert!(import(&handle, &repeated).contains("1 updated"));
