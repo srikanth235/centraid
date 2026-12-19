@@ -268,6 +268,7 @@ fn typo_fallback_query(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Option<QueryResult>, String> {
     if q.aggregate.is_some() || q.within.is_some() || !matches!(q.page, None | Some(0)) {
@@ -299,7 +300,7 @@ fn typo_fallback_query(
     let mut probe = q.clone();
     probe.filters.remove("query");
     probe.page = Some(0);
-    let Ok(broad) = query_rows(conn, &probe, state, tz, now_ms) else {
+    let Ok(broad) = query_rows(conn, &probe, state, tz, twelve, now_ms) else {
         return Ok(None);
     };
     let check_title = |title: &str| -> Option<String> {
@@ -353,7 +354,7 @@ fn typo_fallback_query(
     retry
         .filters
         .insert("query".to_owned(), SlotValue::Text(corrected));
-    let res = query_rows(conn, &retry, state, tz, now_ms)?;
+    let res = query_rows(conn, &retry, state, tz, twelve, now_ms)?;
     Ok((res.working_set.total_count > 0).then_some(res))
 }
 
@@ -362,21 +363,22 @@ pub(super) fn run(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        let result = query_rows(conn, q, state, tz, now_ms)?;
+        let result = query_rows(conn, q, state, tz, twelve, now_ms)?;
         if result.working_set.total_count == 0
-            && let Some(fallback) = typo_fallback_query(conn, q, state, tz, now_ms)?
+            && let Some(fallback) = typo_fallback_query(conn, q, state, tz, twelve, now_ms)?
         {
             return Ok(fallback);
         }
         return Ok(result);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let mut result = query_rows(&transaction, q, state, tz, now_ms)?;
+    let mut result = query_rows(&transaction, q, state, tz, twelve, now_ms)?;
     if result.working_set.total_count == 0
-        && let Some(fallback) = typo_fallback_query(&transaction, q, state, tz, now_ms)?
+        && let Some(fallback) = typo_fallback_query(&transaction, q, state, tz, twelve, now_ms)?
     {
         result = fallback;
     }
@@ -746,6 +748,7 @@ fn query_rows(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     let (mut pred, base) = prepare(q, state, tz)?;
@@ -927,7 +930,7 @@ fn query_rows(
         )?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
-        let said = super::said::Said::new(tz, now_ms);
+        let said = super::said::Said::new(tz, twelve, now_ms);
         let (cards, has_more, next_page_count) = if let Some(card) = extreme_card {
             (vec![card], false, None)
         } else if op == "count" && total > 0 {
@@ -1019,7 +1022,7 @@ fn query_rows(
         }
         None => None,
     };
-    let said = super::said::Said::new(tz, now_ms);
+    let said = super::said::Said::new(tz, twelve, now_ms);
     let (cards, mut has_more, mut next_page_count) = fetch_page_cards(
         conn,
         &matched,
@@ -1271,12 +1274,13 @@ pub(super) fn full_record_text(
     kind: &str,
     id: &str,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Option<String>, String> {
     if kind.starts_with("locker") || id.is_empty() {
         return Ok(None);
     }
-    let said = super::said::Said::new(tz, now_ms);
+    let said = super::said::Said::new(tz, twelve, now_ms);
     let canon = catalog(kind).map_or(kind, |c| c.id);
     match canon {
         "note" => Ok(one(
@@ -2186,6 +2190,7 @@ pub(super) fn grounded_cards(
     context: &Handle,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Vec<Card>, String> {
     match context {
@@ -2199,7 +2204,7 @@ pub(super) fn grounded_cards(
                 page: None,
                 aggregate: None,
             };
-            Ok(run(conn, &q, state, tz, now_ms)?.cards)
+            Ok(run(conn, &q, state, tz, twelve, now_ms)?.cards)
         }
         Handle::Entity(h) => {
             let ent = state
@@ -2451,14 +2456,16 @@ mod tests {
             let preview = door.dry_run_savepoint(&call, "UTC").unwrap();
             door.commit_pending(&preview.proposal, "UTC").unwrap();
         }
-        let ask = |query: QueryCall, state: &SessionState| {
-            handle
-                .with_vault(|vault| {
-                    Ok(vault.read(|conn| Ok(super::run(conn, &query, state, "UTC", NOW)))?)
-                })
-                .unwrap()
-                .unwrap()
-        };
+        let ask =
+            |query: QueryCall, state: &SessionState| {
+                handle
+                    .with_vault(|vault| {
+                        Ok(vault
+                            .read(|conn| Ok(super::run(conn, &query, state, "UTC", false, NOW)))?)
+                    })
+                    .unwrap()
+                    .unwrap()
+            };
         let mut state = SessionState::default();
         let first = ask(
             QueryCall {
@@ -2497,7 +2504,8 @@ mod tests {
         assert_eq!(titles, days[..7]);
         let starters = handle
             .with_vault(|vault| {
-                Ok(vault.read(|conn| Ok(crate::assist::starters::starters(conn, NOW, "UTC")))?)
+                Ok(vault
+                    .read(|conn| Ok(crate::assist::starters::starters(conn, NOW, "UTC", false)))?)
             })
             .unwrap();
         assert_eq!(starters[0].meta, format!("{total} reminders"));
@@ -3266,7 +3274,7 @@ mod tests {
         );
 
         // #16 & #40: epoch timestamps formatted cleanly in Said::of and full_record_text.
-        let said = super::super::said::Said::new("Asia/Kolkata", 1_795_890_600_000).unwrap();
+        let said = super::super::said::Said::new("Asia/Kolkata", false, 1_795_890_600_000).unwrap();
         let person_words = said.of("person", "last contact: 1795804200000");
         assert!(!person_words.contains("1795804200000"), "{person_words}");
         let leo_full = door

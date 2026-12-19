@@ -70,7 +70,10 @@ private val ROW = CentraidGeometry.WIDGET_ANDROID_ROW_FLOOR.dp
 private val PAD = CentraidGeometry.WIDGET_PAD.dp
 private val PAD_WIDE = 16.dp
 private val PAD_GLANCE = 10.dp
+
 private val MOSAIC_GAP = CentraidGeometry.WIDGET_ANDROID_MOSAIC_GAP.dp
+private const val CHIP_TINT = 0.16f
+private val CAPTION_INSET = 8.dp
 
 private fun floorOf(rows: Int): Dp = ROW * rows + GAP * (rows - 1).coerceAtLeast(0)
 
@@ -220,6 +223,7 @@ private fun WText(
     color: Color,
     modifier: Modifier = Modifier,
     strong: Boolean = false,
+    medium: Boolean = false,
     type: String = "annotLabel",
     minLines: Int = 1,
     maxLines: Int = 1,
@@ -230,7 +234,7 @@ private fun WText(
         text,
         color = color,
         style = centraidType(type),
-        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+        fontWeight = if (strong) FontWeight.SemiBold else if (medium) FontWeight.Medium else FontWeight.Normal,
         letterSpacing = tracking,
         minLines = minLines,
         maxLines = maxLines,
@@ -284,12 +288,15 @@ private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, mod
         if (day.nothing.isNotEmpty()) WText(day.nothing, Surface.body, maxLines = 2)
         day.events.forEach { event ->
             val chip = resolveCanvasHueColor(event.hue_key, accent.fill)
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(chip))
-                Column {
-                    WText(event.title, Surface.ink, strong = true, maxLines = lines)
-                    WText(event.span, Surface.body, maxLines = lines)
-                }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(chip.copy(alpha = CHIP_TINT))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                WText(event.title, Surface.ink, medium = true, maxLines = lines)
+                WText(event.span, Surface.body, maxLines = lines)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -303,8 +310,8 @@ private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetC
         WidgetHeader(widget, widget.count_label)
         list.titles.forEach { title ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(14.dp).border(2.dp, Surface.border, CircleShape))
-                WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 2)
+                Box(Modifier.size(14.dp).border(2.dp, Surface.meta, CircleShape))
+                WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 1)
             }
         }
     }
@@ -362,8 +369,9 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
     val thumbs = mosaic.thumbs
     val resolver = LocalRoomPhotoContentResolver.current
     val refs = remember(thumbs) { thumbs.map { it.ref }.filter(::shouldResolvePhotoReference) }
+    val pictures = mosaic.pictures
     var resolved by remember(resolver.scopeKey, refs) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(resolver.scopeKey, refs) {
+    LaunchedEffect(resolver.scopeKey, refs, pictures) {
         if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolve(refs)
     }
     val tokens = LocalCentraidTokens.current
@@ -381,10 +389,10 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
             for (index in 0 until thumbs.size.coerceAtLeast(1)) cell(index, Modifier.weight(1f).fillMaxHeight())
         }
         Column(
-            Modifier.align(Alignment.BottomStart)
-                .padding(PAD)
-                .background(Surface.card, RoundedCornerShape(16.dp))
-                .padding(horizontal = (tokens.spacing["3"] ?: 12).dp, vertical = (tokens.spacing["1"] ?: 4).dp),
+            Modifier.align(Alignment.TopStart)
+                .padding(CAPTION_INSET)
+                .background(Surface.card, RoundedCornerShape(4.dp))
+                .padding(horizontal = (tokens.spacing["2"] ?: 8).dp, vertical = 2.dp),
         ) {
             WText(if (mosaic.caption.isEmpty()) widget.name else "${widget.name} · ${mosaic.caption}", Surface.ink, strong = true)
             if (mosaic.absent_line.isNotEmpty()) WText(mosaic.absent_line, Surface.meta, maxLines = 2)

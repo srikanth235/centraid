@@ -2,7 +2,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::money as reads;
 use centraid_domain::read::{Args, Read, Reader};
 
-use super::blocks::{self, Confirm};
+use super::blocks;
 use super::frame::room;
 use super::money;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
@@ -524,16 +524,17 @@ impl RoomScreen for MatchCandidatesRoom {
                 &words::match_hand_meta(EN),
                 &[("day", &crate::kit::civil::short_date(EN, &hand.posted_on))],
             );
-            let hand_card = blocks::figure(
-                &hand_meta,
-                &format!(
-                    "{} · {}",
-                    hand.title,
-                    money::fmt_minor(hand.amount_minor, &hand.currency)
-                ),
-                "",
-                wire::RoomTone::Neutral,
-            );
+            let hand_card = blocks::section(&mut b.sel, "section/hand", "")
+                .blocks(vec![
+                    blocks::still_row(&mut b.sel, "hand", &hand.title)
+                        .meta(&hand_meta)
+                        .amount(
+                            &money::fmt_minor_signed(hand.amount_minor, &hand.currency),
+                            wire::RoomTone::Neutral,
+                        )
+                        .into_block(),
+                ])
+                .into_block();
             let rows = candidates.rows.iter().map(|candidate| {
                 let meta = fill(
                     &words::match_statement_meta(EN),
@@ -553,7 +554,7 @@ impl RoomScreen for MatchCandidatesRoom {
                 )
                 .meta(&meta)
                 .amount(
-                    &money::fmt_minor(candidate.statement_amount_minor, &hand.currency),
+                    &money::fmt_minor_signed(candidate.statement_amount_minor, &hand.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block()
@@ -661,38 +662,49 @@ impl RoomScreen for MatchConfirmRoom {
             blocks::still_row(&mut b.sel, "hand", &hand.title)
                 .meta(&hand_meta)
                 .amount(
-                    &money::fmt_minor(hand.amount_minor, &hand.currency),
+                    &money::fmt_minor_signed(hand.amount_minor, &hand.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block(),
             blocks::still_row(&mut b.sel, "statement", &statement.title)
                 .meta(&statement_meta)
                 .amount(
-                    &money::fmt_minor(statement.amount_minor, &statement.currency),
+                    &money::fmt_minor_signed(statement.amount_minor, &statement.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block(),
         ];
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Unspecified,
-                title: &words::match_review_title(EN),
-                body: &words::match_review_body(EN),
-                warning: "",
-                confirm_label: &words::match_confirm(EN),
-                confirm: Handler::Tag("match:confirm".to_owned()),
-                cancel_label: &words::match_dismiss(EN),
-                cancel: Handler::Tag("match:dismiss".to_owned()),
+        let verbs = blocks::action_stack(vec![
+            wire::RoomAction {
+                primary: true,
+                ..blocks::action(
+                    &mut b.sel,
+                    "match/confirm",
+                    &words::match_confirm(EN),
+                    "",
+                    Handler::Tag("match:confirm".to_owned()),
+                )
             },
-        );
+            wire::RoomAction {
+                quiet: true,
+                ..blocks::action(
+                    &mut b.sel,
+                    "match/dismiss",
+                    &words::match_dismiss(EN),
+                    "",
+                    Handler::Tag("match:dismiss".to_owned()),
+                )
+            },
+        ]);
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::match_review_title(EN))
+            .back(&mut b.sel, &words::match_candidates_title(EN))
             .ready(vec![
                 blocks::section(&mut b.sel, "section/pair", "")
                     .blocks(details)
                     .into_block(),
-                confirm,
+                blocks::quiet(&words::match_review_body(EN)),
+                verbs,
             ])
             .build()
     }

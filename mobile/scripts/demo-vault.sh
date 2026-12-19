@@ -21,6 +21,8 @@
 # them.
 #
 # CENTRAID_DEMO_DIR names the staging directory (default /tmp/centraid-demo).
+# CENTRAID_DEMO_WORLD names the world (default `demo`, the file above; `empty` is a vault with
+# nothing in it, for the empty-state boards, from `demo-world-empty.json`).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,7 +32,12 @@ case "$target" in
   *) echo "usage: demo-vault.sh [ios|android|both]" >&2; exit 2 ;;
 esac
 staging="${CENTRAID_DEMO_DIR:-/tmp/centraid-demo}"
-world="$root/mobile/scripts/demo-world.json"
+world_name="${CENTRAID_DEMO_WORLD:-demo}"
+case "$world_name" in
+  demo) world="$root/mobile/scripts/demo-world.json" ;;
+  *) world="$root/mobile/scripts/demo-world-$world_name.json" ;;
+esac
+[ -f "$world" ] || { echo "error: no demo world named $world_name" >&2; exit 2; }
 stem="demo-vault"
 marker="centraid-demo-vault-v1"
 
@@ -54,10 +61,14 @@ echo "==> seeding $staging/$stem/vault.db"
 # weeks before them, so five weeks ending today are added here, through the same daily-total and
 # workout import the phone's store uses (`measurement.record`, `follow.health`).
 seeded_world="$staging/world.json"
-python3 - "$world" "$seeded_world" <<'PY'
+python3 - "$world" "$seeded_world" "$world_name" <<'PY'
 import datetime, json, math, sys
 with open(sys.argv[1], encoding="utf-8") as source:
     world = json.load(source)
+if sys.argv[3] == "empty":
+    with open(sys.argv[2], "w", encoding="utf-8") as target:
+        json.dump(world, target)
+    sys.exit(0)
 today = datetime.date.today()
 days, workouts = [], []
 for back in range(35, -1, -1):

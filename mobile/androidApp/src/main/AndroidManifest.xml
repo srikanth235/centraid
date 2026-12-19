@@ -135,6 +135,9 @@
         <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.apps.healthdata" />
         <intent>
+            <action android:name="android.health.connect.action.REQUEST_HEALTH_PERMISSIONS" />
+        </intent>
+        <intent>
             <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
         </intent>
         <intent>

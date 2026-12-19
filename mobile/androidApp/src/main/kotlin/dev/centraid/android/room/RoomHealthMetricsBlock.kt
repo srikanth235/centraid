@@ -44,7 +44,14 @@ internal fun RoomHealthMetricsBlock(metrics: RoomHealthMetrics, onTap: (String) 
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (LocalBlockInCard.current) 8.dp else KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(
+                horizontal = when {
+                    LocalBlockInSection.current -> 0.dp
+                    LocalBlockInCard.current -> 8.dp
+                    else -> KitGeometry.GUTTER
+                },
+                vertical = 4.dp,
+            )
             .testTag("block-health-metrics"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -63,7 +70,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
     val accent = appAccent("health")
     Column(
         modifier
-            .background(Surface.card, RoundedCornerShape(16.dp))
+            .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card, RoundedCornerShape(16.dp))
             .clickable(enabled = metric.selector_id.isNotEmpty()) { onTap(metric.selector_id) }
             .semantics { contentDescription = metric.a11y_label }
             .testTag(metric.selector_id.ifEmpty { "health-metric" })

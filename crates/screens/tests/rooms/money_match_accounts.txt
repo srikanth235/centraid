@@ -1,0 +1,6 @@
+room pushed_page key="money/matches"
+  header title="Choose an account"
+    back "Money" #back
+  ready
+    section #section/accounts
+      row #account/01900000-0000-7000-8000-000000000101 "Checking" trailing="USD"

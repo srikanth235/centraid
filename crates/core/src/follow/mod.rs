@@ -873,6 +873,17 @@ impl crate::handle::HandleState {
                 .find(|store| store.key() == system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
+        if self.moved_here()
+            && matches!(
+                verb,
+                wire::FollowVerb::Enrol
+                    | wire::FollowVerb::Trigger
+                    | wire::FollowVerb::Pass
+                    | wire::FollowVerb::Stop
+            )
+        {
+            return Ok(wire::FollowResponse::default());
+        }
         let _camera = (request.system == "camera_roll"
             && matches!(
                 verb,
@@ -1454,6 +1465,9 @@ impl crate::handle::HandleState {
                 input["complete"] = Value::Bool(false);
             }
             if let Some(origin) = input.get_mut("origin").and_then(Value::as_object_mut) {
+                if origin.get("cursor").and_then(Value::as_str) == Some("") {
+                    origin.remove("cursor");
+                }
                 origin.insert("device_id".to_owned(), Value::String(install.clone()));
             }
             if let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) {

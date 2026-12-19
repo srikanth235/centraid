@@ -65,19 +65,13 @@ fn tile(
 #[must_use]
 pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::RoomBlock {
     let lists = vec![
-        tile(
-            sel,
-            locale,
-            "today",
-            Some(counts.today),
-            ("Calendar", "blue"),
-        ),
+        tile(sel, locale, "today", Some(counts.today), ("Window", "blue")),
         tile(
             sel,
             locale,
             "scheduled",
             Some(counts.scheduled),
-            ("Clock", "violet"),
+            ("CalendarGrid", "violet"),
         ),
         tile(sel, locale, "all", Some(counts.all), ("Inbox", "graphite")),
         tile(
@@ -161,6 +155,7 @@ mod tests {
                 scheduled: 2,
                 all: 3,
                 starred: 4,
+                overdue: 0,
             },
         );
         let Some(wire::room_block::Kind::CategoryGrid(grid)) = block.kind else {

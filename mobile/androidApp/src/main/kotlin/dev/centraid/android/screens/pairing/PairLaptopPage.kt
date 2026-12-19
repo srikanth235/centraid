@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
@@ -109,6 +110,7 @@ internal fun PairLaptopPage(
         description = state.accessibility_label,
         closeLabel = state.secondary_label,
         closeTag = "pair-secondary",
+        scrollToEndWhen = state.notice.ifEmpty { null },
         onClose = { onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary())) },
         footer = {
             if (state.primary_label.isNotEmpty()) {
@@ -134,7 +136,12 @@ internal fun PairLaptopPage(
         } else {
             CentraidIcon(if (state.safety_groups.isEmpty()) "Monitor" else "Check", appAccent("").text, size = 28.dp)
         }
-        WordsHead(state.title, state.body, hero = true)
+        if (joined != null) {
+            WordsHead(state.title, "", centered = true, hero = true)
+            if (state.body.isNotEmpty()) Text(state.body, style = kitTextStyle(KitType.Row), color = Surface.body)
+        } else {
+            WordsHead(state.title, state.body, hero = true)
+        }
         if (state.command.isNotEmpty()) {
             Row(
                 Modifier
@@ -145,7 +152,7 @@ internal fun PairLaptopPage(
                     .clearAndSetSemantics { contentDescription = state.command },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val style = centraidType("mono")
+                val style = centraidType("mono").copy(fontFamily = FontFamily.Monospace)
                 Text("$", style = style, color = Color.White.copy(alpha = 0.6f))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.command.split(' ').forEach { token ->
@@ -189,7 +196,7 @@ internal fun PairLaptopPage(
             ) {
                 if (state.safety_label.isNotEmpty()) {
                     Text(
-                        state.safety_label,
+                        state.safety_label.uppercase(),
                         style = centraidType("eyebrow"),
                         color = centraidColor("textFaint"),
                         modifier = Modifier.clearAndSetSemantics { },
@@ -213,9 +220,14 @@ internal fun PairLaptopPage(
                         )
                     }
                 }
-            }
-            if (state.safety_hint.isNotEmpty()) {
-                Text(state.safety_hint, style = centraidType("small"), color = centraidColor("textSoft"))
+                if (state.safety_hint.isNotEmpty()) {
+                    Text(
+                        state.safety_hint,
+                        style = centraidType("small"),
+                        color = centraidColor("textSoft"),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
         WordsNotice(state.notice)

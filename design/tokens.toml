@@ -244,6 +244,11 @@ weight = 600
 size = 28
 weight = 500
 
+# The one line under an Android page title ("12 notes", "Trash · 3"), a rung over the meta line.
+[type.subtitle]
+size = 14
+weight = 400
+
 # The hero title: the Locker item's and the Person's centred hero, one rung under the page title.
 [type.hero]
 size = 24
@@ -251,6 +256,21 @@ weight = 600
 
 [type.section]
 size = 20
+weight = 600
+
+# A sheet, form or compact-header title ("New event", "Your courtyard").
+[type.sheetTitle]
+size = 17
+weight = 600
+
+# A strong row title or date, and the buttons that act on a page ("Save", "Cancel", "Empty trash").
+[type.key]
+size = 16
+weight = 600
+
+# An inline action in a row or a card ("Restore", "Back up now").
+[type.action]
+size = 15
 weight = 600
 
 [type.row]
@@ -372,12 +392,6 @@ font_size = 18.0
 line_height = 23.0
 weight = 600
 
-[native.type.sheetKey]
-family = "sans"
-font_size = 16.0
-line_height = 22.0
-weight = 600
-
 [native.type.control]
 family = "sans"
 font_size = 11.0
@@ -466,6 +480,7 @@ seam = "#B4441F"
 shadowLg = "0 24px 48px -16px rgba(20,20,20,.16)"
 shadowMd = "0 8px 24px -8px rgba(20,20,20,.10)"
 shadowSm = "0 1px 2px rgba(20,20,20,.06)"
+sheetScrim = "rgba(0,0,0,0.12)"
 skel = "#E4E3E0"
 stage = "#0B0B0B"
 stageLine = "#2A2A29"
@@ -478,6 +493,32 @@ textGhost = "#888885"
 textInv = "#FDFDFC"
 textSoft = "#5A5A58"
 warning = "#7c5619"
+# The words on a tint of a hue: the hue half-way to the page's ink, one role per hue a chip or block can wear. Blue, green, amber and violet take the boards' `text-*-deep` values; in dark the blue and violet boards' values fall under 4.5:1 on their tints (2.7 and 2.5), so those two keep the half-way colour.
+textDeepCalendar = "#1E4C80"
+textDeepReminders = "#124840"
+textDeepNotes = "#54420e"
+textDeepPeople = "#4E3C86"
+textDeepDocs = "#124a54"
+textDeepMoney = "#222a52"
+textDeepLocker = "#303438"
+textDeepHealth = "#6c283a"
+textDeepPhotos = "#622a52"
+textDeepRed = "#682520"
+textDeepAmber = "#5A3200"
+textDeepGreen = "#1F4A36"
+textDeepBlue = "#1E4C80"
+textDeepMustard = "#66500f"
+textDeepViolet = "#4E3C86"
+textDeepPetrol = "#185a67"
+textDeepIndigo = "#425087"
+textDeepGraphite = "#454340"
+textDeepRaspberry = "#742e40"
+textDeepOrchid = "#783e66"
+textDeepRose = "#54343d"
+textDeepOchre = "#503a1e"
+textDeepForest = "#2a4630"
+textDeepTeal = "#0e464c"
+textDeepSlate = "#2d4058"
 
 [native.colors.dark]
 accent = "#EDEDEC"
@@ -524,6 +565,7 @@ seam = "#E0864F"
 shadowLg = "0 30px 70px -24px rgba(0,0,0,.7)"
 shadowMd = "0 12px 30px -14px rgba(0,0,0,.6)"
 shadowSm = "0 1px 0 rgba(0,0,0,.4)"
+sheetScrim = "rgba(0,0,0,0.5)"
 skel = "#1E1E1D"
 stage = "#0B0B0B"
 stageLine = "#2A2A29"
@@ -536,9 +578,37 @@ textGhost = "#656563"
 textInv = "#0E0E0E"
 textSoft = "#9A9A98"
 warning = "#d9a75b"
+# The words on a tint of a hue: the hue half-way to the page's ink, one role per hue a chip or block can wear. Blue, green, amber and violet take the boards' `text-*-deep` values; in dark the blue and violet boards' values fall under 4.5:1 on their tints (2.7 and 2.5), so those two keep the half-way colour.
+textDeepCalendar = "#8ca8ce"
+textDeepReminders = "#82b8ac"
+textDeepNotes = "#c4b076"
+textDeepPeople = "#c2a5da"
+textDeepDocs = "#7ab8c2"
+textDeepMoney = "#a2aee3"
+textDeepLocker = "#aeb4b9"
+textDeepHealth = "#de9aaa"
+textDeepPhotos = "#d69ec3"
+textDeepRed = "#e09c94"
+textDeepAmber = "#E4C195"
+textDeepGreen = "#A2D8BF"
+textDeepBlue = "#88b0e3"
+textDeepMustard = "#d1ba78"
+textDeepViolet = "#ceb0e6"
+textDeepPetrol = "#82c4d0"
+textDeepIndigo = "#acbaf0"
+textDeepGraphite = "#b0ada8"
+textDeepRaspberry = "#df98a9"
+textDeepOrchid = "#e3a8ce"
+textDeepRose = "#e3bec6"
+textDeepOchre = "#dec5a8"
+textDeepForest = "#b6d2b8"
+textDeepTeal = "#a5d2d7"
+textDeepSlate = "#b8cbe3"
 
 [native.geometry]
 # Geometry both shells need that the token table does not carry.
+# The 28 dp app tile in an Android app root's header: its boards draw a 9 dp corner, which is not the chip ratio.
+appHeaderTileRadius = 9
 appMarkSmallStroke = 1.75
 appMarkStroke = 1.6
 appMarkViewBox = 24
@@ -681,7 +751,7 @@ dark_mark = "#a39bda"
 id = "health"
 name = "Health"
 desc = "Daily totals and workouts from your phone."
-icon_key = "Activity"
+icon_key = "HeartFilled"
 color_key = "olive"
 light_hue = "#666723"
 light_chip = "#e9eae0"

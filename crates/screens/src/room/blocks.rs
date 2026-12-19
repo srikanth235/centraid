@@ -122,6 +122,37 @@ pub fn notice(
     }))
 }
 
+/// The violet band on an earlier version: what moment it shows, and that it is read only.
+#[must_use]
+pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: title.to_owned(),
+        body: body.to_owned(),
+        ..Default::default()
+    }))
+}
+
+/// An amber band with `icon` before its words: what a member must know before going on.
+#[must_use]
+pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: text.to_owned(),
+        tone: wire::RoomTone::Warning as i32,
+        icon: icon.to_owned(),
+        ..Default::default()
+    }))
+}
+
+/// "Step `reached` of `total`": a pill for each step and the words after them.
+#[must_use]
+pub fn steps(total: u32, reached: u32, label: &str) -> wire::RoomBlock {
+    block(B::Steps(wire::RoomSteps {
+        total,
+        reached,
+        label: label.to_owned(),
+    }))
+}
+
 /// A colour dot (a tag's colour): `hue_key` is a colour key.
 #[must_use]
 pub fn dot_mark(hue_key: &str) -> wire::RoomMark {
@@ -329,6 +360,12 @@ impl Hero {
     }
 
     #[must_use]
+    pub fn starred(mut self, label: &str) -> Self {
+        self.0.starred = label.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn line(mut self, line: &str) -> Self {
         self.0.lines.push(line.to_owned());
         self
@@ -413,8 +450,20 @@ impl Section {
     }
 
     #[must_use]
+    pub fn icon_hue(mut self, hue_key: &str) -> Self {
+        self.0.icon_hue_key = hue_key.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn pinned(mut self) -> Self {
         self.0.pinned = true;
+        self
+    }
+
+    #[must_use]
+    pub fn ruled(mut self) -> Self {
+        self.0.ruled = true;
         self
     }
 
@@ -511,6 +560,12 @@ impl Row {
     pub fn trailing(mut self, text: &str, tone: wire::RoomTone) -> Self {
         self.0.trailing = text.to_owned();
         self.0.trailing_tone = tone as i32;
+        self
+    }
+
+    #[must_use]
+    pub fn strong_title(mut self) -> Self {
+        self.0.title_strong = true;
         self
     }
 
@@ -708,15 +763,6 @@ impl Row {
         self
     }
 
-    /// The menu's items as buttons under the row.
-    #[must_use]
-    pub fn menu_inline(mut self, menu: wire::RoomMenu) -> Self {
-        self.0.menu = Some(menu);
-        self.0.menu_key = true;
-        self.0.menu_inline = true;
-        self
-    }
-
     /// A trailing ✕ that takes the row off its list; `label` is what a screen reader says.
     #[must_use]
     pub fn remove_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
@@ -765,6 +811,13 @@ pub fn fact(label: &str, value: &str, kind: wire::RoomFactKind) -> wire::RoomFac
     }
 }
 
+/// A quiet line under a fact's value.
+#[must_use]
+pub fn noted(mut fact: wire::RoomFact, note: &str) -> wire::RoomFact {
+    fact.note = note.to_owned();
+    fact
+}
+
 /// A fact whose value opens (a link, a phone, an address) and copies.
 pub fn fact_actions(
     sel: &mut Sel,
@@ -807,6 +860,24 @@ pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
     block(B::Facts(wire::RoomFacts {
         facts,
         inline: true,
+        ..wire::RoomFacts::default()
+    }))
+}
+
+/// An inline card whose sealed rows carry text keys ("Show", "Hide", "Copy").
+#[must_use]
+pub fn inline_text_key_facts(
+    facts: Vec<wire::RoomFact>,
+    copy: &str,
+    reveal: &str,
+    hide: &str,
+) -> wire::RoomBlock {
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        inline: true,
+        copy_label: copy.to_owned(),
+        reveal_label: reveal.to_owned(),
+        hide_label: hide.to_owned(),
         ..wire::RoomFacts::default()
     }))
 }
@@ -854,6 +925,8 @@ pub fn choice(
         multiple,
         options,
         mark: None,
+        carded: false,
+        tinted: false,
     }
 }
 
@@ -903,6 +976,25 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn legend(glyph: &str, text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        quiet: true,
+        lead: glyph.to_owned(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn strong(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        strong: true,
         ..Default::default()
     }))
 }
@@ -1045,6 +1137,23 @@ pub fn empty(
     }))
 }
 
+/// An empty page with its way to add by hand under the action.
+#[must_use]
+pub fn empty_hinted(
+    glyph: wire::RoomGlyph,
+    title: &str,
+    hint: &str,
+    action: wire::RoomAction,
+) -> wire::RoomBlock {
+    block(B::Empty(wire::RoomEmpty {
+        glyph: Some(glyph),
+        title: title.to_owned(),
+        body: String::new(),
+        action: Some(action),
+        hint: hint.to_owned(),
+    }))
+}
+
 #[must_use]
 pub fn wall(
     title: &str,
@@ -1103,6 +1212,19 @@ pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: false,
         round: false,
         toolbar: true,
+        keys: false,
+    }))
+}
+
+/// White keys of equal width in one row, each with its glyph, stacked at the largest text.
+#[must_use]
+pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+        round: false,
+        toolbar: false,
+        keys: true,
     }))
 }
 
@@ -1114,6 +1236,7 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: false,
         round: true,
         toolbar: false,
+        keys: false,
     }))
 }
 
@@ -1187,6 +1310,7 @@ pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: false,
         round: false,
         toolbar: false,
+        keys: false,
     }))
 }
 
@@ -1198,6 +1322,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: true,
         round: false,
         toolbar: false,
+        keys: false,
     }))
 }
 

@@ -110,7 +110,7 @@ fn assert_ready(shown: &wire::RoomShown, route: &str) -> String {
     }
 }
 
-fn stage_png(handle: &Handle) -> wire::StageHandle {
+pub(super) fn stage_png(handle: &Handle) -> wire::StageHandle {
     let frame = |kind| {
         let answer = handle
             .call(&wire::Request {

@@ -14,8 +14,7 @@ struct RoomLeadChip: ToolbarContent {
                         CentraidIconView(iconKey: key.icon, tint: Surface.ink, size: 16)
                     }
                     Text(key.label)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
                         .fixedSize()

@@ -98,18 +98,6 @@ final class CourtyardMotionTests: XCTestCase {
         XCTAssertEqual(lit, [1, 2, 4, 8, 1, 2, 4, 8])
     }
 
-    func testTheDoorsStepOutTwoPointsAndBack() {
-        for room in CourtyardRoom.allCases {
-            let rest = CourtyardChoreography.doors(room: room, at: 0)
-            XCTAssertEqual(rest.offset.width, 0, accuracy: 0.0001)
-            let peak = CourtyardChoreography.doors(room: room, at: CourtyardTiming.doors / 2)
-            XCTAssertEqual(abs(peak.offset.width), 2, accuracy: 0.0001)
-            XCTAssertEqual(abs(peak.offset.height), 2, accuracy: 0.0001)
-            let back = CourtyardChoreography.doors(room: room, at: CourtyardTiming.doors)
-            XCTAssertEqual(back.offset.width, 0, accuracy: 0.0001)
-        }
-    }
-
     func testPullingTurnsTheMarkUpToAQuarter() {
         XCTAssertEqual(CourtyardChoreography.pullAngle(pull: -20), 0)
         XCTAssertEqual(CourtyardChoreography.pullAngle(pull: 60), 45, accuracy: 0.0001)
@@ -174,12 +162,5 @@ final class LaunchHandoffTests: XCTestCase {
 
     func testAWarmStartHasNothingToHideBehind() {
         XCTAssertFalse(LaunchHandoff(playing: false).hidesTarget)
-    }
-
-    func testAnOwnerCheckThatPassesOpensTheDoorsOnce() {
-        let moments = CourtyardMoments()
-        let before = moments.doorsTick
-        moments.doorsOpened()
-        XCTAssertEqual(moments.doorsTick, before + 1)
     }
 }

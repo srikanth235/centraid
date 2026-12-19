@@ -3,43 +3,6 @@ import SwiftUI
 /// THE SMALL MOMENTS OF THE COURTYARD (#1273): each plays once per event, takes 600 ms or less, never
 /// holds the member and is the plain change under Reduce Motion.
 
-/// UNLOCK: the phone's owner check passed. Every mark that opens doors listens.
-@MainActor
-final class CourtyardMoments: ObservableObject {
-    static let shared = CourtyardMoments()
-    @Published private(set) var doorsTick = 0
-
-    func doorsOpened() {
-        doorsTick &+= 1
-    }
-}
-
-/// The whole mark whose four rooms step out 2 pt and back when the owner check passes.
-struct DoorsMark: View {
-    var size: CGFloat = 64
-
-    @ObservedObject private var moments = CourtyardMoments.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var began: Date?
-
-    var body: some View {
-        TimelineView(.animation(paused: began == nil)) { context in
-            let t = began.map { context.date.timeIntervalSince($0) } ?? 0
-            CourtyardMark(face: .whole, size: size, poses: CourtyardRoom.allCases.map { CourtyardChoreography.doors(room: $0, at: t) })
-        }
-        .onChange(of: moments.doorsTick) { _, _ in
-            guard !reduceMotion else { return }
-            began = Date()
-        }
-        .task(id: began) {
-            guard began != nil else { return }
-            try? await Task.sleep(for: .seconds(CourtyardTiming.doors + 0.05))
-            guard !Task.isCancelled else { return }
-            began = nil
-        }
-    }
-}
-
 /// THE COURTYARD LOADER, for long waits only (a restore, a model download, an import): one room lit
 /// at a time, going round. Short waits keep the system spinner. Reduce Motion: the mark stands still
 /// with one room lit.

@@ -51,7 +51,7 @@ pub use crate::palette::LIST_IDS;
 /// The shells call `Theme.color("…")` with these exact spellings (about 1500
 /// call sites), so the list is a contract and not a derivation: a role dropped
 /// from the file is refused by name.
-pub const NATIVE_COLOR_ROLES: [&str; 56] = [
+pub const NATIVE_COLOR_ROLES: [&str; 82] = [
     "accent",
     "accentDeep",
     "accentDeepHover",
@@ -96,12 +96,38 @@ pub const NATIVE_COLOR_ROLES: [&str; 56] = [
     "shadowLg",
     "shadowMd",
     "shadowSm",
+    "sheetScrim",
     "skel",
     "stage",
     "stageLine",
     "stageSunken",
     "success",
     "text",
+    "textDeepAmber",
+    "textDeepBlue",
+    "textDeepCalendar",
+    "textDeepDocs",
+    "textDeepForest",
+    "textDeepGraphite",
+    "textDeepGreen",
+    "textDeepHealth",
+    "textDeepIndigo",
+    "textDeepLocker",
+    "textDeepMoney",
+    "textDeepMustard",
+    "textDeepNotes",
+    "textDeepOchre",
+    "textDeepOrchid",
+    "textDeepPeople",
+    "textDeepPetrol",
+    "textDeepPhotos",
+    "textDeepRaspberry",
+    "textDeepRed",
+    "textDeepReminders",
+    "textDeepRose",
+    "textDeepSlate",
+    "textDeepTeal",
+    "textDeepViolet",
     "textDisabled",
     "textFaint",
     "textGhost",
@@ -917,8 +943,8 @@ mod tests {
         assert_eq!(tokens.brand["violet"], "#783CFF");
         assert_eq!(tokens.brand["gold"], "#FFB800");
         assert_eq!(tokens.brand["rose"], "#FF2D6C");
-        assert_eq!(tokens.native.colors.light.len(), 56);
-        assert_eq!(tokens.native.colors.dark.len(), 56);
+        assert_eq!(tokens.native.colors.light.len(), 82);
+        assert_eq!(tokens.native.colors.dark.len(), 82);
         assert!(!tokens.icons.is_empty());
         assert_eq!(tokens.native.app.len(), 9);
     }

@@ -37,6 +37,45 @@ enum CanvasHue {
     }
 }
 
+extension CanvasHue {
+    /// The words on a tint of this hue: its `textDeep*` role, as the boards' `text-*-deep` roles are.
+    static func text(
+        for hueKey: String,
+        fallbackIndex: Int = 0,
+        scheme: ColorScheme,
+        accent: AppAccent
+    ) -> Color {
+        let key = hueKey.lowercased()
+        let name: String
+        if let app = KitHue.appId(key) {
+            name = app
+        } else if KitHue.listColor(key) != nil {
+            name = key
+        } else {
+            switch key {
+            case "green", "income": name = "green"
+            case "red", "expense", "net": name = "red"
+            case "amber", "warning": name = "amber"
+            default:
+                if let wheel = KitHue.role(key), wheel.hasPrefix("c") {
+                    name = String(wheel.dropFirst()).lowercased()
+                } else {
+                    switch fallbackIndex % 6 {
+                    case 0: return accent.text
+                    case 1: name = "petrol"
+                    case 2: name = "blue"
+                    case 3: name = "mustard"
+                    case 4: name = "violet"
+                    default: name = "graphite"
+                    }
+                }
+            }
+        }
+        let role = "textDeep" + name.prefix(1).uppercased() + name.dropFirst()
+        return centraidColorRoles.contains(role) ? Theme.color(role, scheme) : accent.text
+    }
+}
+
 struct ChartDomain: Equatable, Sendable {
     let xMin: Double
     let xMax: Double
@@ -252,7 +291,7 @@ struct ChartLayout: Sendable {
             return ChartLegendItem(id: idx, seriesIndex: idx, label: s.label, hueKey: s.hueKey)
         }
 
-        let horizontalInset: CGFloat = hasBars ? 18 : 8
+        let horizontalInset: CGFloat = hasBars ? 16 : 8
         return ChartLayout(
             domain: domain,
             hasData: hasData,
@@ -336,7 +375,8 @@ struct ChartCanvasView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
-    @ScaledMetric(relativeTo: .caption) private var ruleGutterWidth: CGFloat = 54
+    @ScaledMetric(relativeTo: .caption) private var ruleGutterWidth: CGFloat = 46
+    @ScaledMetric(relativeTo: .caption) private var readoutHeight: CGFloat = 26
     @State private var activePointID: String
 
     init(
@@ -361,7 +401,7 @@ struct ChartCanvasView: View {
             if !layout.hasData {
                 emptyView
             } else {
-                if layout.legendItems.count > 1 {
+                if layout.legendItems.count > 1, !chart.compact {
                     legendRow
                 }
                 if let active = activeEntry {
@@ -464,16 +504,16 @@ struct ChartCanvasView: View {
                 .background(Surface.ink, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .position(
                     x: min(max(anchorX, leadingOffset + 64), max(proxy.size.width - 64, leadingOffset + 64)),
-                    y: 13
+                    y: readoutHeight / 2
                 )
                 .accessibilityIdentifier("chart-readout")
         }
-        .frame(height: 26)
+        .frame(height: readoutHeight)
     }
 
     private func chartBody(activeEntry: ChartPointEntry?) -> some View {
         let hasYTicks = !chart.yTicks.isEmpty
-        let plotHeight: CGFloat = 196
+        let plotHeight: CGFloat = chart.compact ? 96 : 196
         let verticalPadding: CGFloat = 8
         let gutter = ruleGutter
 
@@ -597,7 +637,7 @@ struct ChartCanvasView: View {
                         context.stroke(grid, with: .color(gridColor), lineWidth: CentraidGeometry.hairline)
                     }
 
-                    drawRangeBands(context: &context, seriesColors: seriesColors, xOf: xOf, yOf: yOf)
+                    drawRangeBands(context: &context, plotWidth: size.width, seriesColors: seriesColors, xOf: xOf, yOf: yOf)
                     drawRules(context: &context, size: size, ruleColors: ruleColors, yOf: yOf)
                     drawBars(
                         context: &context,
@@ -612,10 +652,12 @@ struct ChartCanvasView: View {
 
                     if let active = activeEntry {
                         let ax = xOf(active.x)
-                        var guide = Path()
-                        guide.move(to: CGPoint(x: ax, y: verticalPadding))
-                        guide.addLine(to: CGPoint(x: ax, y: size.height - verticalPadding))
-                        context.stroke(guide, with: .color(guideColor), lineWidth: 1)
+                        if active.mark != .bar {
+                            var guide = Path()
+                            guide.move(to: CGPoint(x: ax, y: verticalPadding))
+                            guide.addLine(to: CGPoint(x: ax, y: size.height - verticalPadding))
+                            context.stroke(guide, with: .color(guideColor), lineWidth: 1)
+                        }
 
                         if active.mark != .bar {
                             let ay = yOf(active.yDisplay)
@@ -642,6 +684,7 @@ struct ChartCanvasView: View {
 
     private func drawRangeBands(
         context: inout GraphicsContext,
+        plotWidth: CGFloat,
         seriesColors: [Color],
         xOf: (Double) -> CGFloat,
         yOf: (Double) -> CGFloat
@@ -650,6 +693,13 @@ struct ChartCanvasView: View {
             let banded = series.points.filter { $0.yHigh > $0.yLow }
             guard !banded.isEmpty else { continue }
             let color = seriesColors[idx]
+            if let first = banded.first, banded.count > 1,
+               banded.allSatisfy({ $0.yLow == first.yLow && $0.yHigh == first.yHigh }) {
+                let top = yOf(first.yHigh)
+                let rect = CGRect(x: 0, y: top, width: plotWidth, height: max(yOf(first.yLow) - top, 2))
+                context.fill(Path(rect), with: .color(color.opacity(0.14)))
+                continue
+            }
             if banded.count == 1, let pt = banded.first {
                 let x = xOf(pt.x)
                 let top = yOf(pt.yHigh)
@@ -698,7 +748,7 @@ struct ChartCanvasView: View {
         guard !layout.barRects.isEmpty else { return }
         let span = max(layout.domain.xMax - layout.domain.xMin, layout.domain.xStep)
         let stepPx = max(CGFloat(layout.domain.xStep / span) * usableW, 12)
-        let groupWidth = min(stepPx * 0.4, 24)
+        let groupWidth = min(stepPx * 0.62, 32)
         let hasActiveBar = !activePointID.isEmpty && layout.barRects.contains { $0.pointID == activePointID }
 
         for bar in layout.barRects {

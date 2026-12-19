@@ -10,15 +10,20 @@ use crate::words;
 pub(super) struct Said {
     zone: FireZone,
     today: String,
+    twelve: bool,
 }
 
 impl Said {
-    pub(super) fn new(tz: &str, now_ms: i64) -> Option<Self> {
+    pub(super) fn new(tz: &str, twelve: bool, now_ms: i64) -> Option<Self> {
         let zone = FireZone::named(if tz.is_empty() { "UTC" } else { tz })
             .or_else(|_| FireZone::named("UTC"))
             .ok()?;
         let today = civil_day(zone.zoned_parts(now_ms));
-        Some(Self { zone, today })
+        Some(Self {
+            zone,
+            today,
+            twelve,
+        })
     }
 
     pub(super) fn of(&self, kind: &str, facts: &str) -> String {
@@ -139,7 +144,7 @@ impl Said {
         let said = self.day_label(day)?;
         Some(match local.get(11..16) {
             Some("00:00") => said,
-            Some(time) => words::said_at(&said, time),
+            Some(time) => words::said_at(&said, &words::clock(time, self.twelve)),
             None => said,
         })
     }
@@ -158,7 +163,11 @@ impl Said {
             && let (Some(s_t), Some(e_t)) = (s_local.get(11..16), e_local.get(11..16))
         {
             let day = self.day_label(s_local.get(..10)?)?;
-            return Some(format!("{day} {s_t}–{e_t}"));
+            return Some(format!(
+                "{day} {}–{}",
+                words::clock(s_t, self.twelve),
+                words::clock(e_t, self.twelve)
+            ));
         }
         Some(format!("{} – {}", self.when(starts)?, self.when(end_raw)?))
     }
@@ -395,9 +404,26 @@ mod tests {
     use super::Said;
 
     #[test]
+    fn answers_use_the_phone_clock_for_single_times_and_event_ranges() {
+        let now = centraid_vault::clock::parse_iso_ms("2026-12-13T06:00:00.000Z").unwrap();
+        for (twelve, time, span) in [
+            (false, "today at 13:30", "today 11:00–13:30"),
+            (true, "today at 1:30 PM", "today 11:00 AM–1:30 PM"),
+        ] {
+            let said = Said::new("UTC", twelve, now).unwrap();
+            let end = "2026-12-13T13:30";
+            assert_eq!(said.when(end).as_deref(), Some(time));
+            assert_eq!(
+                said.event_span("2026-12-13T11:00", Some(end)).as_deref(),
+                Some(span)
+            );
+        }
+    }
+
+    #[test]
     fn an_answer_says_dates_states_and_amounts_in_plain_words() {
         let now = centraid_vault::clock::parse_iso_ms("2026-12-13T06:00:00.000Z").unwrap();
-        let said = Said::new("Asia/Kolkata", now).unwrap();
+        let said = Said::new("Asia/Kolkata", false, now).unwrap();
         for (kind, facts, words) in [
             ("task", "open 2026-12-13T10:00 ", "due today at 10:00"),
             ("task", "open 2026-12-12", "due yesterday"),
@@ -447,7 +473,7 @@ mod tests {
     #[test]
     fn event_span_rules_and_durations_format_in_plain_words() {
         let now = centraid_vault::clock::parse_iso_ms("2026-12-15T06:00:00.000Z").unwrap();
-        let said = Said::new("Asia/Kolkata", now).unwrap();
+        let said = Said::new("Asia/Kolkata", false, now).unwrap();
         assert_eq!(
             said.event_span("2026-12-15T11:15", Some("2026-12-15T12:30")),
             Some("today 11:15–12:30".to_owned())

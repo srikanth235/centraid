@@ -40,7 +40,6 @@ pub struct Show {
     keeper: KeeperSlot,
     runner: Runner,
     phase: Phase,
-    started: bool,
     finished: bool,
     /// The owner check; no passcode refuses (the words are the vault's key).
     gate: OwnerGate,
@@ -79,7 +78,6 @@ impl Show {
             keeper,
             runner: Runner::default(),
             phase: Phase::Ask,
-            started: false,
             finished: false,
             gate: OwnerGate::default(),
             saving: false,
@@ -187,10 +185,10 @@ impl Show {
                 self.phase = Phase::Loading;
                 self.begin(Job::reload(), ctx)
             }
-            // A CANCELLED CHECK IS A NO: there was no screen before it, so there
-            // is none to go back to.
+            // A CANCELLED CHECK IS A NO: the explanation it came from stays, with
+            // why the key is still hidden and the key to ask again.
             Some(Answer::Cancelled) => {
-                self.close();
+                self.failure = Some(Failure::Verification);
                 Vec::new()
             }
             // Any other failure draws ASK with why, and a primary to try again.
@@ -223,10 +221,7 @@ impl Show {
                 self.saving = true;
                 self.begin(Job::write(vec![VaultSecrets::mark_words_saved()]), ctx)
             }
-            // ASK's primary, after a failed check: ask again.
-            Some(K::Primary(_))
-                if self.phase == Phase::Ask && self.failure.is_some() && !self.gate.asking() =>
-            {
+            Some(K::Primary(_)) if self.phase == Phase::Ask && !self.gate.asking() => {
                 self.ask(ctx.locale())
             }
             Some(K::Primary(_)) if self.phase != Phase::Ask && self.phase != Phase::Loading => {
@@ -247,19 +242,14 @@ impl Show {
     fn render(&self, locale: Locale) -> wire::WordsShowState {
         let phase = self.phase;
         let show = phase == Phase::Show && !self.finished;
-        // ASK BEFORE ANY FAILURE IS NOT A SCREEN: the owner check is up and
-        // nothing is drawn until it answers.
-        let check_now = phase == Phase::Ask && self.failure.is_none();
         let own = self.own_name.as_deref();
         let name = own.unwrap_or_default();
         let title = match phase {
             Phase::NoneHere => words::show_again_none_title(locale),
-            Phase::Ask if check_now => String::new(),
             Phase::Show if own.is_some() => fill(&words::show_own_title(locale), &[("name", name)]),
             _ => words::show_again_title(locale),
         };
         let body = match phase {
-            Phase::Ask if check_now => String::new(),
             Phase::Ask => words::show_again_ask_body(locale),
             Phase::Show if own.is_some() => {
                 fill(&words::show_again_own_body(locale), &[("name", name)])
@@ -273,7 +263,6 @@ impl Show {
             _ => String::new(),
         };
         let primary = match phase {
-            Phase::Ask if check_now => String::new(),
             Phase::Ask => words::show_again_primary(locale),
             Phase::Show if own.is_none() => words::show_again_saved(locale),
             Phase::Show | Phase::NoneHere => words::done(locale),
@@ -299,7 +288,7 @@ impl Show {
                 Vec::new()
             },
             primary_label: primary,
-            secondary_label: if phase == Phase::Ask && !check_now {
+            secondary_label: if matches!(phase, Phase::Ask | Phase::Loading | Phase::Show) {
                 words::cancel(locale)
             } else {
                 String::new()
@@ -318,7 +307,6 @@ impl Show {
             } else {
                 String::new()
             },
-            check_now,
             finished: self.finished,
             title,
             body,
@@ -333,10 +321,6 @@ impl Screen for Show {
             return Vec::new();
         }
         match event.kind {
-            Some(E::Appeared(_)) if !self.started => {
-                self.started = true;
-                self.ask(ctx.locale())
-            }
             Some(E::EffectResult(result)) => {
                 if self.gate.asking() {
                     return self.checked(&result, ctx);

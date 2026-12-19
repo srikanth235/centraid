@@ -49,4 +49,13 @@ final class ClosedPageStackTests: XCTestCase {
         ShellModel.dropClosed(closed, path: &path, sheet: &sheet, epoch: &epoch)
         XCTAssertEqual(sheet, shown)
     }
+
+    func testAFinishedPageLeavesWhetherItIsTheTopOfThePathOrTheSheet() {
+        let page = entry()
+        let other = entry()
+        XCTAssertTrue(ShellModel.leaves(page, path: [.rust(other), .rust(page)], sheet: nil))
+        XCTAssertTrue(ShellModel.leaves(page, path: [.rust(other)], sheet: page))
+        XCTAssertFalse(ShellModel.leaves(page, path: [.rust(page), .rust(other)], sheet: nil))
+        XCTAssertFalse(ShellModel.leaves(page, path: [], sheet: other))
+    }
 }

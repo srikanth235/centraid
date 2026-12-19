@@ -458,6 +458,33 @@ message RestoreRequest {
   // Echo the durably stored credentials for every gateway involved in this restore.
   WriterCredentials credentials = 9;
   repeated RestoreConsent consents = 10;
+  // REPLACE THIS PHONE'S COPY EVEN THOUGH IT HOLDS CHANGES NO BACKUP HAS (#1301). Only a phone
+  // whose own ledger says another phone took the vault honours it, only for the vault, backup
+  // and write count it names, and only for this one request: nothing stores it. Never set before
+  // the member tapped Replace anyway on the answer's `unsent_local`.
+  repeated UnsentConsent replace_unsent = 11;
+}
+
+message UnsentConsent {
+  uint32 index = 1;
+  string vault_id = 2;
+  // The backup the restore would put in place of this phone's copy.
+  bytes incoming_root = 3;
+  // How many writes this phone's copy had when the member was shown what would be lost.
+  uint64 local_writes = 4;
+}
+
+// A vault this phone holds changes for that no backup has, and that a restore would replace.
+message UnsentLocal {
+  uint32 index = 1;
+  string vault_id = 2;
+  // How many items carry changes no backup holds. Absent when the core cannot count them
+  // truthfully; the screen then says "Some changes".
+  optional uint64 items = 3;
+  UnsentConsent consent = 4;
+  // When the backup that would replace this phone's copy was taken, for the line that says it
+  // does not include the changes.
+  int64 taken_at_ms = 5;
 }
 
 message RestoreConsent {
@@ -547,6 +574,10 @@ message RestoreResponse {
   // `RestoreRequest.confirm_unproven` goes ahead.
   repeated UnprovenNewest unproven_newest = 7;
   repeated GatewayToken credentials_to_store = 8;
+  // A PHONE ANOTHER PHONE TOOK THE VAULT FROM, HOLDING CHANGES NO BACKUP HAS (#1301): the restore
+  // claims nothing and replaces nothing; `vaults` is empty. A second restore carrying the entry's
+  // `consent` in `replace_unsent` goes ahead.
+  repeated UnsentLocal unsent_local = 9;
 }
 
 // The newest backup this restore could read for a vault it cannot prove is the newest.

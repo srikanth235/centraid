@@ -34,6 +34,7 @@ struct RoomLockupBar: View {
         switch lockup.statusTone {
         case .warning: return StateColor.red.fill
         case .seam: return StateColor.amber.fill
+        case .pending: return Surface.meta
         default: return StateColor.green.fill
         }
     }
@@ -73,7 +74,7 @@ struct RoomLockupBar: View {
     private var text: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(header.title)
-                .centraidType("sheetKey")
+                .kitType(.sheetTitle)
                 .foregroundStyle(Surface.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)

@@ -70,7 +70,10 @@ struct CentraidApp: App {
                     .kitRootTint()
             }
             .kitRootTint()
-            .quickLookPreview(documentPreview.binding)
+            .fullScreenCover(item: documentPreview.binding) { showing in
+                DocumentViewer(showing: showing) { documentPreview.binding.wrappedValue = nil }
+                    .kitRootTint()
+            }
             .onOpenURL { shell.handleOpenURL($0) }
             // THE SWITCHER MASK. Leaving the foreground paints an opaque mask
             // — not cosmetic: the snapshot iOS keeps for the app switcher is
@@ -121,7 +124,7 @@ private struct BackupPlaceView: View {
                         places: (store.navigation?.band.tabs ?? []).map { tab in
                             BandPlace(id: tab.tab, label: tab.label, spoken: tab.spoken, iconKey: tab.iconKey, selected: tab.selected)
                         },
-                        onSelect: { store.selectTab($0) }
+                        onSelect: { shell.selectBandPlace($0) }
                     )
                 }
         }

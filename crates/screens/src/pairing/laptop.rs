@@ -446,7 +446,7 @@ impl Laptop {
             // A BARRED REFUSAL IS ITS NOTICE ALONE: the instruction to paste a
             // code would be asking for what cannot work.
             Phase::Failed if barred => String::new(),
-            Phase::Failed | Phase::Waiting | Phase::Pairing => words::ask(locale),
+            Phase::Failed | Phase::Waiting => words::ask(locale),
             Phase::Paired => self
                 .answer
                 .as_ref()

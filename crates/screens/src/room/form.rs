@@ -79,6 +79,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             suggest: None,
             submit_selector_id: String::new(),
             row: false,
+            compact: false,
         }),
     )
 }
@@ -178,6 +179,8 @@ pub fn choice(
             multiple: false,
             options,
             mark: None,
+            carded: false,
+            tinted: false,
         }),
     )
 }
@@ -317,6 +320,13 @@ impl Field {
         self
     }
 
+    /// The field holds the record's own title, drawn larger and bold.
+    #[must_use]
+    pub fn title(mut self) -> Self {
+        self.0.title = true;
+        self
+    }
+
     /// Return taps `handler` and leaves the keyboard up.
     #[must_use]
     pub fn on_return(mut self, sel: &mut Sel, id: &str, handler: Handler) -> Self {
@@ -357,6 +367,15 @@ impl Field {
             text.row = true;
         }
         self.0.hint = hint.to_owned();
+        self
+    }
+
+    /// A paragraph that starts as one line and grows.
+    #[must_use]
+    pub fn compact(mut self) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.compact = true;
+        }
         self
     }
 
@@ -586,5 +605,35 @@ mod tests {
         assert!(explicit(&mut sel, spec(true, true)).save_enabled);
         assert!(!explicit(&mut sel, spec(false, true)).save_enabled);
         assert!(done(&mut sel, spec(true, false)).save_enabled);
+    }
+
+    #[test]
+    fn only_a_marked_field_is_a_title_and_required_does_not_mark_one() {
+        let mut sel = Sel::new();
+        let mut fields = crate::room::field::Fields::default();
+        let required = text(
+            &mut sel,
+            &mut fields,
+            "name",
+            "Name",
+            wire::RoomTextKind::Line,
+            "",
+            80,
+        )
+        .required()
+        .build();
+        let titled = text(
+            &mut sel,
+            &mut fields,
+            "title",
+            "Title",
+            wire::RoomTextKind::Line,
+            "",
+            80,
+        )
+        .title()
+        .build();
+        assert!(required.required && !required.title);
+        assert!(titled.title);
     }
 }

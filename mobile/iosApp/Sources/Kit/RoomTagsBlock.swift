@@ -6,6 +6,8 @@ struct RoomTagsBlock: View {
     let callbacks: RoomCallbacks
     var inset = true
 
+    @Environment(\.rowInCard) private var inCard
+
     private var onTap: (String) -> Void { callbacks.tap }
 
     var body: some View {
@@ -25,8 +27,9 @@ struct RoomTagsBlock: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tags.a11YLabel)
         .accessibilityIdentifier(tags.selectorID)
-        .padding(.horizontal, inset ? CentraidGeometry.pageMargin : 0)
-        .padding(.vertical, 4)
+        .padding(.horizontal, inCard != .no ? 14 : inset ? CentraidGeometry.pageMargin : 0)
+        .padding(.vertical, inCard != .no ? 8 : 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func chipRow(inline field: Centraid_Core_V1_RoomField?, text: Centraid_Core_V1_RoomText?) -> some View {
@@ -112,36 +115,64 @@ struct RoomTagChip: View {
 struct KitWrapLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
+    var baselineAligned = false
+
+    private struct Item {
+        let size: CGSize
+        let baseline: CGFloat
+    }
+
+    private func item(_ subview: LayoutSubview) -> Item {
+        let size = subview.sizeThatFits(.unspecified)
+        let baseline = baselineAligned ? subview.dimensions(in: ProposedViewSize(size))[.firstTextBaseline] : 0
+        return Item(size: size, baseline: baseline)
+    }
+
+    private func lineSize(_ items: [Item]) -> (ascent: CGFloat, height: CGFloat) {
+        guard baselineAligned else { return (0, items.map(\.size.height).max() ?? 0) }
+        let ascent = items.map(\.baseline).max() ?? 0
+        let descent = items.map { $0.size.height - $0.baseline }.max() ?? 0
+        return (ascent, ascent + descent)
+    }
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [[(index: Int, item: Item)]] {
+        var rows: [[(index: Int, item: Item)]] = [[]]
+        var x: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let measured = item(subview)
+            if x > 0, x + measured.size.width > width {
+                rows.append([])
+                x = 0
+            }
+            rows[rows.count - 1].append((index, measured))
+            x += measured.size.width + spacing
+        }
+        return rows
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                y += lineHeight + lineSpacing
-                x = 0
-                lineHeight = 0
-            }
-            x += size.width + spacing
-            widest = max(widest, x - spacing)
-            lineHeight = max(lineHeight, size.height)
+        var widest: CGFloat = 0, height: CGFloat = 0
+        for (row, line) in lines(subviews, width: width).enumerated() {
+            if line.isEmpty { continue }
+            height += (row > 0 ? lineSpacing : 0) + lineSize(line.map(\.item)).height
+            widest = max(widest, line.map(\.item.size.width).reduce(0, +) + spacing * CGFloat(line.count - 1))
         }
-        return CGSize(width: proposal.width ?? widest, height: y + lineHeight)
+        return CGSize(width: proposal.width ?? widest, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                y += lineHeight + lineSpacing
-                x = bounds.minX
-                lineHeight = 0
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            if line.isEmpty { continue }
+            let measure = lineSize(line.map(\.item))
+            var x = bounds.minX
+            for (index, measured) in line {
+                let top = baselineAligned ? measure.ascent - measured.baseline : 0
+                subviews[index].place(at: CGPoint(x: x, y: y + top), proposal: ProposedViewSize(measured.size))
+                x += measured.size.width + spacing
             }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+            y += measure.height + lineSpacing
         }
     }
 }
@@ -152,13 +183,19 @@ struct RoomNoticeBlock: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            CentraidIconView(iconKey: notice.icon, tint: .white, size: 18)
-                .frame(width: 36, height: 36)
-                .background(
-                    AppAccent(notice.appID).fill,
-                    in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
-                )
-                .accessibilityHidden(true)
+            Group {
+                if notice.icon.isEmpty {
+                    Color.clear
+                } else {
+                    CentraidIconView(iconKey: notice.icon, tint: .white, size: 18)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(
+                AppAccent(notice.appID).fill,
+                in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+            )
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 if !notice.source.isEmpty {
                     Text(notice.source)
@@ -166,8 +203,7 @@ struct RoomNoticeBlock: View {
                         .foregroundStyle(Surface.meta)
                 }
                 Text(notice.title)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .foregroundStyle(Surface.ink)
                 if !notice.body.isEmpty {
                     Text(notice.body)
@@ -179,7 +215,8 @@ struct RoomNoticeBlock: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .kitCard()
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(notice.selectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -206,6 +243,8 @@ private struct RoomInlineTagField: View {
             bare: true,
             onTap: callbacks.tap
         )
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled(true)
         .frame(width: 168)
         .padding(.horizontal, 4)
         .accessibilityIdentifier("tag-field-input")
@@ -221,6 +260,8 @@ private struct RoomTagInput: View {
 
     var body: some View {
         RoomFieldView(field: field, callbacks: callbacks)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
             .padding(.horizontal, -CentraidGeometry.pageMargin)
             .accessibilityIdentifier("tag-field-input")
             .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))

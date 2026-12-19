@@ -25,7 +25,7 @@ public enum KitWords {
     public static let CLEAR_SEARCH = "Clear search"
     public static let CLOSE_SEARCH = "Close search"
     public static let CONTACTS_LABEL = "Contacts"
-    public static let CORE_REQUEST_FAILED = "Couldn't reach your vault. Try again."
+    public static let CORE_REQUEST_FAILED = "Couldn’t reach your vault. Try again."
     public static let DELETE = "Delete"
     public static let DETAILS = "Details"
     public static let DISMISS = "Dismiss"
@@ -39,7 +39,7 @@ public enum KitWords {
     public static let HEALTH_CONNECT_RATIONALE_TITLE = "Health Connect"
     public static let HEALTH_CONNECT_RATIONALE_CONTINUE = "Continue"
     public static let HEALTH_LABEL = "Health"
-    public static let FOLLOW_HEALTH_NOTE = "Connect your phone's health data to read it here."
+    public static let FOLLOW_HEALTH_NOTE = "Connect your phone’s health data to read it here."
     public static let JUMP_TO_LETTER = "Jump to letter"
     public static let LOADING_MORE = "Loading more"
     public static let NEXT = "Next"
@@ -79,6 +79,10 @@ public enum KitWords {
     public static let SEARCH = "Search"
     public static let SELECT = "Select"
     public static let SELECTION_LIMIT = "Select no more than 500 items at once."
+    public static let SHARE = "Share"
+    public static let VIEWER_CANT_DRAW = "Centraid can't show this kind of file yet. Share it to open it in another app."
+    public static let VIEWER_UNREADABLE = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public static let VIEWER_CUT = "Only the start is shown. Share the file to get all of it."
     public static let SHARE_IN_FAILED_ONE = "1 shared item could not be added."
     public static let SHOW_MORE = "Show more"
     public static let SNOOZE = "Snooze"
@@ -87,13 +91,13 @@ public enum KitWords {
     public static let TRASH_RESTORE = "Restore"
     public static let UNFLAG = "Unflag"
     public static let WIDGET_HEALTH = "Health"
-    public static let WIDGET_HEALTH_DESCRIPTION = "Today's steps, sleep and activity."
+    public static let WIDGET_HEALTH_DESCRIPTION = "Today’s steps, sleep and activity."
     public static let WIDGET_REMINDERS = "Reminders"
-    public static let WIDGET_REMINDERS_DESCRIPTION = "Today's reminders."
+    public static let WIDGET_REMINDERS_DESCRIPTION = "Today’s reminders."
     public static let WIDGET_TODAY = "Today"
-    public static let WIDGET_UP_NEXT_DESCRIPTION = "Today's events and reminders."
+    public static let WIDGET_UP_NEXT_DESCRIPTION = "Today’s events and reminders."
     public static let VAULT_DAMAGED_TITLE = "Vault damaged"
-    public static let VAULT_DAMAGED_LINE = "This phone's vault is damaged. No new backup is made."
+    public static let VAULT_DAMAGED_LINE = "This phone’s vault is damaged. No new backup is made."
     public static let VAULT_DAMAGED_SAFE = "The backups already on your backup devices are untouched."
     public static let VAULT_DAMAGED_RESTORE = "Restore my vault"
 
@@ -146,6 +150,10 @@ public enum KitWords {
 
     public static func photoCounter(index: String, count: String) -> String {
         "{index} of {count}".replacingOccurrences(of: "{index}", with: index).replacingOccurrences(of: "{count}", with: count)
+    }
+
+    public static func pageOf(n: String, m: String) -> String {
+        "Page {n} of {m}".replacingOccurrences(of: "{n}", with: n).replacingOccurrences(of: "{m}", with: m)
     }
 
     public static func shareInFailed(count: Int) -> String {

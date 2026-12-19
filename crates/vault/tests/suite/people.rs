@@ -730,7 +730,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
             &[&id]
         ),
         format!(
-            "touch|Met up|{}|{}|coffee|met-up",
+            "touch|Met up|{}|{}|coffee|met up",
             centraid_vault::time::recurrence::parse_instant_ms("2026-02-01T10:00:00.000Z").unwrap(),
             centraid_vault::time::recurrence::parse_instant_ms("2026-02-01T11:30:00.000Z").unwrap()
         ),

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomCheck
@@ -29,6 +30,7 @@ import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomDot
+import centraid.core.v1.RoomEmpty
 import centraid.core.v1.RoomFailed
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomKind
@@ -46,6 +48,7 @@ import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSearch
+import centraid.core.v1.RoomStatusLine
 import dev.centraid.android.R
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.centraidResource
@@ -272,7 +275,7 @@ class RoomInteractionParityTest {
         rule.setContent {
             CentraidTheme(dark = false) { RoomSearchSlot(search, {}, {}, hintsBelow = home.value) }
         }
-        rule.onNodeWithTag("search-clear").assertDoesNotExist()
+        rule.onNodeWithTag("search-clear").assertExists()
         rule.onNodeWithTag("close").assertIsDisplayed()
         for (below in listOf(true, false)) {
             rule.runOnIdle { home.value = below }
@@ -280,5 +283,43 @@ class RoomInteractionParityTest {
             val hint = rule.onNodeWithTag("search-corrected").fetchSemanticsNode().boundsInRoot
             assertTrue(if (below) hint.top >= query.bottom else hint.bottom <= query.top)
         }
+    }
+
+    @Test
+    fun anEmptyStateReadsTitleThenBodyThenActionThenHint() {
+        val taps = mutableListOf<String>()
+        val empty = RoomEmpty(
+            title = "Calendar access is off.",
+            body = "Turn it on in Settings.",
+            action = RoomAction(selector_id = "settings", label = "Open Settings", enabled = true),
+            hint = "Or tap + to add one.",
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomEmptyBlock(empty, taps::add) } }
+        val top = { text: String -> rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top }
+        assertTrue(top("Calendar access is off.") < top("Turn it on in Settings."))
+        assertTrue(top("Turn it on in Settings.") < top("Open Settings"))
+        assertTrue(top("Open Settings") < top("Or tap + to add one."))
+        rule.onNodeWithTag("settings").performClick()
+        assertEquals(listOf("settings"), taps)
+    }
+
+    @Test
+    fun aRefusedStatusLineStaysInInkAndNamesNoGlyph() {
+        val line = RoomStatusLine(sentence = "Could not move it. Try again.", refused = true)
+        rule.setContent { CentraidTheme(dark = false) { RoomStatusLineSlot(line, {}) } }
+        rule.onNodeWithText("Could not move it. Try again.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFailedReadOffersTryAgainInsideItsNotice() {
+        val taps = mutableListOf<String>()
+        val room = Room(
+            kind = RoomKind.ROOM_KIND_SHEET,
+            failed = RoomFailed(sentence = "Couldn’t read this.", retry_selector_id = "retry"),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room, taps::add, {}, inlineSheet = true) } }
+        rule.onNodeWithTag("kit-failure").assertIsDisplayed()
+        rule.onNodeWithTag("kit-retry").performClick()
+        assertEquals(listOf("retry"), taps)
     }
 }

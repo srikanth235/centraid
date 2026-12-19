@@ -159,7 +159,7 @@ fn presentation(item: LockerType, key: FieldKey) -> (&'static str, &'static str)
         SortCode => ("Account", "Sort code or routing number"),
         State => ("", "State or province"),
         Tier => ("Membership", "Tier"),
-        Url => ("", "Website"),
+        Url => ("", "Address"),
         User => ("Host", "User"),
         Username => ("", "Username"),
         ValidFrom => ("", "Valid from"),

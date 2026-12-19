@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +26,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.style.TextDecoration
+import centraid.core.v1.RoomRichLine
+import centraid.core.v1.RoomRichSpanKind
 import dev.centraid.android.theme.centraidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -305,12 +311,13 @@ internal fun NoteEditorCanvas(
     val accentTint = mention.tint ?: mention.wash(centraidDark())
     val surfaceFill = Surface.fill
 
-    val markdownTransformation = remember(inkColor, metaColor, accentText, accentTint, surfaceFill, caretRange) {
+    val defaultChip = remember(accentText, accentTint) { NoteChipPaint(accentText, accentTint) }
+    val chipPaints = noteChipPaints(editor.rich, defaultChip)
+    val markdownTransformation = remember(inkColor, metaColor, chipPaints, surfaceFill, caretRange) {
         MarkdownHighlightTransformation(
             ink = inkColor,
             meta = metaColor,
-            accentText = accentText,
-            accentTint = accentTint,
+            chips = chipPaints,
             codeBg = surfaceFill,
             caret = caretRange,
         )
@@ -348,6 +355,7 @@ internal fun NoteEditorCanvas(
                                 .semantics { heading() },
                         )
                     }
+                    NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
                     else KitText(editor.body, KitType.Row, Surface.ink)
@@ -375,6 +383,7 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
+                    NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
                         Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
@@ -414,6 +423,11 @@ internal fun NoteEditorCanvas(
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .notePills(
+                                        markup = bodyMarkup,
+                                        layout = { bodyLayout },
+                                        paints = chipPaints,
+                                    )
                                     .noteCheckBoxes(
                                         markup = bodyMarkup,
                                         layout = { bodyLayout },
@@ -600,7 +614,12 @@ private fun NoteFormattingBar(
         val kind = action.selector_id.substringAfterLast('/')
         if (kind == "style") {
             Box {
-                KeyboardKey(action.icon, action.label, "$selectorId-fmt-style") { styles = true }
+                KeyboardKey(
+                    action.icon,
+                    action.label,
+                    "$selectorId-fmt-style",
+                    glyph = { KitText("Aa", KitType.Key, Surface.ink, maxLines = 1) },
+                ) { styles = true }
                 KitMenu(expanded = styles, onDismissRequest = { styles = false }) {
                     listOf(
                         MarkdownFormatAction.HEADING,
@@ -629,7 +648,7 @@ private fun NoteFormattingBar(
     }
 }
 
-/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 44 dp icon keys just above the keyboard, ending with the key that hides it. The screen chooses the actions. */
+/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 48 dp icon keys just above the keyboard; the keys scroll sideways and the key that hides it stays pinned at the end. The screen chooses the actions. */
 @Composable
 internal fun KeyboardToolbar(
     actions: List<RoomAction>,
@@ -642,16 +661,24 @@ internal fun KeyboardToolbar(
         Row(
             Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
                 .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            actions.forEach { key(it) }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val width = maxWidth
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).widthIn(min = width),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions.forEach { key(it) }
+                }
+            }
             KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
         }
     }
 }
 
-/** One key of the keyboard toolbar: an 18 dp glyph in a 44 dp target, in the accent when `selected`. */
+/** One key of the keyboard toolbar: an 18 dp glyph in a 48 dp target, in the accent when `selected`. */
 @Composable
 internal fun KeyboardKey(
     iconKey: String,
@@ -659,11 +686,12 @@ internal fun KeyboardKey(
     tag: String,
     selected: Boolean = false,
     enabled: Boolean = true,
+    glyph: (@Composable () -> Unit)? = null,
     onPress: () -> Unit,
 ) {
     Box(
         Modifier
-            .size(KitGeometry.ROW_MIN)
+            .size(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onPress)
             .testTag(tag)
@@ -674,7 +702,8 @@ internal fun KeyboardKey(
             },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = iconKey, tint = if (selected) appAccent().fill else Surface.ink, size = 18.dp)
+        if (glyph != null) glyph()
+        else CentraidIcon(iconKey = iconKey, tint = if (selected) appAccent().fill else Surface.ink, size = 18.dp)
     }
 }
 
@@ -736,6 +765,19 @@ private fun NoteEditorContext(chips: List<RoomChip>) {
 }
 
 @Composable
+private fun NoteByline(byline: String, starred: Boolean) {
+    if (byline.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().testTag("note-byline"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (starred) CentraidIcon("Star", tint = appAccent("notes").text, size = 14.dp)
+        KitText(byline, KitType.Meta, Surface.meta)
+    }
+}
+
+@Composable
 private fun NoteEditorTags(tags: RoomTags?, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
     if (tags != null) RoomTagsBlock(tags, onTap, onChange, Modifier.testTag("note-editor-tags"), inset = false)
 }
@@ -743,8 +785,7 @@ private fun NoteEditorTags(tags: RoomTags?, onTap: (String) -> Unit, onChange: (
 internal class MarkdownHighlightTransformation(
     private val ink: Color,
     private val meta: Color,
-    private val accentText: Color,
-    private val accentTint: Color,
+    private val chips: NoteChipPaints,
     private val codeBg: Color,
     private val caret: IntRange,
 ) : VisualTransformation {
@@ -761,11 +802,11 @@ internal class MarkdownHighlightTransformation(
                 if (NOTE_HEADING.matchesAt(line, 0)) {
                     span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
                 } else if (line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
-                    span(SpanStyle(color = meta), lineStart + 6, lineEnd)
+                    span(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), lineStart + 6, lineEnd)
                 }
                 lineStart = lineEnd + 1
             }
-            applyMarkdownSpans(raw, accentText, accentTint, codeBg) { style, from, until -> span(style, from, until) }
+            applyMarkdownSpans(raw, chips, codeBg) { style, from, until -> span(style, from, until) }
         }
         return TransformedText(styled, markup)
     }
@@ -773,13 +814,12 @@ internal class MarkdownHighlightTransformation(
 
 private fun AnnotatedString.Builder.applyMarkdownSpans(
     raw: String,
-    accentText: Color,
-    accentTint: Color,
+    chips: NoteChipPaints,
     codeBg: Color,
     place: (SpanStyle, Int, Int) -> Unit = { style, from, until -> addStyle(style, from, until) },
 ) {
     mentionSpans(raw).forEach { range ->
-        place(mentionStyle(accentText, accentTint), range.first, range.last + 1)
+        place(SpanStyle(color = chips.of(raw, range).text, fontWeight = FontWeight.SemiBold), range.first, range.last + 1)
     }
     NOTE_BOLD.findAll(raw).forEach { match ->
         place(SpanStyle(fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
@@ -789,6 +829,80 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     }
     NOTE_CODE.findAll(raw).forEach { match ->
         place(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg), match.range.first, match.range.last + 1)
+    }
+}
+
+internal class NoteChipPaint(val text: Color, val fill: Color)
+
+/** What colour a chip in the note's words wears: its kind's, from the rendered spans the core sent, else a mention's. */
+internal class NoteChipPaints(private val byTitle: Map<String, NoteChipPaint>, private val fallback: NoteChipPaint) {
+    fun of(raw: String, range: IntRange): NoteChipPaint {
+        val token = raw.substring(range.first, range.last + 1)
+        val title = if (token.startsWith("[[") && token.endsWith("]]")) token.substring(2, token.length - 2) else token
+        return byTitle[title] ?: fallback
+    }
+
+    override fun equals(other: Any?) = other is NoteChipPaints && other.byTitle === byTitle && other.fallback === fallback
+    override fun hashCode() = System.identityHashCode(byTitle) * 31 + System.identityHashCode(fallback)
+}
+
+@Composable
+private fun noteChipPaints(rich: List<RoomRichLine>, fallback: NoteChipPaint): NoteChipPaints {
+    val dark = centraidDark()
+    val red = StateColor.Red
+    val meta = Surface.meta
+    val fill = Surface.fill
+    val redText = red.text
+    val redTint = red.tint
+    val kinds = rich.flatMap { it.spans }.filter {
+        it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_LINK || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION ||
+            it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MISSING || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_TRASHED
+    }
+    val hues = kinds.associate { it.text to appAccent(it.hue_key) }
+    return remember(kinds, hues, dark, redText, redTint, meta, fill, fallback) {
+        NoteChipPaints(
+            kinds.associate { span ->
+                span.text to when {
+                    span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MISSING -> NoteChipPaint(redText, redTint)
+                    span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_TRASHED -> NoteChipPaint(meta, fill)
+                    span.hue_key.isEmpty() -> NoteChipPaint(Color.Unspecified, fill)
+                    else -> hues.getValue(span.text).let { accent -> NoteChipPaint(accent.text, accent.tint ?: accent.wash(dark)) }
+                }
+            }.mapValues { (_, paint) -> if (paint.text == Color.Unspecified) NoteChipPaint(fallback.text, paint.fill) else paint },
+            fallback,
+        )
+    }
+}
+
+/** The rounded pill behind each mention, link and tag, drawn from the laid-out text. */
+private fun Modifier.notePills(
+    markup: NoteMarkup,
+    layout: () -> TextLayoutResult?,
+    paints: NoteChipPaints,
+): Modifier = drawBehind {
+    val result = layout() ?: return@drawBehind
+    val length = result.layoutInput.text.length
+    val padX = 3.dp.toPx()
+    val padY = 1.dp.toPx()
+    val radius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx())
+    mentionSpans(markup.raw).forEach { range ->
+        val start = markup.originalToTransformed(range.first).coerceIn(0, length)
+        val end = markup.originalToTransformed(range.last + 1).coerceIn(0, length)
+        if (end <= start) return@forEach
+        val fill = paints.of(markup.raw, range).fill
+        for (line in result.getLineForOffset(start)..result.getLineForOffset(end - 1)) {
+            val from = maxOf(start, result.getLineStart(line))
+            val until = minOf(end, result.getLineEnd(line))
+            if (until <= from) continue
+            val left = result.getBoundingBox(from).left
+            val right = result.getBoundingBox(until - 1).right
+            drawRoundRect(
+                color = fill,
+                topLeft = androidx.compose.ui.geometry.Offset(left - padX, result.getLineTop(line) - padY),
+                size = androidx.compose.ui.geometry.Size(right - left + padX * 2, result.getLineBottom(line) - result.getLineTop(line) + padY * 2),
+                cornerRadius = radius,
+            )
+        }
     }
 }
 

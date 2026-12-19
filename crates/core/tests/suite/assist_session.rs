@@ -166,7 +166,7 @@ fn statements_run(handle: &centraid_core::Handle) -> usize {
             }
         }),
     );
-    let _ = centraid_core::assist::starters::starters(&connection, NOW, "UTC");
+    let _ = centraid_core::assist::starters::starters(&connection, NOW, "UTC", false);
     let _ = connection.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>);
     seen.load(Ordering::Relaxed)
 }

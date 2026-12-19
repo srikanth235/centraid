@@ -306,6 +306,27 @@ impl DeviceState {
         )?))
     }
 
+    /// How many items carry changes written after write `since`, up to the vault's `vault_writes`
+    /// commits: the entities this ledger saw touched by a later commit. `None` when the ledger
+    /// cannot itemize that span: it has not caught up with the vault, a reconcile since then lost
+    /// which items changed, or the items it names do not account for the later commits.
+    pub fn items_changed_since(&self, since: u64, vault_writes: u64) -> Result<Option<u64>> {
+        let (applied, floor): (i64, i64) = self.connection.query_row(
+            "SELECT applied_vault_writes, reconciled_writes_floor FROM sync_meta WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if unsigned(applied) != vault_writes || unsigned(floor) > since || vault_writes <= since {
+            return Ok(None);
+        }
+        let items: i64 = self.connection.query_row(
+            "SELECT count(*) FROM entity_backup_edit WHERE writes > ?1",
+            [signed(since)],
+            |r| r.get(0),
+        )?;
+        Ok((items > 0).then(|| unsigned(items)))
+    }
+
     pub fn apply_backup_delta(&self, delta: &CommitBackupDelta) -> Result<()> {
         let tx = self.connection.unchecked_transaction()?;
         let applied: i64 = tx.query_row(

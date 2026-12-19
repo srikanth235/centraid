@@ -36,7 +36,8 @@ pub fn watches(table: &str) -> bool {
     WATCHED.contains(&table)
 }
 
-/// What a shell last said of the phone it runs on: its pending cap, its zone, its locale.
+/// What a shell last said of the phone it runs on: its pending cap, its zone, its locale and
+/// whether it keeps 12-hour time.
 ///
 /// A fact of the phone, not of a vault, so a shelf's door and every vault core it opens share
 /// one: a vault opened or brought to the front after the shell spoke reads its day in that zone.
@@ -47,6 +48,7 @@ struct Phone {
     cap: usize,
     zone: String,
     locale: String,
+    twelve: bool,
 }
 
 impl Default for Said {
@@ -55,6 +57,7 @@ impl Default for Said {
             cap: DEFAULT_PENDING_CAP,
             zone: "UTC".to_owned(),
             locale: String::new(),
+            twelve: false,
         })))
     }
 }
@@ -149,6 +152,23 @@ impl Scheduler {
         self.said.lock().zone.clone()
     }
 
+    /// Whether the phone keeps 12-hour time, as it last said (`Environment.hour_cycle_12`): the
+    /// one answer every room, widget and notification words a time by.
+    #[must_use]
+    pub fn hour_cycle_12(&self) -> bool {
+        self.said.lock().twelve
+    }
+
+    /// The phone's 12 or 24 hour setting, as the shell reports it. True when it changed, and the
+    /// next set is then whole again.
+    pub fn hear_hour_cycle(&self, twelve: bool) -> bool {
+        let changed = std::mem::replace(&mut self.said.lock().twelve, twelve) != twelve;
+        if changed {
+            self.lock().last = None;
+        }
+        changed
+    }
+
     /// Show details on or off (the Settings row): a banner says only that one is due when off.
     pub fn set_details(&self, shown: bool) {
         self.lock().details = shown;
@@ -208,9 +228,9 @@ impl Scheduler {
         now_ms: i64,
         words: &dyn Words,
     ) -> Result<Option<wire::ScheduleNotifications>> {
-        let (zone, cap) = {
+        let (zone, cap, twelve) = {
             let phone = self.said.lock();
-            (phone.zone.clone(), phone.cap)
+            (phone.zone.clone(), phone.cap, phone.twelve)
         };
         let mut state = self.lock();
         let extras: Vec<Extra> = {
@@ -235,6 +255,7 @@ impl Scheduler {
                 now_ms,
                 owner_vault_id,
                 zone: &zone,
+                twelve,
                 cap,
                 details: state.details,
                 words,

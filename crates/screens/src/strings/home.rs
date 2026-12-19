@@ -16,7 +16,7 @@ catalog! {
     plain first_launch_apps_title = ("Apps, on this phone", "Apps, on this phone");
     plain first_launch_apps_body = ("Photos, notes, documents, money and more, with no account to make.", "Photos, notes, documents, money and more, with no account to make.");
     plain first_launch_backups_title = ("Backups, encrypted", "Backups, encrypted");
-    plain first_launch_backups_body = ("Pair a backup device. It keeps a copy it can't open.", "Pair a backup device. It keeps a copy it can't open.");
+    plain first_launch_backups_body = ("Pair a backup device. It keeps a copy it can’t open.", "Pair a backup device. It keeps a copy it can’t open.");
     plain first_launch_chat_title = ("Chat, kept private", "Chat, kept private");
     plain first_launch_chat_body = ("Ask about your own things. It never leaves this phone.", "Ask about your own things. It never leaves this phone.");
     plain first_launch_data_title = ("Data, always yours", "Data, always yours");
@@ -117,7 +117,7 @@ catalog! {
     plain tile_empty_people = ("Connect your contacts", "Connect your contacts");
     plain tile_photos_refused = ("Photo access is off · Open Settings", "Photo access is off · Open Settings");
     plain tile_calendar_refused = ("Calendar access is off · Open Settings", "Calendar access is off · Open Settings");
-    plain tile_contacts_refused = ("Contacts access is off · Open Settings", "Contacts access is off · Open Settings");
+    plain tile_contacts_refused = ("Contacts off · Open Settings", "Contacts off · Open Settings");
     plain tile_reminders_refused = ("Reminders access is off · Open Settings", "Reminders access is off · Open Settings");
     plain tile_empty_photos = ("Connect your photos", "Connect your photos");
     plain open_app = ("Open {name}", "Open {name}");
@@ -163,7 +163,7 @@ catalog! {
     plain locker_step_one = ("Step 1 of 2", "Step 1 of 2");
     plain locker_step_one_title = ("Your passwords and secure notes", "Your passwords and secure notes");
     plain locker_step_one_body = ("Locker opens with your face or your passcode, every time.", "Locker opens with your face or your passcode, every time.");
-    plain locker_step_one_action = ("Confirm it's you", "Confirm it's you");
+    plain locker_step_one_action = ("Confirm it’s you", "Confirm it’s you");
     plain locker_step_two = ("Step 2 of 2", "Step 2 of 2");
     plain locker_step_two_title = ("Add your first item.", "Add your first item.");
     plain locker_step_two_body = ("A password, a card, a Wi\u{2011}Fi network or a code.", "A password, a card, a Wi\u{2011}Fi network or a code.");

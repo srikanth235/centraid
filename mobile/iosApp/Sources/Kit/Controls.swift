@@ -88,11 +88,13 @@ struct KitIconKey: View {
 // MARK: - Link
 
 /// A VERB THAT READS AS WORDS: the `link` ink, no plate. `dense` is the
-/// in-row size (`annotLabelOn`); standing alone it is `smallStrong`. The
+/// in-row size (`annotLabelOn`); standing alone it is `rung`. The
 /// target is 44 either way — a small word is not a small target.
 struct KitLink: View {
     let label: String
     var dense: Bool = false
+    /// The rung a link standing alone is drawn in: an inline action, or a key under a form's Save.
+    var rung: KitType = .action
     /// A link that wears the surrounding page's colour (the words pages' ink) instead of the link blue.
     var tint: Color? = nil
     var identifier: String = ""
@@ -107,7 +109,7 @@ struct KitLink: View {
         let ink = tint ?? Surface.ink
         Button(action: action) {
             Text(label)
-                .centraidType(dense ? "annotLabelOn" : "smallStrong")
+                .centraidType(dense ? "annotLabelOn" : rung.role)
                 .foregroundStyle(enabled ? ink : Theme.color("textDisabled", scheme))
                 .frame(maxWidth: fillsRow ? .infinity : nil, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .contentShape(Rectangle())
@@ -222,12 +224,14 @@ struct KitSegmented<Key: Hashable>: View {
     let selected: Key
     var identifier: String = ""
     var fills = false
+    var tinted = false
     /// The id a segment carries after the track's own: the label, lower-cased, unless the caller
     /// has a stabler word (a machine key).
     var segmentID: (Key, String) -> String = { _, label in label.lowercased() }
     let onSelect: (Key) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appAccent) private var accent
 
     private var stacked: Bool { fills && dynamicTypeSize >= Theme.reflowSize }
 
@@ -260,9 +264,9 @@ struct KitSegmented<Key: Hashable>: View {
             Text(label)
                 .kitType(.row)
                 .kitStrong(active)
-                .foregroundStyle(active ? Surface.ink : Surface.body)
-                .lineLimit(fills ? 2 : 1)
-                .modifier(HoldWhenSharing(holds: !fills))
+                .foregroundStyle(active ? (tinted ? accent.text : Surface.ink) : Surface.body)
+                .lineLimit(fills && !stacked ? 2 : 1)
+                .modifier(HoldWhenSharing(holds: !fills || stacked))
                 .multilineTextAlignment(.center)
                 // ONE SIZE FOR EVERY SEGMENT (#1202): a track that fills gives each the same width
                 // and a slim pad, and a label never shrinks alone ("6 months" came out smaller).
@@ -376,19 +380,48 @@ struct KitCheckBox: View {
 
 // MARK: - Switch
 
-private struct KitToggleStyle: ViewModifier {
-    @Environment(\.appAccent) private var accent
+/// THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
+/// card) when off. The knob is the on-accent colour on the ink and white on the grey. VoiceOver still reads a switch.
+private struct KitSwitchStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func body(content: Content) -> some View {
-        content.tint(accent.fill)
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        let track = on
+            ? AppAccent.shell.fill
+            : Theme.color(scheme == .dark ? "textFaint" : "textGhost", scheme)
+        return HStack(spacing: 12) {
+            configuration.label
+            Spacer(minLength: 8)
+            Button { configuration.isOn.toggle() } label: {
+                Capsule()
+                    .fill(track)
+                    .frame(width: 50, height: 30)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle().fill(on ? AppAccent.shell.onFill : Color.white).frame(width: 26, height: 26).padding(2)
+                    }
+                    .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: on)
+            }
+            .buttonStyle(.plain)
+            .opacity(enabled ? 1 : 0.4)
+            .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if enabled { configuration.isOn.toggle() } }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
     }
 }
 
 extension View {
-    /// A SWITCH IN THE APP'S COLOUR WHEN ON, as every board draws it (the Money carry switch is navy,
-    /// the Photos one magenta). The system switch's green is nobody's palette.
+    /// The board's switch: ink when on, a clear grey when off.
     func kitToggle() -> some View {
-        modifier(KitToggleStyle())
+        toggleStyle(KitSwitchStyle())
     }
 }
 
@@ -418,19 +451,20 @@ struct ToolbarVerb: View {
     var identifier: String = ""
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
         Button(action: action) {
             Text(label)
+                .kitType(.action)
+                .foregroundStyle(Surface.ink)
+                .lineLimit(1)
+                .headerKeyPlate(words: true)
         }
-            .tint(Theme.color("text", scheme))
-            .accessibilityIdentifier(identifier)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 }
 
-/// A GLYPH IN THE NAVIGATION BAR: 18, `text`, no frame and no style — the bar
-/// gives it its target and its glass.
+/// A GLYPH IN THE NAVIGATION BAR: 18, `text`, on the header key's plate.
 struct ToolbarIcon: View {
     let iconKey: String
     let label: String
@@ -440,21 +474,74 @@ struct ToolbarIcon: View {
     var body: some View {
         Button(action: action) {
             ToolbarIconFace(iconKey: iconKey)
+                .headerKeyPlate()
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
-        .headerKeyTarget()
+    }
+}
+
+/// THE HEADER KEY'S PLATE, as every board draws it: the card's white, one hairline, no shadow, 44 pt
+/// tall and round (a pill when it carries words). The bar's own glass is switched off for these
+/// items (`withoutSharedGlass`), so this is the whole key. Over a photograph the band's plate
+/// stands in its place.
+private struct HeaderKeyPlate: ViewModifier {
+    let words: Bool
+    @Environment(\.overMedia) private var overMedia
+
+    func body(content: Content) -> some View {
+        if overMedia {
+            content.mediaKeyPlate(words: words)
+        } else {
+            content
+                .padding(.leading, words ? 10 : 0)
+                .padding(.trailing, words ? 14 : 0)
+                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                .background(Capsule().fill(Surface.card))
+                .overlay(Capsule().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                .contentShape(Capsule())
+        }
+    }
+}
+
+private struct MediaPlateWhenOver: ViewModifier {
+    @Environment(\.overMedia) private var overMedia
+
+    func body(content: Content) -> some View {
+        if overMedia { content.mediaKeyPlate() } else { content }
     }
 }
 
 extension View {
+    /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
+    func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
 
-    /// A HEADER KEY IS A 44 PT TARGET (#1202, S13): the bar's keys laid out 36 to 42 pt (the funnel, the
-    /// filled key, the "…" menus), and the frame is what is measured. Applied to the key itself, outside
-    /// its label, so the glass the bar draws around it keeps the size it has.
-    func headerKeyTarget() -> some View {
-        frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-            .contentShape(Rectangle())
+    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
+    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
+    /// room's own scheme (the caller sets it), reads on any photo. The one place that plate is drawn.
+    func mediaKeyPlate(words: Bool = false) -> some View {
+        padding(.horizontal, words ? 8 : 0)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .bandGround(Capsule(), interactive: true)
+    }
+
+    /// The key's face on its plate (see `HeaderKeyPlate`); `words` gives a label the pill's padding.
+    func headerKeyPlate(words: Bool = false) -> some View {
+        modifier(HeaderKeyPlate(words: words))
+    }
+}
+
+extension ToolbarContent {
+    /// THE BAR DRAWS NO GLASS BEHIND THIS ITEM (iOS 26): the key is its own plate, so the board's
+    /// white and hairline show and the system adds no shadow of its own.
+    @ToolbarContentBuilder
+    func withoutSharedGlass() -> some ToolbarContent {
+        if #available(iOS 26, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
     }
 }
 
@@ -638,15 +725,31 @@ struct KitKeyboardToolbar<Key: View>: View {
     var hideIdentifier = "keyboard-hide"
     @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
 
+    private var hide: some View {
+        KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                if index > 0 { Spacer() }
-                key(action)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                    if index > 0 { Spacer(minLength: 0) }
+                    key(action)
+                }
+                Spacer(minLength: 0)
+                hide
             }
-            if !actions.isEmpty { Spacer() }
-            KitKeyboardKey(iconKey: "ChevronDown", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                            key(action)
+                        }
+                    }
+                }
+                hide
             }
         }
         .padding(.horizontal, 12)

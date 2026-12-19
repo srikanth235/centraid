@@ -1,6 +1,7 @@
 package dev.centraid.android.room
 
 import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.MetaLine
 import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.KitMenuCheck
 import dev.centraid.android.kit.OutlineButton
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -32,7 +34,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,8 +114,6 @@ import dev.centraid.android.kit.ConfirmSheet
 import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.CourtyardLoader
 import dev.centraid.android.kit.CourtyardMarkView
-import dev.centraid.android.kit.CourtyardMoments
-import dev.centraid.android.kit.DoorsOpenMark
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -124,6 +125,7 @@ import dev.centraid.android.R
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import centraid.core.v1.RoomShare
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomActions
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitProgressBar
@@ -141,11 +143,13 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitCard
-import dev.centraid.android.kit.kitSwitchColors
+import dev.centraid.android.kit.KitSwitch
 import dev.centraid.android.kit.kitTextStyle
+import dev.centraid.android.kit.menuOrdered
 import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
+import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidScale
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
@@ -181,7 +185,7 @@ internal fun RoomBlockView(
             modifier.padding(
                 horizontal = when {
                     LocalBlockInCard.current -> 14.dp
-                    block.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || LocalBlockInSection.current -> 0.dp
+                    LocalBlockInSection.current -> 0.dp
                     else -> KitGeometry.GUTTER
                 },
             ),
@@ -216,6 +220,8 @@ internal fun RoomBlockView(
         block.actions != null -> RoomActionsBlock(block.actions!!, onTap, modifier)
         block.tags != null -> RoomTagsBlock(block.tags!!, onTap, onChange, modifier)
         block.notice != null -> RoomNoticeBlock(block.notice!!, modifier)
+        block.banner != null -> RoomBannerBlock(block.banner!!, modifier)
+        block.steps != null -> RoomStepsBlock(block.steps!!, modifier)
         block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
         block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)
     }
@@ -259,19 +265,20 @@ internal fun RoomMarkView(
             val glyph = mark.glyph!!
             val accent = appAccent()
             val hue = glyph.hue_key.takeIf { it.isNotEmpty() }?.let { hueColor(it) }
+            val solid = glyph.filled || !glyph.tinted
             Box(
                 modifier
                     .size(size)
                     .clip(if (glyph.tinted) CircleShape else RoundedCornerShape((size.value * 0.28f).dp))
                     .background(
-                        if (glyph.filled) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
+                        if (solid) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
                     )
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(
                     iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                    tint = if (glyph.filled) Color.White else hue ?: accent.text,
+                    tint = if (solid) Color.White else hue ?: accent.text,
                     size = (size.value * 0.52f).dp,
                 )
             }
@@ -298,10 +305,12 @@ internal fun RoomMarkView(
         }
         mark.initials != null -> {
             val initials = mark.initials!!
-            val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key, initials = true)
-            val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
+            val state = StateColor.entries.firstOrNull { initials.hue_key == "state.${it.name.lowercase()}" }
+            val solid = state != null
+            val hue = if (initials.hue_key.isEmpty() || solid) null else hueColor(initials.hue_key, initials = true)
+            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
-            val letter = appInk ?: hue ?: if (initials.round) Surface.body else Color.White
+            val letter = if (solid) Color.White else appInk ?: hue ?: if (initials.round) Surface.body else Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
             Box(
                 modifier
@@ -395,55 +404,84 @@ internal fun RoomHeroBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    val round = hero.mark?.initials?.round == true
+    val beside = hero.carded && !hero.leading && hero.mark != null
+    Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .testTag("block-hero"),
-        horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 64.dp else 72.dp) }
-        if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
-        if (hero.leading && hero.chips.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
-            }
-        }
-        KitText(hero.title, KitType.Hero, Surface.ink, Modifier.semantics { heading() })
-        val heroLines = when {
-            hero.noun.isEmpty() || hero.carded -> hero.lines
-            hero.lines.isEmpty() -> listOf(hero.noun)
-            else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
-        }
-        heroLines.forEach { line ->
-            KitText(line, KitType.Meta, Surface.body)
-        }
-        if (!hero.leading && hero.chips.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                hero.chips.forEach { chip ->
-                    dev.centraid.android.kit.StatusChipView(chip)
+        if (beside) hero.mark?.let { RoomMarkView(it, onTap, size = 48.dp) }
+        Column(
+            Modifier.weight(1f),
+            horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (round) 96.dp else 72.dp) }
+            if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
+            if (hero.leading && hero.chips.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
                 }
             }
-        }
-        hero.primary?.let { primary ->
-            KitPillButton(
-                label = primary.label,
-                enabled = primary.enabled,
-                testTag = primary.selector_id.ifEmpty { "hero-primary" },
-                onPress = { onTap(primary.selector_id) },
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            val titleRung = if (beside) KitType.Key else KitType.Hero
+            if (hero.starred.isEmpty()) {
+                KitText(hero.title, titleRung, Surface.ink, Modifier.semantics { heading() })
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KitText(hero.title, titleRung, Surface.ink, Modifier.weight(1f, fill = false).semantics { heading() })
+                    CentraidIcon(
+                        "Star",
+                        tint = appAccent().text,
+                        size = 18.dp,
+                        solid = true,
+                        modifier = Modifier.semantics { contentDescription = hero.starred },
+                    )
+                }
+            }
+            val heroLines = when {
+                hero.noun.isEmpty() || hero.carded -> hero.lines
+                hero.lines.isEmpty() -> listOf(hero.noun)
+                else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
+            }
+            heroLines.forEach { line ->
+                KitText(line, KitType.Meta, Surface.body)
+            }
+            if (!hero.leading && hero.chips.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    hero.chips.forEach { chip ->
+                        dev.centraid.android.kit.StatusChipView(chip)
+                    }
+                }
+            }
+            hero.primary?.let { primary ->
+                KitPillButton(
+                    label = primary.label,
+                    enabled = primary.enabled,
+                    testTag = primary.selector_id.ifEmpty { "hero-primary" },
+                    onPress = { onTap(primary.selector_id) },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun RoomSection.headingInk(ordinary: Color): Color =
-    if (tone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else ordinary
+    when (tone) {
+        RoomTone.ROOM_TONE_ALERT -> StateColor.Red.text
+        RoomTone.ROOM_TONE_ACCENT -> appAccent().text
+        else -> ordinary
+    }
 
 /** A section drew the card: a figure inside it keeps off its own card and margins. */
 internal val LocalBlockInCard = compositionLocalOf { false }
@@ -460,24 +498,35 @@ private fun RoomCardSectionBlock(
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
+    val headed = section.heading.isNotEmpty() || section.count_label.isNotEmpty()
     Column(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
             .kitCard()
+            .padding(vertical = if (headed) 0.dp else 8.dp)
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
-        Row(
+        if (headed) Row(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 section.heading,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
+                style = kitTextStyle(KitType.Key),
                 color = section.headingInk(Surface.ink),
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             KitText(section.count_label, KitType.Meta, Surface.meta, Modifier.padding(start = 8.dp))
+            listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
+                KitLink(
+                    label = trailing.label,
+                    onClick = { onTap(trailing.selector_id) },
+                    dense = true,
+                    enabled = trailing.enabled,
+                    modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                )
+            }
         }
         CompositionLocalProvider(LocalBlockInCard provides true) {
             section.blocks.forEachIndexed { index, child ->
@@ -519,7 +568,7 @@ internal fun RoomSectionBlock(
             .fillMaxWidth()
             .padding(
                 horizontal = KitGeometry.GUTTER,
-                vertical = if (noteList) 0.dp else 6.dp,
+                vertical = if (noteList || section.hue_key.isNotEmpty()) 0.dp else 6.dp,
             )
             .then(
                 if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
@@ -532,31 +581,29 @@ internal fun RoomSectionBlock(
             val headline: @Composable (Modifier) -> Unit = { headModifier ->
                 if (section.heading.isNotEmpty()) {
                     if (section.icon.isNotEmpty()) {
-                        CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
+                        CentraidIcon(section.icon, tint = if (section.icon_hue_key.isEmpty()) section.headingInk(Surface.ink) else appAccent(section.icon_hue_key).text, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
                     }
                     when (section.style) {
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> Text(
                             text = section.heading,
-                            style = kitTextStyle(KitType.Section)
-                                .copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Section),
                             color = section.headingInk(Surface.ink),
                             modifier = headModifier.semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
+                            style = kitTextStyle(KitType.Key),
                             color = section.headingInk(Surface.ink),
                             modifier = headModifier.semantics { heading() },
                         )
-                        RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> Text(
-                            section.heading.uppercase(),
-                            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
-                            color = section.headingInk(Surface.meta),
-                            modifier = headModifier.semantics { heading() },
+                        RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> RoomGroupHeading(
+                            section.heading,
+                            headModifier.semantics { heading() },
+                            ink = section.headingInk(Surface.ink),
                         )
                         else -> Text(
                             text = section.heading,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = section.headingInk(if (section.hue_key.isEmpty()) Surface.ink else appAccent(section.hue_key).text),
                             modifier = headModifier.semantics { heading() },
                         )
@@ -569,13 +616,26 @@ internal fun RoomSectionBlock(
                     KitText(section.count_label, rung, Surface.meta, tailModifier.padding(start = if (stacked) 0.dp else 8.dp))
                 }
                 listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
-                    KitLink(
-                        label = trailing.label,
-                        onClick = { onTap(trailing.selector_id) },
-                        dense = true,
-                        enabled = trailing.enabled,
-                        modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
-                    )
+                    if (section.hue_key.isNotEmpty()) {
+                        KitText(
+                            trailing.label,
+                            KitType.Meta,
+                            Surface.meta,
+                            Modifier
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .clickable(enabled = trailing.enabled, role = Role.Button) { onTap(trailing.selector_id) }
+                                .wrapContentHeight(Alignment.CenterVertically)
+                                .testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                        )
+                    } else {
+                        KitLink(
+                            label = trailing.label,
+                            onClick = { onTap(trailing.selector_id) },
+                            dense = true,
+                            enabled = trailing.enabled,
+                            modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                        )
+                    }
                 }
             }
             if (stacked) {
@@ -587,7 +647,12 @@ internal fun RoomSectionBlock(
                 }
             } else {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (section.hue_key.isNotEmpty()) Modifier.heightIn(min = KitGeometry.ROW_MIN)
+                            else Modifier.padding(top = 8.dp, bottom = 6.dp),
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (section.heading.isNotEmpty()) headline(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
@@ -598,16 +663,38 @@ internal fun RoomSectionBlock(
         // THE INLINE ADD ROW is the list's last row, drawn in the list's own card.
         val addRow = section.blocks.lastOrNull()?.form?.takeIf { it.fields.firstOrNull()?.info_selector_id == "capture/info" }
         val listed = if (addRow != null) section.blocks.dropLast(1) else section.blocks
-        val allRows = section.blocks.isNotEmpty() && listed.all { it.row != null }
+        val tagsTail = listed.lastOrNull()?.tags
+        val rowBlocks = if (tagsTail != null && listed.size > 1) listed.dropLast(1) else listed
+        val tailTags = if (rowBlocks !== listed) tagsTail else null
+        val allRows = section.blocks.isNotEmpty() && rowBlocks.all { it.row != null }
         if (allRows) {
-            val rows = listed.mapNotNull { it.row }
+            val rows = rowBlocks.mapNotNull { it.row }
             val inboxRows = section.selector_id == "section/inbox"
+            val flatRows = inboxRows || section.hue_key.isNotEmpty()
+            val closed = addRow == null && tailTags == null
+            CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
             Column(Modifier.fillMaxWidth()) {
-                ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
-                    if (inboxRows) {
-                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex || addRow != null, lift = lift)
-                    } else GroupedRow(first = index == 0, last = index == rows.lastIndex && addRow == null) {
+                ReorderRows(rows, onChange, rowSpacing = if (flatRows) 0.dp else GROUP_GAP) { index, lift ->
+                    if (rows[index].box_hue.isNotEmpty()) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+                    } else if (flatRows) {
+                        CompositionLocalProvider(LocalMarkInset provides if (inboxRows) 12.dp else KitGeometry.GUTTER) {
+                            RoomRowBlock(
+                                row = rows[index],
+                                onTap = onTap,
+                                modifier = if (inboxRows) Modifier else Modifier.bleedPageMargin(),
+                                hairline = index < rows.lastIndex || addRow != null,
+                                lift = lift,
+                            )
+                        }
+                    } else GroupedRow(first = index == 0, last = index == rows.lastIndex && closed) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+                    }
+                }
+                if (tailTags != null) {
+                    Spacer(Modifier.height(GROUP_GAP))
+                    GroupedRow(first = false, last = addRow == null) {
+                        RoomTagsBlock(tailTags, onTap, onChange, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), inset = false)
                     }
                 }
                 if (addRow != null) {
@@ -621,6 +708,7 @@ internal fun RoomSectionBlock(
                         GroupedRow(first = false, last = true) { form() }
                     }
                 }
+            }
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -651,13 +739,44 @@ internal fun RoomSectionBlock(
 
 internal val GROUP_GAP = 2.dp
 
-/** One row of Android's grouped list: tonal, rounded at the group's ends (the Android boards). */
+internal val LocalOnPlainPage = compositionLocalOf { true }
+
+/** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
+private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
+
+private val LocalMarkInset = compositionLocalOf { 12.dp }
+
+private fun Modifier.bleedPageMargin(): Modifier = layout { measurable, constraints ->
+    val margin = KitGeometry.GUTTER.roundToPx()
+    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + margin, minWidth = constraints.maxWidth + margin))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-margin, 0) }
+}
+
+@Composable
+internal fun RoomGroupedItems(items: List<RoomRow>, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
+        items.forEachIndexed { index, row ->
+            GroupedRow(first = index == 0, last = index == items.lastIndex) {
+                RoomRowBlock(row = row, onTap = onTap, hairline = false)
+            }
+        }
+    }
+}
+
+/** THE ONE GROUP HEADING (Eyebrow sections and the footer blocks): Android's boards draw it as a bold sentence, never in capitals; iOS draws the same style as small capitals. */
+@Composable
+internal fun RoomGroupHeading(text: String, modifier: Modifier = Modifier, ink: Color = Surface.ink) {
+    KitText(text, KitType.Key, ink, modifier)
+}
+
+/** One row of Android's grouped list, rounded at the group's ends (the Android boards): tonal on a plain page, white on the grey page of facts and forms. */
 @Composable
 internal fun GroupedRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val top = if (first) 20.dp else 4.dp
     val bottom = if (last) 20.dp else 4.dp
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(Surface.fill)) {
-        CompositionLocalProvider(LocalRowGround provides Surface.fill) { content() }
+    val ground = if (LocalOnPlainPage.current) Surface.fill else Surface.card
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(ground)) {
+        CompositionLocalProvider(LocalRowGround provides ground) { content() }
     }
 }
 
@@ -667,13 +786,17 @@ private fun tinted(text: String, run: String, ink: Color) = buildAnnotatedString
     if (start >= 0) addStyle(SpanStyle(color = ink), start, start + run.length)
 }
 
-private fun searchHighlighted(text: String, spans: List<centraid.core.v1.RoomHighlight>) = buildAnnotatedString {
+internal fun searchHighlighted(
+    text: String,
+    spans: List<centraid.core.v1.RoomHighlight>,
+    ink: Color = Color.Unspecified,
+) = buildAnnotatedString {
     append(text)
     spans.forEach { span ->
         val start = span.start.toInt()
         val end = start.toLong() + span.length.toLong()
         if (start >= 0 && end <= text.length && end >= start) {
-            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, end.toInt())
+            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = ink), start, end.toInt())
         }
     }
 }
@@ -712,7 +835,7 @@ internal fun RoomRowBlock(
                 ),
             )
         }
-        if (!row.menu_inline) row.menu?.sections?.forEach { section ->
+        row.menu?.sections?.forEach { section ->
             section.items.filterNot { item -> any { it.label == item.label } }.forEach { item ->
                 add(
                     KitRowAction(
@@ -743,19 +866,23 @@ internal fun RoomRowBlock(
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
             }
             row.mark?.let { mark ->
-                Box(Modifier.padding(start = if (inboxTask) 0.dp else 12.dp)) {
-                    RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 34.dp, description = row.title)
+                Box(Modifier.padding(start = if (inboxTask) 0.dp else LocalMarkInset.current)) {
+                    RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 32.dp, description = row.title)
                 }
             }
             CentraidRow(
                 title = row.title,
                 titleMono = row.title_mono,
+                titleStrong = row.title_strong,
                 titleRuns = when {
                     row.title_highlights.isNotEmpty() -> searchHighlighted(row.title, row.title_highlights)
                     row.title_alert_chars > 0 -> tinted(row.title, row.title.take(row.title_alert_chars), StateColor.Red.text)
                     else -> null
                 },
-                metaRuns = row.meta_person.takeIf(String::isNotEmpty)?.let { tinted(row.meta, it, appAccent("people").text) },
+                metaRuns = when {
+                    row.meta_highlights.isNotEmpty() -> searchHighlighted(row.meta, row.meta_highlights, Surface.ink)
+                    else -> row.meta_person.takeIf(String::isNotEmpty)?.let { tinted(row.meta, it, appAccent("people").text) }
+                },
                 snippetRuns = if (row.snippet_highlights.isEmpty()) null else searchHighlighted(row.snippet, row.snippet_highlights),
                 meta = if (row.meta_accent.isEmpty()) row.meta else "",
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
@@ -777,15 +904,15 @@ internal fun RoomRowBlock(
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
-                hairline = hairline,
+                hairline = hairline && row.box_hue.isEmpty(),
                 modifier = Modifier.weight(1f),
                 accessory = row.toggle?.let { toggle ->
                     {
-                        Switch(
+                        KitSwitch(
                             checked = toggle.on,
                             onCheckedChange = { onTap(row.toggle_selector_id.ifEmpty { row.selector_id }) },
-                            colors = kitSwitchColors(),
                             modifier = Modifier.testTag("${row.selector_id}-toggle"),
+                            label = row.title,
                         )
                     }
                 },
@@ -835,41 +962,19 @@ internal fun RoomRowBlock(
             }
         }
     }
-    val withInline: @Composable () -> Unit = {
-        Column {
-            content()
-            val inline = if (row.menu_inline) row.menu?.sections?.flatMap { it.items }.orEmpty() else emptyList()
-            if (inline.isNotEmpty()) {
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    inline.forEach { item ->
-                        OutlineButton(
-                            label = item.label,
-                            enabled = item.enabled,
-                            testTag = item.selector_id,
-                            ink = if (item.destructive) "red" else "text",
-                            onPress = { onTap(item.selector_id) },
-                        )
-                    }
-                }
-            }
-        }
-    }
     // A boxed row is a rounded block of its own, tinted by its hue.
     val ground = when (row.box_hue) {
         "" -> null
-        "neutral" -> Surface.card
+        "card" -> Surface.card
+        "neutral" -> if (LocalOnPlainPage.current) Surface.fill else Surface.card
+        "amber" -> StateColor.Amber.tint
         else -> hueColor(row.box_hue).copy(alpha = 0.14f).compositeOver(Surface.page)
     }
     @Suppress("NAME_SHADOWING")
     val modifier = if (ground == null) {
         modifier
     } else {
-        modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(ground)
+        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current && row.box_hue != "card") 24.dp else 16.dp)).background(ground)
     }
     CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
         if (swipeActions.isNotEmpty()) {
@@ -879,7 +984,8 @@ internal fun RoomRowBlock(
                     onTap = tap,
                     modifier = Modifier.fillMaxWidth(),
                     lift = lift,
-                    content = withInline,
+                    menuActions = menuOrdered(swipeActions, row.menu?.sections.orEmpty().flatMap { it.items }.map { it.label }),
+                    content = content,
                 )
                 submenu?.let { parent ->
                     RoomDropdownMenu(
@@ -892,7 +998,7 @@ internal fun RoomRowBlock(
                 }
             }
         } else {
-            Box(modifier.fillMaxWidth()) { withInline() }
+            Box(modifier.fillMaxWidth()) { content() }
         }
     }
 }
@@ -934,6 +1040,8 @@ internal fun RoomActionsBlock(
         Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pills.actions.forEach { action ->
                 val filled = action.primary && action.enabled
+                val tonal = action.tonal && action.enabled && !filled
+                val appTone = appAccent()
                 Column(
                     Modifier
                         .weight(1f)
@@ -950,14 +1058,47 @@ internal fun RoomActionsBlock(
                         Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
+                            .background(if (filled) appAccent("").fill else if (tonal) appTone.tint ?: appTone.wash(centraidDark()) else Surface.card, CircleShape)
                             .border(1.dp, Surface.border, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
+                        CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else if (tonal) appTone.text else Surface.ink, size = 20.dp)
                     }
-                    Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.3f))) {
+                        Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                    }
                 }
+            }
+        }
+        return
+    }
+    if (pills.keys && pills.actions.isNotEmpty()) {
+        val stacked = rememberLargestText()
+        val accent = appAccent()
+        val keyOf: @Composable (RoomAction, Modifier) -> Unit = { action, keyModifier ->
+            Row(
+                keyModifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Surface.card)
+                    .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                    .testTag(action.selector_id.ifEmpty { "key" }),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = accent.text, size = 18.dp)
+                KitText(action.label, KitType.Row, Surface.ink)
+            }
+        }
+        if (stacked) {
+            Column(pillModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pills.actions.forEach { keyOf(it, Modifier.fillMaxWidth()) }
+            }
+        } else {
+            Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pills.actions.forEach { keyOf(it, Modifier.weight(1f)) }
             }
         }
         return
@@ -982,13 +1123,13 @@ internal fun RoomActionsBlock(
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                         .testTag(action.selector_id.ifEmpty { "link" }),
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = Alignment.Center,
                 ) {
                     Row(Modifier.padding(horizontal = KitGeometry.GUTTER), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = appAccent("").text, size = 18.dp)
                         Text(
                             action.label,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = if (action.destructive) StateColor.Red.text else appAccent("").text,
                         )
                     }
@@ -998,9 +1139,10 @@ internal fun RoomActionsBlock(
             val filled = action.primary && action.enabled
             val tonal = action.tonal && action.enabled && !filled
             val accent = appAccent("")
+            val appTone = appAccent()
             val ink = when {
                 filled -> accent.onFill
-                tonal -> accent.text
+                tonal -> appTone.text
                 action.destructive -> StateColor.Red.text
                 else -> Surface.ink
             }
@@ -1008,7 +1150,7 @@ internal fun RoomActionsBlock(
                 (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
-                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else if (tonal) Modifier.background(accent.tint ?: accent.wash(centraidDark()), CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
+                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else if (tonal) Modifier.background(appTone.tint ?: appTone.wash(centraidDark()), CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
                     .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                     .semantics { role = Role.Button }
                     .testTag(action.selector_id.ifEmpty { "pill" }),
@@ -1016,7 +1158,7 @@ internal fun RoomActionsBlock(
             ) {
                 Text(
                     action.label,
-                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                    style = kitTextStyle(if (filled || tonal || pills.stacked) KitType.Key else KitType.Action),
                     color = ink,
                     maxLines = if (rememberLargestText()) Int.MAX_VALUE else 1,
                     textAlign = TextAlign.Center,
@@ -1087,6 +1229,7 @@ internal fun RoomFactsBlock(
                         ),
                         color = if (beside) Surface.meta else Surface.ink,
                     )
+                    if (fact.note.isNotEmpty()) KitText(fact.note, KitType.Meta, Surface.meta)
                 }
                 if (fact.reveal_selector_id.isNotEmpty()) {
                     val actionLabel = fact.label.ifBlank { KitWords.DETAILS }
@@ -1138,30 +1281,46 @@ internal fun RoomFactsBlock(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth().kitCard().padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        choice.options.forEach { option ->
-            val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
-            val shape = if (swatch) CircleShape else RoundedCornerShape(10.dp)
-            val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else Surface.ink
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(shape)
-                    .then(if (swatch) Modifier else Modifier.background(Surface.fill))
-                    .then(if (option.selected) Modifier.border(2.dp, hue, shape) else Modifier)
-                    .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
-                    .semantics { contentDescription = option.label }
-                    .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    swatch -> Box(Modifier.size(30.dp).clip(CircleShape).background(hue))
-                    option.id.isEmpty() -> KitText(option.label, KitType.Meta, Surface.meta, maxLines = 1)
-                    else -> CentraidIcon(iconKey = option.id, tint = Surface.ink, size = 20.dp)
+    val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
+    val none = choice.options.firstOrNull { it.id.isEmpty() && !swatch }
+    val picked = LocalPickedHue.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = (maxWidth / 44.dp).toInt().coerceIn(4, 8)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            choice.options.filter { it !== none }.chunked(columns).forEach { line ->
+                Row(Modifier.fillMaxWidth()) {
+                    line.forEach { option ->
+                        val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else if (option.selected && picked.isNotEmpty()) resolveCanvasHueColor(picked, Surface.body) else Surface.body
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
+                                .semantics { contentDescription = option.label }
+                                .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (swatch) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(hue))
+                                if (option.selected) Box(Modifier.size(40.dp).border(2.5.dp, Surface.ink, CircleShape))
+                            } else {
+                                if (option.selected) Box(Modifier.size(44.dp).clip(CircleShape).background(Surface.fill))
+                                CentraidIcon(iconKey = option.id, tint = hue, size = 22.dp)
+                            }
+                        }
+                    }
+                    repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            none?.let { option ->
+                Column(Modifier.fillMaxWidth().kitCard()) {
+                    SheetRow(
+                        label = option.label,
+                        selected = option.selected,
+                        divider = false,
+                        testTag = "${choice.selector_id}-none",
+                        onTap = { pick(option.id) },
+                    )
                 }
             }
         }
@@ -1184,6 +1343,11 @@ internal fun RoomChoiceBlock(
     Column(
         modifier
             .fillMaxWidth()
+            .then(
+                if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS) {
+                    Modifier.kitCard().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp)
+                } else Modifier,
+            )
             .testTag(choice.selector_id.ifEmpty { "block-choice" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1191,7 +1355,16 @@ internal fun RoomChoiceBlock(
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU &&
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK
         ) {
-            KitText(choice.label, KitType.Meta, Surface.meta)
+            val grouped = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO
+            KitText(
+                choice.label,
+                if (grouped) KitType.Group else KitType.Meta,
+                Surface.meta,
+                if (grouped) Modifier.semantics { heading() } else Modifier,
+            )
         }
         when (choice.style) {
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED -> {
@@ -1203,6 +1376,7 @@ internal fun RoomChoiceBlock(
                         },
                         testTag = "kit-segment",
                         pairs = LocalAppAccentId.current.removePrefix("app.") == "health",
+                        tinted = choice.tinted,
                         onPick = pick,
                     )
                 } else {
@@ -1210,6 +1384,7 @@ internal fun RoomChoiceBlock(
                         options = choice.options.map { it.id to it.label },
                         selected = selected,
                         onSelect = pick,
+                        tinted = choice.tinted,
                     )
                 }
             }
@@ -1279,7 +1454,7 @@ internal fun RoomChoiceBlock(
                     ) {
                         Text(
                             current,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = Surface.ink,
                         )
                         CentraidIcon("ChevronDown", tint = Surface.ink, size = 12.dp)
@@ -1319,16 +1494,16 @@ internal fun RoomChoiceBlock(
                     val textMeasurer = rememberTextMeasurer()
                     val density = LocalDensity.current
                     val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
-                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Meta)).size.width
+                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Row)).size.width
                     val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
                     val stackValue = requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
                     if (stackValue) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .kitCard()
+                                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .clickable { expanded = true }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
                                 .semantics { role = Role.Button },
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
@@ -1340,7 +1515,7 @@ internal fun RoomChoiceBlock(
                                     Surface.ink,
                                     Modifier.weight(1f).testTag("${choice.selector_id}-current"),
                                 )
-                                CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
+                                CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                             }
                         }
                     } else {
@@ -1349,6 +1524,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .then(
                                     if (choice.mark != null) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.fill)
+                                    else if (LocalFlatFields.current) Modifier
                                     else Modifier.kitCard(),
                                 )
                                 .heightIn(min = KitGeometry.ROW_MIN)
@@ -1362,8 +1538,8 @@ internal fun RoomChoiceBlock(
                                 Spacer(Modifier.width(12.dp))
                             }
                             KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-                            KitText(current, KitType.Meta, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
-                            CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
+                            KitText(current, KitType.Row, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
+                            CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                         }
                     }
                     KitMenu(
@@ -1395,7 +1571,7 @@ internal fun RoomChoiceBlock(
                 }
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO -> {
-                val ink = appAccent("").fill
+                val ink = appAccent().fill
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     choice.options.forEachIndexed { index, option ->
                         Row(
@@ -1415,10 +1591,14 @@ internal fun RoomChoiceBlock(
                             Box(
                                 Modifier
                                     .size(22.dp)
-                                    .border(1.5.dp, if (option.selected) ink else Surface.meta, CircleShape),
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (option.selected) Modifier.background(ink)
+                                        else Modifier.border(1.5.dp, Surface.meta, CircleShape),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (option.selected) Box(Modifier.size(12.dp).clip(CircleShape).background(ink))
+                                if (option.selected) CentraidIcon(iconKey = "Check", tint = appAccent().onFill, size = 14.dp)
                             }
                             KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
                         }
@@ -1447,6 +1627,7 @@ internal fun RoomChoiceBlock(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomFigureBlock(
     figure: RoomFigure,
@@ -1458,7 +1639,10 @@ internal fun RoomFigureBlock(
     val placed = when {
         inCard -> Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
         figure.bare -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitCard().padding(16.dp)
+        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)
+            .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
+            .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
+            .padding(16.dp)
     }
     Column(
         modifier
@@ -1473,14 +1657,22 @@ internal fun RoomFigureBlock(
             .testTag(figure.selector_id.ifEmpty { "block-figure" }),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (figure.label.isNotEmpty()) {
-            KitText(if (figure.bare) figure.label.uppercase() else figure.label, KitType.Meta, Surface.meta)
+        val headline = figure.compact && figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty()
+        val labelledColumns = figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty() && figure.columns.isNotEmpty() && !headline
+        if (labelledColumns) Box(Modifier.fillMaxWidth().height(1.dp).background(Surface.line))
+        if (headline) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KitText(figure.label, KitType.Key, Surface.ink, Modifier.weight(1f))
+                if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
+            }
+        } else if (figure.label.isNotEmpty()) {
+            KitText(figure.label, if (figure.bare) KitType.Group else KitType.Meta, Surface.meta)
         }
         if (figure.value_parts.isNotEmpty()) {
-            Row(
+            FlowRow(
                 Modifier.clearAndSetSemantics { contentDescription = figure.value_ },
-                verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.Bottom,
             ) {
                 figure.value_parts.forEach { part ->
                     if (part.unit) {
@@ -1489,18 +1681,20 @@ internal fun RoomFigureBlock(
                         Text(
                             part.text,
                             style = kitTextStyle(KitType.Title).let {
-                                if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it
+                                if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it
                             },
                             color = roomToneColor(figure.tone),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
             }
-        } else {
+        } else if (figure.value_.isNotEmpty()) {
             FigureText(
                 figure.value_,
-                (if (figure.compact) kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold) else kitTextStyle(KitType.Title))
-                    .let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                (if (figure.compact) kitTextStyle(KitType.Key) else kitTextStyle(KitType.Title))
+                    .let { if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it },
                 roomToneColor(figure.tone),
             )
         }
@@ -1511,26 +1705,29 @@ internal fun RoomFigureBlock(
         }
         if (figure.segments.isNotEmpty()) FigureShareBar(figure.segments)
         figure.plan_bp?.let { plan -> FigurePlanBar(plan, figure.pace_bp) }
-        if (figure.caption.isNotEmpty() || figure.trailing.isNotEmpty()) {
+        if (figure.caption.isNotEmpty() || (figure.trailing.isNotEmpty() && !headline)) {
             Row(Modifier.fillMaxWidth()) {
                 KitText(figure.caption, KitType.Meta, Surface.meta, Modifier.weight(1f))
-                if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
+                if (figure.trailing.isNotEmpty() && !headline) KitText(figure.trailing, KitType.Meta, Surface.meta)
             }
         }
         if (figure.note.isNotEmpty()) {
             KitText(figure.note, KitType.Meta, if (figure.note_tone == RoomTone.ROOM_TONE_UNSPECIFIED) Surface.meta else roomToneColor(figure.note_tone))
         }
         if (figure.columns.isNotEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
+            val headed = figure.label.isNotEmpty() || figure.value_.isNotEmpty() || figure.value_parts.isNotEmpty() ||
+                figure.chips.isNotEmpty() || figure.segments.isNotEmpty() || figure.plan_bp != null ||
+                figure.caption.isNotEmpty() || figure.trailing.isNotEmpty() || figure.note.isNotEmpty()
+            if (headed && !labelledColumns) Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
             val oneColumn = rememberLargestText()
             figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp)) {
                     line.forEach { column ->
                         Column(Modifier.weight(1f)) {
                             KitText(column.label, KitType.Meta, Surface.meta)
                             FigureText(
                                 column.value_,
-                                kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                kitTextStyle(KitType.Key),
                                 roomToneColor(column.tone),
                             )
                         }
@@ -1647,6 +1844,23 @@ internal fun RoomProseBlock(
             .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
             .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
     }
+    if (prose.lead.isNotEmpty()) {
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(28.dp).background(Surface.fill, CircleShape), contentAlignment = Alignment.Center) {
+                CentraidIcon(prose.lead, tint = Surface.meta, size = 14.dp)
+            }
+            KitText(prose.text, KitType.Row, Surface.meta, Modifier.weight(1f))
+        }
+        return
+    }
+    if (prose.strong) {
+        KitText(prose.text, KitType.Key, Surface.ink, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag))
+        return
+    }
     if (prose.quiet) {
         KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag))
         return
@@ -1661,7 +1875,7 @@ internal fun RoomProseBlock(
         )
         return
     }
-    if (prose.mark == null && prose.rich.any { line -> line.spans.any { it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED } }) {
+    if (prose.mark == null && prose.rich.isNotEmpty() && editSelector.isEmpty()) {
         RoomMarkedLines(prose.rich, modifier.then(editTap), tag)
         return
     }
@@ -1678,11 +1892,11 @@ internal fun RoomProseBlock(
         Row(
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Surface.card)
+                .padding(horizontal = gutter, vertical = 4.dp)
+                .clip(RoundedCornerShape(if (LocalOnPlainPage.current) 24.dp else 16.dp))
+                .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
                 .then(editTap)
-                .padding(14.dp)
+                .padding(if (LocalOnPlainPage.current) 16.dp else 14.dp)
                 .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1894,44 +2108,44 @@ internal fun RoomEmptyBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val acts = empty.action != null
     Column(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
             .kitCard()
-            .padding(horizontal = 20.dp, vertical = 28.dp)
+            .padding(horizontal = 20.dp, vertical = 24.dp)
             .testTag("block-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        empty.glyph?.let { RoomGlyphWash(it) }
+        empty.glyph?.takeIf { it.icon.isNotEmpty() }?.let {
+            RoomGlyphWash(it)
+            Spacer(Modifier.height(12.dp))
+        }
         if (empty.title.isNotEmpty()) {
             Text(
                 empty.title,
-                style = kitTextStyle(KitType.Section),
+                style = centraidType("emptyHeading"),
                 color = Surface.ink,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
             )
         }
-        // With a headline and a verb, the body is the hint under the button.
-        val hintBelow = empty.title.isNotEmpty() && empty.action != null
-        val body: @Composable () -> Unit = {
-            if (empty.body.isNotEmpty()) {
-                Text(
-                    empty.body,
-                    style = kitTextStyle(if (hintBelow) KitType.Meta else KitType.Row),
-                    color = Surface.meta,
-                    textAlign = TextAlign.Center,
-                )
-            }
+        if (empty.body.isNotEmpty()) {
+            Text(
+                empty.body,
+                style = kitTextStyle(if (acts) KitType.Row else KitType.Meta),
+                color = if (acts) Surface.body else Surface.meta,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
-        if (!hintBelow) body()
         empty.action?.let { action ->
             if (action.quiet) {
                 OutlineButton(
                     label = action.label,
                     testTag = action.selector_id.ifEmpty { "empty-action" },
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = 16.dp),
                 ) { onTap(action.selector_id) }
             } else {
                 KitPillButton(
@@ -1939,14 +2153,19 @@ internal fun RoomEmptyBlock(
                     enabled = action.enabled,
                     testTag = action.selector_id.ifEmpty { "empty-action" },
                     iconKey = action.icon,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = 16.dp),
                     onPress = { onTap(action.selector_id) },
                 )
             }
         }
-        if (hintBelow) body()
         if (empty.hint.isNotEmpty()) {
-            Text(empty.hint, style = kitTextStyle(KitType.Meta), color = Surface.meta, textAlign = TextAlign.Center)
+            Text(
+                empty.hint,
+                style = kitTextStyle(KitType.Meta),
+                color = Surface.meta,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 10.dp),
+            )
         }
     }
 }
@@ -1954,11 +2173,12 @@ internal fun RoomEmptyBlock(
 @Composable
 private fun RoomGlyphWash(glyph: RoomGlyph) {
     val accent = appAccent()
+    val neutral = glyph.icon == "Trash"
     Box(
         Modifier
-            .size(56.dp)
+            .size(52.dp)
             .clip(CircleShape)
-            .background(accent.wash(centraidDark()))
+            .background(if (neutral) Surface.fill else accent.wash(centraidDark()))
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
@@ -1966,7 +2186,7 @@ private fun RoomGlyphWash(glyph: RoomGlyph) {
         if (mark != null) {
             CourtyardMarkView(mark, size = 30.dp)
         } else {
-            CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = accent.text, size = 26.dp)
+            CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = if (neutral) Surface.meta else accent.text, size = 24.dp)
         }
     }
 }
@@ -1984,7 +2204,13 @@ internal fun RoomWallBlock(
             .testTag("block-wall"),
         horizontalAlignment = Alignment.Start,
     ) {
-        DoorsOpenMark(opens = CourtyardMoments.doors.intValue, size = 64.dp)
+        val accent = appAccent()
+        Box(
+            Modifier.size(64.dp).clip(CircleShape).background(accent.wash(centraidDark())).clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
+            CentraidIcon(iconKey = "Lock", tint = accent.text, size = 30.dp)
+        }
         if (wall.title.isNotEmpty()) {
             Text(
                 wall.title,
@@ -2087,6 +2313,7 @@ internal fun RoomTrashBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val largest = rememberLargestText()
     Column(
         modifier
             .fillMaxWidth()
@@ -2103,25 +2330,11 @@ internal fun RoomTrashBlock(
         if (trash.rows.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().kitCard()) {
                 trash.rows.forEachIndexed { index, row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                            .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        row.mark?.let { RoomMarkView(it, onTap, size = 32.dp) }
-                        Column(Modifier.weight(1f)) {
-                            KitText(row.title, KitType.Row, Surface.ink, maxLines = 2)
-                            if (row.meta.isNotEmpty()) KitText(row.meta, KitType.Meta, Surface.meta, maxLines = 2)
-                        }
+                    val actions: @Composable RowScope.() -> Unit = {
                         if (row.restore_selector_id.isNotEmpty()) {
                             KitLink(
                                 label = KitWords.TRASH_RESTORE,
                                 onClick = { onTap(row.restore_selector_id) },
-                                dense = true,
                                 modifier = Modifier.testTag(row.restore_selector_id),
                             )
                         }
@@ -2137,20 +2350,48 @@ internal fun RoomTrashBlock(
                             }
                         }
                     }
-                    if (index < trash.rows.lastIndex) RoomHairline(startIndent = 14.dp)
+                    val words: @Composable ColumnScope.() -> Unit = {
+                        KitText(row.title, KitType.Row, Surface.ink, maxLines = if (largest) Int.MAX_VALUE else 2)
+                        if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = KitGeometry.ROW_MIN)
+                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+                            .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            row.mark?.let { RoomMarkView(it, onTap, size = 30.dp) }
+                            Column(Modifier.weight(1f), content = words)
+                            if (!largest) actions()
+                        }
+                        if (largest) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                                content = actions,
+                            )
+                        }
+                    }
+                    if (index < trash.rows.lastIndex) RoomHairline()
                 }
             }
         }
         trash.empty_trash?.let { emptyAction ->
             KitText(
                 emptyAction.label,
-                KitType.Row,
+                KitType.Key,
                 if (emptyAction.enabled) StateColor.Red.text else Surface.meta,
                 Modifier
                     .clickable(enabled = emptyAction.enabled, role = Role.Button) { onTap(emptyAction.selector_id) }
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .wrapContentHeight()
-                    .padding(horizontal = 12.dp)
                     .testTag(emptyAction.selector_id.ifEmpty { "trash-empty" }),
             )
         }
@@ -2189,7 +2430,7 @@ internal fun RoomMenuBlock(
             if (section.heading.isNotEmpty()) {
                 KitText(
                     section.heading,
-                    KitType.Group,
+                    KitType.Meta,
                     Surface.meta,
                     Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).semantics { heading() },
                 )
@@ -2203,6 +2444,7 @@ internal fun RoomMenuBlock(
                     chevron = item.chevron || item.submenu.isNotEmpty(),
                     destructive = item.destructive,
                     selected = item.checked,
+                    tickFirst = section.items.any { it.checked },
                     enabled = item.enabled,
                     divider = index < section.items.lastIndex,
                     testTag = item.selector_id.ifEmpty { "menu-item-$index" },
@@ -2242,7 +2484,7 @@ internal fun RoomDropdownMenu(
         val sub = activeSubmenu
         if (sub != null) {
             KitMenuItem(
-                text = { Text(sub.label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink) },
+                text = { Text(sub.label, style = kitTextStyle(KitType.Key), color = Surface.ink) },
                 leadingIcon = { CentraidIcon("ChevronLeft", tint = Surface.meta, size = 16.dp) },
                 onClick = { activeSubmenu = null },
             )
@@ -2255,21 +2497,25 @@ internal fun RoomDropdownMenu(
                 }, onOpenSubmenu = {})
             }
         } else {
+            val choice = menu.sections.any { section -> section.items.any { it.checked } }
             menu.sections.forEachIndexed { sIndex, section ->
-                if (sIndex > 0) RoomHairline()
+                if (sIndex > 0) {
+                    Spacer(Modifier.fillMaxWidth().height(6.dp).background(Surface.line))
+                }
                 if (section.heading.isNotEmpty()) {
                     KitText(
                         section.heading,
-                        KitType.Group,
+                        KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        Modifier.padding(start = if (choice) 42.dp else 16.dp, top = 8.dp, bottom = 2.dp),
                     )
                 }
-                val choice = section.items.any { it.checked }
-                section.items.forEach { item ->
+                section.items.forEachIndexed { index, item ->
+                    if (index > 0 && !choice) RoomHairline()
                     RoomDropdownItem(
                         item = item,
                         choice = choice,
+                        glyph = section.items.none { it.checked },
                         onTap = { onTap(item.selector_id) },
                         onOpenSubmenu = { activeSubmenu = item },
                     )
@@ -2283,6 +2529,7 @@ internal fun RoomDropdownMenu(
 internal fun RoomDropdownItem(
     item: RoomMenuItem,
     choice: Boolean = false,
+    glyph: Boolean = !choice,
     onTap: () -> Unit,
     onOpenSubmenu: () -> Unit,
 ) {
@@ -2305,12 +2552,14 @@ internal fun RoomDropdownItem(
                 }
             }
         },
-        leadingIcon = when {
-            choice -> ({ KitMenuCheck(item.checked) })
-            item.icon.isNotEmpty() -> ({ CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 16.dp) })
+        leadingIcon = if (choice) ({ KitMenuCheck(item.checked) }) else null,
+        trailingIcon = when {
+            hasSub || item.chevron -> ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) })
+            glyph && item.icon.isNotEmpty() -> ({
+                CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 18.dp)
+            })
             else -> null
         },
-        trailingIcon = if (hasSub || item.chevron) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
         enabled = item.enabled,
         onClick = { if (hasSub) onOpenSubmenu() else onTap() },
         modifier = Modifier

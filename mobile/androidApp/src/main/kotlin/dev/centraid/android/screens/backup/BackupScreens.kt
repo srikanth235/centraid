@@ -1,9 +1,13 @@
 package dev.centraid.android.screens.backup
 
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.centraid.android.kit.KitGeometry
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
+import dev.centraid.android.kit.LocalChoiceStack
+import dev.centraid.android.kit.SheetOutline
+import dev.centraid.android.kit.SheetPrimary
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.KitPillButton
 import android.content.Context
@@ -30,14 +34,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import centraid.core.v1.BackupCondition
 import centraid.core.v1.BackupLine
-import dev.centraid.android.kit.kitSwitchColors
+import dev.centraid.android.kit.KitSwitch
 import dev.centraid.android.R
 import dev.centraid.android.kit.readableColumn
 import dev.centraid.android.kit.CentraidIcon
@@ -167,7 +170,7 @@ private fun BackupUnpairedPage(model: BackupHomeData, onOpen: (Route) -> Unit) {
         ) {
             val tint = StateColor.Amber.text
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)).clearAndSetSemantics { },
+                Modifier.size(52.dp).clip(CircleShape).background(StateColor.Amber.tint).clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) { CentraidIcon(iconKey = "Refresh", tint = tint, size = 24.dp) }
             Text(
@@ -250,7 +253,8 @@ private fun BackupPage(
             modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
         )
         // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
-        model.key_prompt?.let { prompt ->
+        val covered = LocalUnderSheet.current
+        model.key_prompt?.takeIf { !covered }?.let { prompt ->
             val answered = { onEvent(BackupHomeEvent(key_prompt_answered = BackupHomeEvent.KeyPromptAnswered())) }
             AskSheet(
                 icon = "Key",
@@ -265,7 +269,7 @@ private fun BackupPage(
         }
         // THE ASK FOR NOTIFICATIONS after the first device is paired (#1188, NB2): the explanation first,
         // the system prompt only after "Allow notifications".
-        model.notify_ask?.let { ask ->
+        model.notify_ask?.takeIf { !covered }?.let { ask ->
             AskSheet(
                 icon = "Bell",
                 title = ask.title,
@@ -302,25 +306,45 @@ private fun BackupPage(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // THE STATE'S MARK (Backup, BackupRunning, BackupFailed): a round badge in the state's
-                // pale ground, its glyph in the state's colour. The iOS twin draws the same.
-                val tint = conditionTint(model)
+            // WHEN ALL IS WELL the card is one compact line, the mark beside its words (BackupSettings), and at the
+            // largest text the mark goes back over the words; any other state keeps the mark over centred words (BackupBehind, BackupRunning, BackupFailed).
+            val compact = model.condition == BackupCondition.BACKUP_CONDITION_UP_TO_DATE && !rememberLargestText()
+            val mark: @Composable () -> Unit = {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)).clearAndSetSemantics { },
+                    Modifier.size(40.dp).clip(CircleShape).background(conditionGround(model)).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
-                    CentraidIcon(iconKey = model.mark, tint = tint, size = 20.dp)
+                    CentraidIcon(iconKey = model.mark, tint = conditionTint(model), size = 20.dp)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            }
+            val words: @Composable (Boolean) -> Unit = { centred ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
+                ) {
                     Text(
                         line?.sentence.orEmpty(),
                         style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
                         color = Surface.ink,
-                        textAlign = TextAlign.Center,
+                        textAlign = if (centred) TextAlign.Center else TextAlign.Start,
                     )
-                    line?.detail?.takeIf(String::isNotEmpty)?.let { detail -> Sentence(detail, centred = true) }
-                    if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good", centred = true)
+                    line?.detail?.takeIf(String::isNotEmpty)?.let { detail -> Sentence(detail, centred = centred) }
+                    if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good", centred = centred)
+                }
+            }
+            if (compact) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    mark()
+                    Box(Modifier.weight(1f)) { words(false) }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    mark()
+                    words(true)
                 }
             }
             // WHY THE DEVICE IS NOT ANSWERING is an amber callout of its own, not a quiet line.
@@ -372,6 +396,24 @@ private fun BackupPage(
             if (model.pair_again_label.isNotEmpty()) {
                 CardPill(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
             }
+            // THE WAY BACK ON A VAULT ANOTHER PHONE TOOK (BackupMovedOn, #1301): an outlined verb that
+            // asks first. Cancel, a swipe away and Back are one answer.
+            if (model.use_phone_label.isNotEmpty()) {
+                CompositionLocalProvider(LocalChoiceStack provides true) {
+                    OutlineButton(
+                        label = model.use_phone_label,
+                        testTag = "backup-use-phone",
+                        onPress = { onEvent(UsePhone.pressed) },
+                    )
+                }
+            }
+            model.use_phone?.let { asked ->
+                ConfirmSheet(
+                    confirm = asked,
+                    onConfirm = { onEvent(UsePhone.confirmed) },
+                    onDismiss = { onEvent(UsePhone.declined) },
+                )
+            }
         }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
         if (model.destinations.isNotEmpty()) {
@@ -383,7 +425,8 @@ private fun BackupPage(
             Group(model.travel_heading) {
                 // THE THREE RULES, INLINE (BackupSettingsEnd): each its sentence beside its mark.
                 run {
-                    model.rule_choices.forEach { choice ->
+                    model.rule_choices.forEachIndexed { index, choice ->
+                        if (index > 0) RowRule()
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -425,11 +468,7 @@ private fun BackupPage(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(model.include_videos_label, style = centraidType("body"), color = Surface.ink, modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = model.include_videos,
-                            onCheckedChange = null,
-                            colors = kitSwitchColors(),
-                        )
+                        KitSwitch(checked = model.include_videos, onCheckedChange = null)
                     }
                 }
             }
@@ -553,6 +592,16 @@ private fun BackupPage(
 
 private val CardRadius = 16.dp
 
+internal val LocalUnderSheet = androidx.compose.runtime.compositionLocalOf { false }
+
+@Composable
+private fun conditionGround(model: BackupHomeData) = when (model.condition) {
+    BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.tint
+    BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> Surface.fill
+    BackupCondition.BACKUP_CONDITION_NOT_REACHED, BackupCondition.BACKUP_CONDITION_ATTENTION -> StateColor.Amber.tint
+    else -> if (model.line?.tone == BackupLine.Tone.TONE_URGENT) StateColor.Red.tint else StateColor.Amber.tint
+}
+
 @Composable
 private fun conditionTint(model: BackupHomeData) = when (model.condition) {
     BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.text
@@ -589,7 +638,7 @@ private fun Group(heading: String, content: @Composable () -> Unit) {
         if (heading.isNotEmpty()) {
             Text(
                 heading.uppercase(),
-                style = centraidType("eyebrow"),
+                style = kitTextStyle(KitType.Group),
                 color = Surface.meta,
                 modifier = Modifier.padding(start = 4.dp, top = 12.dp).semantics { heading() },
             )
@@ -627,13 +676,27 @@ private fun AskSheet(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
 ) {
-    SheetRoom(title = "", onDismiss = onDecline, expanded = true) {
+    SheetRoom(
+        title = "",
+        onDismiss = onDecline,
+        primary = SheetPrimary(
+            label = accept,
+            testTag = if (testTag == "backup-notify") "backup-notify-allow" else "$testTag-save",
+            onPress = onAccept,
+        ),
+        outlines = listOf(SheetOutline(label = decline, testTag = "$testTag-not-now", link = true, onPress = onDecline)),
+    ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("$testTag-ask"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            KitTile(iconKey = icon, size = 52.dp)
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(StateColor.Amber.tint).clearAndSetSemantics { },
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(iconKey = icon, tint = StateColor.Amber.text, size = 26.dp)
+            }
             Text(
                 title,
                 style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
@@ -641,14 +704,12 @@ private fun AskSheet(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
-            Sentence(body, centred = true)
-            InkButton(
-                label = accept,
-                testTag = if (testTag == "backup-notify") "backup-notify-allow" else "$testTag-save",
-                modifier = Modifier.fillMaxWidth(),
-                onPress = onAccept,
+            Text(
+                body,
+                style = kitTextStyle(KitType.Row),
+                color = Surface.body,
+                textAlign = TextAlign.Center,
             )
-            OutlineButton(label = decline, testTag = "$testTag-not-now", modifier = Modifier.fillMaxWidth(), onPress = onDecline)
         }
     }
 }
@@ -687,7 +748,7 @@ private fun CardPill(label: String, testTag: String, onPress: () -> Unit) {
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = accent.text)
+        Text(label, style = kitTextStyle(KitType.Action), color = accent.text)
     }
 }
 
@@ -786,7 +847,7 @@ private fun HeldLine(row: BackupDestinationRow, style: androidx.compose.ui.text.
 
 /** A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it stands, its notes in amber (BackupDeviceNotes, BackupHeld); its own page carries Undo and Forget. */
 @Composable
-private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
+private fun DeviceKey(row: BackupDestinationRow, last: Boolean, onOpen: (Route) -> Unit) {
     val stacked = rememberLargestText()
     Row(
         Modifier
@@ -804,19 +865,22 @@ private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
             if (stacked) WholeTokensText(row.label, centraidType("body"), Surface.ink) else Text(row.label, style = centraidType("body"), color = Surface.ink)
             if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("annotLabel"), Surface.meta)
             if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
+            if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
             row.notes.forEach { note -> Sentence(note, amber = true) }
         }
         CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
     }
-    RowRule()
+    if (!last) RowRule()
 }
 
 @Composable
 private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Unit, onOpen: (Route) -> Unit, onAddDestination: () -> Unit) {
-    model.destinations.forEach { row ->
+    val addRow = model.add_destination_label.isNotEmpty() && model.add_destination_label != model.pair_again_label
+    model.destinations.forEachIndexed { index, row ->
+        val last = index == model.destinations.lastIndex && !addRow
         if (row.open_ != null) {
-            DeviceKey(row, onOpen)
-            return@forEach
+            DeviceKey(row, last, onOpen)
+            return@forEachIndexed
         }
         // THE ADDRESS WHOLE, AND ITS KEYS UNDER IT at the largest text (#1202): beside Forget the words
         // were left a sliver and "192.168.1.5" split mid-number.
@@ -876,9 +940,9 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
                 keys()
             }
         }
-        RowRule()
+        if (!last) RowRule()
     }
-    if (model.add_destination_label.isNotEmpty() && model.add_destination_label != model.pair_again_label) {
+    if (addRow) {
         AddDevice(model.add_destination_label, onAddDestination)
     }
 }
@@ -886,6 +950,7 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
 /** "IN THIS BACKUP": one row per class (records, photo previews, photos and files): its mark, what it holds, what waits, whether it is backed up. */
 @Composable
 private fun Apps(rows: List<BackupAppRow>) {
+    val stacked = rememberLargestText()
     rows.forEachIndexed { index, row ->
         Row(
             Modifier
@@ -894,13 +959,12 @@ private fun Apps(rows: List<BackupAppRow>) {
                 .padding(horizontal = 12.dp, vertical = 8.dp)
                 .testTag("backup-class-" + row.app_id)
                 .clearAndSetSemantics { contentDescription = row.accessibility_label.ifEmpty { row.name } },
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (stacked) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ONE ROW PER CLASS (#1209): its own mark, not an app's.
             KitTile(iconKey = row.icon_key, size = 32.dp)
             // THE STATUS UNDER THE NAME at the largest text (#1202): beside it "Photos" broke as "Phot / os".
-            val stacked = rememberLargestText()
             val status: @Composable () -> Unit = {
                 if (row.status.isNotEmpty()) {
                     Text(
@@ -920,4 +984,11 @@ private fun Apps(rows: List<BackupAppRow>) {
         }
         if (index < rows.size - 1) RowRule()
     }
+}
+
+/** What "Use this phone instead" sends (#1301): only Continue confirms; Cancel, a swipe away and Back decline. */
+internal object UsePhone {
+    val pressed: BackupHomeEvent get() = BackupHomeEvent(use_phone_pressed = BackupHomeEvent.UsePhonePressed())
+    val confirmed: BackupHomeEvent get() = BackupHomeEvent(use_phone_confirmed = BackupHomeEvent.UsePhoneConfirmed())
+    val declined: BackupHomeEvent get() = BackupHomeEvent(use_phone_cancelled = BackupHomeEvent.UsePhoneCancelled())
 }

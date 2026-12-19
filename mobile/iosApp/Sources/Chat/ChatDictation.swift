@@ -43,20 +43,38 @@ final class ChatDictation {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var silence: Task<Void, Never>?
 
-    func start(onText: @escaping @MainActor (String) -> Void, onFinal: (@MainActor (String?) -> Void)? = nil) {
+    /// Whether speech can be turned into text on this phone. A recogniser that is only busy for now still
+    /// offers the mic, and a start that fails says so.
+    static let canRecognise = (SFSpeechRecognizer(locale: .current) ?? SFSpeechRecognizer())?.supportsOnDeviceRecognition == true
+
+    @ObservationIgnored private let authorize: @Sendable () async -> Bool
+
+    init(authorize: @escaping @Sendable () async -> Bool = ChatDictation.authorized) {
+        self.authorize = authorize
+    }
+
+    func start(
+        onText: @escaping @MainActor (String) -> Void,
+        onFinal: (@MainActor (String?) -> Void)? = nil,
+        onFailure: (@MainActor () -> Void)? = nil
+    ) {
         guard !listening else { return }
         generation += 1
         let token = generation
+        let authorize = authorize
         Task {
-            guard await Self.authorized(),
+            guard await authorize(),
                   let recognizer = SFSpeechRecognizer(locale: .current) ?? SFSpeechRecognizer(),
                   recognizer.supportsOnDeviceRecognition, recognizer.isAvailable
             else {
-                if token == generation { onFinal?(nil) }
+                if token == generation {
+                    onFinal?(nil)
+                    onFailure?()
+                }
                 return
             }
             guard token == generation else { return }
-            begin(recognizer, onText: onText, onFinal: onFinal)
+            begin(recognizer, onText: onText, onFinal: onFinal, onFailure: onFailure)
         }
     }
 
@@ -78,13 +96,17 @@ final class ChatDictation {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func begin(_ recognizer: SFSpeechRecognizer, onText: @escaping @MainActor (String) -> Void, onFinal: (@MainActor (String?) -> Void)?) {
+    private func begin(_ recognizer: SFSpeechRecognizer, onText: @escaping @MainActor (String) -> Void, onFinal: (@MainActor (String?) -> Void)?, onFailure: (@MainActor () -> Void)?) {
         let token = generation
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch { onFinal?(nil); return }
+        } catch {
+            onFinal?(nil)
+            onFailure?()
+            return
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
@@ -94,6 +116,7 @@ final class ChatDictation {
         guard format.sampleRate > 0, format.channelCount > 0 else {
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             onFinal?(nil)
+            onFailure?()
             return
         }
         let tapped = DictationInput(request)
@@ -110,6 +133,7 @@ final class ChatDictation {
             tapped.finish()
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             onFinal?(nil)
+            onFailure?()
             return
         }
         self.engine = engine
@@ -138,6 +162,7 @@ final class ChatDictation {
                 if done {
                     self.stop()
                     onFinal?(failed ? nil : text)
+                    if failed { onFailure?() }
                 } else if onFinal != nil, text != nil {
                     self.silence?.cancel()
                     self.silence = Task { @MainActor [weak self] in
@@ -165,7 +190,7 @@ final class ChatDictation {
 
     /// The system calls back on its own queues: each callback is `@Sendable`, since one that inherits the
     /// main actor traps there.
-    private static func authorized() async -> Bool {
+    nonisolated static func authorized() async -> Bool {
         let speech = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status) }
         }

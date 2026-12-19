@@ -41,7 +41,7 @@ internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier:
     ) {
         CourtyardMarkView(setup.mark, size = 48.dp, fillIn = true)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(setup.title, style = kitTextStyle(KitType.Row), color = Surface.ink)
+            Text(setup.title, style = kitTextStyle(KitType.SheetTitle), color = Surface.ink)
             Text(setup.body, style = kitTextStyle(KitType.Meta), color = Surface.body)
         }
         CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 18.dp)

@@ -103,7 +103,7 @@ class TraversalTest {
             "Locker",
             "Your passwords and secure notes",
             "Locker opens with your face or your passcode, every time.",
-            "Confirm it's you",
+            "Confirm it’s you",
         )
     }
 }

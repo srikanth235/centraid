@@ -38,13 +38,6 @@ final class ShellModel: ObservableObject {
         didSet {
             if path != oldValue {
                 rustPopped(from: oldValue)
-                // BACK FROM A ROW OPENED IN THE CHAT goes back to the chat, not to Home: the push
-                // selects Home's stack in Rust, so the place the member left is put back once the
-                // stack is empty again.
-                if path.isEmpty, !oldValue.isEmpty, returnsToChat {
-                    returnsToChat = false
-                    screens?.selectTab(RustScreens.chatTab)
-                }
             }
         }
     }
@@ -57,9 +50,6 @@ final class ShellModel: ObservableObject {
             if sheet != oldValue { sheetClosed(oldValue) }
         }
     }
-
-    /// A page was opened while the Chat place showed: the stack's last pop returns there.
-    private var returnsToChat = false
 
     @Published private(set) var screens: ScreenStore?
     @Published private(set) var rooms: RoomStore?
@@ -85,6 +75,10 @@ final class ShellModel: ObservableObject {
         path.removeAll { $0 == .rust(entry) }
         epoch += 1
     }
+    static func leaves(_ entry: RustEntry, path: [Route], sheet: RustEntry?) -> Bool {
+        sheet == entry || path.last == .rust(entry)
+    }
+
     private var rustOpening: Set<Int> = []
     /// THE SWITCHER MASK: painted on `.background`, so the snapshot iOS keeps
     /// for the app switcher shows no rows (`CentraidApp`).
@@ -96,13 +90,12 @@ final class ShellModel: ObservableObject {
 
     /// THE PLACES OF THE BAND, as Rust selects them (`Navigation.selected_tab`).
     enum Tab: Hashable {
-        case home, chat, backup
+        case home, backup
     }
 
     /// Which place the band's root shows: Rust's selection.
     var tab: Tab {
         switch screens?.navigation?.selectedTab {
-        case RustScreens.chatTab?: return .chat
         case RustScreens.backupTab?: return .backup
         default: return .home
         }
@@ -320,10 +313,6 @@ final class ShellModel: ObservableObject {
         let facts = ChatDeviceFacts { [weak roomStore] facts in await roomStore?.reportDeviceFacts(facts) ?? false }
         chatFacts = facts
         roomStore.onChatRoomShown = { [weak facts] in facts?.refresh(force: true) }
-        roomStore.onChatOpened = { [weak self] in
-            guard let self, self.tab != .chat else { return }
-            self.screens?.selectTab(RustScreens.chatTab)
-        }
         let openURLs = queuedOpenURLs
         queuedOpenURLs.removeAll()
         for item in openURLs { handleOpenURL(item.url, ownerVaultID: item.ownerVaultID) }
@@ -365,12 +354,28 @@ final class ShellModel: ObservableObject {
         }
     }
 
+    /// Chat is a room, not a stack of the screen runtime, which refuses to select it.
+    func selectBandPlace(_ id: String) {
+        guard id == RustScreens.chatTab else {
+            screens?.selectTab(id)
+            return
+        }
+        leaveBackup()
+        Task { await rooms?.open(key: RustScreens.chatTab) }
+    }
+
+    /// Rooms draw under the Backup place, so one opened from there needs Home in front.
+    private func leaveBackup() {
+        if tab == .backup { screens?.selectTab(RustScreens.homeTab) }
+    }
+
     func handleOpenURL(_ url: URL, ownerVaultID: String? = nil) {
         let owner = ownerVaultID ?? Self.ownerVaultID(from: url) ?? ""
         guard let rooms else {
             queuedOpenURLs.append((url, owner))
             return
         }
+        leaveBackup()
         Task { await rooms.open(deepLink: url, ownerVaultId: owner) }
     }
 
@@ -391,16 +396,9 @@ final class ShellModel: ObservableObject {
         }
         if route.sheet {
             // ON THE STACK OF THE PLACE THE MEMBER IS IN, so Chat stays under its sheet.
-            let place: String
-            switch tab {
-            case .chat: place = RustScreens.chatTab
-            case .backup: place = RustScreens.backupTab
-            case .home: place = RustScreens.homeTab
-            }
-            sheet = RustEntry.make(route, tab: place)
+            sheet = RustEntry.make(route, tab: tab == .backup ? RustScreens.backupTab : RustScreens.homeTab)
             return
         }
-        if path.isEmpty { returnsToChat = tab == .chat }
         // A PAGE OPENED FROM BACKUP LIVES ON BACKUP'S STACK, as on Android (`push(tab = activeTab())`):
         // on Home's it selected Home under the page, so Cancel or Done on the pairing page landed on Home
         // and not back on Backup (#1202, S13).
@@ -427,7 +425,6 @@ final class ShellModel: ObservableObject {
     func popToRoot() {
         sheet = nil
         guard !path.isEmpty else { return }
-        returnsToChat = false
         path.removeAll()
         screens?.popToRoot(tab: RustScreens.homeTab)
     }

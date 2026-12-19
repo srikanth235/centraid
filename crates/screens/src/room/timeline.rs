@@ -15,7 +15,7 @@ use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
 use super::selector::{Act, Handler};
 use super::versions::read_versions;
-use crate::kit::civil::{self, HourCycle};
+use crate::kit::civil;
 use crate::kit::rich_text;
 use crate::kit::text_diff::{self, Op};
 use crate::strings::{Locale, docs as doc_words, fill, notes as words, shared};
@@ -180,7 +180,7 @@ fn clock(door: &dyn Door, instant: &str) -> String {
     let local = door
         .wall_time(instant)
         .unwrap_or_else(|| instant.to_owned());
-    civil::clock_for(EN, &local, HourCycle::H24)
+    door.clock_at(&local)
 }
 
 fn local_day(door: &dyn Door, instant: &str) -> String {
@@ -211,16 +211,6 @@ fn page_title(door: &dyn Door, instant: &str) -> String {
         &shared::version_when(EN),
         &[("day", &heading), ("time", &clock(door, instant))],
     )
-}
-
-/// What the editor's top line says of the last edit: the time today, else the day.
-pub(super) fn edited_when(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    if day == door.today() {
-        clock(door, instant)
-    } else {
-        civil::day_month(EN, &day)
-    }
 }
 
 fn day_and_month(door: &dyn Door, instant: &str) -> String {
@@ -571,7 +561,7 @@ impl RoomScreen for HistoryPage {
             .enumerate()
             .map(|(at, (heading, rows))| {
                 blocks::section(&mut b.sel, &format!("section/day/{at}"), &heading)
-                    .style(wire::RoomSectionStyle::Day)
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(rows)
                     .into_block()
             })
@@ -788,23 +778,16 @@ impl RoomScreen for VersionPage {
                     ("section/legend", blocks::rich_prose("", vec![legend()])),
                     ("section/words", words),
                 ] {
-                    content.push(blocks::section(&mut b.sel, id, "").block(held).into_block());
+                    content.push(
+                        blocks::section(&mut b.sel, id, "")
+                            .style(wire::RoomSectionStyle::Card)
+                            .block(held)
+                            .into_block(),
+                    );
                 }
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
-                let mut hero = blocks::hero(&super::versions::when(b.door, &entry.ended))
-                    .line(&size_words(entry.size));
-                if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
-                    hero = hero.line(&fill(
-                        &doc_words::version_replaced_by(EN),
-                        &[
-                            ("next", &size_words(newer.size)),
-                            ("day", &day_and_month(b.door, &newer.ended)),
-                        ],
-                    ));
-                }
-                content.push(hero.block());
                 content.push(
                     blocks::section(&mut b.sel, "section/version-note", "")
                         .style(wire::RoomSectionStyle::Card)
@@ -837,12 +820,25 @@ impl RoomScreen for VersionPage {
                     Handler::Tag("file".to_owned()),
                 );
                 card.caption.clone_from(&entry.title);
-                content.push(blocks::media_block(card));
+                let mut file = blocks::section(&mut b.sel, "section/version-file", "")
+                    .style(wire::RoomSectionStyle::Card)
+                    .block(blocks::media_block(card))
+                    .block(blocks::footer(&size_words(entry.size)));
+                if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
+                    file = file.block(blocks::footer(&fill(
+                        &doc_words::version_replaced_by(EN),
+                        &[
+                            ("next", &size_words(newer.size)),
+                            ("day", &day_and_month(b.door, &newer.ended)),
+                        ],
+                    )));
+                }
+                content.push(file.into_block());
             }
         }
         let mut foot = Vec::new();
         if entry.seq.is_some() {
-            foot.push(blocks::prose(&shared::history_restore_line(EN)));
+            foot.push(blocks::footer(&shared::history_restore_line(EN)));
         }
         let mut pills = Vec::new();
         if self.kind == Kind::Note {
@@ -870,6 +866,7 @@ impl RoomScreen for VersionPage {
             content.push(
                 blocks::section(&mut b.sel, "section/version-foot", "")
                     .pinned()
+                    .ruled()
                     .blocks(foot)
                     .into_block(),
             );

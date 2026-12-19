@@ -62,8 +62,8 @@ catalog! {
     plain empty_lists_body = ("Group people without moving them.", "Group people without moving them.");
     plain empty_list_members_title = ("No one in this list", "No one in this list");
     plain empty_list_members_body = ("Add people to keep them together.", "Add people to keep them together.");
-    plain not_found = ("This person isn't here.", "This person isn't here.");
-    plain list_not_found = ("This list isn't here.", "This list isn't here.");
+    plain not_found = ("This person isn’t here.", "This person isn’t here.");
+    plain list_not_found = ("This list isn’t here.", "This list isn’t here.");
 
     plain my_card = ("My card", "My card");
     plain starred_chip = ("Starred", "Starred");

@@ -22,6 +22,18 @@ pub struct Done {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
+impl Refused {
+    /// What a room says for `error`: the core's own words, except for a vault that moved to
+    /// another phone, whose error is written for a log.
+    #[must_use]
+    pub fn of(error: &centraid_core::CoreError) -> Self {
+        Self(match error {
+            centraid_core::CoreError::VaultMoved { .. } => error.sentence(),
+            other => other.to_string(),
+        })
+    }
+}
+
 /// A floating room date/time resolved using the open vault's time zone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRoomMoment {
@@ -208,6 +220,34 @@ pub trait Door {
     fn undo(&self) -> Result<Done, Refused>;
 
     fn now_ms(&self) -> i64;
+
+    /// How the phone words a time of day, 12 or 24 hour, as the shell last said it. A fake door
+    /// that never says keeps 24-hour time; the real one always answers.
+    fn hour_cycle(&self) -> crate::kit::civil::HourCycle {
+        crate::kit::civil::HourCycle::H24
+    }
+
+    /// The time of day in a local `YYYY-MM-DDTHH:MM` as the member reads it, empty when it has none.
+    /// Every room's member-facing time goes through this or [`Self::time_at`], never `civil::clock`.
+    fn clock_at(&self, local_iso: &str) -> String {
+        crate::kit::civil::clock_for(crate::strings::Locale::En, local_iso, self.hour_cycle())
+    }
+
+    /// A bare `HH:MM` as the member reads it.
+    fn time_at(&self, hhmm: &str) -> String {
+        crate::kit::civil::time_for(crate::strings::Locale::En, hhmm, self.hour_cycle())
+    }
+
+    /// A start and an end (local `YYYY-MM-DDTHH:MM`, the end maybe empty) as the member reads a span.
+    fn span_at(&self, start: &str, end: &str, all_day: bool) -> String {
+        crate::kit::civil::span(
+            crate::strings::Locale::En,
+            start,
+            end,
+            all_day,
+            self.hour_cycle(),
+        )
+    }
 
     fn time_zone(&self) -> Option<centraid_vault::time::FireZone> {
         None
@@ -416,6 +456,33 @@ pub trait Door {
     }
 }
 
+/// A door with no vault that keeps the given 12 or 24 hour clock, for tests of how a time reads.
+#[cfg(test)]
+pub(crate) struct CycleDoor(pub crate::kit::civil::HourCycle);
+
+#[cfg(test)]
+impl Door for CycleDoor {
+    fn undo_generation(&self) -> u64 {
+        0
+    }
+
+    fn act(&self, _: &Act) -> Result<Done, Refused> {
+        Err(Refused("unused in a clock test".to_owned()))
+    }
+
+    fn undo(&self) -> Result<Done, Refused> {
+        Err(Refused("unused in a clock test".to_owned()))
+    }
+
+    fn now_ms(&self) -> i64 {
+        0
+    }
+
+    fn hour_cycle(&self) -> crate::kit::civil::HourCycle {
+        self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +510,22 @@ mod tests {
         fn time_zone(&self) -> Option<centraid_vault::time::FireZone> {
             centraid_vault::time::FireZone::named("America/New_York").ok()
         }
+    }
+
+    #[test]
+    fn a_door_words_a_time_in_the_cycle_it_keeps() {
+        use crate::kit::civil::HourCycle::{H12, H24};
+        let (h12, h24) = (CycleDoor(H12), CycleDoor(H24));
+        assert_eq!(h24.clock_at("2026-03-11T00:05"), "00:05");
+        assert_eq!(h12.clock_at("2026-03-11T00:05"), "12:05 AM");
+        assert_eq!(h12.clock_at("2026-03-11T12:00"), "12:00 PM");
+        assert_eq!(h12.time_at("21:05"), "9:05 PM");
+        assert_eq!(h24.time_at("21:05"), "21:05");
+        assert_eq!(
+            h12.span_at("2026-03-11T11:30", "2026-03-11T13:00", false),
+            "11:30 AM – 1:00 PM"
+        );
+        assert_eq!(h12.clock_at("2026-03-11"), "");
     }
 
     #[test]

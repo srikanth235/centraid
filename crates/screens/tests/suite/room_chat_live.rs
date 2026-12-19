@@ -336,6 +336,13 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     assert_eq!(setup.phase(), wire::RoomChatPhase::AskMobileData);
     assert_eq!(setup.title, "Use mobile data?");
     assert!(!setup.size_label.is_empty());
+    assert_eq!(
+        setup.body,
+        format!(
+            "The model is {}. Downloading it now uses that much of your mobile data.",
+            setup.size_label
+        )
+    );
 
     let now = action(&setup.actions, "Download now").selector_id.clone();
     let started = phone.tap(asked.instance, &now);
@@ -801,7 +808,9 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
         "{}",
         setup.body
     );
-    assert!(!setup.size_label.is_empty());
+    assert!(setup.size_label.is_empty());
+    assert!(setup.body.contains("The new one is "), "{}", setup.body);
+    assert!(setup.body.contains("MB;"), "{}", setup.body);
     action(&setup.actions, "Download on Wi\u{2011}Fi");
     action(&setup.actions, "Use mobile data instead");
 }
@@ -898,6 +907,135 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
     assert_eq!(banner.title, "A newer model is ready");
     assert_eq!(banner.meta, "604 MB");
     assert_eq!(banner.action.expect("an Update action").label, "Update");
+}
+
+#[test]
+fn a_reopened_answer_draws_bullets_a_table_and_code_with_a_copy_key() {
+    use crate::room_support::{command, open};
+    let phone = phone(false);
+    let text = "The biggest items were:\n- Cafe Lume, 86.40 USD\n- Noma Bar, 74.00 USD\n\n| Week | Spent | Visits |\n| --- | --- | --- |\n| 3 - 9 Nov | 98.20 USD | 4 |\n| 10 - 16 Nov | 211.40 USD | 7 |\n\n```\ngit pull\ncargo build --release\n```";
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Show it"},"answer":{"outcome":"answered","text":text}}}),
+        "rich",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let parts = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .parts;
+    let table = parts
+        .iter()
+        .find(|part| !part.rows.is_empty())
+        .expect("a table");
+    assert_eq!(table.rows.len(), 3, "the header and two rows");
+    assert_eq!(table.rows[1].cells, ["3 - 9 Nov", "98.20 USD", "4"]);
+    let code = parts
+        .iter()
+        .find(|part| !part.code.is_empty())
+        .expect("code");
+    assert_eq!(code.code, "git pull\ncargo build --release");
+    assert_eq!(code.copy_code.as_ref().unwrap().label, "Copy code");
+    let bullets = parts
+        .iter()
+        .flat_map(|part| &part.prose)
+        .filter(|line| line.kind() == wire::RoomRichLineKind::Bullet)
+        .count();
+    assert_eq!(bullets, 2);
+}
+
+#[test]
+fn the_title_chip_shows_as_soon_as_the_first_question_is_sent() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let room = shown.room.as_ref().expect("a room");
+    let composer = thread(room).composer.expect("the composer is drawn");
+    phone.seq += 1;
+    let _ = phone.event(
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: composer.text_selector_id.clone(),
+            seq: phone.seq,
+            value: Some(wire::room_change::Value::Text(
+                "  What did   I spend on eating out?  ".to_owned(),
+            )),
+        }),
+    );
+    let sent = phone.tap(shown.instance, &composer.send_selector_id);
+    let sending = sent.shown.into_iter().last().expect("the send redraws");
+    let header = sending.room.as_ref().unwrap().header.as_ref().unwrap();
+    assert_eq!(header.title, "What did I spend on eating out?");
+}
+
+#[test]
+fn a_proposed_title_wears_its_capital() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let done = phone.ask(&shown, "remind me to bring her a card");
+    let change = answer(&done).change.expect("a change card");
+    assert_eq!(change.steps[0].title, "Bring her a card");
+}
+
+#[test]
+fn a_reopened_source_card_says_when_as_its_own_app_does() {
+    use crate::room_support::{command, open};
+    use serde_json::json;
+    let phone = phone(false);
+    let add = |verb: &str, key: &str, input: serde_json::Value| json!({ "entity_id": command(&phone.handle, verb, input, key)["id"] });
+    let cards = [
+        add(
+            "task.add",
+            "day",
+            json!({"title": "Pay rent", "due": "2030-03-05"}),
+        ),
+        add(
+            "task.add",
+            "timed",
+            json!({"title": "Send the invoice", "due": "2030-03-05T17:00"}),
+        ),
+        add("task.add", "bare", json!({"title": "Call Ana"})),
+        add(
+            "event.propose",
+            "lunch",
+            json!({"title": "Lunch", "starts": "2030-03-05T11:15", "ends": "2030-03-05T12:30", "timing": "floating", "location": "Café Lume"}),
+        ),
+        add(
+            "event.propose",
+            "holiday",
+            json!({"title": "Holiday", "starts": "2030-03-05", "timing": "all-day"}),
+        ),
+    ];
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        json!({"turn":{"question":{"text":"What is due"},"answer":{"outcome":"answered","text":"Five.","cards": cards}}}),
+        "turn",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let metas: Vec<String> = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.meta)
+        .collect();
+    assert_eq!(
+        metas,
+        [
+            "Tue 5 March",
+            "Tue 5 March · 17:00",
+            "",
+            "Tue 5 March · 11:15–12:30 · Café Lume",
+            "Tue 5 March",
+        ]
+    );
 }
 
 #[test]
@@ -1360,7 +1498,40 @@ fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
     let gone = first(tap(h, detail.instance, "thread/menu/delete"));
     assert_eq!(gone.room.as_ref().unwrap().key, "chat");
     assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
+    assert_eq!(
+        status_of(&gone).map(|line| line.sentence.clone()),
+        Some("Leave dates moved to trash".to_owned())
+    );
     assert!(h.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap().is_empty());
+}
+
+#[test]
+fn the_drawer_keeps_chat_settings_at_the_foot_when_empty_and_when_full() {
+    use crate::room_support::{command, open};
+    let phone = phone(false);
+    let h = &phone.handle;
+    let foot = |room: &wire::RoomShown| {
+        let Some(wire::room::State::Ready(ready)) = &room.room.as_ref().unwrap().state else {
+            return Vec::new();
+        };
+        match ready.blocks.last().and_then(|block| block.kind.as_ref()) {
+            Some(wire::room_block::Kind::Actions(actions)) => actions
+                .actions
+                .iter()
+                .map(|action| (action.label.clone(), action.quiet))
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        }
+    };
+    let expected = vec![("Chat settings".to_owned(), true)];
+    assert_eq!(foot(&open(h, "chat/threads", false)), expected);
+    command(
+        h,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"gym membership question"},"answer":{"text":"ok","outcome":"answered"}}}),
+        "thread",
+    );
+    assert_eq!(foot(&open(h, "chat/threads", false)), expected);
 }
 
 #[test]

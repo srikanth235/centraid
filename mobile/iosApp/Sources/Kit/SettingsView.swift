@@ -221,8 +221,7 @@ private struct SettingsRowView: View {
         switch row.tile {
         case "initial":
             Text(row.initial)
-                .kitType(.row)
-                .kitStrong()
+                .kitType(.key)
                 .foregroundStyle(AppAccent.shell.onFill)
                 .kitScaledSquare(32, relativeTo: .body)
                 .background(AppAccent.shell.fill, in: Circle())

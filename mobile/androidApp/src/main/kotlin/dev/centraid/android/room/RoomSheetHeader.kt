@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomExplicitSave
+import centraid.core.v1.RoomKey
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
@@ -63,7 +64,7 @@ internal fun RoomSheetHeader(
     // At the largest text sizes the title takes its own line above the keys.
     val largest = rememberLargestText()
     if (largest) {
-        KitText(title, KitType.Row, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
     }
     Row(
         Modifier
@@ -89,7 +90,7 @@ internal fun RoomSheetHeader(
             Spacer(Modifier.weight(1f))
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                KitText(title, KitType.Row, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
+                KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
             }
         }
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {
@@ -111,7 +112,7 @@ internal fun RoomSheetHeader(
                 ) {
                     KitText(
                         save.save_label,
-                        KitType.Row,
+                        KitType.Key,
                         if (save.save_enabled) ink.onFill else Surface.meta,
                         maxLines = 1,
                     )
@@ -120,5 +121,71 @@ internal fun RoomSheetHeader(
                 Spacer(Modifier)
             }
         }
+    }
+}
+
+/** A sheet whose title sits left of a small mark, with the dismiss key at the right (Your courtyard). */
+@Composable
+internal fun RoomSheetMarkHeader(
+    title: String,
+    mark: centraid.core.v1.CourtyardMark,
+    dismiss: String,
+    dismissLabel: String,
+    onTap: (String) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("room-sheet-header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        dev.centraid.android.kit.CourtyardMarkView(mark, size = 40.dp)
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.weight(1f).semantics { heading() })
+        IconKey(
+            iconKey = "X",
+            label = dismissLabel.ifEmpty { KitWords.DISMISS },
+            testTag = dismiss,
+            onPress = { onTap(dismiss) },
+        )
+    }
+}
+
+/** A sheet whose keys are its own (Details): back, the title, then the keys, as `AndroidDetails` draws them. */
+@Composable
+internal fun RoomKeyedSheetHeader(
+    title: String,
+    backLabel: String,
+    backSelector: String,
+    keys: List<RoomKey>,
+    onTap: (String) -> Unit,
+) {
+    val largest = rememberLargestText()
+    if (largest) {
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("room-sheet-header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        IconKey(
+            iconKey = "ChevronLeft",
+            label = backLabel.ifEmpty { KitWords.DISMISS },
+            testTag = backSelector,
+            onPress = { onTap(backSelector) },
+        )
+        if (largest) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
+            }
+        }
+        keys.forEach { RoomKeyButton(it, onTap) }
     }
 }

@@ -172,6 +172,15 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
     ] {
         assert!(rendered.contains(said), "{said}: {rendered}");
     }
+    let header = sheet
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("the sheet's header");
+    assert!(header.mark.is_some(), "the small mark leads the title");
+    assert!(header.back.is_some(), "the sheet has a dismiss key");
+    assert_eq!(header.title, "Your courtyard");
+    assert!(!rendered.contains("hero"), "{rendered}");
     let statement = tap(&handle, sheet.instance, "courtyard/import/statement");
     assert!(
         super::room_support::first(statement)
@@ -244,7 +253,14 @@ fn a_vault_with_imported_contacts_has_no_card_and_its_mark_agrees_with_the_tiles
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
     let rendered = text(&sheet);
     assert!(rendered.contains("Last import: contacts.vcf"), "{rendered}");
-    assert!(rendered.contains("Partly"), "{rendered}");
+    assert!(
+        rendered.contains("Not connected yet") && rendered.contains("0 of"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("Partly"),
+        "nothing is connected, so no app reads Partly: {rendered}"
+    );
 }
 
 #[test]

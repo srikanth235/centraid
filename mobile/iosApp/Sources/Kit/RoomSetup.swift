@@ -23,8 +23,7 @@ struct RoomSetupBlock: View {
                 CourtyardMark(setup.mark, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(setup.title)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.sheetTitle)
                         .foregroundStyle(Surface.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(setup.body)

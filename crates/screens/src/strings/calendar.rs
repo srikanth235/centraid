@@ -8,7 +8,6 @@ catalog! {
     plain calendars_hidden = ("{n} hidden", "{n} hidden");
     plain calendars_on_phone = ("On this phone", "On this phone");
     plain calendars_hidden_note = ("A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.", "A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.");
-    plain calendars_show_all = ("Show all", "Show all");
     plain calendars_hide_all = ("Hide all", "Hide all");
     plain calendar_info = ("{name} details", "{name} details");
     plain year_hint = ("Tap a month to open it", "Tap a month to open it");
@@ -60,6 +59,7 @@ catalog! {
     plain more_import_ics = ("Import .ics", "Import .ics");
     plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
     plain ics_choose_file = ("Choose .ics file", "Choose .ics file");
+    plain ics_subtitle = ("Paste calendar text or choose a saved file.", "Paste calendar text or choose a saved file.");
     plain more_export = ("Export", "Export");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
@@ -104,7 +104,7 @@ catalog! {
     plain section_guest_people = ("People", "People");
     plain guest_no_people_found = ("No people found", "No people found");
     plain guest_add_by_address = ("Or enter an email address", "Or enter an email address");
-    plain field_ics = ("Calendar file (.ics)", "Calendar file (.ics)");
+    plain field_ics = (".ics text", ".ics text");
     plain field_ics_hint = ("Paste .ics text", "Paste .ics text");
     plain repeat_none = ("Never", "Never");
     plain repeat_custom = ("Custom repeat", "Custom repeat");
@@ -193,8 +193,8 @@ catalog! {
     plain origin_ics = ("Imported from .ics", "Imported from .ics");
     plain origin_labeled = ("From {label}", "From {label}");
     plain from_people = ("{date} · People", "{date} · People");
-    plain person_birthday = ("{name}'s birthday", "{name}'s birthday");
-    plain person_anniversary = ("{name}'s anniversary", "{name}'s anniversary");
+    plain person_birthday = ("{name}’s birthday", "{name}’s birthday");
+    plain person_anniversary = ("{name}’s anniversary", "{name}’s anniversary");
     plain person_date_labeled = ("{name} · {label}", "{name} · {label}");
     plain field_calendar_name = ("Name", "Name");
     plain field_calendar_name_hint = ("Calendar name", "Calendar name");
@@ -208,8 +208,8 @@ catalog! {
     plain field_reminder = ("Reminder", "Reminder");
     plain field_reminder_second = ("Second reminder", "Second reminder");
     plain all_day_alert_hint = (
-        "An alert for an all-day event sounds at {time} that day.",
-        "An alert for an all-day event sounds at {time} that day."
+        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item.",
+        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item."
     );
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain alert_2_hours = ("2 hours before", "2 hours before");

@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
@@ -15,9 +18,17 @@ import androidx.compose.ui.unit.dp
 internal val LocalCanvasFills = compositionLocalOf { false }
 
 @Composable
-internal fun ColumnScope.FillScroll(spacing: Dp = 8.dp, content: @Composable ColumnScope.() -> Unit) {
+internal fun ColumnScope.FillScroll(spacing: Dp = 8.dp, opensAt: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     if (LocalCanvasFills.current) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+        val opening = with(androidx.compose.ui.platform.LocalDensity.current) { opensAt.roundToPx() }
+        val state = rememberScrollState()
+        if (opening > 0) {
+            LaunchedEffect(opening) {
+                snapshotFlow { state.maxValue }.first { it > 0 }
+                state.scrollTo(opening)
+            }
+        }
+        Column(Modifier.weight(1f).verticalScroll(state), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
     } else {
         content()
     }

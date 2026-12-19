@@ -144,8 +144,6 @@ final class RoomStore: ObservableObject {
     /// A chat room arrived that this store had not shown: the facts it decides its phase from are
     /// pushed again, since one sent before a vault was open may not have been kept.
     var onChatRoomShown: (() -> Void)?
-    /// A chat room replaced the Chat tab's root: the shell selects the tab.
-    var onChatOpened: (() -> Void)?
     private var chatRoomsShown: Set<UInt64> = []
     var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
@@ -246,8 +244,68 @@ final class RoomStore: ObservableObject {
         let deepLinks = pendingDeepLinks
         pendingDeepLinks.removeAll()
         for link in deepLinks { await open(deepLink: link.url, ownerVaultId: link.ownerVaultId) }
+        #if DEBUG
+        if let key = ProcessInfo.processInfo.environment["CENTRAID_DEV_ROOM"], !key.isEmpty {
+            let events = (ProcessInfo.processInfo.environment["CENTRAID_DEV_EVENTS"] ?? "")
+                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            Task { await launchDevRoom(key: key, events: events) }
+        }
+        #endif
         await drainShareInbox()
     }
+
+    #if DEBUG
+    private var stateWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func resumeStateWaiters() {
+        let waiting = stateWaiters
+        stateWaiters.removeAll()
+        waiting.forEach { $0.resume() }
+    }
+
+    private var presentedRoom: Centraid_Core_V1_RoomShown? {
+        sheet ?? stage ?? drawer ?? topRoom
+    }
+
+    private func settled() async {
+        while true {
+            if let shown = presentedRoom, case .loading? = shown.room.state {
+                await withCheckedContinuation { stateWaiters.append($0) }
+            } else if presentedRoom != nil {
+                return
+            } else {
+                await withCheckedContinuation { stateWaiters.append($0) }
+            }
+        }
+    }
+
+    /// `shell:more` and `shell:filter` reach the controls the shell draws itself, through the code a tap on them
+    /// runs: the view that owns the control takes the request, whenever it appears.
+    private func postShellEvent(_ name: String) async {
+        DevShell.shared.pending = name
+        for await pending in DevShell.shared.$pending.values where pending == nil { break }
+    }
+
+    private func launchDevRoom(key: String, events: [String]) async {
+        if key != "home" { await open(key: key) }
+        await settled()
+        if key != "home", presentedRoom.map({ $0.room.key == "home" || $0.room.key == "welcome" }) ?? true {
+            FileHandle.standardOutput.write(Data("centraid-dev-refused\n".utf8))
+        }
+        for id in events {
+            if id.hasPrefix("shell:") {
+                await postShellEvent(id)
+                continue
+            }
+            guard let target = presentedRoom else { break }
+            var tap = Centraid_Core_V1_RoomTap()
+            tap.selectorID = String(id.drop(while: { $0 == "#" }))
+            await sendRoomRequest(Self.roomSend(instance: target.instance, event: .tap(tap)), instance: target.instance)
+            await settled()
+        }
+        FileHandle.standardOutput.write(Data("centraid-dev-ready\n".utf8))
+    }
+    #endif
 
     func stop() {
         started = false
@@ -335,8 +393,7 @@ final class RoomStore: ObservableObject {
 
     private static var photoDeleteSupported: Bool {
         #if os(iOS)
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        return photoDeleteCanProveAbsence(status)
+        true
         #else
         return false
         #endif
@@ -687,10 +744,10 @@ final class RoomStore: ObservableObject {
         return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : locations
     }
 
-    func photoVideoPath(_ reference: String, instance: UInt64) async -> String? {
+    func photoVideoSource(_ reference: String, instance: UInt64) async -> PhotoContentLocation? {
         await photoContentPaths(
             [reference], instance: instance, accepts: { $0.hasPrefix("video/") }, picture: false
-        )[reference]?.path
+        )[reference]
     }
 
     /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
@@ -2756,7 +2813,6 @@ final class RoomStore: ObservableObject {
                     else { return }
                     self.ownerContext = nil
                     self.activeOwnerCheck = nil
-                    if passed { CourtyardMoments.shared.doorsOpened() }
                     self.answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
                         available: true, errorCode: (error as? LAError)?.code.rawValue, passed: passed
                     ))
@@ -3841,11 +3897,19 @@ final class RoomStore: ObservableObject {
         return controller
     }
 
+    /// Rooms the core has closed. A change line that was already on its way for one must not put it
+    /// back on the stack, where the core no longer answers it.
+    private var closedInstances: Set<UInt64> = []
+
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
+        #if DEBUG
+        defer { resumeStateWaiters() }
+        #endif
         guard !shown.room.secure || shown.secureEpoch >= secureEpochFloor else { return }
         if shown.room.secure,
            let floor = secureRevisionFloorByInstance[shown.instance],
            shown.revision <= floor { return }
+        if shown.transition == .reload, closedInstances.contains(shown.instance) { return }
         if shown.revision > 0 {
             guard shown.revision > (roomRevisionByInstance[shown.instance] ?? 0) else { return }
             roomRevisionByInstance[shown.instance] = shown.revision
@@ -3947,23 +4011,24 @@ final class RoomStore: ObservableObject {
 
         case .pop:
             activeTab = tab
-            if sheet != nil {
-                sheet = nil
+            for open in [sheet, stage, drawer].compactMap({ $0 }) where open.instance != shown.instance {
+                closedInstances.insert(open.instance)
             }
-            if stage != nil {
-                stage = nil
-            }
-            if drawer != nil {
-                drawer = nil
-            }
+            sheet = nil
+            stage = nil
+            drawer = nil
             var stack = stacks[tab] ?? []
             let targetDepth = max(Int(shown.depth), 1)
             if stack.count > targetDepth {
+                closedInstances.formUnion(stack.dropFirst(targetDepth).map(\.instance))
                 stack = Array(stack.prefix(targetDepth))
             }
             if stack.isEmpty {
                 stack = [shown]
             } else {
+                if stack[stack.count - 1].instance != shown.instance {
+                    closedInstances.insert(stack[stack.count - 1].instance)
+                }
                 stack[stack.count - 1] = shown
             }
             stacks[tab] = stack
@@ -3973,8 +4038,8 @@ final class RoomStore: ObservableObject {
             sheet = nil
             stage = nil
             drawer = nil
+            closedInstances.formUnion((stacks[tab] ?? []).map(\.instance).filter { $0 != shown.instance })
             stacks[tab] = [shown]
-            if shown.room.kind == .chat { onChatOpened?() }
         }
     }
 
@@ -4054,3 +4119,11 @@ final class RoomStore: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+@MainActor
+final class DevShell: ObservableObject {
+    static let shared = DevShell()
+    @Published var pending: String?
+}
+#endif

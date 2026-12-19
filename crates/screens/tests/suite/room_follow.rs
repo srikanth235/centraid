@@ -7,7 +7,11 @@ use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::people as people_reads;
+use centraid_domain::read::Args;
 use centraid_screens::room::snapshot;
+
+use super::promise_support::read;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
 
@@ -718,7 +722,8 @@ fn health_resumes_from_the_cursor_the_origin_holds_and_never_asks_in_a_pass() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Health");
+    shell.tap("Connect Apple Health");
+    shell.tap_id("connect/primary");
     let first = shell.pump().remove(0);
     assert!(
         read_of(&first).ask_permission && read_of(&first).cursor.is_empty(),
@@ -760,7 +765,8 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Health");
+    shell.tap("Connect Apple Health");
+    shell.tap_id("connect/primary");
     let ask = shell.pump().remove(0);
     let done = shell.answer(
         &ask,
@@ -849,7 +855,7 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
         ("calendar", "Connect Calendar"),
         ("reminders", "Connect Reminders"),
         ("docs", "Connect a folder"),
-        ("health", "Connect Health"),
+        ("health", "Connect Apple Health"),
         ("photos/collections", "Connect Photos"),
     ] {
         shell.open(key);
@@ -1055,4 +1061,168 @@ fn settings_gives_the_app_icon_its_own_section_and_locker_an_apple_style_row() {
         "{text}"
     );
     assert!(!text.contains("Text follows"), "{text}");
+}
+
+fn contacts_with_points(points: &[(&str, &str)]) -> serde_json::Value {
+    json!({
+        "origin": { "ref": "phone", "label": "Phone" },
+        "complete": true,
+        "records": [json!({
+            "external_id": "c1",
+            "fields": {
+                "title": "Grace Hopper",
+                "points": points.iter().map(|(kind, value)| json!({ "kind": kind, "value": value })).collect::<Vec<_>>(),
+            },
+        })],
+    })
+}
+
+fn person_page(handle: &Handle, title: &str) -> (String, wire::RoomShown) {
+    let id = read(handle, &people_reads::LIST, &Args::new())
+        .into_iter()
+        .find(|person| person.title == title)
+        .expect("the person is held")
+        .id;
+    let shown = room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: format!("person/{id}"),
+            ..Default::default()
+        }),
+    )
+    .remove(0);
+    (id, shown)
+}
+
+fn add_back_selector(shown: &wire::RoomShown) -> Option<String> {
+    let Some(wire::room::State::Ready(ready)) = shown.room.as_ref()?.state.as_ref() else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Says(says)) if says.take_label == "Add back" => says
+            .fields
+            .first()
+            .map(|field| field.take_selector_id.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_followed_contact_offers_add_back_for_a_number_the_phone_still_has_and_only_by_normalised_value()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("people");
+    shell.tap("Connect Contacts");
+    let asks = shell.pump();
+    shell.answer(
+        &asks[0],
+        wire::FollowGrant::Granted,
+        contacts_with_points(&[("phone", "+1 555 010 0100"), ("phone", "+44 7700 900123")]),
+    );
+    shell.pump();
+    let (id, shown) = person_page(&handle, "Grace Hopper");
+    assert_eq!(
+        add_back_selector(&shown),
+        None,
+        "the phone's numbers were added by the read: nothing to add back"
+    );
+
+    let point = read(
+        &handle,
+        &people_reads::CONTACT_POINTS,
+        &Args::new().text("person", &id),
+    )
+    .into_iter()
+    .find(|point| point.value == "+44 7700 900123")
+    .expect("the number is held")
+    .id;
+    handle
+        .command(
+            "person.remove_contact_point",
+            &json!({ "point_id": point }),
+            "remove",
+        )
+        .expect("removed");
+    let (_, shown) = person_page(&handle, "Grace Hopper");
+    let page = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(
+        page.contains("Phone still has")
+            && page.contains("+44 7700 900123")
+            && page.contains("Add back"),
+        "{page}"
+    );
+    assert!(
+        !page.contains("Phone still has\" \"+1 555"),
+        "the number the person holds is not offered: {page}"
+    );
+
+    let selector = add_back_selector(&shown).expect("one add back");
+    let again = room_call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: shown.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id: selector,
+                })),
+            }),
+        }),
+    );
+    let page = snapshot::render(again.last().unwrap().room.as_ref().unwrap());
+    assert!(
+        !page.contains("Add back") && page.contains("+44 7700 900123"),
+        "{page}"
+    );
+
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let asks = shell.pump();
+    shell.answer(
+        &asks[0],
+        wire::FollowGrant::Granted,
+        contacts_with_points(&[
+            ("phone", "+1 (555) 010-0100"),
+            ("phone", "+44 7700 900 123"),
+        ]),
+    );
+    shell.pump();
+    let (id_again, shown) = person_page(&handle, &"Grace Hopper".to_owned());
+    assert_eq!(id, id_again);
+    let page = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(
+        !page.contains("Add back") && page.matches("fact \"Phone\"").count() == 2,
+        "a differently spaced number is neither offered nor added twice: {page}"
+    );
+}
+
+#[test]
+fn a_followed_contact_says_it_could_not_check_only_while_the_store_is_blocked_and_never_for_an_unfollowed_person()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    handle
+        .command("person.add", &json!({ "title": "Leo Park" }), "leo")
+        .expect("added");
+    people_enrolled(&mut shell);
+    let unchecked = "Couldn’t check what your phone says.";
+
+    let (_, followed) = person_page(&handle, "Grace Hopper");
+    assert!(!snapshot::render(followed.room.as_ref().unwrap()).contains(unchecked));
+
+    observe(&shell, "contacts", wire::FollowGrant::Refused);
+    let (_, followed) = person_page(&handle, "Grace Hopper");
+    assert!(
+        snapshot::render(followed.room.as_ref().unwrap()).contains(unchecked),
+        "access lost on a followed contact"
+    );
+    let (_, own) = person_page(&handle, "Leo Park");
+    let page = snapshot::render(own.room.as_ref().unwrap());
+    assert!(
+        !page.contains(unchecked)
+            && !page.contains("Add back")
+            && !page.contains("Phone still has"),
+        "a person nothing follows shows no phone notice: {page}"
+    );
 }

@@ -46,7 +46,7 @@ public enum CentraidCatalog {
         CentraidAppMeta(id: "calendar", name: "Calendar", desc: "Your events and invites.", iconKey: "Calendar", colorKey: "forest"),
         CentraidAppMeta(id: "reminders", name: "Reminders", desc: "Your tasks and lists.", iconKey: "Todo", colorKey: "pine"),
         CentraidAppMeta(id: "money", name: "Money", desc: "Spending, targets and cash flow.", iconKey: "Coin", colorKey: "indigo"),
-        CentraidAppMeta(id: "health", name: "Health", desc: "Daily totals and workouts from your phone.", iconKey: "Activity", colorKey: "olive"),
+        CentraidAppMeta(id: "health", name: "Health", desc: "Daily totals and workouts from your phone.", iconKey: "HeartFilled", colorKey: "olive"),
     ]
 
     /// By id, for the header that names one app.
@@ -170,6 +170,11 @@ public enum CentraidCatalog {
         "CalendarBlank": [
             CentraidIconPath(d: "M5 4h14a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M3 9h18", filled: false, evenOdd: false),
+        ],
+        "CalendarGrid": [
+            CentraidIconPath(d: "M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M3 10h18", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01", filled: false, evenOdd: false),
         ],
         "CalendarPlus": [
             CentraidIconPath(d: "M5 4h14a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2z", filled: false, evenOdd: false),
@@ -314,6 +319,9 @@ public enum CentraidCatalog {
         ],
         "Flame": [
             CentraidIconPath(d: "M12 3c3 4 5 6 5 10a5 5 0 01-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z", filled: false, evenOdd: false),
+        ],
+        "Flip": [
+            CentraidIconPath(d: "M12 3v18M8 7l-5 5 5 5V7zM16 7l5 5-5 5V7z", filled: false, evenOdd: false),
         ],
         "Folder": [
             CentraidIconPath(d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled: false, evenOdd: false),
@@ -692,6 +700,10 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M5 12.5a10 10 0 0 1 14 0M2 8.5a15 15 0 0 1 20 0M8.5 16.5a5 5 0 0 1 7 0", filled: false, evenOdd: false),
             CentraidIconPath(d: "M12 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2z", filled: true, evenOdd: false),
         ],
+        "Window": [
+            CentraidIconPath(d: "M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M3 10h18", filled: false, evenOdd: false),
+        ],
         "X": [
             CentraidIconPath(d: "M6 6l12 12M18 6L6 18", filled: false, evenOdd: false),
         ],
@@ -751,6 +763,7 @@ public enum CentraidCatalog {
 
 /// Geometry both shells need that the token table does not carry.
 public enum CentraidGeometry {
+    public static let appHeaderTileRadius: CGFloat = 9
     public static let appMarkSmallStroke: CGFloat = 1.75
     public static let appMarkStroke: CGFloat = 1.6
     public static let appMarkViewBox: CGFloat = 24

@@ -122,7 +122,7 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                 val glyph = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION) "User" else CentraidCatalog.byId[span.hue_key]?.iconKey.orEmpty()
                 val glyphWidth = if (glyph.isEmpty()) 0.dp else 20.dp
                 val measured = measure.measure(span.text, style.copy(fontWeight = FontWeight.SemiBold)).size.width
-                val width = with(density) { minOf(measured + (16.dp + glyphWidth).toPx(), maxWidth.toPx()).toSp() }
+                val width = with(density) { (minOf(measured + (16.dp + glyphWidth).toPx(), maxWidth.toPx()) / style.fontSize.toPx()).em }
                 val key = "rich-$index"
                 text.appendInlineContent(key, span.text)
                 inline[key] = InlineTextContent(Placeholder(width, 1.65.em, PlaceholderVerticalAlign.Center)) {
@@ -153,10 +153,12 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                     fontFamily = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_CODE) FontFamily.Monospace else null,
                     fontWeight = if (span.bold || heading) FontWeight.SemiBold else null,
                     fontStyle = if (span.italic) FontStyle.Italic else null,
-                    textDecoration = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED) TextDecoration.LineThrough else null,
+                    textDecoration = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED || line.done) TextDecoration.LineThrough else null,
                 )) { append(span.text) }
             }
         }
-        Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, modifier = Modifier.fillMaxWidth().then(if (heading) Modifier.semantics { heading() } else Modifier))
+        Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, modifier = Modifier.fillMaxWidth()
+            .then(if (heading) Modifier.semantics { heading() } else Modifier)
+            .then(if (line.kind != RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK && line.a11y_label.isNotEmpty()) Modifier.semantics { contentDescription = line.a11y_label } else Modifier))
     }
 }

@@ -113,6 +113,7 @@ struct KitRichText: View {
 
             words(line)
                 .kitType(.row)
+                .strikethrough(line.done)
                 .foregroundStyle(line.done ? Surface.meta : Surface.ink)
                 .accessibilityHidden(true)
         }
@@ -120,7 +121,21 @@ struct KitRichText: View {
         .padding(.leading, CGFloat(line.depth) * 20)
     }
 
+    @ViewBuilder
     private func words(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool = false) -> some View {
+        if line.spans.contains(where: { Self.isChip($0.kind) }) {
+            RichChipFlow(spans: line.spans, strong: strong, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            plainWords(line, strong: strong)
+        }
+    }
+
+    static func isChip(_ kind: Centraid_Core_V1_RoomRichSpanKind) -> Bool {
+        kind == .link || kind == .mention || kind == .missing || kind == .trashed
+    }
+
+    private func plainWords(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool) -> some View {
         let tint = line.spans
             .first { !$0.selectorID.isEmpty }
             .map { AppAccent($0.hueKey).text } ?? Surface.ink
@@ -235,5 +250,166 @@ struct KitRichText: View {
             }
         }
         return out
+    }
+}
+
+private struct FlowLead: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// Words and pills wrapped together: a pill is a rounded view, which a run of text cannot be.
+private struct RichFlowLayout: Layout {
+    var gap: CGFloat
+    var rowSpacing: CGFloat
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
+        var points = [CGPoint](repeating: .zero, count: subviews.count)
+        var row: [(index: Int, x: CGFloat, size: CGSize, baseline: CGFloat)] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var widest: CGFloat = 0
+        func flush() {
+            guard !row.isEmpty else { return }
+            let ascent = row.map(\.baseline).max() ?? 0
+            let descent = row.map { $0.size.height - $0.baseline }.max() ?? 0
+            for item in row { points[item.index] = CGPoint(x: item.x, y: y + ascent - item.baseline) }
+            y += ascent + descent + rowSpacing
+            row.removeAll()
+        }
+        for (index, subview) in subviews.enumerated() {
+            let bound = ProposedViewSize(width: width.isFinite ? width : nil, height: nil)
+            let size = subview.sizeThatFits(bound)
+            let baseline = subview.dimensions(in: bound)[VerticalAlignment.firstTextBaseline]
+            var before = row.isEmpty || !subview[FlowLead.self] ? 0 : gap
+            if !row.isEmpty, x + before + size.width > width {
+                flush()
+                x = 0
+                before = 0
+            }
+            x += before
+            row.append((index, x, size, baseline))
+            x += size.width
+            widest = max(widest, x)
+        }
+        flush()
+        return (points, CGSize(width: widest, height: max(y - rowSpacing, 0)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let result = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? result.size.width, height: result.size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(subviews, width: bounds.width)
+        for (index, subview) in subviews.enumerated() {
+            let bound = ProposedViewSize(width: bounds.width, height: nil)
+            let size = subview.sizeThatFits(bound)
+            subview.place(
+                at: CGPoint(x: bounds.minX + result.points[index].x, y: bounds.minY + result.points[index].y),
+                proposal: ProposedViewSize(size)
+            )
+        }
+    }
+}
+
+private struct RichChipFlow: View {
+    let spans: [Centraid_Core_V1_RoomRichSpan]
+    let strong: Bool
+    let spokenLabel: String
+    let onTap: (String) -> Void
+
+    @ScaledMetric(relativeTo: .body) private var rowSpacing: CGFloat = 4
+
+    private var gap: CGFloat {
+        let base = UIFont(name: centraidTypeFaces["sans"]?[400] ?? "InstrumentSans-Book", size: CentraidScale.rowSize)
+            ?? UIFont.preferredFont(forTextStyle: .body)
+        let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+        return (" " as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    private var spoken: String { spokenLabel.isEmpty ? spans.map(\.text).joined() : spokenLabel }
+
+    private struct Item {
+        var span: Centraid_Core_V1_RoomRichSpan
+        var chip: Bool
+        var lead: Bool
+    }
+
+    private var items: [Item] {
+        var out: [Item] = []
+        var space = false
+        for span in spans {
+            if KitRichText.isChip(span.kind) {
+                out.append(Item(span: span, chip: true, lead: space))
+                space = false
+                continue
+            }
+            let text = span.text
+            if text.first?.isWhitespace == true { space = true }
+            let words = text.split(whereSeparator: \.isWhitespace)
+            for (index, word) in words.enumerated() {
+                var piece = span
+                piece.text = String(word)
+                out.append(Item(span: piece, chip: false, lead: space))
+                space = index < words.count - 1
+            }
+            if text.last?.isWhitespace == true { space = true }
+        }
+        return out
+    }
+
+    var body: some View {
+        let flow = RichFlowLayout(gap: gap, rowSpacing: rowSpacing) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                Group {
+                    if item.chip {
+                        chip(item.span)
+                    } else {
+                        Text(KitRichText.attributed([item.span], strong: strong))
+                    }
+                }
+                .layoutValue(key: FlowLead.self, value: item.lead)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        return spans.filter { KitRichText.isChip($0.kind) && !$0.selectorID.isEmpty }
+            .reduce(AnyView(flow)) { view, span in
+                AnyView(view.accessibilityAction(named: Text(span.text)) { onTap(span.selectorID) })
+            }
+    }
+
+    @ViewBuilder
+    private func chip(_ span: Centraid_Core_V1_RoomRichSpan) -> some View {
+        let accent = AppAccent(span.hueKey)
+        let ink: Color = span.kind == .missing ? StateColor.red.text
+            : span.kind == .trashed ? Surface.meta
+            : span.hueKey.isEmpty ? Surface.ink : accent.text
+        let fill: Color = span.kind == .missing ? StateColor.red.tint
+            : span.kind == .trashed ? Surface.fill
+            : span.hueKey.isEmpty ? Surface.fill : (accent.tint ?? Surface.fill)
+        let glyph = span.kind == .mention ? "User" : CentraidCatalog.byID[span.hueKey]?.iconKey
+        let face = Font.custom(
+            centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold",
+            size: CentraidScale.rowSize,
+            relativeTo: .body
+        )
+        let pill = HStack(spacing: 4) {
+            if let glyph, span.kind != .missing, span.kind != .trashed {
+                CentraidIconView(iconKey: glyph, tint: ink, size: 16)
+            }
+            Text(span.text).font(face).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 1)
+        .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        if span.selectorID.isEmpty {
+            pill
+        } else {
+            Button { onTap(span.selectorID) } label: { pill }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(span.selectorID)
+        }
     }
 }

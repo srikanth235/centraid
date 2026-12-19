@@ -1,5 +1,5 @@
 room pushed_page key="reminders/smart/today"
-  header title="Today" subtitle="Monday 15 June · 2 to do"
+  header title="Today" subtitle="Monday 15 June · 4 to do · 1 done"
     back "Reminders" #back
     key add sym="Plus" "New reminder" #key/add
     filter clear=#filter/clear
@@ -7,6 +7,7 @@ room pushed_page key="reminders/smart/today"
         section
           item "Select" #filter/select
         section "Show"
+          item "Starred only" #reminders-filter-show-starred
           item "Completed" checked #reminders-filter-show-completed
         section "Sort"
           item "Manual" checked #reminders-filter-sort-manual
@@ -25,8 +26,8 @@ room pushed_page key="reminders/smart/today"
             item "Snooze" #task/01900000-0000-7000-8000-000000000203/menu/snooze
             item "Select" #task/01900000-0000-7000-8000-000000000203/menu/select
             item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000203/menu/trash
-    section #section/part-0 "Today" count="1"
-      row #task/01900000-0000-7000-8000-000000000202 "!!! Send invoice" meta="Work" chips="Starred":accent mark=check:off#task/01900000-0000-7000-8000-000000000202/check a11y="Send invoice, high priority" swipe="Move to trash" #task/01900000-0000-7000-8000-000000000202/swipe
+    section #section/part-0 "Today" count="4"
+      row #task/01900000-0000-7000-8000-000000000202 "!!! Send invoice" meta="Work" mark=check:off#task/01900000-0000-7000-8000-000000000202/check a11y="Send invoice, high priority" starred swipe="Move to trash" #task/01900000-0000-7000-8000-000000000202/swipe
         menu #task/01900000-0000-7000-8000-000000000202/menu
           section
             item "Open" #task/01900000-0000-7000-8000-000000000202/menu/open
@@ -35,5 +36,31 @@ room pushed_page key="reminders/smart/today"
             item "Snooze" #task/01900000-0000-7000-8000-000000000202/menu/snooze
             item "Select" #task/01900000-0000-7000-8000-000000000202/menu/select
             item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000202/menu/trash
+      row #task/01900000-0000-7000-8000-000000000204 "Water the ferns" meta="Weekly" mark=check:off#task/01900000-0000-7000-8000-000000000204/check swipe="Move to trash" #task/01900000-0000-7000-8000-000000000204/swipe
+        menu #task/01900000-0000-7000-8000-000000000204/menu
+          section
+            item "Open" #task/01900000-0000-7000-8000-000000000204/menu/open
+            item "Done" #task/01900000-0000-7000-8000-000000000204/menu/done
+            item "Star" #task/01900000-0000-7000-8000-000000000204/menu/star
+            item "Snooze" #task/01900000-0000-7000-8000-000000000204/menu/snooze
+            item "Select" #task/01900000-0000-7000-8000-000000000204/menu/select
+            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000204/menu/trash
+      row #task/01900000-0000-7000-8000-000000000205 "Call about the quote" meta="@ Priya Nair" mark=check:off#task/01900000-0000-7000-8000-000000000205/check swipe="Move to trash" #task/01900000-0000-7000-8000-000000000205/swipe
+        menu #task/01900000-0000-7000-8000-000000000205/menu
+          section
+            item "Open" #task/01900000-0000-7000-8000-000000000205/menu/open
+            item "Done" #task/01900000-0000-7000-8000-000000000205/menu/done
+            item "Star" #task/01900000-0000-7000-8000-000000000205/menu/star
+            item "Snooze" #task/01900000-0000-7000-8000-000000000205/menu/snooze
+            item "Select" #task/01900000-0000-7000-8000-000000000205/menu/select
+            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000205/menu/trash
+      row #task/01900000-0000-7000-8000-000000000206 "Book flights" mark=check:on#task/01900000-0000-7000-8000-000000000206/check dimmed swipe="Move to trash" #task/01900000-0000-7000-8000-000000000206/swipe
+        menu #task/01900000-0000-7000-8000-000000000206/menu
+          section
+            item "Open" #task/01900000-0000-7000-8000-000000000206/menu/open
+            item "Reopen" #task/01900000-0000-7000-8000-000000000206/menu/done
+            item "Star" #task/01900000-0000-7000-8000-000000000206/menu/star
+            item "Select" #task/01900000-0000-7000-8000-000000000206/menu/select
+            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000206/menu/trash
     row #today/new "New reminder" mark=glyph:Plus
   selection

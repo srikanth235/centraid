@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
-import dev.centraid.android.kit.Surface
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -27,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -43,12 +43,13 @@ import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
 import dev.centraid.android.notify.NotifyTaps
+import dev.centraid.android.room.PhotoViewerChrome
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.screens.RustRoot
 import dev.centraid.android.screens.words.VaultDamagedScreen
+import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.session.AppSession
 import dev.centraid.android.theme.CentraidTheme
-import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -158,6 +159,11 @@ public class MainActivity : FragmentActivity() {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             intent?.getStringExtra(DEBUG_FACTS_EXTRA)?.let { dev.centraid.android.kit.ChatDeviceFacts.debugText = it }
             intent?.getStringExtra(UI_TEST_RUN_EXTRA)?.let { AppSession.uiTestRun = it }
+            intent?.getStringExtra(DEV_ROOM_EXTRA)?.let { AppSession.devRoom = it }
+            AppSession.devEvents = intent?.getStringExtra(DEV_EVENTS_EXTRA).orEmpty()
+                .split(',').map(String::trim).filter(String::isNotEmpty)
+            intent?.getStringExtra(MOCK_MODEL_EXTRA)?.let { android.system.Os.setenv("CENTRAID_MOCK_MODEL", it, true) }
+            intent?.getStringExtra(MOCK_MODEL_PACE_EXTRA)?.let { android.system.Os.setenv("CENTRAID_MOCK_MODEL_PACE_MS", it, true) }
         }
         setContent {
             // THE MEMBER'S APPEARANCE (R-CHROME-7) is Rust's: Home's header key flips it.
@@ -188,13 +194,14 @@ public class MainActivity : FragmentActivity() {
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
-                val onChat = rust.onChat()
+                val barsHidden = PhotoViewerChrome.hidden
+                val ground = if (barsHidden) Color.Black else rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
                     WindowCompat.getInsetsController(window, view).apply {
-                        val light = !onStage && !darkScheme
+                        val light = !onStage && !darkScheme && !barsHidden
                         isAppearanceLightStatusBars = light && !underStatusBar
                         isAppearanceLightNavigationBars = light
                     }
@@ -208,19 +215,20 @@ public class MainActivity : FragmentActivity() {
                         // EVERY TEST TAG IS A RESOURCE ID (#1128, Q-1128-2), so Maestro's `id:`
                         // selectors see the Compose `testTag`s as they see iOS identifiers.
                         .semantics { testTagsAsResourceId = true }
-                        .background(if (onStage) centraidColor("stage") else if (onChat) Surface.plainPage else Surface.page)
+                        .background(ground)
                         .windowInsetsPadding(
                             if (underStatusBar) {
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.ime)
                             } else {
-                                WindowInsets.safeDrawing
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                                    .union(WindowInsets.ime)
                             },
                         ),
                 ) {
                     if (session != null) {
                         rust.Content(phoneDark = phoneDark)
                     } else if (damaged) {
-                        VaultDamagedScreen(onRestore = AppSession::reopenForRestore)
+                        Box(Modifier.navigationFootPadding()) { VaultDamagedScreen(onRestore = AppSession::reopenForRestore) }
                     }
                 }
                 val drawn = rust.firstRoomDrawn()
@@ -260,9 +268,15 @@ public class MainActivity : FragmentActivity() {
         /** The launch extra a debug build reads its demo seed from. */
         const val DEV_SEED_EXTRA: String = "dev.centraid.DEV_SEED"
         const val UI_TEST_RUN_EXTRA: String = "centraidUiTestRun"
+        const val DEV_ROOM_EXTRA: String = "dev.centraid.DEV_ROOM"
+        const val DEV_EVENTS_EXTRA: String = "dev.centraid.DEV_EVENTS"
 
         /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
         const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"
+
+        /** Launch extras a debug build hands to the core's stand-in model (`CENTRAID_MOCK_MODEL`, its pace). */
+        const val MOCK_MODEL_EXTRA: String = "dev.centraid.MOCK_MODEL"
+        const val MOCK_MODEL_PACE_EXTRA: String = "dev.centraid.MOCK_MODEL_PACE_MS"
 
         /** How long the launch mark waits for the first room that is not loading, at most. */
         const val FIRST_ROOM_WAIT_MS: Long = 1500

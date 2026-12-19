@@ -264,6 +264,8 @@ pub struct CoreDoor {
     events: Arc<EventQueue>,
     owner: Principal,
     plane: crate::phone::Plane,
+    /// The phone keeps 12-hour time: the times an answer's cards say read `9:00 AM`.
+    twelve: bool,
     seq: AtomicU64,
     source: TurnSource,
     focused: String,
@@ -280,6 +282,7 @@ impl CoreDoor {
         events: Arc<EventQueue>,
         owner: Principal,
         plane: crate::phone::Plane,
+        twelve: bool,
     ) -> Self {
         Self {
             vault,
@@ -288,6 +291,7 @@ impl CoreDoor {
             events,
             owner,
             plane,
+            twelve,
             seq: AtomicU64::new(0),
             source: TurnSource::Text,
             focused: String::new(),
@@ -605,7 +609,7 @@ impl CoreDoor {
                             row_changes.push("Restores the previous state.".to_owned());
                         }
                     }
-                    let said = super::said::Said::new(tz, vault.clock().now_ms());
+                    let said = super::said::Said::new(tz, self.twelve, vault.clock().now_ms());
                     let mut when_parts = Vec::new();
                     if command.starts_with("event.") {
                         if let Some(starts) = input_map.get("starts").and_then(Value::as_str) {
@@ -744,7 +748,7 @@ impl CoreDoor {
                         centraid_vault::VaultError::from_sqlite("opening assist_preview", e)
                     })?;
 
-                match expand_bulk_calls(outer.connection(), calls, &sets, tz, now_ms) {
+                match expand_bulk_calls(outer.connection(), calls, &sets, tz, self.twelve, now_ms) {
                     Ok(expanded) => {
                         let mut mode = ExecutionMode::Preview {
                             tz,
@@ -870,15 +874,20 @@ impl CoreDoor {
                 }
                 outer.instant(|| vault.clock().now_text());
 
-                let expanded =
-                    match expand_bulk_calls(outer.connection(), &proposal.calls, &sets, tz, now_ms)
-                    {
-                        Ok(expanded) => expanded,
-                        Err(err) => {
-                            refused_reason = Some(err.member_message());
-                            return Err(atomic_abort());
-                        }
-                    };
+                let expanded = match expand_bulk_calls(
+                    outer.connection(),
+                    &proposal.calls,
+                    &sets,
+                    tz,
+                    self.twelve,
+                    now_ms,
+                ) {
+                    Ok(expanded) => expanded,
+                    Err(err) => {
+                        refused_reason = Some(err.member_message());
+                        return Err(atomic_abort());
+                    }
+                };
                 if expanded.is_empty() {
                     refused_reason = Some("Nothing to apply.".to_owned());
                     return Err(atomic_abort());
@@ -959,7 +968,15 @@ impl VaultDoor for CoreDoor {
         self.with(|vault| {
             let now = vault.clock().now_ms();
             vault
-                .read(|conn| Ok(super::starters::resolve(conn, now, tz, question)))
+                .read(|conn| {
+                    Ok(super::starters::resolve(
+                        conn,
+                        now,
+                        tz,
+                        self.twelve,
+                        question,
+                    ))
+                })
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "This suggestion is no longer available.".to_owned())
         })
@@ -1017,6 +1034,7 @@ impl VaultDoor for CoreDoor {
                     query,
                     state,
                     tz,
+                    self.twelve,
                     v.clock().now_ms(),
                 ))
             })
@@ -1058,7 +1076,12 @@ impl VaultDoor for CoreDoor {
             let now_ms = v.clock().now_ms();
             v.read(|conn| {
                 Ok(super::query::full_record_text(
-                    conn, kind, id, "UTC", now_ms,
+                    conn,
+                    kind,
+                    id,
+                    "UTC",
+                    self.twelve,
+                    now_ms,
                 ))
             })
             .map_err(|e| e.to_string())?
@@ -1089,6 +1112,7 @@ impl VaultDoor for CoreDoor {
                     context,
                     state,
                     tz,
+                    self.twelve,
                     v.clock().now_ms(),
                 ))
             })
@@ -1102,7 +1126,12 @@ impl VaultDoor for CoreDoor {
             let body = v
                 .read(|conn| {
                     Ok(super::query::full_record_text(
-                        conn, "document", id, "UTC", now_ms,
+                        conn,
+                        "document",
+                        id,
+                        "UTC",
+                        self.twelve,
+                        now_ms,
                     ))
                 })
                 .map_err(|e| e.to_string())??;
@@ -1185,6 +1214,7 @@ fn resolve_set_ids(
     set_handle: &str,
     sets: &[WorkingSet],
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Vec<String>, CheckError> {
     let Some(set) = sets.iter().find(|s| s.handle == set_handle) else {
@@ -1212,7 +1242,8 @@ fn resolve_set_ids(
         aggregate: None,
         page: None,
     };
-    let res = super::query::run(conn, &query, &state, tz, now_ms).map_err(CheckError::Other)?;
+    let res =
+        super::query::run(conn, &query, &state, tz, twelve, now_ms).map_err(CheckError::Other)?;
     Ok(extract_query_ids(&res))
 }
 
@@ -1221,6 +1252,7 @@ fn expand_bulk_calls(
     calls: &[ActCall],
     sets: &[WorkingSet],
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Vec<ActCall>, CheckError> {
     let state = SessionState {
@@ -1240,8 +1272,8 @@ fn expand_bulk_calls(
             })
             .collect();
         for (key, query) in non_id_finds {
-            let res =
-                super::query::run(conn, &query, &state, tz, now_ms).map_err(CheckError::Other)?;
+            let res = super::query::run(conn, &query, &state, tz, twelve, now_ms)
+                .map_err(CheckError::Other)?;
             let ids = extract_query_ids(&res);
             if ids.is_empty() {
                 return Err(CheckError::Other(
@@ -1278,7 +1310,7 @@ fn expand_bulk_calls(
                     continue;
                 }
                 Some(SlotValue::Find(inner)) => {
-                    let res = super::query::run(conn, &inner, &state, tz, now_ms)
+                    let res = super::query::run(conn, &inner, &state, tz, twelve, now_ms)
                         .map_err(CheckError::Other)?;
                     let ids = extract_query_ids(&res);
                     if ids.is_empty() {
@@ -1297,7 +1329,7 @@ fn expand_bulk_calls(
                     continue;
                 }
                 Some(SlotValue::Handle(Handle::Set(set_handle))) => {
-                    let ids = resolve_set_ids(conn, &set_handle, sets, tz, now_ms)?;
+                    let ids = resolve_set_ids(conn, &set_handle, sets, tz, twelve, now_ms)?;
                     if ids.is_empty() {
                         return Err(CheckError::Other(
                             centraid_assist::turn::NOTHING_FOUND.to_owned(),
@@ -1681,10 +1713,16 @@ fn resolve_slots(
                 aggregate: None,
                 page: Some(0),
             };
-            let matches =
-                super::query::run(conn, &person_query, &SessionState::default(), "UTC", 0)
-                    .map(|res| res.cards)
-                    .unwrap_or_default();
+            let matches = super::query::run(
+                conn,
+                &person_query,
+                &SessionState::default(),
+                "UTC",
+                false,
+                0,
+            )
+            .map(|res| res.cards)
+            .unwrap_or_default();
             if matches.len() == 1 {
                 out.insert("person_id".to_owned(), Value::String(matches[0].id.clone()));
             } else if matches.is_empty() {

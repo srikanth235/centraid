@@ -171,6 +171,8 @@ struct Page {
     /// Whether the platform took a background window.
     background: bool,
     timers: Vec<(String, bool)>,
+    /// What the page said to other screens.
+    posts: Vec<(String, wire::ScreenEvent)>,
     /// What the phone said about alerts, shared by every turn as the runtime shares it.
     alerts: crate::kit::permission::AlertBoard,
 }
@@ -202,6 +204,7 @@ impl Page {
             jobs: Vec::new(),
             background: true,
             timers: Vec::new(),
+            posts: Vec::new(),
             alerts: crate::kit::permission::AlertBoard::default(),
         }
     }
@@ -227,6 +230,7 @@ impl Page {
             }
         }
         self.jobs.extend(done.jobs.into_iter().map(|(tag, _)| tag));
+        self.posts.extend(done.posts);
         self.effects.extend(effects);
     }
 
@@ -464,6 +468,17 @@ fn a_gateway_that_refused_for_room_and_one_that_forgot_this_phone_have_rows_of_t
     );
 }
 
+#[test]
+fn a_rolled_back_device_that_refuses_writes_is_never_said_to_be_full() {
+    let mut rolled_back = steady();
+    rolled_back.destinations[0].rolled_back = true;
+    rolled_back.content_confirmed = 1_200;
+    rolled_back.waiting = waiting(&[(wire::WaitReason::Refused, 79)]);
+    let line = lined(&rolled_back, false);
+    assert!(line.waiting.is_empty(), "{:?}", line.waiting);
+    assert_eq!(line.status, "Home laptop has an older backup");
+}
+
 /// A PAIRED GATEWAY WHOSE TOKEN THIS PHONE LACKS (an upgrade) must be able to pair again: the page's one
 /// action is the pairing route, and "Back up now", which would do nothing, is not offered.
 #[test]
@@ -553,7 +568,7 @@ fn every_gateway_refusing_this_phones_token_reads_pair_again_never_all_backed_up
     let mut refused = steady();
     refused.destinations[0].pair_again = true;
     let line = lined(&refused, false);
-    assert_eq!(line.sentence, "Home laptop doesn't know this phone");
+    assert_eq!(line.sentence, "Home laptop doesn’t know this phone");
     assert_eq!(line.status, words::backup_status_pair_again(EN));
     assert!(!line.sentence.starts_with("Backed up"));
     assert!(!line.status.starts_with("Backed up"));
@@ -893,11 +908,11 @@ fn a_gateway_that_refused_this_phones_token_says_to_pair_it_again_where_it_says_
     );
     assert_eq!(
         data.line.as_ref().expect("line").sentence,
-        "Home laptop doesn't know this phone"
+        "Home laptop doesn’t know this phone"
     );
     let all = Page::open(status(vec![refused])).data();
     let all_line = all.line.expect("line");
-    assert_eq!(all_line.sentence, "Home laptop doesn't know this phone");
+    assert_eq!(all_line.sentence, "Home laptop doesn’t know this phone");
 }
 
 #[test]
@@ -1003,7 +1018,13 @@ fn a_device_page_holds_forget_behind_a_confirm_and_closes_when_the_device_is_gon
     page.serve();
     let data = page.data();
     let device = data.device.expect("the device page is drawn");
-    assert_eq!(device.row.expect("its row").gateway_id, "gw-1");
+    let row = device.row.expect("its row");
+    assert_eq!(row.gateway_id, "gw-1");
+    assert!(
+        row.backed_up.starts_with("Last backup "),
+        "the page says when the device last took a backup: {}",
+        row.backed_up
+    );
     assert_eq!(device.forget_label, words::backup_forget(EN));
     let confirm = device.forget_confirm.expect("a confirm");
     assert!(confirm.destructive);
@@ -1027,6 +1048,22 @@ fn a_device_page_holds_forget_behind_a_confirm_and_closes_when_the_device_is_gon
     moved.send(E::Appeared(wire::Appeared {}));
     moved.serve();
     assert_eq!(moved.data().device.expect("a page").forget_label, "");
+}
+
+#[test]
+fn a_read_only_page_offers_no_backup_settings() {
+    let moved = Page::open(wire::BackupStatusResponse {
+        frozen: true,
+        ..paired()
+    })
+    .data();
+    assert!(moved.rule_choices.is_empty());
+    assert!(moved.include_videos_label.is_empty());
+    assert!(moved.posture.is_empty() && moved.background_notice.is_empty());
+    assert!(!moved.use_phone_label.is_empty());
+    let live = Page::open(paired()).data();
+    assert_eq!(live.rule_choices.len(), 3);
+    assert!(!live.include_videos_label.is_empty());
 }
 
 #[test]
@@ -1356,7 +1393,7 @@ fn forgetting_asks_nothing_reaches_only_a_gateway_the_screen_draws_and_says_whet
     page.answer_job(answer(false, false));
     assert_eq!(
         page.data().notice,
-        "Couldn't forget Home laptop. Try again."
+        "Couldn’t forget Home laptop. Try again."
     );
     // No answer at all (no core, a refusal) is not forgotten.
     let mut page = Page::open(paired());
@@ -1364,7 +1401,7 @@ fn forgetting_asks_nothing_reaches_only_a_gateway_the_screen_draws_and_says_whet
     page.answer_job(None);
     assert_eq!(
         page.data().notice,
-        "Couldn't forget Home laptop. Try again."
+        "Couldn’t forget Home laptop. Try again."
     );
 }
 
@@ -1458,7 +1495,7 @@ fn android_says_when_the_key_comes_back_and_what_a_member_who_skips_that_step_ne
     page.serve();
     let data = page.data();
     assert!(data.key_line.contains("while setting up a new one"));
-    assert!(data.key_line.contains("you'll need your recovery key"));
+    assert!(data.key_line.contains("you’ll need your recovery key"));
     assert!(!data.key_line.contains("automatically"));
     assert_eq!(data.key_sync_label, "Keep my key off Google");
     // A member with iCloud Keychain switched off is on iOS and is in Android's place.
@@ -1467,6 +1504,20 @@ fn android_says_when_the_key_comes_back_and_what_a_member_who_skips_that_step_ne
     off.send(E::Appeared(wire::Appeared {}));
     off.serve();
     assert!(off.data().key_line.contains("only on this iPhone"));
+}
+
+#[test]
+fn android_never_says_google_holds_a_key_it_does_not_carry() {
+    let mut page = Page::over(paired());
+    page.env.platform = "android".to_owned();
+    page.shell.synchronizing = false;
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    assert!(data.key_synced, "the phone's own store still holds it");
+    assert_eq!(data.key_line, words::backup_key_phone_only(EN));
+    assert_eq!(data.key_summary, "Only on this phone");
+    assert!(data.key_warning);
 }
 
 #[test]
@@ -1576,7 +1627,7 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     refusing.serve();
     let data = refusing.data();
     assert!(!data.key_synced);
-    assert_eq!(data.notice, "Couldn't update iCloud Keychain. Try again.");
+    assert_eq!(data.notice, "Couldn’t update iCloud Keychain. Try again.");
 }
 
 #[test]
@@ -2254,7 +2305,7 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
     assert_eq!(data.last_good, "Last good backup 5 days ago");
     assert_eq!(
         data.reason,
-        "Studio Mac mini hasn't answered. Check it's awake and on the same network as this phone."
+        "Studio Mac mini hasn’t answered. Check it’s awake and on the same network as this phone."
     );
     // WHAT WAITS IS IN ITS ROW; there is no second list.
     assert_eq!(data.apps.len(), 3);
@@ -2303,6 +2354,89 @@ fn recovery_has_a_summary_and_a_restore_row_and_a_moved_vault_has_no_restore() {
     })
     .data();
     assert_eq!(moved.restore_label, "");
+}
+
+/// **#1301, boards BackupMovedOn and BackupUsePhone.** A moved vault offers "Use this phone
+/// instead"; it asks first, Cancel changes nothing, and Continue opens the ordinary restore.
+#[test]
+fn a_moved_vault_offers_to_use_this_phone_and_continue_is_the_ordinary_restore() {
+    let moved = || wire::BackupStatusResponse {
+        frozen: true,
+        ..paired()
+    };
+    assert_eq!(Page::open(paired()).data().use_phone_label, "");
+
+    let say = |page: &mut Page, kind| page.say(kind);
+    let mut page = Page::open(moved());
+    let data = page.data();
+    assert_eq!(data.use_phone_label, "Use this phone instead");
+    assert!(
+        data.use_phone.is_none(),
+        "nothing is asked until it is pressed"
+    );
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhonePressed(wire::backup_home_event::UsePhonePressed {}),
+    );
+    let ask = page.data().use_phone.expect("it asks first");
+    assert_eq!(ask.title, "Use this phone instead?");
+    assert!(
+        ask.body.ends_with("Your other phone becomes read-only."),
+        "{}",
+        ask.body
+    );
+    assert_eq!(ask.confirm_label, "Continue");
+    assert!(page.posts.is_empty());
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhoneCancelled(
+            wire::backup_home_event::UsePhoneCancelled {},
+        ),
+    );
+    assert!(page.data().use_phone.is_none() && page.posts.is_empty());
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhoneConfirmed(
+            wire::backup_home_event::UsePhoneConfirmed {},
+        ),
+    );
+    assert!(
+        page.posts.is_empty(),
+        "a confirm nobody asked for does nothing"
+    );
+
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhonePressed(wire::backup_home_event::UsePhonePressed {}),
+    );
+    say(
+        &mut page,
+        wire::backup_home_event::Kind::UsePhoneConfirmed(
+            wire::backup_home_event::UsePhoneConfirmed {},
+        ),
+    );
+    assert!(
+        page.posts.iter().any(|(screen, event)| screen == crate::shell::HOME
+            && matches!(
+                &event.kind,
+                Some(E::Home(home)) if matches!(home.kind, Some(wire::home_event::Kind::Restore(_)))
+            )),
+        "{:?}",
+        page.posts
+    );
+    assert!(page.data().use_phone.is_none());
+
+    let mut live = Page::open(paired());
+    live.say(wire::backup_home_event::Kind::UsePhonePressed(
+        wire::backup_home_event::UsePhonePressed {},
+    ));
+    assert!(
+        live.data().use_phone.is_none(),
+        "a vault still here never asks"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2368,7 +2502,7 @@ mod check_my_backup {
         assert_eq!(
             lines,
             [
-                "Tuesday 10 November, 21:40 won't open.",
+                "Tuesday 10 November, 21:40 won’t open.",
                 "Tuesday 10 November, 21:40 is missing 3 files.",
                 "Tuesday 10 November, 21:40 has a damaged file.",
             ]
@@ -2389,8 +2523,8 @@ mod check_my_backup {
     #[test]
     fn a_device_that_was_not_checked_is_never_drawn_as_a_pass() {
         let reasons = [
-            (NotRun::NotPaired, "It isn't paired with this phone."),
-            (NotRun::DidNotAnswer, "It didn't answer."),
+            (NotRun::NotPaired, "It isn’t paired with this phone."),
+            (NotRun::DidNotAnswer, "It didn’t answer."),
             (NotRun::WaitingForWifi, "Waiting for Wi-Fi."),
             (NotRun::NeedsSpace, "This phone needs more free space."),
             (NotRun::Stopped, "It was stopped before it finished."),
@@ -2440,7 +2574,7 @@ mod check_my_backup {
         );
         assert_eq!(
             state.intro,
-            "Opens each backup in a spare copy and reads a sample of its files. Your vault isn't touched."
+            "Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched."
         );
     }
 }
@@ -2554,13 +2688,13 @@ mod one_device_behind {
         assert!(data.last_good.is_empty());
         assert_eq!(line.tone, Tone::Attention as i32);
         assert!(
-            data.reason.starts_with("Office Mac hasn't answered since "),
+            data.reason.starts_with("Office Mac hasn’t answered since "),
             "{}",
             data.reason
         );
         assert!(
             data.reason
-                .ends_with("Check it's awake and on the same network as this phone.")
+                .ends_with("Check it’s awake and on the same network as this phone.")
         );
         let row = &data.destinations[0];
         assert_eq!(row.standing, "184 photos behind");
@@ -2700,7 +2834,7 @@ mod recovery_key_prompt {
         assert_eq!(prompt.title, "Save your recovery key");
         assert_eq!(
             prompt.body,
-            "Your first backup is done. Without the recovery key it can't be opened on a new phone."
+            "Your first backup is done. Without the recovery key it can’t be opened on a new phone."
         );
         assert_eq!(
             (prompt.save_label.as_str(), prompt.not_now_label.as_str()),
@@ -2935,6 +3069,28 @@ mod notification_ask {
             page.alerts.take_ask(),
             "Allow notifications asks the service"
         );
+    }
+
+    /// **ONE SHEET AT A TIME**: while the notification ask is up the recovery key's prompt waits,
+    /// and it comes once that ask is answered.
+    #[test]
+    fn the_recovery_key_prompt_waits_for_the_notification_ask() {
+        let mut page = Page::over(steady());
+        page.shell.synced.clear();
+        page.alerts.set(AlertFacts {
+            permission: Some(wire::NotificationPermission::NotAsked),
+            ..AlertFacts::default()
+        });
+        page.send(E::Appeared(wire::Appeared {}));
+        page.serve();
+        let data = page.data();
+        assert!(data.notify_ask.is_some() && data.key_prompt.is_none());
+        page.say(wire::backup_home_event::Kind::NotifyNotNow(
+            wire::backup_home_event::NotifyNotNow {},
+        ));
+        page.serve();
+        let data = page.data();
+        assert!(data.notify_ask.is_none() && data.key_prompt.is_some());
     }
 
     /// **NOT NOW IS KEPT**: the ask goes, nothing asks the system, and it stays gone on a reopen.
@@ -3361,7 +3517,7 @@ mod what_a_member_reads {
             let state = drawn(&Check::resting(true, None).failed());
             assert_eq!(
                 state.status.unwrap().sentence,
-                "The check didn't finish. Try again."
+                "The check didn’t finish. Try again."
             );
             assert_eq!(state.action_label, "Try again");
             assert_eq!(state.action, wire::BackupCheckAction::Check as i32);
@@ -3628,7 +3784,7 @@ mod one_state_one_sentence {
     fn a_device_that_passed_holds_its_size_and_nothing_it_cannot_open() {
         let data = Page::open(paired_device(office(|_| {}))).data();
         for row in &data.destinations {
-            assert!(!row_line(row).contains("can't open"), "{}", row_line(row));
+            assert!(!row_line(row).contains("can’t open"), "{}", row_line(row));
         }
         assert_eq!(
             row_line(&data.destinations[0]),
@@ -3644,7 +3800,7 @@ mod one_state_one_sentence {
         }));
         let data = Page::open(revoked.clone()).data();
         let (sentence, last_good, reason) = reason_of(&data);
-        assert_eq!(sentence, "Office Mac doesn't know this phone");
+        assert_eq!(sentence, "Office Mac doesn’t know this phone");
         assert!(last_good.is_empty());
         assert_eq!(reason, words::backup_line_pair_again(EN));
         for class in &data.apps {
@@ -3672,8 +3828,23 @@ mod one_state_one_sentence {
         let data = Page::open(full).data();
         let (sentence, _, reason) = reason_of(&data);
         assert_eq!(sentence, "Office Mac is refusing the backup");
-        assert!(!reason.contains("hasn't answered"), "{reason}");
+        assert!(!reason.contains("hasn’t answered"), "{reason}");
         assert_eq!(data.condition(), wire::BackupCondition::Attention);
+    }
+
+    #[test]
+    fn a_device_reached_earlier_today_is_not_called_silent_for_the_day() {
+        let silent = paired_device(office(|d| {
+            d.reach = W::Gateway as i32;
+            d.last_seen_ms = NOW - 10 * MINUTE;
+            d.behind_files = 3;
+        }));
+        let data = Page::open(silent).data();
+        let (_, _, reason) = reason_of(&data);
+        assert_eq!(
+            reason,
+            "Office Mac didn’t take the last backup. Check it’s awake and on the same network as this phone."
+        );
     }
 
     #[test]

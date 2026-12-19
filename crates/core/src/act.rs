@@ -40,7 +40,7 @@ use centraid_vault::{Principal, Vault};
 use serde_json::{Map, Value};
 
 use crate::catalog;
-use crate::error::{CoreError, Result};
+use crate::error::{CoreError, Result, sentence_for_code};
 use crate::events::ChangeFeed;
 use crate::phone::Plane;
 
@@ -76,10 +76,6 @@ pub(crate) fn vault_moved(epoch: u64) -> wire::ActRefusal {
         detail: format!("this vault moved to another phone at epoch {epoch}"),
     }
 }
-
-/// The sentence a member reads for a frozen vault.
-pub(crate) const MOVED_SENTENCE: &str =
-    "This vault moved to another phone. Restore it from your 24 words to keep writing here.";
 
 /// Run one action.
 ///
@@ -131,7 +127,10 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
     }
 
     if let Some(epoch) = moved_epoch(ctx.plane)? {
-        return Ok(refused(vault_moved(epoch), MOVED_SENTENCE.to_owned()));
+        return Ok(refused(
+            vault_moved(epoch),
+            sentence_for_code(wire::ErrorCode::VaultMoved).to_owned(),
+        ));
     }
 
     let input = match decode_input(&entry.input, &request.input) {
@@ -285,7 +284,10 @@ pub(crate) fn command_keyed(
         return replayed(key, &earlier, &asked);
     }
     if let Some(epoch) = moved_epoch(ctx.plane)? {
-        return Ok(refused(vault_moved(epoch), MOVED_SENTENCE.to_owned()));
+        return Ok(refused(
+            vault_moved(epoch),
+            sentence_for_code(wire::ErrorCode::VaultMoved).to_owned(),
+        ));
     }
     let request = crate::api::Invocation {
         name: command.to_owned(),

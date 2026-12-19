@@ -2,7 +2,7 @@
 
 ## Where will Back go?
 
-Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual short parent and restores its state, even across apps. Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
+Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual parent and restores its state, even across apps. On iOS the pill carries the name when short, its first word when long; on Android the key is a chevron alone on the title's row and TalkBack says the name (2026-12-18, replacing the 12-character limit of 2026-12-04). Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
 
 Keep content and the band in a centred readable column on wide screens. Let Home widgets and the Photos and Calendar grids use the full width. Leave sheet sizing to the platform (rulings 26, 27 and 30).
 
@@ -12,11 +12,11 @@ Search opens in place from the band and restores the previous view on close. Exp
 
 ## What will be saved?
 
-- Focus the primary input and inherit the place the member started from. Keep the field visible above the keyboard. Reuse one keyboard toolbar, attachment picker and inline Add pattern. Offer optional fields under More details. Keep empty subsections quiet. Give a genuinely empty page one useful next step. Use a menu for long or numerous choices (#1284, 2026-12-12).
+- Inherit the place the member started from. The keyboard opens by itself only where typing is the purpose: quick add, search, a note or text document, and the tag field. A form or sheet opens without it, and the first tap on a field raises it. Rust owns the choice (`focused` on the field or editor). Keep the field visible above the keyboard. Reuse one keyboard toolbar, attachment picker and inline Add pattern. Offer optional fields under More details. Keep empty subsections quiet. Give a genuinely empty page one useful next step. Use a menu for long or numerous choices (#1284, 2026-12-12).
 - Structured forms have Cancel and Save. Enable Save only after a change. Ask once before throwing edits away. A sheet’s Done can simply finish a choice. Preserve [draft and interruption rules](../product/rulings/change-safely.md).
 - Autosave prose. Edit text documents in place (2026-12-04). Render Markdown while editing Notes. Keep checklists interactive, continue a list on Return and end it on an empty item. Show session history as a timeline with changes and Restore.
 - A tag is a word. Edit chips inline with suggestions. Keep Notes chips and written tags in agreement. Headings and code are exempt. Removing a tag everywhere leaves items intact and offers Undo. No nesting, colour or trash for tags (#1284).
-- Use mentions in prose, outside titles and structured inputs. Separate manual links, mentions and unlinked suggestions. Removing a manual link offers Undo. Around this shows same-day context, including events spanning that day, without making links. Exclude existing links and Locker (#1219, 2026-12-03).
+- Use mentions in prose, outside titles and structured inputs. Separate manual links, mentions and unlinked suggestions. Removing a manual link offers Undo. Around this shows same-day context, including events spanning that day, without making links. Show the three closest in time, with Show all for the rest (#1301, 2026-12-18). Exclude existing links and Locker (#1219, 2026-12-03).
 
 ## What needs confirmation?
 
@@ -28,6 +28,7 @@ Use an outlined destructive confirmation sheet for irreversible actions. Show co
 
 Use one status line with at most one action (#1219, #1284). Update it in place. Success fades with Undo where available. Let screen readers finish. A failure or refusal stays until action, dismissal or departure. Keep Undo reachable and name the affected item if the action left its page. A swipe or accessible Dismiss hides progress without stopping the work. No close icon or tap-away dismissal. Only an action that navigates carries its outcome to the receiving page (W-8).
 
+- **Time of day** follows the phone’s 12 or 24 hour setting everywhere a member reads one: rooms, widgets, notifications, pickers and the assistant’s answers (2026-12-18, extending the Calendar ruling of 2026-12-09). Rust words every time through `HourCycle` in [`civil.rs`](../../../crates/screens/src/kit/civil.rs), read from the one `Environment.hour_cycle_12` the shell reports at launch, on foreground and when the setting changes, and open rooms, widgets and pending notifications are worded again at once. Stored values, picker values, sort keys and the assistant’s model input stay 24-hour. A narrow block shortens by a rule in `civil.rs`, never by cutting digits. Boards keep 24-hour samples.
 - **Chat** stays a shell destination. Keep the composer steady and the status line above it. Hide the band only for an onscreen keyboard. Distinguish setup from loading an installed model. Make Send or Stop primary. Show work alongside the answer and live items together. Put actions under the latest answer and allow editing the latest question. Say plainly when it was not understood. Keep earlier questions intact and return to the thread after inspecting a result. Confirm model removal and refuse while busy (2026-12-12, clarified 13 December in #1294).
 - **Backup** separates Records, Photo previews and Photos and files. Make Home agree with [what the gateway acknowledged](../backup/SKILL.md). Give different remedies for update, pairing and storage failures.
-- **Calendar** names events in Month and respects the phone’s hour setting (2026-12-09). Suggest a future local slot when creating an event today. Respect a chosen time or resumed draft. List alerts in firing order, longest lead first (2026-11-13). Respect [date-only reminders](../product/rulings/be-told-glance.md).
+- **Calendar** names events in Month (2026-12-09). Suggest a future local slot when creating an event today. Respect a chosen time or resumed draft. List alerts in firing order, longest lead first (2026-11-13). Respect [date-only reminders](../product/rulings/be-told-glance.md).
