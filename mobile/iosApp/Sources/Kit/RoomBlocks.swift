@@ -63,6 +63,8 @@ struct RoomBlockView: View {
             RoomNoticeBlock(notice: notice)
         case .banner(let banner)?:
             RoomBannerBlock(banner: banner)
+        case .steps(let steps)?:
+            RoomStepsBlock(steps: steps)
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
@@ -509,11 +511,17 @@ struct RoomHeroBlock: View {
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
             }
-            Text(hero.title)
-                .kitType(markBeside ? .key : .hero)
-                .foregroundStyle(Surface.ink)
-                .multilineTextAlignment(hero.leading ? .leading : .center)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(hero.title)
+                    .kitType(markBeside ? .key : .hero)
+                    .foregroundStyle(Surface.ink)
+                    .multilineTextAlignment(hero.leading ? .leading : .center)
+                    .accessibilityAddTraits(.isHeader)
+                if !hero.starred.isEmpty {
+                    CentraidIconView(iconKey: "Star", tint: accent.text, size: 18, solid: true)
+                        .accessibilityLabel(hero.starred)
+                }
+            }
             ForEach(Array(heroLines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .kitType(.meta)
@@ -1568,6 +1576,11 @@ struct RoomFactsBlock: View {
                     .monospacedDigit()
                     .modifier(RoomFactFace(mono: fact.kind == .mono))
                     .privacySensitive(fact.kind == .secret || fact.sealed)
+            }
+            if !fact.note.isEmpty {
+                Text(fact.note)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
             }
         }
     }

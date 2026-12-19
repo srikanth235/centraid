@@ -128,6 +128,28 @@ pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
     block(B::Banner(wire::RoomBanner {
         title: title.to_owned(),
         body: body.to_owned(),
+        ..Default::default()
+    }))
+}
+
+/// An amber band with `icon` before its words: what a member must know before going on.
+#[must_use]
+pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: text.to_owned(),
+        tone: wire::RoomTone::Warning as i32,
+        icon: icon.to_owned(),
+        ..Default::default()
+    }))
+}
+
+/// "Step `reached` of `total`": a pill for each step and the words after them.
+#[must_use]
+pub fn steps(total: u32, reached: u32, label: &str) -> wire::RoomBlock {
+    block(B::Steps(wire::RoomSteps {
+        total,
+        reached,
+        label: label.to_owned(),
     }))
 }
 
@@ -338,6 +360,12 @@ impl Hero {
     }
 
     #[must_use]
+    pub fn starred(mut self, label: &str) -> Self {
+        self.0.starred = label.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn line(mut self, line: &str) -> Self {
         self.0.lines.push(line.to_owned());
         self
@@ -430,6 +458,12 @@ impl Section {
     #[must_use]
     pub fn pinned(mut self) -> Self {
         self.0.pinned = true;
+        self
+    }
+
+    #[must_use]
+    pub fn ruled(mut self) -> Self {
+        self.0.ruled = true;
         self
     }
 
@@ -777,6 +811,13 @@ pub fn fact(label: &str, value: &str, kind: wire::RoomFactKind) -> wire::RoomFac
     }
 }
 
+/// A quiet line under a fact's value.
+#[must_use]
+pub fn noted(mut fact: wire::RoomFact, note: &str) -> wire::RoomFact {
+    fact.note = note.to_owned();
+    fact
+}
+
 /// A fact whose value opens (a link, a phone, an address) and copies.
 pub fn fact_actions(
     sel: &mut Sel,
@@ -1093,6 +1134,23 @@ pub fn empty(
         body: body.to_owned(),
         action,
         hint: String::new(),
+    }))
+}
+
+/// An empty page with its way to add by hand under the action.
+#[must_use]
+pub fn empty_hinted(
+    glyph: wire::RoomGlyph,
+    title: &str,
+    hint: &str,
+    action: wire::RoomAction,
+) -> wire::RoomBlock {
+    block(B::Empty(wire::RoomEmpty {
+        glyph: Some(glyph),
+        title: title.to_owned(),
+        body: String::new(),
+        action: Some(action),
+        hint: hint.to_owned(),
     }))
 }
 

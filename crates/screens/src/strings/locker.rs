@@ -13,6 +13,7 @@ catalog! {
     plain export_what_note = ("Includes your passwords and other secrets. Passkey keys stay out.", "Includes your passwords and other secrets. Passkey keys stay out.");
     plain export_format = ("Format", "Format");
     plain export_format_json = ("JSON", "JSON");
+    plain export_where_label = ("Where", "Where");
     plain export_where = ("Where you choose", "Where you choose");
     plain export_where_note = ("Locker keeps no copy. Protect the file yourself.", "Locker keeps no copy. Protect the file yourself.");
     plain export_confirm_note = ("Confirm it’s you, then choose where to save.", "Confirm it’s you, then choose where to save.");
@@ -167,7 +168,7 @@ catalog! {
     plain type_document = ("Document", "Document");
 
     plain field_kind_text = ("Text", "Text");
-    plain field_kind_url = ("Website", "Website");
+    plain field_kind_url = ("Address", "Address");
     plain field_kind_date = ("Date", "Date");
     plain field_kind_sealed = ("Secret", "Secret");
     plain field_kind_otp = ("One-time code", "One-time code");

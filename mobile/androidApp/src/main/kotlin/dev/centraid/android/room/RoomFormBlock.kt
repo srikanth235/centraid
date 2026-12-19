@@ -883,6 +883,7 @@ private fun RoomAutosaveBar(
             autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT -> StateColor.Red.text
         else -> Surface.meta
     }
+    if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),
         verticalAlignment = Alignment.CenterVertically,

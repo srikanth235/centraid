@@ -598,7 +598,14 @@ private fun RoomStandardLayout(
                     .testTag("room-glass-footer"),
             ) {
                 readyBlocks.filter { it.section?.pinned == true }.forEach { pinned ->
-                    RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                    if (pinned.section?.ruled == true) {
+                        Column(Modifier.fillMaxWidth().background(roomGround(room))) {
+                            RoomHairline()
+                            RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                        }
+                    } else {
+                        RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                    }
                 }
                 room.status_line?.let { statusLine ->
                     RoomStatusLineSlot(statusLine, onTap)

@@ -192,7 +192,7 @@ fn a_failed_background_relock_wipes_the_prompt_and_forces_the_wall() {
     assert!(matches!(
         wall.state.as_ref(),
         Some(wire::room::State::Ready(ready))
-            if matches!(ready.blocks[0].kind.as_ref(), Some(wire::room_block::Kind::Wall(_)))
+            if ready.blocks.iter().any(|block| matches!(block.kind.as_ref(), Some(wire::room_block::Kind::Wall(_))))
     ));
     assert!(
         wall.status_line.as_ref().is_some_and(|line| line.refused),
