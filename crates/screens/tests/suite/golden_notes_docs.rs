@@ -409,7 +409,7 @@ fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_downl
     let page = rendered(&open(&here, &format!("docs/doc/{id}")));
     assert_eq!(
         bar_ids(&page),
-        ["bar/share", "bar/star", "bar/organize", "bar/trash"],
+        ["bar/share", "bar/star", "bar/move", "bar/trash"],
         "{page}"
     );
     assert!(page.contains("header/menu/share"), "{page}");
@@ -432,7 +432,7 @@ fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_downl
     );
     assert_eq!(
         bar_ids(&page),
-        ["bar/download", "bar/star", "bar/organize", "bar/trash"],
+        ["bar/download", "bar/star", "bar/move", "bar/trash"],
         "{page}"
     );
     assert!(

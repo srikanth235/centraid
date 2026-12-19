@@ -2833,7 +2833,6 @@ private struct RoomDocCardView: View {
                     .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)
                 Text(card.title)
                     .kitType(.meta)
-                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                     .lineLimit(2)
                     .truncationMode(.tail)

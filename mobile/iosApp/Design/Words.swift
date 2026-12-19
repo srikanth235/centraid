@@ -79,6 +79,7 @@ public enum KitWords {
     public static let SEARCH = "Search"
     public static let SELECT = "Select"
     public static let SELECTION_LIMIT = "Select no more than 500 items at once."
+    public static let SHARE = "Share"
     public static let SHARE_IN_FAILED_ONE = "1 shared item could not be added."
     public static let SHOW_MORE = "Show more"
     public static let SNOOZE = "Snooze"
@@ -146,6 +147,10 @@ public enum KitWords {
 
     public static func photoCounter(index: String, count: String) -> String {
         "{index} of {count}".replacingOccurrences(of: "{index}", with: index).replacingOccurrences(of: "{count}", with: count)
+    }
+
+    public static func pageOf(n: String, m: String) -> String {
+        "Page {n} of {m}".replacingOccurrences(of: "{n}", with: n).replacingOccurrences(of: "{m}", with: m)
     }
 
     public static func shareInFailed(count: Int) -> String {

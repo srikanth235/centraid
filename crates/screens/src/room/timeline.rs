@@ -213,16 +213,6 @@ fn page_title(door: &dyn Door, instant: &str) -> String {
     )
 }
 
-/// What the editor's top line says of the last edit: the time today, else the day.
-pub(super) fn edited_when(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    if day == door.today() {
-        clock(door, instant)
-    } else {
-        civil::day_month(EN, &day)
-    }
-}
-
 fn day_and_month(door: &dyn Door, instant: &str) -> String {
     let day = local_day(door, instant);
     format!(

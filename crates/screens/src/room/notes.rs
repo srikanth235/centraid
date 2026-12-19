@@ -2006,7 +2006,7 @@ impl RoomScreen for NoteEditor {
         let mut subtitle: Option<String> = None;
         let mut chips = Vec::new();
         let mut tags: Option<Box<wire::RoomTags>> = None;
-        let mut edited: Option<String> = None;
+        let mut byline = String::new();
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
         let mut base_rev = String::new();
@@ -2052,7 +2052,17 @@ impl RoomScreen for NoteEditor {
                 tags.chips
                     .retain(|tag| fold_label(&tag.label) != fold_label(&chip));
             }
-            edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
+            let edited = fill(
+                &words::row_edited(EN),
+                &[(
+                    "day",
+                    &super::said::day_in_line(EN, b.door, &note.updated_at),
+                )],
+            );
+            byline = match subtitle.as_deref().filter(|_| note.journal_on.is_none()) {
+                Some(book) => format!("{book} · {edited}"),
+                None => edited,
+            };
             let arrived_label = note.arrived_label;
 
             if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
@@ -2192,11 +2202,10 @@ impl RoomScreen for NoteEditor {
             focused: self.born_new || self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
                 phase: self.autosave_phase as i32,
-                label: match (self.autosave_phase, &edited) {
-                    (
-                        wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved,
-                        Some(when),
-                    ) => fill(&words::saved_edited(EN), &[("when", when)]),
+                label: match self.autosave_phase {
+                    wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved => {
+                        shared::autosave_saved(EN)
+                    }
                     _ => self.autosave_label.clone(),
                 },
                 refused: self.autosave_phase == wire::RoomAutosavePhase::Refused,
@@ -2218,6 +2227,7 @@ impl RoomScreen for NoteEditor {
             chips,
             tags,
             starred,
+            byline,
             missing_label,
             missing_action,
             missing_start,

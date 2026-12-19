@@ -353,6 +353,7 @@ internal fun NoteEditorCanvas(
                                 .semantics { heading() },
                         )
                     }
+                    NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
                     else KitText(editor.body, KitType.Row, Surface.ink)
@@ -380,6 +381,7 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
+                    NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
                         Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
@@ -749,6 +751,19 @@ private fun NoteEditorContext(chips: List<RoomChip>) {
         FlowRow(Modifier.padding(horizontal = KitGeometry.GUTTER), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             context.forEach { dev.centraid.android.kit.StatusChipView(it) }
         }
+    }
+}
+
+@Composable
+private fun NoteByline(byline: String, starred: Boolean) {
+    if (byline.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().testTag("note-byline"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (starred) CentraidIcon("Star", tint = appAccent("notes").text, size = 14.dp)
+        KitText(byline, KitType.Meta, Surface.meta)
     }
 }
 

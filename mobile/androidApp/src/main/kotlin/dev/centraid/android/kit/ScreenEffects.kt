@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +61,7 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal fun performOpenScreenEffect(
@@ -113,6 +115,13 @@ internal fun HostScreenEffects(
     val scanDoor = asks.codeScan
     scanDoor.Host()
     val previewDoor = asks.preview
+    val shareScope = rememberCoroutineScope()
+    previewDoor.onShare = { file ->
+        shareScope.launch {
+            val item = centraid.core.v1.ShellShareItem(name = file.name, media_type = file.media_type, path = file.path)
+            session.effects.performShell(ShellEffect(share = centraid.core.v1.ShellShare(items = listOf(item))))
+        }
+    }
     previewDoor.Host()
     val scanNextPageDoor = asks.scanNextPage
     scanNextPageDoor.Host()

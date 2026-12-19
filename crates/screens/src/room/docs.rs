@@ -479,9 +479,9 @@ fn build_doc_row(
                 &kind_size(&doc.media_type, &doc.title, doc.size),
                 wire::RoomTone::Neutral,
             )
-            .mark(preview_mark(
-                doc,
+            .mark(blocks::glyph_mark(
                 kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
+                "docs",
             )),
     };
     if !selecting {
@@ -2092,6 +2092,7 @@ impl DocDetail {
             body_only: true,
             chips: Vec::new(),
             starred: false,
+            byline: String::new(),
             missing_label: String::new(),
             missing_action: None,
             missing_start: 0,
@@ -2312,6 +2313,18 @@ impl RoomScreen for DocDetail {
             &changed,
             wire::RoomFactKind::Text,
         )];
+        if text_doc {
+            let format = if markdown {
+                words::format_markdown(EN)
+            } else {
+                words::format_text(EN)
+            };
+            facts.push(blocks::fact(
+                &words::fact_format(EN),
+                &format,
+                wire::RoomFactKind::Text,
+            ));
+        }
         if let Ok(labels) = b.run(
             &centraid_domain::apps::notes::NOTE_TAGS,
             &Args::new().text("id", &self.id),
@@ -2326,18 +2339,6 @@ impl RoomScreen for DocDetail {
         }
         content.push(blocks::inline_facts(facts));
         let mut detail_facts = Vec::new();
-        if text_doc {
-            let format = if markdown {
-                words::format_markdown(EN)
-            } else {
-                words::format_text(EN)
-            };
-            detail_facts.push(blocks::fact(
-                &words::fact_format(EN),
-                &format,
-                wire::RoomFactKind::Text,
-            ));
-        }
         if let Some(created) = doc
             .file_created_at
             .as_deref()
@@ -2454,12 +2455,12 @@ impl RoomScreen for DocDetail {
                 Handler::Act(star_act.clone()),
             ),
             (
-                "bar/organize",
-                "Tag",
-                shared::organize(EN),
+                "bar/move",
+                "Folder",
+                shared::move_to_menu(EN),
                 false,
                 false,
-                Handler::Open(super::organize::route(&[&self.id])),
+                Handler::Open(super::organize::move_route(&[&self.id])),
             ),
             (
                 "bar/trash",

@@ -813,7 +813,23 @@ struct NoteEditorCanvasView: View {
     private var contextChips: [Centraid_Core_V1_RoomChip] { editor.chips }
 
     @ViewBuilder
+    private var bylineView: some View {
+        if !editor.byline.isEmpty {
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                if editor.starred {
+                    CentraidIconView(iconKey: "Star", tint: Surface.meta, size: 14)
+                }
+                Text(editor.byline).kitType(.meta).foregroundStyle(Surface.meta)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("note-byline")
+        }
+    }
+
+    @ViewBuilder
     private var tagChipsView: some View {
+        bylineView
         if editor.hasTags, let callbacks {
             RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
                 .accessibilityIdentifier("note-editor-tags")

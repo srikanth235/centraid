@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +102,8 @@ internal class DocumentPreviewDoor {
 
     private var showing by mutableStateOf<Showing?>(null)
 
+    var onShare: (ShellPreviewFile) -> Unit = {}
+
     suspend fun show(file: ShellPreviewFile): ShellEffectResult {
         val view = withContext(Dispatchers.IO) { previewView(File(file.path), previewKind(file.media_type)) }
             ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
@@ -140,6 +144,8 @@ internal class DocumentPreviewDoor {
                     .semantics { paneTitle = current.file.name }
                     .testTag("doc-preview"),
             ) {
+                val listState = rememberLazyListState(initialFirstVisibleItemIndex = 0)
+                val pages = (current.view as? PreviewView.Pages)?.count
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -151,18 +157,28 @@ internal class DocumentPreviewDoor {
                         testTag = "doc-preview-done",
                         onPress = close,
                     )
-                    KitText(
-                        current.file.name,
-                        KitType.Row,
-                        Surface.ink,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                        maxLines = 1,
+                    Column(Modifier.weight(1f).semantics { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        KitText(current.file.name, KitType.Key, Surface.ink, maxLines = 1)
+                        if (pages != null && pages > 1) {
+                            KitText(
+                                KitWords.pageOf((listState.firstVisibleItemIndex + 1).toString(), pages.toString()),
+                                KitType.Meta,
+                                Surface.meta,
+                                Modifier.testTag("doc-preview-page"),
+                            )
+                        }
+                    }
+                    IconKey(
+                        iconKey = "Share",
+                        label = KitWords.SHARE,
+                        testTag = "doc-preview-share",
+                        onPress = { onShare(current.file) },
                     )
                 }
                 val file = File(current.file.path)
                 val body = Modifier.weight(1f).fillMaxWidth()
                 when (val view = current.view) {
-                    is PreviewView.Pages -> DocumentPages(file, view.count, body)
+                    is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
                     is PreviewView.Picture -> DocumentPicture(file, view, body)
                     PreviewView.Named -> DocumentNamed(current.file.name, body)
                 }
@@ -172,12 +188,13 @@ internal class DocumentPreviewDoor {
 }
 
 @Composable
-private fun DocumentPages(file: File, count: Int, modifier: Modifier) {
+private fun DocumentPages(file: File, count: Int, listState: LazyListState, modifier: Modifier) {
     BoxWithConstraints(modifier) {
         val gutter = 16.dp
         val width = with(LocalDensity.current) { (maxWidth - gutter * 2).roundToPx() }.coerceAtLeast(1)
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(gutter),
         ) {

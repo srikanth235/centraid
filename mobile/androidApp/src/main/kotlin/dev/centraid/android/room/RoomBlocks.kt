@@ -2011,7 +2011,7 @@ internal fun RoomEmptyBlock(
             .testTag("block-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        empty.glyph?.let {
+        empty.glyph?.takeIf { it.icon.isNotEmpty() }?.let {
             RoomGlyphWash(it)
             Spacer(Modifier.height(12.dp))
         }

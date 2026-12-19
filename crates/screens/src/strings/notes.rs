@@ -59,7 +59,6 @@ catalog! {
     plain tag_not_found = ("This tag isn’t here.", "This tag isn’t here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
-    plain saved_edited = ("Saved · Edited {when}", "Saved · Edited {when}");
 
     plain history_subtitle = ("One version for each time you edit", "One version for each time you edit");
     plain history_started = ("Started the note", "Started the note");
