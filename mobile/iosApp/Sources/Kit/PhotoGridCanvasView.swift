@@ -17,6 +17,7 @@ struct PhotoSquareRow: Equatable, Sendable, Identifiable {
 struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
     let id: String
     let heading: String
+    var note = false
     let date: String
     let rows: [PhotoSquareRow]
 }
@@ -83,7 +84,23 @@ struct PhotoFootKey: PreferenceKey {
     }
 }
 
+enum PickerMark { case none, open, chosen, existing }
+
 enum PhotoGridMath {
+    static func pickerMark(picker: Bool, selected: Bool, existing: Bool) -> PickerMark {
+        if existing { return .existing }
+        if !picker { return .none }
+        return selected ? .chosen : .open
+    }
+
+    static func barsHidden(chromeHidden: Bool, detailsOpen: Bool, slideshow: Bool) -> Bool {
+        chromeHidden && !detailsOpen && !slideshow
+    }
+
+    static func showsStrip(chromeHidden: Bool, detailsOpen: Bool, slideshow: Bool, video: Bool, neighbours: Int) -> Bool {
+        !slideshow && !chromeHidden && !detailsOpen && !video && neighbours > 1
+    }
+
     static let tileGap: CGFloat = 2
     static let minZoomScale: CGFloat = 1
     static let maxZoomScale: CGFloat = 4
@@ -184,6 +201,7 @@ enum PhotoGridMath {
             PhotoSectionLayout(
                 id: section.date.isEmpty ? "photo-section-\(index)" : "photo-section-\(section.date)",
                 heading: section.heading,
+                note: section.note,
                 date: section.date,
                 rows: squareRows(tiles: section.tiles, containerWidth: containerWidth, zoom: zoom, sectionIndex: index)
             )
@@ -372,12 +390,12 @@ struct PhotoGridCanvasView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 if !section.heading.isEmpty {
                                     Text(section.heading)
-                                        .kitType(.section)
-                                        .foregroundStyle(Surface.ink)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.5)
+                                        .kitType(section.note ? .meta : .section)
+                                        .foregroundStyle(section.note ? Surface.meta : Surface.ink)
+                                        .lineLimit(section.note ? 2 : 1)
+                                        .minimumScaleFactor(section.note ? 1 : 0.5)
                                         .padding(.horizontal, CentraidGeometry.pageMargin)
-                                        .padding(.top, 24)
+                                        .padding(.top, section.note ? 0 : 24)
                                         .accessibilityAddTraits(.isHeader)
                                 }
                                 VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {
@@ -388,6 +406,7 @@ struct PhotoGridCanvasView: View {
                                                     item: item,
                                                     imageLocation: imageLocation(for: item.tile.thumb.ref),
                                                     reportsFrame: grid.selecting,
+                                                    picker: grid.selecting && !grid.library,
                                                     onTap: callbacks.tap
                                                 )
                                             }
@@ -622,6 +641,7 @@ private struct PhotoTileView: View {
     let item: PhotoSquareItem
     let imageLocation: PhotoContentLocation?
     let reportsFrame: Bool
+    let picker: Bool
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -629,6 +649,8 @@ private struct PhotoTileView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
+
+    private var mark: PickerMark { PhotoGridMath.pickerMark(picker: picker, selected: tile.selected, existing: tile.existing) }
 
     var body: some View {
         Button {
@@ -674,12 +696,7 @@ private struct PhotoTileView: View {
                             .frame(width: 22, height: 22)
                             .background(Surface.card.opacity(0.8), in: Circle())
                     }
-                    if tile.existing {
-                        CentraidIconView(iconKey: "Check", tint: Surface.page, size: 12)
-                            .frame(width: 22, height: 22)
-                            .background(Surface.meta, in: Circle())
-                    }
-                    if tile.selected {
+                    if tile.selected, !picker {
                         CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
                             .frame(width: 22, height: 22)
                             .background(accent.fill, in: Circle())
@@ -687,6 +704,29 @@ private struct PhotoTileView: View {
                     }
                 }
                 .padding(6)
+            }
+            .overlay(alignment: .topTrailing) {
+                if mark == .existing {
+                    CentraidIconView(iconKey: "Check", tint: Surface.meta, size: 12)
+                        .frame(width: 22, height: 22)
+                        .background(Color.white, in: Circle())
+                        .padding(6)
+                } else if mark == .chosen {
+                    CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
+                        .frame(width: 22, height: 22)
+                        .background(accent.fill, in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                        .padding(6)
+                } else if mark == .open {
+                    Circle().strokeBorder(Color.white, lineWidth: 2)
+                        .frame(width: 22, height: 22)
+                        .padding(6)
+                }
+            }
+            .overlay {
+                if mark == .chosen {
+                    Rectangle().strokeBorder(accent.fill, lineWidth: 4)
+                }
             }
             .contentShape(Rectangle())
         }
@@ -756,13 +796,19 @@ private struct PhotoViewerView: View {
 
     private var detailsOpen: Bool { viewer.detailsOpen && viewer.hasInfo }
 
+    private var barsHidden: Bool {
+        PhotoGridMath.barsHidden(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow)
+    }
+
+    private var isVideo: Bool { viewer.hasCurrent && viewer.current.kind == .video }
+
     private func toggleDetails() {
         callbacks.tap(viewer.current.selectorID)
     }
 
     var body: some View {
         GeometryReader { geo in
-            let ground = viewer.slideshow || chromeHidden ? Theme.color("stage", scheme) : Surface.page
+            let ground = viewer.slideshow ? Theme.color("stage", scheme) : barsHidden ? Color.black : Surface.page
             ZStack {
                 ground.ignoresSafeArea()
 
@@ -786,7 +832,7 @@ private struct PhotoViewerView: View {
 
                         videoTransport
 
-                        if !viewer.slideshow, !chromeHidden, viewer.strip.count > 1 {
+                        if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, video: isVideo, neighbours: viewer.strip.count) {
                             PhotoStrip(
                                 items: viewer.strip,
                                 contentPaths: contentPaths,
@@ -802,6 +848,7 @@ private struct PhotoViewerView: View {
                 .opacity(1 - min(dismissDrag / 600, 0.4))
             }
             .environment(\.colorScheme, viewer.slideshow ? .dark : scheme)
+            .statusBarHidden(barsHidden)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: detailsOpen)
             .onChange(of: viewer.index) { _, _ in
                 resetZoom()
@@ -872,7 +919,7 @@ private struct PhotoViewerView: View {
 
         return ZStack {
             ZStack {
-                Surface.fill
+                if isVideo { Color.black } else { Surface.fill }
                 if let video {
                     PhotoVideoSurface(player: video.player)
                 } else if let imageLocation {

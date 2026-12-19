@@ -156,11 +156,11 @@ struct RoomTextField: View {
                 .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
                     if !inCard && !bare {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card)
+                        RoundedRectangle(cornerRadius: text.compact ? CentraidScale.cardRadius : 10, style: .continuous).fill(Surface.card)
                     }
                 }
                 .overlay {
-                    if !inCard && !bare {
+                    if !inCard && !bare && (!text.compact || !error.isEmpty) {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
                                 error.isEmpty ? Surface.border : StateColor.red.text,
@@ -252,7 +252,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(text.row || quiet || selectorID.hasSuffix("caption") ? 1... : 3...)
+                .lineLimit(text.row || quiet || text.compact ? 1... : 3...)
         case .source:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)

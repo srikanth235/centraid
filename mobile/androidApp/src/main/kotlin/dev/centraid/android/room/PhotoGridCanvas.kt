@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
@@ -310,7 +312,7 @@ internal fun PhotoGridCanvas(
                 val nth = seen.merge(base, 1, Int::plus)!!
                 val key = if (nth == 1) base else "$base-$nth"
                 val heading = section.heading.takeIf { it.isNotEmpty() }
-                    ?.let { PhotoGridLayoutItem.Heading("photo-section-$key", it, section.date) }
+                    ?.let { PhotoGridLayoutItem.Heading("photo-section-$key", it, section.date, section.note) }
                 val tiles = packSquareRows(
                     tiles = section.tiles,
                     containerWidthDp = maxWidth.value,
@@ -481,11 +483,11 @@ internal fun PhotoGridCanvas(
                 when (item) {
                     is PhotoGridLayoutItem.Heading -> KitText(
                         text = item.text,
-                        rung = KitType.Section,
-                        color = Surface.ink,
-                        maxLines = 1,
+                        rung = if (item.note) KitType.Meta else KitType.Section,
+                        color = if (item.note) Surface.meta else Surface.ink,
+                        maxLines = if (item.note) 2 else 1,
                         modifier = Modifier
-                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = 22.dp)
+                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = if (item.note) 0.dp else 22.dp)
                             .semantics { heading() },
                     )
                     is PhotoGridLayoutItem.Tiles -> Row(
@@ -583,7 +585,7 @@ internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<
 
 private sealed class PhotoGridLayoutItem(val key: String) {
     abstract val date: String
-    class Heading(key: String, val text: String, override val date: String) : PhotoGridLayoutItem(key)
+    class Heading(key: String, val text: String, override val date: String, val note: Boolean = false) : PhotoGridLayoutItem(key)
     class Tiles(key: String, val row: SquareRow, override val date: String) : PhotoGridLayoutItem(key)
 }
 
@@ -623,6 +625,15 @@ internal fun PhotoZoomBar(
     }
 }
 
+internal enum class PickerMark { None, Open, Chosen, Existing }
+
+internal fun pickerMark(picker: Boolean, selected: Boolean, existing: Boolean): PickerMark = when {
+    existing -> PickerMark.Existing
+    !picker -> PickerMark.None
+    selected -> PickerMark.Chosen
+    else -> PickerMark.Open
+}
+
 @Composable
 private fun PhotoTileCell(
     tile: RoomPhotoTile,
@@ -639,6 +650,7 @@ private fun PhotoTileCell(
     }
     val scrim = centraidColor("stage").copy(alpha = 0.72f)
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }
+    val mark = pickerMark(picker, tile.selected, tile.existing)
 
     Box(
         modifier
@@ -700,7 +712,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.existing) 36.dp else 6.dp)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected) 36.dp else 6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(Surface.card.copy(alpha = 0.8f))
@@ -711,21 +723,24 @@ private fun PhotoTileCell(
             }
         }
 
-        if (tile.existing) {
+        if (mark == PickerMark.Existing) {
             Box(Modifier.matchParentSize().background(Surface.page.copy(alpha = 0.55f)).testTag("${tile.selector_id}-existing"))
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .size(24.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
-                    .background(Surface.meta),
+                    .background(Color.White),
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Check", tint = Surface.page, size = 13.dp)
+                CentraidIcon("Check", tint = Surface.meta, size = 13.dp)
             }
         }
-        if (picker && !tile.selected && !tile.existing) {
+        if (mark == PickerMark.Chosen) {
+            Box(Modifier.matchParentSize().border(4.dp, accent.fill).testTag("${tile.selector_id}-frame"))
+        }
+        if (mark == PickerMark.Open) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -752,6 +767,17 @@ private fun PhotoTileCell(
     }
 }
 
+/** The viewer with its controls hidden is black to the screen's edges: the activity paints the bars to match. */
+internal object PhotoViewerChrome {
+    var hidden by mutableStateOf(false)
+
+    fun barsHidden(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean): Boolean =
+        chromeHidden && !detailsOpen && !slideshow
+
+    fun showsStrip(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean, video: Boolean, neighbours: Int): Boolean =
+        !slideshow && !chromeHidden && !detailsOpen && !video && neighbours > 1
+}
+
 @Composable
 private fun PhotoViewerCanvas(
     viewer: RoomPhotoViewer,
@@ -768,6 +794,9 @@ private fun PhotoViewerCanvas(
     var pan by remember(viewerSelectorId, viewer.index) { mutableStateOf(Offset.Zero) }
     var pull by remember(viewerSelectorId, viewer.index) { mutableFloatStateOf(0f) }
     var chromeHidden by remember(viewerSelectorId) { mutableStateOf(false) }
+    val barsHidden = PhotoViewerChrome.barsHidden(chromeHidden, detailsOpen, viewer.slideshow)
+    SideEffect { PhotoViewerChrome.hidden = barsHidden }
+    DisposableEffect(Unit) { onDispose { PhotoViewerChrome.hidden = false } }
 
     val pageTo: (Int) -> Unit = { target ->
         if (viewer.count > 0 && target in 0 until viewer.count && target != viewer.index) {
@@ -809,6 +838,7 @@ private fun PhotoViewerCanvas(
         }
     }
     val video = videoPath?.let { rememberPhotoVideo(it) }
+    val isVideo = current?.kind == RoomMediaKind.ROOM_MEDIA_KIND_VIDEO
     val showTransport = video != null && !viewer.slideshow && (!chromeHidden || detailsOpen)
 
     Column(
@@ -909,12 +939,18 @@ private fun PhotoViewerCanvas(
                 .fillMaxWidth()
                 .then(
                     if (detailsOpen) {
-                        Modifier.height(300.dp)
+                        Modifier.height(220.dp)
                     } else {
                         Modifier.weight(1f)
                     },
                 )
-                .background(if (chromeHidden && !detailsOpen && !viewer.slideshow) Color.Transparent else mediaTint.copy(alpha = 0.25f))
+                .background(
+                    when {
+                        isVideo && !viewer.slideshow -> Color.Black
+                        chromeHidden && !detailsOpen && !viewer.slideshow -> Color.Transparent
+                        else -> mediaTint.copy(alpha = 0.25f)
+                    },
+                )
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
                         onTap = { if (!viewer.slideshow) chromeHidden = !chromeHidden },
@@ -1021,7 +1057,7 @@ private fun PhotoViewerCanvas(
             PhotoVideoTransport(video, current?.thumb?.alt.orEmpty())
         }
 
-        if (!viewer.slideshow && !chromeHidden && !detailsOpen && viewer.strip.size > 1) {
+        if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, isVideo, viewer.strip.size)) {
             PhotoStrip(
                 items = viewer.strip,
                 resolvedPaths = resolvedPaths,

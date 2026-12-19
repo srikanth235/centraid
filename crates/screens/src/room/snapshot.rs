@@ -1635,6 +1635,25 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ],
                         );
                     }
+                    for fact in &info.facts {
+                        let glyph = q(&fact.icon);
+                        out.line(
+                            depth + 3,
+                            "fact",
+                            &[
+                                ("", sel(&fact.selector_id)),
+                                ("sym", glyph),
+                                ("label", q(&fact.label)),
+                                ("value", q(&fact.value)),
+                            ],
+                        );
+                        for link in &fact.links {
+                            action_of(out, depth + 4, "link", link);
+                        }
+                    }
+                    if let Some(tags) = &info.tags {
+                        tags_of(out, depth + 3, tags);
+                    }
                 }
                 for detail in &viewer.details {
                     block_of(out, depth + 2, detail);
@@ -1942,6 +1961,9 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         None => "field",
     };
     let value = match &field.input {
+        Some(I::Text(text)) if text.compact => {
+            format!("{} rev={} compact", q(&text.value), text.rev)
+        }
         Some(I::Text(text)) => format!("{} rev={}", q(&text.value), text.rev),
         Some(I::Money(money)) => format!(
             "{} minor={} currency={} exponent={}",

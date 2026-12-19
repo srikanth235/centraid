@@ -729,15 +729,6 @@ impl Row {
         self
     }
 
-    /// The menu's items as buttons under the row.
-    #[must_use]
-    pub fn menu_inline(mut self, menu: wire::RoomMenu) -> Self {
-        self.0.menu = Some(menu);
-        self.0.menu_key = true;
-        self.0.menu_inline = true;
-        self
-    }
-
     /// A trailing ✕ that takes the row off its list; `label` is what a screen reader says.
     #[must_use]
     pub fn remove_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
@@ -894,6 +885,7 @@ pub fn choice(
         options,
         mark: None,
         carded: false,
+        tinted: false,
     }
 }
 
@@ -943,6 +935,25 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn legend(glyph: &str, text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        quiet: true,
+        lead: glyph.to_owned(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn strong(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        strong: true,
         ..Default::default()
     }))
 }
@@ -1143,6 +1154,19 @@ pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: false,
         round: false,
         toolbar: true,
+        keys: false,
+    }))
+}
+
+/// White keys of equal width in one row, each with its glyph, stacked at the largest text.
+#[must_use]
+pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+        round: false,
+        toolbar: false,
+        keys: true,
     }))
 }
 
@@ -1154,6 +1178,7 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: false,
         round: true,
         toolbar: false,
+        keys: false,
     }))
 }
 
@@ -1227,6 +1252,7 @@ pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: false,
         round: false,
         toolbar: false,
+        keys: false,
     }))
 }
 
@@ -1238,6 +1264,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         stacked: true,
         round: false,
         toolbar: false,
+        keys: false,
     }))
 }
 

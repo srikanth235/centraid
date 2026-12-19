@@ -826,16 +826,19 @@ fn build_photo_sections(
                     date: key.clone(),
                     heading: key,
                     tiles,
+                    note: false,
                 },
                 wire::RoomPhotoZoom::Months => wire::RoomPhotoSection {
                     date: month_title(&key),
                     heading: month_title(&key),
                     tiles,
+                    note: false,
                 },
                 _ => wire::RoomPhotoSection {
                     date: month_title(key.get(..7).unwrap_or(&key)),
                     heading: String::new(),
                     tiles,
+                    note: false,
                 },
             }
         })
@@ -1054,6 +1057,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             sections: vec![wire::RoomPhotoSection {
                 heading: fill(&words::search_matched(EN), &[("term", term)]),
                 tiles,
+                note: true,
                 ..Default::default()
             }],
             next_page_selector_id,
@@ -1465,6 +1469,12 @@ impl RoomScreen for LibraryPage {
             sentence
         } else if total > 0 && !selecting {
             words::photos_count(EN, u64::from(total))
+        } else if rows.is_empty()
+            && term.is_empty()
+            && !only_starred
+            && first::refused(b.door, "photos")
+        {
+            words::photos_count(EN, 0)
         } else {
             String::new()
         };
@@ -1789,89 +1799,7 @@ impl RoomScreen for PhotoViewer {
                     None,
                 )]));
             }
-            if let (Some(place_id), Some(place_title)) =
-                (photo.place_id.as_deref(), photo.place_title.as_deref())
-            {
-                let place_menu = blocks::menu(
-                    "fact/place/menu",
-                    vec![blocks::menu_section(
-                        "",
-                        vec![
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "fact/place/change",
-                                &words::place_change(EN),
-                                Handler::Open(format!("photos/photo/{}/place", self.id)),
-                            ),
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "fact/place/remove",
-                                &words::place_remove(EN),
-                                Handler::Tag("place:remove".to_owned()),
-                            ),
-                        ]
-                        .into_iter()
-                        .chain(exact_location(photo.lat, photo.lon).map(|_| {
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "fact/place/copy",
-                                &words::place_copy_exact(EN),
-                                Handler::Tag("place:copy".to_owned()),
-                            )
-                        }))
-                        .collect(),
-                    )],
-                    &mut b.sel,
-                );
-                let locality = b
-                    .run(&reads::PLACE_BY_ID, &Args::new().text("id", place_id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .and_then(|place| place.locality)
-                    .filter(|locality| !locality.trim().is_empty());
-                let here = b
-                    .run(&reads::PLACE_TALLY, &Args::new().text("place", place_id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map(|tally| words::photos_here(EN, u64::try_from(tally.count).unwrap_or(0)));
-                let place_line = locality
-                    .into_iter()
-                    .chain(here)
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let place_line = if place_line.is_empty() {
-                    words::fact_place(EN)
-                } else {
-                    place_line
-                };
-                details_blocks.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "fact/place",
-                        place_title,
-                        Handler::Open(format!("photos/place/{place_id}")),
-                    )
-                    .meta(&place_line)
-                    .mark(blocks::glyph_mark("MapPin", "photos"))
-                    .menu_inline(place_menu)
-                    .into_block(),
-                );
-            }
             let mut kept_in = Vec::new();
-            if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &Args::new().text("id", &self.id))
-                && !albums.rows.is_empty()
-            {
-                let titles: Vec<&str> = albums
-                    .rows
-                    .iter()
-                    .map(|album| album.title.as_str())
-                    .collect();
-                kept_in.push(blocks::fact(
-                    &words::fact_albums(EN),
-                    &titles.join(" · "),
-                    wire::RoomFactKind::Text,
-                ));
-            }
             if photo
                 .companion_blob
                 .as_deref()
@@ -1891,10 +1819,6 @@ impl RoomScreen for PhotoViewer {
             }
             if !kept_in.is_empty() {
                 details_blocks.push(blocks::inline_facts(kept_in));
-            }
-            if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false)
-            {
-                details_blocks.push(block);
             }
             if let Ok(att) = b.run(
                 &entity_reads::ATTACHMENTS,
@@ -2133,7 +2057,7 @@ impl RoomScreen for PhotoViewer {
             next_ref: position.next.clone().unwrap_or_default(),
             menu: Some(menu.clone()),
             details: details_blocks,
-            info: Some(info::build(b, &self.id, &photo, &local)),
+            info: Some(info::build(b, &self.id, &photo, &local, self.details_open)),
             original_note,
             original_load,
             original_error: self.original_error.clone().unwrap_or_default(),
@@ -2363,10 +2287,13 @@ impl RoomScreen for EditedCopyPage {
             Handler::Tag("choose".to_owned()),
         )
         .chevron()
+        .strong_title()
+        .boxed("card")
         .into_block();
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))
             .subtitle(&photo.title)
+            .small()
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![blocks::prose(&words::edited_copy_body(EN)), action])
             .build()
@@ -2872,7 +2799,7 @@ impl RoomScreen for AddPhotosToAlbum {
                     (
                         Handler::Tag("already".to_owned()),
                         format!("{label}, {}", words::picker_already(EN)),
-                        true,
+                        false,
                     )
                 } else {
                     (
@@ -2903,7 +2830,7 @@ impl RoomScreen for AddPhotosToAlbum {
                 String::new()
             };
             if any_already {
-                content.push(blocks::prose(&words::picker_already(EN)));
+                content.push(blocks::legend("Check", &words::picker_already(EN)));
             }
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
                 zoom: wire::RoomPhotoZoom::Unspecified as i32,
@@ -2922,7 +2849,9 @@ impl RoomScreen for AddPhotosToAlbum {
             }
         }
         let chosen = b.ui.picked_count() as u64;
-        let frame = room(wire::RoomKind::Sheet, &self.key()).title(&title);
+        let frame = room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .back(&mut b.sel, &shared::kit_cancel(EN));
         let frame = if chosen > 0 {
             let add = blocks::action(
                 &mut b.sel,
@@ -2934,6 +2863,7 @@ impl RoomScreen for AddPhotosToAlbum {
             frame
                 .foot(add)
                 .foot_text(&words::picker_chosen(EN, chosen), &words::picker_note(EN))
+                .foot_intro()
         } else {
             frame
         };
@@ -3524,7 +3454,8 @@ impl RoomScreen for PlacesList {
                     &words::places_unplaced(EN, unplaced as u64),
                     Handler::Open(UNPLACED.to_owned()),
                 )
-                .trailing(&words::places_open_them(EN), wire::RoomTone::Accent)
+                .amount(&words::places_open_them(EN), wire::RoomTone::Neutral)
+                .boxed("card")
                 .into_block(),
             );
         }

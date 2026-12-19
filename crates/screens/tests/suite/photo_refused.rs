@@ -1,0 +1,54 @@
+//! With photo access off, the Library says what Collections says: the access sentence, Open
+//! Settings, and "0 photos" under the title.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::Handle;
+
+use super::promise_support::{call, phone, rendered};
+
+fn camera_roll_access(handle: &Handle, grant: wire::FollowGrant) {
+    handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                verb: wire::FollowVerb::ObserveAccess as i32,
+                access: [("camera_roll".to_owned(), grant as i32)].into(),
+                ..Default::default()
+            })),
+        })
+        .expect("access is observed");
+}
+
+fn library(handle: &Handle) -> wire::RoomShown {
+    call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "photos".to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            platform: "android".to_owned(),
+            ..Default::default()
+        }),
+    )
+    .shown
+    .into_iter()
+    .last()
+    .expect("a room")
+}
+
+#[test]
+fn the_library_with_access_off_says_it_and_counts_zero_photos() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "library-refused");
+    camera_roll_access(&handle, wire::FollowGrant::Refused);
+    let shown = library(&handle);
+    let text = rendered(&shown);
+    assert!(text.contains("Photo access is off."), "{text}");
+    assert!(text.contains("Turn it on in Settings"), "{text}");
+    assert!(text.contains("Open Settings"), "{text}");
+    let header = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("a header");
+    assert_eq!(header.subtitle, "0 photos");
+}

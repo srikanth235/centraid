@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -72,6 +73,7 @@ import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
+import dev.centraid.design.CentraidScale
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
@@ -199,8 +201,12 @@ internal fun RoomTextField(
         }
     }
 
-    val shape = RoundedCornerShape(KitGeometry.RADIUS)
-    val borderColor = if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border
+    val shape = RoundedCornerShape(if (text.compact) CentraidScale.cardRadius.dp else KitGeometry.RADIUS)
+    val borderColor = when {
+        field.error.isNotEmpty() -> StateColor.Red.text
+        text.compact -> Color.Transparent
+        else -> Surface.border
+    }
 
     Column(
         modifier = modifier
@@ -255,7 +261,7 @@ internal fun RoomTextField(
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
                         quietNote -> 0.dp
-                        multiline && field.selector_id.endsWith("caption") -> KitGeometry.ROW_MIN
+                        multiline && text.compact -> KitGeometry.ROW_MIN
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },

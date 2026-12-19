@@ -320,6 +320,9 @@ public enum CentraidCatalog {
         "Flame": [
             CentraidIconPath(d: "M12 3c3 4 5 6 5 10a5 5 0 01-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z", filled: false, evenOdd: false),
         ],
+        "Flip": [
+            CentraidIconPath(d: "M12 3v18M8 7l-5 5 5 5V7zM16 7l5 5-5 5V7z", filled: false, evenOdd: false),
+        ],
         "Folder": [
             CentraidIconPath(d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled: false, evenOdd: false),
         ],

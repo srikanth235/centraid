@@ -567,9 +567,10 @@ private fun RoomStandardLayout(
                         .fillMaxWidth()
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.3f), Color.Transparent),
+                                listOf(Color.Black.copy(alpha = 0.8f), Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.2f), Color.Transparent),
                             ),
-                        ),
+                        )
+                        .padding(bottom = 48.dp),
                 ) { Box(Modifier.statusBarsPadding()) { headerContent() } }
             }
             // Over the page rather than in the canvas, so the band can never cover it.
@@ -724,9 +725,17 @@ internal fun RoomFoot(room: Room, onTap: (String) -> Unit) {
         if (room.foot_caption.isNotEmpty()) {
             KitText(
                 room.foot_caption,
-                KitType.Meta,
-                Surface.meta,
+                if (room.foot_intro) KitType.Key else KitType.Meta,
+                if (room.foot_intro) Surface.ink else Surface.meta,
                 Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("room-foot-caption"),
+            )
+        }
+        if (room.foot_intro && room.foot_note.isNotEmpty()) {
+            KitText(
+                room.foot_note,
+                KitType.Row,
+                Surface.meta,
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("room-foot-note"),
             )
         }
         InkButton(
@@ -735,7 +744,7 @@ internal fun RoomFoot(room: Room, onTap: (String) -> Unit) {
             testTag = foot.selector_id,
             onPress = { onTap(foot.selector_id) },
         )
-        if (room.foot_note.isNotEmpty()) {
+        if (!room.foot_intro && room.foot_note.isNotEmpty()) {
             KitText(
                 room.foot_note,
                 KitType.Meta,
@@ -847,12 +856,13 @@ internal fun RoomHeaderSlot(
         kind == RoomKind.ROOM_KIND_EDITOR ||
         (kind == RoomKind.ROOM_KIND_SYSTEM_PLACE && header.back != null)
     val editor = kind == RoomKind.ROOM_KIND_EDITOR
+    val small = header.small && kind == RoomKind.ROOM_KIND_PUSHED_PAGE
     // A pushed page's title shares the back key's row (behaviour.md); a hero leads with the title itself.
     val titleBeside = !compactTitle && inline && !editor && header.back != null &&
         header.lockup == null && header.lead == null
     val overMedia = LocalOverMedia.current
     val titleRung = when {
-        editor || compactTitle -> KitType.Section
+        editor || compactTitle || small -> KitType.Section
         inline || kind == RoomKind.ROOM_KIND_APP_PLACE -> KitType.AppTitle
         else -> KitType.Title
     }
@@ -888,6 +898,13 @@ internal fun RoomHeaderSlot(
                     label = KitWords.backTo(back.label),
                     testTag = back.selector_id.ifEmpty { "room-back" },
                     bordered = false,
+                    onPress = { onTap(back.selector_id) },
+                )
+            } else if (small) {
+                IconKey(
+                    iconKey = "ChevronLeft",
+                    label = KitWords.backTo(back.label),
+                    testTag = back.selector_id.ifEmpty { "room-back" },
                     onPress = { onTap(back.selector_id) },
                 )
             } else {

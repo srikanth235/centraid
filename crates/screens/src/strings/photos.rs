@@ -122,7 +122,6 @@ catalog! {
     plain when_field = ("Date and time", "Date and time");
     plain when_invalid = ("Enter a valid date and time.", "Enter a valid date and time.");
     plain when_saved = ("Date and time changed", "Date and time changed");
-    counted photos_here = ("1 photo here", "{n} photos here");
     plain fact_albums = ("Albums", "Albums");
     plain fact_tags = ("Tags", "Tags");
     plain place_change = ("Change", "Change");

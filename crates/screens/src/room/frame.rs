@@ -41,6 +41,12 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn small(mut self) -> Self {
+        self.header().small = true;
+        self
+    }
+
+    #[must_use]
     pub fn crumbs(mut self, crumbs: Vec<wire::RoomCrumb>, caption: &str) -> Self {
         let header = self.header();
         header.crumbs = crumbs;
@@ -153,6 +159,13 @@ impl Frame {
     pub fn foot_text(mut self, caption: &str, note: &str) -> Self {
         self.0.foot_caption = caption.to_owned();
         self.0.foot_note = note.to_owned();
+        self
+    }
+
+    /// The foot's caption leads in bold and its note follows, both above the button.
+    #[must_use]
+    pub fn foot_intro(mut self) -> Self {
+        self.0.foot_intro = true;
         self
     }
 
