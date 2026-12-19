@@ -39,6 +39,8 @@ catalog! {
     plain widget_stale = ("Open Centraid to refresh", "Open Centraid to refresh");
     counted widget_events = ("{n} event", "{n} events");
     counted widget_tasks = ("{n} task", "{n} tasks");
+    plain widget_overdue = ("{n} overdue", "{n} overdue");
+    plain widget_starred = ("{n} starred", "{n} starred");
     plain home_title = ("Centraid", "Centraid");
     plain home_people_tile = ("People", "People");
     plain home_money_tile = ("Money", "Money");

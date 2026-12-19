@@ -132,6 +132,20 @@ impl centraid_core::device::widget::Words for Catalogue {
         }
     }
 
+    fn overdue(&self, count: u64) -> String {
+        fill(
+            &words::widget_overdue(self.locale),
+            &[("n", &count.to_string())],
+        )
+    }
+
+    fn starred(&self, count: u64) -> String {
+        fill(
+            &words::widget_starred(self.locale),
+            &[("n", &count.to_string())],
+        )
+    }
+
     fn health_nothing_yet(&self) -> String {
         crate::strings::health::summary_today_nothing(self.locale)
     }

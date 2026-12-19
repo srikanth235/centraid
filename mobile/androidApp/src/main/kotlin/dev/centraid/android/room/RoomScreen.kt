@@ -748,6 +748,14 @@ internal fun RoomSheetBody(
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
+        } else if (dismissSelector.isNotEmpty() && !room.header_?.keys.isNullOrEmpty()) {
+            RoomKeyedSheetHeader(
+                room.header_?.title.orEmpty(),
+                room.header_?.back?.label.orEmpty(),
+                dismissSelector,
+                room.header_?.keys.orEmpty(),
+                onTap,
+            )
         } else if (title.isNotEmpty() && dismissSelector.isNotEmpty()) {
             RoomSheetHeader(
                 title,
@@ -770,8 +778,21 @@ internal fun RoomSheetBody(
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
             CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null), LocalOnPlainPage provides roomOnPlainPage(room)) {
-                blocks.forEach { block ->
-                    RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                blocks.forEachIndexed { index, block ->
+                    val after = blocks.getOrNull(index + 1)?.facts
+                    if (block.facts != null && blocks.getOrNull(index - 1)?.hero?.carded == true) {
+                        return@forEachIndexed
+                    }
+                    if (block.hero?.carded == true) {
+                        Column(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                            CompositionLocalProvider(LocalBlockInCard provides true) {
+                                RoomHeroBlock(block.hero!!, onTap)
+                                after?.let { RoomFactsBlock(it, onTap) }
+                            }
+                        }
+                    } else {
+                        RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                    }
                 }
             }
         }
@@ -973,7 +994,7 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
 }
 
 @Composable
-private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
+internal fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val ink = appAccent("")
     val overMedia = LocalOverMedia.current

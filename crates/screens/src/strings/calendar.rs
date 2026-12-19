@@ -59,6 +59,7 @@ catalog! {
     plain more_import_ics = ("Import .ics", "Import .ics");
     plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
     plain ics_choose_file = ("Choose .ics file", "Choose .ics file");
+    plain ics_subtitle = ("Paste calendar text or choose a saved file.", "Paste calendar text or choose a saved file.");
     plain more_export = ("Export", "Export");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
@@ -103,7 +104,7 @@ catalog! {
     plain section_guest_people = ("People", "People");
     plain guest_no_people_found = ("No people found", "No people found");
     plain guest_add_by_address = ("Or enter an email address", "Or enter an email address");
-    plain field_ics = ("Calendar file (.ics)", "Calendar file (.ics)");
+    plain field_ics = (".ics text", ".ics text");
     plain field_ics_hint = ("Paste .ics text", "Paste .ics text");
     plain repeat_none = ("Never", "Never");
     plain repeat_custom = ("Custom repeat", "Custom repeat");

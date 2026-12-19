@@ -44,13 +44,15 @@ public class UpNextWidget : AppWidgetProvider() {
             views.show(R.id.glance_time_red, false)
             views.show(R.id.glance_item, first != null)
             views.show(R.id.glance_message, first == null)
+            views.show(R.id.glance_place, !first?.place.isNullOrEmpty())
             if (first != null) {
                 views.setTextViewText(R.id.glance_time, first.time)
                 views.setTextViewText(R.id.glance_item, first.text)
+                views.setTextViewText(R.id.glance_place, first.place)
             } else {
                 views.setTextViewText(R.id.glance_message, message)
             }
-            views.describe(R.id.glance_root, snapshot.title, first?.time.orEmpty(), first?.text ?: message)
+            views.describe(R.id.glance_root, snapshot.title, first?.time.orEmpty(), first?.text ?: message, first?.place.orEmpty())
             return views
         }
 
@@ -110,6 +112,7 @@ public class UpNextWidget : AppWidgetProvider() {
                 views.show(R.id.glance_time, false)
                 views.show(R.id.glance_time_red, false)
                 views.show(R.id.glance_item, false)
+                views.show(R.id.glance_place, false)
             }
             views.describe(R.id.glance_root, KitWords.TODAY, KitWords.OPEN_DAY_PROMPT)
             return views

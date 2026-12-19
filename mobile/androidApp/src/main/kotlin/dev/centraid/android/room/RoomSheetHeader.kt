@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomExplicitSave
+import centraid.core.v1.RoomKey
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
@@ -120,5 +121,43 @@ internal fun RoomSheetHeader(
                 Spacer(Modifier)
             }
         }
+    }
+}
+
+/** A sheet whose keys are its own (Details): back, the title, then the keys, as `AndroidDetails` draws them. */
+@Composable
+internal fun RoomKeyedSheetHeader(
+    title: String,
+    backLabel: String,
+    backSelector: String,
+    keys: List<RoomKey>,
+    onTap: (String) -> Unit,
+) {
+    val largest = rememberLargestText()
+    if (largest) {
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("room-sheet-header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        IconKey(
+            iconKey = "ChevronLeft",
+            label = backLabel.ifEmpty { KitWords.DISMISS },
+            testTag = backSelector,
+            onPress = { onTap(backSelector) },
+        )
+        if (largest) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
+            }
+        }
+        keys.forEach { RoomKeyButton(it, onTap) }
     }
 }

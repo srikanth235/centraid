@@ -468,14 +468,16 @@ private fun RoomCardSectionBlock(
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
+    val headed = section.heading.isNotEmpty() || section.count_label.isNotEmpty()
     Column(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
             .kitCard()
+            .padding(vertical = if (headed) 0.dp else 8.dp)
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
-        Row(
+        if (headed) Row(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1297,6 +1299,11 @@ internal fun RoomChoiceBlock(
     Column(
         modifier
             .fillMaxWidth()
+            .then(
+                if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS) {
+                    Modifier.kitCard().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp)
+                } else Modifier,
+            )
             .testTag(choice.selector_id.ifEmpty { "block-choice" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1305,7 +1312,9 @@ internal fun RoomChoiceBlock(
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK
         ) {
             val grouped = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES ||
-                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO
             KitText(
                 choice.label,
                 if (grouped) KitType.Group else KitType.Meta,
@@ -1516,7 +1525,7 @@ internal fun RoomChoiceBlock(
                 }
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO -> {
-                val ink = appAccent("").fill
+                val ink = appAccent().fill
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     choice.options.forEachIndexed { index, option ->
                         Row(
@@ -1536,10 +1545,14 @@ internal fun RoomChoiceBlock(
                             Box(
                                 Modifier
                                     .size(22.dp)
-                                    .border(1.5.dp, if (option.selected) ink else Surface.meta, CircleShape),
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (option.selected) Modifier.background(ink)
+                                        else Modifier.border(1.5.dp, Surface.meta, CircleShape),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (option.selected) Box(Modifier.size(12.dp).clip(CircleShape).background(ink))
+                                if (option.selected) CentraidIcon(iconKey = "Check", tint = appAccent().onFill, size = 14.dp)
                             }
                             KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
                         }

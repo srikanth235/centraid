@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -401,9 +402,11 @@ private fun RoomMomentField(
     var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     val hiddenLabel = LocalLabelHidden.current
+    val inline = LocalFlatFields.current && !hiddenLabel && !moment.chips && field.label.isNotEmpty() &&
+        LocalDensity.current.fontScale < 1.5f
 
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty() && !hiddenLabel) {
+        if (field.label.isNotEmpty() && !hiddenLabel && !inline) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
         if (moment.chips) {
@@ -445,13 +448,17 @@ private fun RoomMomentField(
                     role = Role.Button
                     if (hiddenLabel) contentDescription = "${field.label}, ${moment.display.ifEmpty { field.hint }}"
                 },
-            verticalAlignment = if (LocalFlatFields.current && !hiddenLabel) Alignment.Top else Alignment.CenterVertically,
+            verticalAlignment = if (LocalFlatFields.current && !hiddenLabel && !inline) Alignment.Top else Alignment.CenterVertically,
         ) {
+            if (inline) {
+                KitText(field.label, KitType.Row, Surface.ink, Modifier.padding(end = 12.dp))
+                Spacer(Modifier.weight(1f))
+            }
             KitText(
                 moment.display.ifEmpty { field.hint },
                 KitType.Row,
                 if (moment.value_.isNotEmpty()) Surface.ink else Surface.meta,
-                Modifier.weight(1f),
+                if (inline) Modifier else Modifier.weight(1f),
             )
             if (moment.clearable && moment.value_.isNotEmpty()) {
                 IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {

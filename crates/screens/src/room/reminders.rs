@@ -579,12 +579,6 @@ pub(super) fn task_row_full(
     }
     if overdue {
         row = row.meta_tone(wire::RoomTone::Alert);
-        if !in_day_group {
-            row = row.chip(blocks::chip(
-                &words::chip_overdue(EN),
-                wire::RoomTone::Alert,
-            ));
-        }
     }
     if starred {
         row = row.starred();
@@ -1203,7 +1197,7 @@ impl RoomScreen for SmartListPage {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
@@ -1211,7 +1205,7 @@ impl RoomScreen for SmartListPage {
             return Outcome::default();
         }
         if let Some(landing) = self.landing()
-            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, landing)
+            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, landing)
         {
             return outcome;
         }
@@ -1327,11 +1321,11 @@ impl RoomScreen for InboxList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Inbox) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Inbox) {
             return outcome;
         }
         if tag.starts_with("next:") {
@@ -1491,12 +1485,17 @@ fn capture_on(
     open: &mut bool,
     e: &mut Event<'_>,
     tag: &str,
+    input: &Input,
     landing: Landing<'_>,
 ) -> Option<Outcome> {
-    if let Some(outcome) = staged::on(e, tag).or_else(|| staged::pick_hash(e, tag)) {
+    if let Some(outcome) = staged::on(e, tag)
+        .or_else(|| staged::pick_hash(e, tag))
+        .or_else(|| staged::photo_picked(e, tag, input))
+    {
         return Some(outcome);
     }
     if super::mention::pick(&mut e.ui.fields, QUICK, tag).is_some() {
+        staged::link_picked(e, tag);
         return Some(Outcome::default());
     }
     let added = |e: &mut Event<'_>| match capture_add(e, landing) {
@@ -1834,14 +1833,16 @@ impl RoomScreen for TaskListDetail {
             content.push(completed.into_block());
         }
 
-        let mut items = vec![super::more::row(
+        let mut new_section = super::more::row(
             &mut b.sel,
             "menu/new-section",
             &words::menu_new_section(EN),
             &words::menu_new_section_meta(EN),
             "Rows",
             Handler::Open(format!("reminders/list/{}/sections/new", self.id)),
-        )];
+        );
+        new_section.chevron = false;
+        let mut items = vec![new_section];
         let mut show_item = super::more::row(
             &mut b.sel,
             "menu/show-completed",
@@ -1856,14 +1857,16 @@ impl RoomScreen for TaskListDetail {
         );
         show_item.chevron = false;
         items.push(show_item);
-        items.push(super::more::row(
+        let mut edit = super::more::row(
             &mut b.sel,
             "menu/edit-list",
             &words::edit_list(EN),
             &words::edit_list_meta(EN),
             "Pencil",
             Handler::Open(format!("reminders/list/{}/style", self.id)),
-        ));
+        );
+        edit.chevron = false;
+        items.push(edit);
         if !self.done_ids.is_empty() {
             let mut clear = super::more::row(
                 &mut b.sel,
@@ -1927,7 +1930,7 @@ impl RoomScreen for TaskListDetail {
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
             return outcome;
         }
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
             return outcome;
         }
         match tag {
@@ -2573,6 +2576,10 @@ struct TaskDetailRoom {
 }
 
 impl RoomScreen for TaskDetailRoom {
+    fn leaves_for_app_page(&self) -> bool {
+        true
+    }
+
     fn key(&self) -> String {
         format!("reminders/task/{}", self.id)
     }
@@ -2771,7 +2778,7 @@ impl RoomScreen for TaskDetailRoom {
                 }),
             )),
         )
-        .mark(blocks::glyph_mark("Calendar", "rose"));
+        .mark(blocks::glyph_mark("Calendar", "raspberry"));
         if !is_done && due_day.as_deref().is_some_and(|day| day < today.as_str()) {
             date_row = date_row.meta_tone(wire::RoomTone::Alert);
         }
@@ -2801,7 +2808,7 @@ impl RoomScreen for TaskDetailRoom {
                     }),
                 )),
             )
-            .mark(blocks::glyph_mark("Clock", "indigo"))
+            .mark(blocks::glyph_mark("Clock", "blue"))
             .into_block(),
         );
         if task.due.is_some() {
@@ -2823,7 +2830,7 @@ impl RoomScreen for TaskDetailRoom {
                 )
                 .trailing(&early, wire::RoomTone::Neutral)
                 .chevron()
-                .mark(blocks::glyph_mark("Bell", "slate"))
+                .mark(blocks::glyph_mark("Bell", "graphite"))
                 .into_block(),
             );
         }
@@ -2840,7 +2847,7 @@ impl RoomScreen for TaskDetailRoom {
             )
             .trailing(&repeat, wire::RoomTone::Neutral)
             .chevron()
-            .mark(blocks::glyph_mark("Repeat", "slate"))
+            .mark(blocks::glyph_mark("Repeat", "graphite"))
             .into_block(),
         );
         if let Some(sched) = &task.scheduled_on {
@@ -2848,7 +2855,7 @@ impl RoomScreen for TaskDetailRoom {
                 blocks::still_row(&mut b.sel, "when/scheduled", &words::fact_scheduled(EN))
                     .trailing(&civil::long_day(EN, sched), wire::RoomTone::Neutral)
                     .chevron()
-                    .mark(blocks::glyph_mark("CalendarBlank", "slate"))
+                    .mark(blocks::glyph_mark("CalendarBlank", "graphite"))
                     .into_block(),
             );
         }
@@ -2859,7 +2866,7 @@ impl RoomScreen for TaskDetailRoom {
                         &super::said::moment(EN, b.door, &sn.until),
                         wire::RoomTone::Neutral,
                     )
-                    .mark(blocks::glyph_mark("Clock", "slate"))
+                    .mark(blocks::glyph_mark("Clock", "graphite"))
                     .into_block(),
             );
         }
@@ -2868,7 +2875,7 @@ impl RoomScreen for TaskDetailRoom {
                 blocks::still_row(&mut b.sel, "when/location", &words::fact_location(EN))
                     .trailing(&place, wire::RoomTone::Neutral)
                     .chevron()
-                    .mark(blocks::glyph_mark("MapPin", "slate"))
+                    .mark(blocks::glyph_mark("MapPin", "graphite"))
                     .into_block(),
             );
         }
@@ -2935,7 +2942,7 @@ impl RoomScreen for TaskDetailRoom {
             .mark(blocks::glyph_mark("Flag", "raspberry"))
             .into_block(),
         );
-        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+        if let Ok(block) = super::organize::tag_row(b, &self.id, &words::row_tags(EN)) {
             organise.push(block);
         }
         content.push(
@@ -3154,20 +3161,26 @@ impl RoomScreen for TaskDetailRoom {
         } else {
             ("Check", words::action_done(EN))
         };
-        // The page opens from Today, a list, search or Home, and Rust is not told which, so the
+        // The sheet opens from Today, a list, search or Home, and Rust is not told which, so the
         // back key names no parent rather than a wrong one.
-        room(wire::RoomKind::PushedPage, &self.key())
+        let android = b.door.platform() == "android";
+        let (done_role, done_icon) = if android {
+            (wire::RoomKeyRole::Verb, "")
+        } else {
+            (wire::RoomKeyRole::Add, done_icon)
+        };
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::section_details(EN))
             .back(&mut b.sel, "")
+            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
             .key(
                 &mut b.sel,
                 "key/done",
-                wire::RoomKeyRole::Add,
+                done_role,
                 done_icon,
                 &done_label,
                 Handler::Act(done_act),
             )
-            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
             .ready(content)
             .build()
     }
@@ -3180,7 +3193,10 @@ impl RoomScreen for TaskDetailRoom {
             return snooze_task(e, &self.id);
         }
         let id = self.id.clone();
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
+            return outcome;
+        }
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {

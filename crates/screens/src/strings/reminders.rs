@@ -64,6 +64,11 @@ catalog! {
     plain capture_date = ("Date", "Date");
     plain capture_tag = ("Tag", "Tag");
     plain capture_star = ("Star", "Star");
+    plain capture_link = ("Link", "Link");
+    plain capture_photo = ("Photo", "Photo");
+    plain capture_photo_one = ("1 photo", "1 photo");
+    plain capture_photo_remove = ("Remove photo", "Remove photo");
+    plain capture_link_kicker = ("Link · {kind}", "Link · {kind}");
     plain capture_next_week = ("Next week", "Next week");
     plain completed_clear_short = ("Clear", "Clear");
     plain quick_add_understood = ("{when} · understood from “{typed}”", "{when} · understood from “{typed}”");
@@ -117,7 +122,6 @@ catalog! {
     plain trash_list_title = ("Move list to trash?", "Move list to trash?");
     counted trash_list_body = ("This list and its 1 task move to trash.", "This list and its {n} tasks move to trash.");
     plain trash_list_empty_body = ("This list moves to trash.", "This list moves to trash.");
-    plain chip_overdue = ("Overdue", "Overdue");
     plain chip_starred = ("Starred", "Starred");
     plain origin_labeled = ("From {label}", "From {label}");
     plain status_open = ("Open", "Open");
@@ -188,6 +192,7 @@ catalog! {
     plain alert_1_day = ("1 day before", "1 day before");
     plain section_date_time = ("Date & time", "Date & time");
     plain section_organisation = ("Organisation", "Organisation");
+    plain row_tags = ("Tags", "Tags");
     plain section_linked = ("Linked in your vault", "Linked in your vault");
     plain row_date = ("Date", "Date");
     plain row_time = ("Time", "Time");

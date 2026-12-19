@@ -1089,13 +1089,6 @@ reach = "manual: needs an item id, typed text or a staged state"
 [BackupChecked]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
-[RemindersToday]
-snapshot = "reminders_today"
-room = "reminders/smart/today"
-world = "demo"
-platforms = ["ios", "android"]
-reach = "launch"
-
 [CalendarReminders]
 room = "calendar/reminders"
 world = "demo"
