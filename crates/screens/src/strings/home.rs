@@ -117,7 +117,7 @@ catalog! {
     plain tile_empty_people = ("Connect your contacts", "Connect your contacts");
     plain tile_photos_refused = ("Photo access is off · Open Settings", "Photo access is off · Open Settings");
     plain tile_calendar_refused = ("Calendar access is off · Open Settings", "Calendar access is off · Open Settings");
-    plain tile_contacts_refused = ("Contacts access is off · Open Settings", "Contacts access is off · Open Settings");
+    plain tile_contacts_refused = ("Contacts off · Open Settings", "Contacts off · Open Settings");
     plain tile_reminders_refused = ("Reminders access is off · Open Settings", "Reminders access is off · Open Settings");
     plain tile_empty_photos = ("Connect your photos", "Connect your photos");
     plain open_app = ("Open {name}", "Open {name}");

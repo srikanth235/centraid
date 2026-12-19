@@ -29,6 +29,12 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn mark(mut self, mark: wire::CourtyardMark) -> Self {
+        self.header().mark = Some(mark);
+        self
+    }
+
+    #[must_use]
     pub fn subtitle(mut self, subtitle: &str) -> Self {
         self.header().subtitle = subtitle.to_owned();
         self

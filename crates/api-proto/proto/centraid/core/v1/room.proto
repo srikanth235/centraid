@@ -109,6 +109,9 @@ message RoomHeader {
   string crumbs_caption = 12;
   // A chevron after the title opens this menu (a saved chat's Rename, Pin, Delete).
   RoomMenu title_menu = 13;
+  // A sheet's small mark, drawn left of its left-aligned title with the dismiss key at the right
+  // (Your courtyard). Absent on every other sheet, whose title is centred between its keys.
+  CourtyardMark mark = 14;
 }
 
 message RoomCrumb {

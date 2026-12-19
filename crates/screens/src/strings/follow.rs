@@ -58,8 +58,8 @@ catalog! {
     plain folder_fallback = ("Folder", "Folder");
     plain store_calendar = ("Calendar", "Calendar");
     plain store_reminders = ("Reminders", "Reminders");
-    plain store_health = ("Health", "Health");
-    plain store_health_connect = ("health data", "health data");
+    plain store_health = ("Apple Health", "Apple Health");
+    plain store_health_connect = ("Health Connect", "Health Connect");
     plain store_camera_roll = ("Photos", "Photos");
     plain store_files = ("Folders", "Folders");
 

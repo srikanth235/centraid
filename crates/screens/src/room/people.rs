@@ -32,7 +32,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
         b,
         first::FirstOpen {
             app: "people",
-            icon: "AddressBook",
+            icon: "User",
             hue: "people",
             sentence,
             action: Some((
@@ -1508,6 +1508,7 @@ impl RoomScreen for PeopleList {
                 for (letter, rows) in letters {
                     out.push(
                         blocks::section(&mut b.sel, &format!("section/letter/{letter}"), &letter)
+                            .tone(wire::RoomTone::Accent)
                             .rail()
                             .blocks(rows)
                             .into_block(),
@@ -1624,13 +1625,15 @@ fn reach_actions(
     .into_iter()
     .filter_map(|(id, label, icon, url)| {
         url.map(|url| {
-            blocks::action(
+            let mut action = blocks::action(
                 sel,
                 &format!("reach/{id}"),
                 &label,
                 icon,
                 Handler::Tag(format!("reach:{url}")),
-            )
+            );
+            action.tonal = true;
+            action
         })
     })
     .collect()
@@ -1924,13 +1927,15 @@ impl RoomScreen for PersonDetail {
         if !is_self {
             actions = reach_actions(&mut b.sel, &sorted);
         }
-        actions.push(blocks::action(
+        let mut log = blocks::action(
             &mut b.sel,
             "reach/log",
             &words::catch_up(EN),
             "Activity",
             Handler::Tag("catch_up".to_owned()),
-        ));
+        );
+        log.primary = true;
+        actions.push(log);
         blocks_out.push(blocks::round_actions(actions));
 
         if !sorted.is_empty() {

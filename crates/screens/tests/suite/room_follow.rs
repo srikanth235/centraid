@@ -718,7 +718,7 @@ fn health_resumes_from_the_cursor_the_origin_holds_and_never_asks_in_a_pass() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Health");
+    shell.tap("Connect Apple Health");
     let first = shell.pump().remove(0);
     assert!(
         read_of(&first).ask_permission && read_of(&first).cursor.is_empty(),
@@ -760,7 +760,7 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Health");
+    shell.tap("Connect Apple Health");
     let ask = shell.pump().remove(0);
     let done = shell.answer(
         &ask,
@@ -849,7 +849,7 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
         ("calendar", "Connect Calendar"),
         ("reminders", "Connect Reminders"),
         ("docs", "Connect a folder"),
-        ("health", "Connect Health"),
+        ("health", "Connect Apple Health"),
         ("photos/collections", "Connect Photos"),
     ] {
         shell.open(key);
