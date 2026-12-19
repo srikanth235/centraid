@@ -72,6 +72,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -400,6 +401,7 @@ internal fun RoomHeroBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val round = hero.mark?.initials?.round == true
     val beside = hero.carded && !hero.leading && hero.mark != null
     Row(
         modifier
@@ -414,7 +416,7 @@ internal fun RoomHeroBlock(
             horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!beside) hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 64.dp else 72.dp) }
+            if (!beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (round) 96.dp else 72.dp) }
             if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
             if (hero.leading && hero.chips.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1041,6 +1043,8 @@ internal fun RoomActionsBlock(
         Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pills.actions.forEach { action ->
                 val filled = action.primary && action.enabled
+                val tonal = action.tonal && action.enabled && !filled
+                val appTone = appAccent()
                 Column(
                     Modifier
                         .weight(1f)
@@ -1057,13 +1061,16 @@ internal fun RoomActionsBlock(
                         Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
+                            .background(if (filled) appAccent("").fill else if (tonal) appTone.tint ?: appTone.wash(centraidDark()) else Surface.card, CircleShape)
                             .border(1.dp, Surface.border, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
+                        CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else if (tonal) appTone.text else Surface.ink, size = 20.dp)
                     }
-                    Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.3f))) {
+                        Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }

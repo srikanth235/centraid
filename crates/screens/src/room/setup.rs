@@ -14,7 +14,7 @@ use super::frame::room;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use super::{calendar, chat_live, first, follow, money, shell};
-use crate::strings::{Locale, fill, home as words};
+use crate::strings::{Locale, fill, home as words, shared};
 
 const EN: Locale = Locale::En;
 
@@ -560,16 +560,11 @@ impl RoomScreen for Courtyard {
         );
         let chat = Self::section(b, 2, &state, vec![chat_row]);
         let data = Self::data(b, &state);
-        let mut header = blocks::hero(&words::courtyard_title(EN));
-        header = header.mark(wire::RoomMark {
-            kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-                mark: Some(state.mark()),
-                ..blocks::glyph("", "")
-            })),
-        });
         room(wire::RoomKind::Sheet, COURTYARD)
             .title(&words::courtyard_title(EN))
-            .ready(vec![header.block(), apps, backups, chat, data])
+            .mark(state.mark())
+            .back(&mut b.sel, &shared::kit_dismiss(EN))
+            .ready(vec![apps, backups, chat, data])
             .build()
     }
 
@@ -635,6 +630,7 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
     room(wire::RoomKind::SystemPlace, CONNECT)
         .ready(vec![
             blocks::hero(&words::connect_title(EN))
+                .line(&words::connect_body(EN))
                 .mark(wire::RoomMark {
                     kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
                         mark: Some(blocks::courtyard(0, ROOM_A)),
@@ -642,7 +638,6 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
                     })),
                 })
                 .block(),
-            blocks::prose(&words::connect_body(EN)),
             list,
             blocks::footer(&words::connect_foot(EN)),
         ])

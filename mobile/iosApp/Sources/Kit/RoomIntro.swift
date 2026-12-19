@@ -15,7 +15,7 @@ struct RoomIntroBlock: View {
             ScrollView {
                 explanation
                     .padding(.horizontal, 24)
-                    .padding(.top, 40)
+                    .padding(.top, 24)
                     .padding(.bottom, 16)
             }
             VStack(spacing: 8) {

@@ -449,6 +449,7 @@ struct RoomHeroBlock: View {
     let onTap: (String) -> Void
 
     @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
 
     /// Under the title, as `PartHero` draws it: the noun and the first line together ("Login · last used
     /// today"), then any further lines.
@@ -501,7 +502,7 @@ struct RoomHeroBlock: View {
                 Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
             }
             if hero.hasMark, !markBeside {
-                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 64 : 56)
+                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 96 : 56)
             }
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
@@ -549,9 +550,9 @@ struct RoomActionsBlock: View {
             ForEach(pills.actions, id: \.selectorID) { action in
                 Button { onTap(action.selectorID) } label: {
                     VStack(spacing: 6) {
-                        CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : Surface.ink, size: 20)
+                        CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : action.tonal ? tonalAccent.text : Surface.ink, size: 20)
                             .frame(width: 52, height: 52)
-                            .background(action.primary ? AppAccent.shell.fill : Surface.card, in: Circle())
+                            .background(action.primary ? AppAccent.shell.fill : action.tonal ? (tonalAccent.tint ?? tonalAccent.wash(dark: scheme == .dark)) : Surface.card, in: Circle())
                             .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
                         Text(action.label)
                             .kitType(.meta)
@@ -663,6 +664,7 @@ struct RoomActionsBlock: View {
 // MARK: - Section
 
 struct RoomSectionBlock: View {
+    @Environment(\.appAccent) private var sectionAccent
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
@@ -670,7 +672,11 @@ struct RoomSectionBlock: View {
     @ScaledMetric(relativeTo: .body) private var headingIcon: CGFloat = 16
 
     private func headingInk(_ ordinary: Color) -> Color {
-        section.tone == .alert ? StateColor.red.text : ordinary
+        switch section.tone {
+        case .alert: StateColor.red.text
+        case .accent: sectionAccent.text
+        default: ordinary
+        }
     }
 
     /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
@@ -1129,7 +1135,7 @@ struct RoomRowBlock: View {
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
                         .alignFirstLineCenter()
                     if row.starred {
-                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14)
+                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true)
                             .accessibilityHidden(true)
                     }
                 }

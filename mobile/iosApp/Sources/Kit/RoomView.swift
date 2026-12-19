@@ -146,6 +146,24 @@ struct RoomView: View {
 
     private var room: Centraid_Core_V1_Room { shown.room }
 
+    private var hasRoundHero: Bool {
+        room.ready.blocks.prefix(2).contains { block in
+            guard case .hero(let hero)? = block.kind, hero.hasMark, case .initials(let initials)? = hero.mark.kind else { return false }
+            return initials.round
+        }
+    }
+
+    @ViewBuilder
+    private var roundHeroWash: some View {
+        if hasRoundHero {
+            let accent = AppAccent(room.hueKey)
+            LinearGradient(colors: [accent.tint ?? accent.wash(dark: scheme == .dark), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 420)
+                .ignoresSafeArea(edges: .top)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var plainGround: Bool { room.kind == .systemPlace || room.kind == .chat || room.plainPage }
 
     @State private var keyboardUp = false
@@ -366,6 +384,7 @@ struct RoomView: View {
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background(alignment: .top) { roundHeroWash }
         .overlay(alignment: .leading) { chatDrawerEdge }
         .environment(\.chatStatus, chatStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = room.kind == .chat }
@@ -521,7 +540,8 @@ struct RoomView: View {
                     title: room.header.title,
                     save: close,
                     cancelFallback: room.header.back.selectorID,
-                    onTap: callbacks.tap
+                    onTap: callbacks.tap,
+                    mark: room.header.hasMark ? room.header.mark : nil
                 )
             } else if !hasStandaloneConfirm {
                 HStack(spacing: 8) {

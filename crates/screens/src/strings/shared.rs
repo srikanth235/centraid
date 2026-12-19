@@ -110,7 +110,9 @@ catalog! {
     plain toggle_mark = ("Toggle {label}", "Toggle {label}");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain phone_says = ("Phone says", "Phone says");
-    plain take_phone_value = ("Use phone value", "Use phone value");
+    plain take_phone_value = ("Use phone’s", "Use phone’s");
+    plain phone_still_has = ("Phone still has", "Phone still has");
+    plain add_back = ("Add back", "Add back");
     plain phone_value_none = ("Not set", "Not set");
     plain kit_search = ("Search", "Search");
     plain kit_unflag = ("Unflag", "Unflag");

@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import dev.centraid.android.kit.AppMark
@@ -49,6 +50,9 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import dev.centraid.android.theme.centraidDark
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -354,6 +358,10 @@ private fun RoomStandardLayout(
     val pull = remember(room.key, pullPx, reduced) {
         LockupPull(pullPx, enabled = !reduced && room.header_?.lockup != null) { !listState.canScrollBackward }
     }
+    val roundHero = room.ready?.blocks?.take(2)?.any { it.hero?.mark?.initials?.round == true } == true
+    val washTone = appAccent()
+    val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
+    val wash = washTone.tint ?: washTone.wash(centraidDark())
     CompositionLocalProvider(
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
@@ -366,6 +374,24 @@ private fun RoomStandardLayout(
             .fillMaxSize()
             .then(if (capturing) Modifier.onSizeChanged { captureHeightPx = it.height } else Modifier)
             .background(roomGround(room))
+            .then(
+                if (roundHero) {
+                    Modifier.drawBehind {
+                        val reach = 420.dp.toPx()
+                        val gone = if (listState.firstVisibleItemIndex > 0) reach else listState.firstVisibleItemScrollOffset.toFloat()
+                        val alpha = (1f - gone / reach).coerceIn(0f, 1f)
+                        if (alpha > 0f) {
+                            drawRect(
+                                Brush.verticalGradient(listOf(wash.copy(alpha = wash.alpha * alpha), Color.Transparent), startY = -statusTop, endY = reach),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, -statusTop),
+                                size = androidx.compose.ui.geometry.Size(size.width, reach + statusTop),
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
@@ -745,8 +771,11 @@ internal fun RoomSheetBody(
             (blocks.firstOrNull()?.hero != null && sheetSave == null)
         val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
+        val headerMark = room.header_?.mark
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
+        } else if (headerMark != null && title.isNotEmpty() && dismissSelector.isNotEmpty()) {
+            RoomSheetMarkHeader(title, headerMark, dismissSelector, room.header_?.back?.label.orEmpty(), onTap)
         } else if (dismissSelector.isNotEmpty() && !room.header_?.keys.isNullOrEmpty()) {
             RoomKeyedSheetHeader(
                 room.header_?.title.orEmpty(),

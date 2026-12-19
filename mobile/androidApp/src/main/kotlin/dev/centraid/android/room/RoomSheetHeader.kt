@@ -124,6 +124,34 @@ internal fun RoomSheetHeader(
     }
 }
 
+/** A sheet whose title sits left of a small mark, with the dismiss key at the right (Your courtyard). */
+@Composable
+internal fun RoomSheetMarkHeader(
+    title: String,
+    mark: centraid.core.v1.CourtyardMark,
+    dismiss: String,
+    dismissLabel: String,
+    onTap: (String) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("room-sheet-header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        dev.centraid.android.kit.CourtyardMarkView(mark, size = 40.dp)
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.weight(1f).semantics { heading() })
+        IconKey(
+            iconKey = "X",
+            label = dismissLabel.ifEmpty { KitWords.DISMISS },
+            testTag = dismiss,
+            onPress = { onTap(dismiss) },
+        )
+    }
+}
+
 /** A sheet whose keys are its own (Details): back, the title, then the keys, as `AndroidDetails` draws them. */
 @Composable
 internal fun RoomKeyedSheetHeader(
