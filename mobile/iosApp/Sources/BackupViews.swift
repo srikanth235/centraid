@@ -375,14 +375,16 @@ struct BackupHomeView: View {
     /// then what it holds. While a pass runs (BackupRunning) the card is a row over the run's bar.
     private func statusCard(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         let running = model.condition == .running && !model.progress.isEmpty
-        return VStack(alignment: running ? .leading : .center, spacing: 8) {
-            if running {
-                HStack(alignment: .center, spacing: 10) {
-                    mark(model, size: 36)
+        let compact = model.condition == .upToDate && !dynamicTypeSize.isAccessibilitySize
+        let inRow = running || compact
+        return VStack(alignment: inRow ? .leading : .center, spacing: 8) {
+            if inRow {
+                HStack(alignment: .center, spacing: compact ? 16 : 10) {
+                    mark(model, size: compact ? 40 : 36)
                     VStack(alignment: .leading, spacing: 2) { headline(model, centred: false) }
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                progress(model)
+                if running { progress(model) }
             } else {
                 mark(model, size: 52)
                 VStack(alignment: .center, spacing: 2) { headline(model, centred: true) }
@@ -401,7 +403,7 @@ struct BackupHomeView: View {
             asks(model)
             if !model.notice.isEmpty {
                 sentence(model.notice, id: "backup-notice")
-                    .multilineTextAlignment(running ? .leading : .center)
+                    .multilineTextAlignment(inRow ? .leading : .center)
             }
             if let act = cardAct(model) {
                 Button(action: act.run) {
@@ -425,7 +427,7 @@ struct BackupHomeView: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: running ? .leading : .center)
+        .frame(maxWidth: .infinity, alignment: inRow ? .leading : .center)
         .kitCard()
         .padding(.top, 4)
     }
@@ -629,9 +631,11 @@ struct BackupHomeView: View {
 
     @ViewBuilder
     private func devices(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        ForEach(model.destinations, id: \.gatewayID) { row in
+        let addRow = !model.addDestinationLabel.isEmpty
+        ForEach(Array(model.destinations.enumerated()), id: \.element.gatewayID) { index, row in
+          let last = index == model.destinations.count - 1 && !addRow
           if row.hasOpen {
-            deviceKey(row)
+            deviceKey(row, last: last)
           } else {
             // THE ADDRESS WHOLE, AND ITS LINKS UNDER IT AT ACCESSIBILITY SIZES (#1202): beside
             // Forget the words were left a sliver, and "192.168.1.5" split mid-number.
@@ -674,16 +678,16 @@ struct BackupHomeView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            hairline()
+            if !last { hairline() }
           }
         }
-        if !model.addDestinationLabel.isEmpty { addDevice(model) }
+        if addRow { addDevice(model) }
     }
 
     /// A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it
     /// stands, and its notes in amber (BackupDeviceNotes, BackupHeld); its own page carries the rest,
     /// Undo and Forget included.
-    private func deviceKey(_ row: Centraid_Core_V1_BackupDestinationRow) -> some View {
+    private func deviceKey(_ row: Centraid_Core_V1_BackupDestinationRow, last: Bool) -> some View {
         VStack(spacing: 0) {
             Button { open(row.open) } label: {
                 HStack(spacing: 12) {
@@ -693,6 +697,9 @@ struct BackupHomeView: View {
                         if !row.held.isEmpty || !row.standing.isEmpty { heldLine(row, rung: .meta, ink: Surface.meta) }
                         if !row.backedUp.isEmpty {
                             deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta)
+                        }
+                        if !row.detail.isEmpty {
+                            deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta)
                         }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
                             deviceText(note, rung: .meta, ink: StateColor.amber.text)
@@ -709,7 +716,7 @@ struct BackupHomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(row.accessibilityLabel.isEmpty ? row.label : row.accessibilityLabel)
             .accessibilityIdentifier("backup-device-\(row.gatewayID)")
-            hairline()
+            if !last { hairline() }
         }
     }
 

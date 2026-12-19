@@ -788,7 +788,13 @@ impl Backup {
             .destinations()
             .iter()
             .find(|destination| destination.gateway_id == gateway_id)?;
-        let row = self.destination_row(locale, zone, destination);
+        let mut row = self.destination_row(locale, zone, destination);
+        if let Some(at) = destination.last_ack_ms {
+            row.backed_up = fill(
+                &words::backup_dest_acked(locale),
+                &[("when", &line::ago(locale, at, self.now_ms()))],
+            );
+        }
         let name = [("name", row.label.as_str())];
         Some(wire::BackupDevicePage {
             forget_label: if self.frozen() {

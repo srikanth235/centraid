@@ -306,25 +306,45 @@ private fun BackupPage(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // THE STATE'S MARK (Backup, BackupRunning, BackupFailed): a round badge in the state's
-                // pale ground, its glyph in the state's colour. The iOS twin draws the same.
-                val tint = conditionTint(model)
+            // WHEN ALL IS WELL the card is one compact line, the mark beside its words (BackupSettings), and at the
+            // largest text the mark goes back over the words; any other state keeps the mark over centred words (BackupBehind, BackupRunning, BackupFailed).
+            val compact = model.condition == BackupCondition.BACKUP_CONDITION_UP_TO_DATE && !rememberLargestText()
+            val mark: @Composable () -> Unit = {
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(conditionGround(model)).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
-                    CentraidIcon(iconKey = model.mark, tint = tint, size = 20.dp)
+                    CentraidIcon(iconKey = model.mark, tint = conditionTint(model), size = 20.dp)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            }
+            val words: @Composable (Boolean) -> Unit = { centred ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
+                ) {
                     Text(
                         line?.sentence.orEmpty(),
                         style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
                         color = Surface.ink,
-                        textAlign = TextAlign.Center,
+                        textAlign = if (centred) TextAlign.Center else TextAlign.Start,
                     )
-                    line?.detail?.takeIf(String::isNotEmpty)?.let { detail -> Sentence(detail, centred = true) }
-                    if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good", centred = true)
+                    line?.detail?.takeIf(String::isNotEmpty)?.let { detail -> Sentence(detail, centred = centred) }
+                    if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good", centred = centred)
+                }
+            }
+            if (compact) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    mark()
+                    Box(Modifier.weight(1f)) { words(false) }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    mark()
+                    words(true)
                 }
             }
             // WHY THE DEVICE IS NOT ANSWERING is an amber callout of its own, not a quiet line.
@@ -405,7 +425,8 @@ private fun BackupPage(
             Group(model.travel_heading) {
                 // THE THREE RULES, INLINE (BackupSettingsEnd): each its sentence beside its mark.
                 run {
-                    model.rule_choices.forEach { choice ->
+                    model.rule_choices.forEachIndexed { index, choice ->
+                        if (index > 0) RowRule()
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -826,7 +847,7 @@ private fun HeldLine(row: BackupDestinationRow, style: androidx.compose.ui.text.
 
 /** A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it stands, its notes in amber (BackupDeviceNotes, BackupHeld); its own page carries Undo and Forget. */
 @Composable
-private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
+private fun DeviceKey(row: BackupDestinationRow, last: Boolean, onOpen: (Route) -> Unit) {
     val stacked = rememberLargestText()
     Row(
         Modifier
@@ -844,19 +865,22 @@ private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
             if (stacked) WholeTokensText(row.label, centraidType("body"), Surface.ink) else Text(row.label, style = centraidType("body"), color = Surface.ink)
             if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("annotLabel"), Surface.meta)
             if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
+            if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
             row.notes.forEach { note -> Sentence(note, amber = true) }
         }
         CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
     }
-    RowRule()
+    if (!last) RowRule()
 }
 
 @Composable
 private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Unit, onOpen: (Route) -> Unit, onAddDestination: () -> Unit) {
-    model.destinations.forEach { row ->
+    val addRow = model.add_destination_label.isNotEmpty() && model.add_destination_label != model.pair_again_label
+    model.destinations.forEachIndexed { index, row ->
+        val last = index == model.destinations.lastIndex && !addRow
         if (row.open_ != null) {
-            DeviceKey(row, onOpen)
-            return@forEach
+            DeviceKey(row, last, onOpen)
+            return@forEachIndexed
         }
         // THE ADDRESS WHOLE, AND ITS KEYS UNDER IT at the largest text (#1202): beside Forget the words
         // were left a sliver and "192.168.1.5" split mid-number.
@@ -916,9 +940,9 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
                 keys()
             }
         }
-        RowRule()
+        if (!last) RowRule()
     }
-    if (model.add_destination_label.isNotEmpty() && model.add_destination_label != model.pair_again_label) {
+    if (addRow) {
         AddDevice(model.add_destination_label, onAddDestination)
     }
 }
@@ -926,6 +950,7 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
 /** "IN THIS BACKUP": one row per class (records, photo previews, photos and files): its mark, what it holds, what waits, whether it is backed up. */
 @Composable
 private fun Apps(rows: List<BackupAppRow>) {
+    val stacked = rememberLargestText()
     rows.forEachIndexed { index, row ->
         Row(
             Modifier
@@ -934,13 +959,12 @@ private fun Apps(rows: List<BackupAppRow>) {
                 .padding(horizontal = 12.dp, vertical = 8.dp)
                 .testTag("backup-class-" + row.app_id)
                 .clearAndSetSemantics { contentDescription = row.accessibility_label.ifEmpty { row.name } },
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (stacked) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ONE ROW PER CLASS (#1209): its own mark, not an app's.
             KitTile(iconKey = row.icon_key, size = 32.dp)
             // THE STATUS UNDER THE NAME at the largest text (#1202): beside it "Photos" broke as "Phot / os".
-            val stacked = rememberLargestText()
             val status: @Composable () -> Unit = {
                 if (row.status.isNotEmpty()) {
                     Text(
