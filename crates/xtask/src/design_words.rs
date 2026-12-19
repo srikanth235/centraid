@@ -803,15 +803,7 @@ mod tests {
 
     #[test]
     fn a_template_without_its_slot_is_refused() {
-        let mut shared = String::from("catalog! {\n");
-        for (_, key) in CONSTANTS {
-            if !key.contains("::") {
-                shared.push_str(&format!("    plain {key} = (\"w\", \"w\");\n"));
-            }
-        }
-        shared.push_str("    plain back_to = (\"Back\", \"Back\");\n");
-        shared.push_str("    plain search_corrected = (\"{corrected}\", \"{corrected}\");\n}\n");
-        shared = shared.replace("}\n", "    plain share_in_failed_many = (\"{n} shared items\", \"{n} shared items\");\n    plain remove_chip = (\"Remove {label}\", \"Remove {label}\");\n    plain delete_item = (\"Delete {label}\", \"Delete {label}\");\n    plain reveal = (\"Reveal {label}\", \"Reveal {label}\");\n    plain hide = (\"Hide {label}\", \"Hide {label}\");\n    plain copy = (\"Copy {label}\", \"Copy {label}\");\n    plain set_moment = (\"Set {label}\", \"Set {label}\");\n    plain toggle_mark = (\"Toggle {label}\", \"Toggle {label}\");\n}\n");
+        let shared = include_str!("../../screens/src/strings/shared.rs").replace("{parent}", "");
         let home = include_str!("../../screens/src/strings/home.rs");
         let error = resolve(&shared, &others(home)).expect_err("no {parent}");
         assert!(error.to_string().contains("{parent}"), "{error}");
