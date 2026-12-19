@@ -435,6 +435,10 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
         ),
         Footing::PairAgain => words::backup_line_pair_again(locale),
         _ if device.reach == wire::WaitReason::Gateway as i32 => match device.last_seen_ms {
+            Some(at) if same_day(locale, zone, at, now_ms) => fill(
+                &words_home::device_silent_today(locale),
+                &[("name", &name)],
+            ),
             Some(at) => fill(
                 &words_home::device_silent_since(locale),
                 &[("name", &name), ("day", &since(locale, zone, at, now_ms))],
@@ -445,12 +449,13 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
     })
 }
 
+fn same_day(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> bool {
+    super::stale::since_day(locale, zone, at_ms) == super::stale::since_day(locale, zone, now_ms)
+}
+
 /// "Friday" within the week, else "Friday 30 October".
 fn since(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> String {
     let day = super::stale::since_day(locale, zone, at_ms);
-    if day == super::stale::since_day(locale, zone, now_ms) {
-        return crate::strings::shared::today(locale).to_lowercase();
-    }
     if now_ms - at_ms < 6 * DAY_MS {
         day.split(' ').next().unwrap_or_default().to_owned()
     } else {

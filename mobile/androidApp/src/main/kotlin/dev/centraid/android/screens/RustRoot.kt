@@ -147,7 +147,7 @@ internal class RustRoot {
 
     private fun pop(instance: Long, refreshBackup: Boolean = false) {
         val runtime = screens ?: return
-        val tab = runtime.navigation.value?.tabs?.firstOrNull { it.entries.lastOrNull()?.instance == instance } ?: return
+        val tab = runtime.navigation.value?.tabs?.let { tabHolding(it, instance) } ?: return
         scope?.launch {
             runtime.navigate(NavEvent(popped = NavPopped(tab = tab.tab, instance = instance)))
             if (refreshBackup) {
@@ -274,7 +274,9 @@ internal class RustRoot {
             val under = entries[entries.size - 2]
             val underView = views[under.instance]
             if (underView != null && hasScreenView(underView)) {
-                Box(Modifier.navigationFootPadding()) { Page(runtime, underView, under.instance) }
+                CompositionLocalProvider(dev.centraid.android.screens.backup.LocalUnderSheet provides true) {
+                    Box(Modifier.navigationFootPadding()) { Page(runtime, underView, under.instance) }
+                }
             }
             dev.centraid.android.kit.SheetRoom(
                 title = "",
@@ -503,3 +505,6 @@ internal class RustRoot {
 
 internal fun shouldBackgroundOnStop(owner: androidx.lifecycle.LifecycleOwner): Boolean =
     (owner as? Activity)?.isChangingConfigurations != true
+
+internal fun tabHolding(tabs: List<centraid.core.v1.TabStack>, instance: Long): centraid.core.v1.TabStack? =
+    tabs.firstOrNull { tab -> tab.entries.any { it.instance == instance } }

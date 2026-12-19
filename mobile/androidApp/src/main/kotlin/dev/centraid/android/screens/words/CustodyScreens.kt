@@ -65,8 +65,8 @@ import dev.centraid.android.kit.RowSkeleton
 
 /**
  * The owner check is Rust's (the generic `OwnerCheck` effect, which the screen
- * effects perform); while `check_now` nothing is drawn, and after a failed
- * check ASK is drawn and its primary asks again.
+ * effects perform): ASK explains it and its primary raises it, and after a
+ * refused or cancelled check ASK is drawn again with why.
  */
 @Composable
 internal fun WordsShowScreen(
@@ -76,7 +76,6 @@ internal fun WordsShowScreen(
 ) {
     WordsLifecycle(state.finished, onDone) { onEvent(WordsShowEvent(dismissed = WordsDismissed())) }
 
-    if (state.check_now) return
     SecureWindow(state.secure)
     NoAutofill()
     WordsPage(

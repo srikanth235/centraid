@@ -11,7 +11,7 @@ use wire::words_show_event::Kind as K;
 use wire::words_show_state::Phase;
 use words_support::*;
 
-fn show_phone() -> Phone {
+fn opened_phone() -> Phone {
     let mut phone = phone(routes::show(), "ios");
     phone
         .shell
@@ -25,37 +25,74 @@ fn show_phone() -> Phone {
     phone
 }
 
+fn show_phone() -> Phone {
+    let mut phone = opened_phone();
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
+    phone
+}
+
 fn answer_check(phone: &mut Phone, outcome: Checked) {
     phone.driver.answer_effect(owner_checked(outcome));
     phone.serve();
 }
 
 #[test]
-fn opening_runs_the_owner_check_at_once_nothing_is_drawn_nothing_read_nothing_secret() {
-    let phone = show_phone();
-    // NO SCREEN BEFORE THE CHECK: the Backup tab's "Show recovery key" is
-    // already the ask.
+fn opening_explains_the_check_and_asks_nothing_until_show_recovery_key_is_pressed() {
+    let mut phone = opened_phone();
+    assert!(phone.pending().is_empty(), "no prompt before the member asks");
+    let state = phone.show();
+    assert_eq!(state.phase, Phase::Ask as i32);
+    assert!(!state.secure && !state.finished);
+    assert_eq!(state.title, "Your recovery key");
+    assert_eq!(
+        state.body,
+        "Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen."
+    );
+    assert_eq!(state.notice, "");
+    assert_eq!(state.primary_label, "Show recovery key");
+    assert_eq!(state.secondary_label, "Cancel");
+    assert!(state.words.is_empty());
+
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
     let asked = phone.pending();
     let [wire::effect::Kind::OwnerCheck(check)] = asked.as_slice() else {
         panic!("the owner check is up: {asked:?}")
     };
     assert!(check.ask);
     assert_eq!(check.reason, "Confirm it’s you to show your recovery key.");
-    let state = phone.show();
-    assert_eq!(state.phase, Phase::Ask as i32);
-    assert!(state.check_now && !state.secure);
-    assert_eq!((state.title.as_str(), state.body.as_str()), ("", ""));
-    assert_eq!(state.primary_label, "");
-    assert_eq!(state.secondary_label, "");
-    assert!(state.words.is_empty());
+    let waiting = phone.show();
+    assert_eq!(waiting.title, "Your recovery key");
+    assert_eq!(waiting.primary_label, "Show recovery key");
 }
 
 #[test]
-fn a_cancelled_owner_check_closes_there_is_no_screen_to_stay_on() {
+fn the_x_on_the_explanation_leaves_without_a_prompt() {
+    let mut phone = opened_phone();
+    phone.send_show(K::Secondary(wire::WordsSecondary {}));
+    assert!(phone.show().finished);
+    assert!(phone.pending().is_empty());
+}
+
+#[test]
+fn a_cancelled_owner_check_returns_to_the_explanation_with_why_and_the_key_to_try_again() {
     let mut phone = show_phone();
     answer_check(&mut phone, Checked::Cancelled);
     let state = phone.show();
-    assert!(state.finished && state.words.is_empty());
+    assert!(!state.finished && state.words.is_empty());
+    assert_eq!(state.phase, Phase::Ask as i32);
+    assert_eq!(state.title, "Your recovery key");
+    assert_eq!(
+        state.notice,
+        "Couldn’t confirm it’s you, so your recovery key stays hidden."
+    );
+    assert_eq!(state.primary_label, "Show recovery key");
+    assert_eq!(state.secondary_label, "Cancel");
+    phone.driver.effects.clear();
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
+    assert!(matches!(
+        phone.pending().as_slice(),
+        [wire::effect::Kind::OwnerCheck(c)] if c.ask
+    ));
 }
 
 #[test]
@@ -64,7 +101,7 @@ fn a_failed_owner_check_keeps_the_words_hidden_and_says_so_with_a_way_to_try_aga
     answer_check(&mut phone, Checked::Failed);
     let state = phone.show();
     assert_eq!(state.phase, Phase::Ask as i32);
-    assert!(!state.check_now && !state.finished);
+    assert!(!state.finished);
     assert_eq!(state.title, "Your recovery key");
     assert_eq!(
         state.notice,
@@ -153,6 +190,39 @@ fn verified_reads_the_store_the_words_show_on_a_secure_screen_and_saved_drops_th
     let state = phone.show();
     assert!(state.finished && state.words.is_empty());
     assert!(phone.shell.device.contains_key(secrets::WORDS_SAVED));
+}
+
+#[test]
+fn saved_it_ends_when_the_store_refuses_the_claim() {
+    let mut phone = show_phone();
+    answer_check(&mut phone, Checked::Succeeded);
+    phone.shell.refuse_device_writes = true;
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
+    let state = phone.show();
+    assert!(state.finished && state.words.is_empty());
+    assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));
+}
+
+#[test]
+fn saved_it_ends_when_the_shell_fails_the_claim_write() {
+    let mut phone = show_phone();
+    answer_check(&mut phone, Checked::Succeeded);
+    phone.driver.send(
+        phone.id,
+        wire::screen_event::Kind::WordsShow(wire::WordsShowEvent {
+            kind: Some(K::Primary(wire::WordsPrimary {})),
+        }),
+    );
+    assert_eq!(phone.show().phase, Phase::Loading as i32);
+    assert_eq!(phone.show().secondary_label, "Cancel");
+    phone.driver.answer_effect(wire::effect_result::Outcome::Failed(
+        wire::EffectFailed {
+            reason: "failed".to_owned(),
+            ..Default::default()
+        },
+    ));
+    phone.serve();
+    assert!(phone.show().finished);
 }
 
 #[test]

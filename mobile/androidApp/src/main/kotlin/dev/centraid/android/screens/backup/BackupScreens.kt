@@ -6,6 +6,8 @@ import dev.centraid.android.kit.KitGeometry
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import dev.centraid.android.kit.LocalChoiceStack
+import dev.centraid.android.kit.SheetOutline
+import dev.centraid.android.kit.SheetPrimary
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.KitPillButton
 import android.content.Context
@@ -251,7 +253,8 @@ private fun BackupPage(
             modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
         )
         // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
-        model.key_prompt?.let { prompt ->
+        val covered = LocalUnderSheet.current
+        model.key_prompt?.takeIf { !covered }?.let { prompt ->
             val answered = { onEvent(BackupHomeEvent(key_prompt_answered = BackupHomeEvent.KeyPromptAnswered())) }
             AskSheet(
                 icon = "Key",
@@ -266,7 +269,7 @@ private fun BackupPage(
         }
         // THE ASK FOR NOTIFICATIONS after the first device is paired (#1188, NB2): the explanation first,
         // the system prompt only after "Allow notifications".
-        model.notify_ask?.let { ask ->
+        model.notify_ask?.takeIf { !covered }?.let { ask ->
             AskSheet(
                 icon = "Bell",
                 title = ask.title,
@@ -568,6 +571,8 @@ private fun BackupPage(
 
 private val CardRadius = 16.dp
 
+internal val LocalUnderSheet = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 private fun conditionGround(model: BackupHomeData) = when (model.condition) {
     BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.tint
@@ -650,13 +655,27 @@ private fun AskSheet(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
 ) {
-    SheetRoom(title = "", onDismiss = onDecline, expanded = true) {
+    SheetRoom(
+        title = "",
+        onDismiss = onDecline,
+        primary = SheetPrimary(
+            label = accept,
+            testTag = if (testTag == "backup-notify") "backup-notify-allow" else "$testTag-save",
+            onPress = onAccept,
+        ),
+        outlines = listOf(SheetOutline(label = decline, testTag = "$testTag-not-now", link = true, onPress = onDecline)),
+    ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("$testTag-ask"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            KitTile(iconKey = icon, size = 52.dp)
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(StateColor.Amber.tint).clearAndSetSemantics { },
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(iconKey = icon, tint = StateColor.Amber.text, size = 26.dp)
+            }
             Text(
                 title,
                 style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
@@ -664,14 +683,12 @@ private fun AskSheet(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
-            Sentence(body, centred = true)
-            InkButton(
-                label = accept,
-                testTag = if (testTag == "backup-notify") "backup-notify-allow" else "$testTag-save",
-                modifier = Modifier.fillMaxWidth(),
-                onPress = onAccept,
+            Text(
+                body,
+                style = kitTextStyle(KitType.Row),
+                color = Surface.body,
+                textAlign = TextAlign.Center,
             )
-            OutlineButton(label = decline, testTag = "$testTag-not-now", modifier = Modifier.fillMaxWidth(), onPress = onDecline)
         }
     }
 }

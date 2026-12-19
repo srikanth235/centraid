@@ -951,6 +951,7 @@ impl Backup {
         let destinations = self.destinations();
         let stood = line::backlog_stood(self.reading(), frozen, now);
         let key = self.key(ctx);
+        let notify_ask = self.notify_ask(ctx);
         // EVERY DEVICE REFUSED THIS PHONE'S TOKEN (an upgrade, a gateway that lost it): "Back up now"
         // cannot help, so the page's one action is the way back, pairing it again. The same pairing
         // page as "Add backup device", worded for what it does here.
@@ -1175,9 +1176,17 @@ impl Backup {
             // NOR FORGOTTEN FROM HERE: the core refuses it, because the gateway's
             // row is where the moved mark lives (#1080, the sweep).
             forget_label: String::new(),
-            rule_choices: self.rule_choices(locale),
+            rule_choices: if frozen {
+                Vec::new()
+            } else {
+                self.rule_choices(locale)
+            },
             include_videos: self.include_videos,
-            include_videos_label: words::backup_include_videos(locale),
+            include_videos_label: if frozen {
+                String::new()
+            } else {
+                words::backup_include_videos(locale)
+            },
             back_up_now_label,
             back_up_now_enabled: self.can_back_up_now(),
             progress: self.progress(locale),
@@ -1195,7 +1204,7 @@ impl Backup {
             },
             notice,
             // THE PHONE WILL NOT WAKE CENTRAID, in the platform's own terms.
-            background_notice: if self.registered == Some(false) {
+            background_notice: if self.registered == Some(false) && !frozen {
                 if ctx.platform() == "android" {
                     backup_home::background_off_android(locale)
                 } else {
@@ -1256,9 +1265,14 @@ impl Backup {
             check_warning: self
                 .check_kept()
                 .is_some_and(|kept| kept.kind == rule::CheckKind::Problem),
-            posture: Self::posture(locale, ctx.platform()),
+            posture: if frozen {
+                String::new()
+            } else {
+                Self::posture(locale, ctx.platform())
+            },
             check: Some(super::routes::check()),
-            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, while the key is nowhere but this phone.
+            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, while the key is nowhere but this phone, and
+            // never together with the notification ask: one sheet at a time.
             key_prompt: (!frozen
                 && !self.key_prompt_answered
                 && !key.saved
@@ -1267,7 +1281,8 @@ impl Backup {
                 // platform has said whether it synchronises.
                 && self.synced.is_some()
                 && !key.carried()
-                && self.reading().is_some_and(|r| r.last_ack_ms.is_some()))
+                && self.reading().is_some_and(|r| r.last_ack_ms.is_some())
+                && notify_ask.is_none())
             .then(|| wire::BackupKeyPrompt {
                 title: backup_home::key_prompt_title(locale),
                 body: backup_home::key_prompt_body(locale),
@@ -1275,7 +1290,7 @@ impl Backup {
                 not_now_label: backup_home::key_prompt_not_now(locale),
                 save: Some(super::routes::show_key()),
             }),
-            notify_ask: self.notify_ask(ctx),
+            notify_ask,
             notify_off: self.notify_off(ctx),
             notify_settings_label: if self.notify_refused(ctx) {
                 backup_home::notify_open_settings(locale)

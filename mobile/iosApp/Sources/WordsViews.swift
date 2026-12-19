@@ -573,32 +573,15 @@ private struct WordsOfferRows: View {
 /// tab.
 ///
 /// The owner check is Rust's to ask (the generic `OwnerCheck` effect, which the
-/// store performs): while `check_now` nothing is drawn; after a failed check,
-/// ASK is drawn and its primary asks again. The words reach the state only in
-/// SHOW, behind the same shield words.make draws.
+/// store performs): ASK explains it and its primary raises it; after a refused
+/// or cancelled check ASK is drawn again with why. The words reach the state only
+/// in SHOW, behind the same shield words.make draws.
 struct WordsShowView: View {
     let state: Centraid_Core_V1_WordsShowState
     let send: (Centraid_Core_V1_WordsShowEvent) -> Void
     let onDone: () -> Void
 
-    /// THE OWNER CHECK IS UP: nothing is drawn, only the page's own colour, until it answers
-    /// (every label is empty while `check_now` is set).
     var body: some View {
-        Group {
-            if state.checkNow {
-                BarePaper()
-            } else {
-                shown
-            }
-        }
-        // Cancellation can finish while the owner-check branch still draws BarePaper.
-        .onAppear { if state.finished { onDone() } }
-        .onChange(of: state.finished) { _, finished in if finished { onDone() } }
-        // A SWIPE AWAY drops the words (leaving the foreground does too, in Rust).
-        .onDisappear { if !state.finished { send(Self.event { $0.dismissed = .init() }) } }
-    }
-
-    private var shown: some View {
         WordsShield(secure: state.secure) {
             WordsFrame(
                 closeLabel: state.secondaryLabel,
@@ -637,6 +620,10 @@ struct WordsShowView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(state.accessibilityLabel)
         }
+        .onAppear { if state.finished { onDone() } }
+        .onChange(of: state.finished) { _, finished in if finished { onDone() } }
+        // A SWIPE AWAY drops the words (leaving the foreground does too, in Rust).
+        .onDisappear { if !state.finished { send(Self.event { $0.dismissed = .init() }) } }
     }
 
     static func event(_ build: (inout Centraid_Core_V1_WordsShowEvent) -> Void) -> Centraid_Core_V1_WordsShowEvent {

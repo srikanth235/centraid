@@ -1045,6 +1045,22 @@ fn a_device_page_holds_forget_behind_a_confirm_and_closes_when_the_device_is_gon
 }
 
 #[test]
+fn a_read_only_page_offers_no_backup_settings() {
+    let moved = Page::open(wire::BackupStatusResponse {
+        frozen: true,
+        ..paired()
+    })
+    .data();
+    assert!(moved.rule_choices.is_empty());
+    assert!(moved.include_videos_label.is_empty());
+    assert!(moved.posture.is_empty() && moved.background_notice.is_empty());
+    assert!(!moved.use_phone_label.is_empty());
+    let live = Page::open(paired()).data();
+    assert_eq!(live.rule_choices.len(), 3);
+    assert!(!live.include_videos_label.is_empty());
+}
+
+#[test]
 fn back_up_now_needs_a_gateway_a_vault_that_has_not_moved_and_no_run_already_going() {
     let tap = wire::backup_home_event::Kind::BackUpNow(wire::backup_home_event::BackUpNow {});
     // NO DEAD PRIMARY: nothing to back up to draws no "Back up now" at all.
@@ -3035,6 +3051,28 @@ mod notification_ask {
         );
     }
 
+    /// **ONE SHEET AT A TIME**: while the notification ask is up the recovery key's prompt waits,
+    /// and it comes once that ask is answered.
+    #[test]
+    fn the_recovery_key_prompt_waits_for_the_notification_ask() {
+        let mut page = Page::over(steady());
+        page.shell.synced.clear();
+        page.alerts.set(AlertFacts {
+            permission: Some(wire::NotificationPermission::NotAsked),
+            ..AlertFacts::default()
+        });
+        page.send(E::Appeared(wire::Appeared {}));
+        page.serve();
+        let data = page.data();
+        assert!(data.notify_ask.is_some() && data.key_prompt.is_none());
+        page.say(wire::backup_home_event::Kind::NotifyNotNow(
+            wire::backup_home_event::NotifyNotNow {},
+        ));
+        page.serve();
+        let data = page.data();
+        assert!(data.notify_ask.is_none() && data.key_prompt.is_some());
+    }
+
     /// **NOT NOW IS KEPT**: the ask goes, nothing asks the system, and it stays gone on a reopen.
     #[test]
     fn not_now_removes_the_ask_for_good_and_asks_nothing() {
@@ -3772,6 +3810,21 @@ mod one_state_one_sentence {
         assert_eq!(sentence, "Office Mac is refusing the backup");
         assert!(!reason.contains("hasn’t answered"), "{reason}");
         assert_eq!(data.condition(), wire::BackupCondition::Attention);
+    }
+
+    #[test]
+    fn a_device_silent_since_earlier_today_is_not_silent_since_today() {
+        let silent = paired_device(office(|d| {
+            d.reach = W::Gateway as i32;
+            d.last_seen_ms = NOW - 10 * MINUTE;
+            d.behind_files = 3;
+        }));
+        let data = Page::open(silent).data();
+        let (_, _, reason) = reason_of(&data);
+        assert_eq!(
+            reason,
+            "Office Mac hasn’t answered today. Check it’s awake and on the same network as this phone."
+        );
     }
 
     #[test]
