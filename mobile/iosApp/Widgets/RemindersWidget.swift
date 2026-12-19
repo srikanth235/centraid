@@ -77,6 +77,11 @@ struct RemindersView: View {
                 } else {
                     Spacer(minLength: 0)
                     sentence(snapshot.reminderSummary ?? KitWords.OPEN_DAY_PROMPT)
+                    if family == .systemSmall, let overdue = snapshot.reminderOverdue, !overdue.isEmpty {
+                        Text(overdue)
+                            .font(WidgetType.meta)
+                            .foregroundStyle(WidgetPalette.red)
+                    }
                 }
             } else {
                 Spacer(minLength: 0)

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -659,12 +661,15 @@ internal fun KeyboardToolbar(
                 .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                actions.forEach { key(it) }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val width = maxWidth
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).widthIn(min = width),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions.forEach { key(it) }
+                }
             }
             KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
         }

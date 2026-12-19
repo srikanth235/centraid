@@ -192,6 +192,7 @@ catalog! {
     plain alert_1_day = ("1 day before", "1 day before");
     plain section_date_time = ("Date & time", "Date & time");
     plain section_organisation = ("Organisation", "Organisation");
+    plain row_tags = ("Tags", "Tags");
     plain section_linked = ("Linked in your vault", "Linked in your vault");
     plain row_date = ("Date", "Date");
     plain row_time = ("Time", "Time");

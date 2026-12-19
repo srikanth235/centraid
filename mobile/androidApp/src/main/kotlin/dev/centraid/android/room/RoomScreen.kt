@@ -777,8 +777,21 @@ internal fun RoomSheetBody(
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
             CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null)) {
-                blocks.forEach { block ->
-                    RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                blocks.forEachIndexed { index, block ->
+                    val after = blocks.getOrNull(index + 1)?.facts
+                    if (block.facts != null && blocks.getOrNull(index - 1)?.hero?.carded == true) {
+                        return@forEachIndexed
+                    }
+                    if (block.hero?.carded == true) {
+                        Column(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                            CompositionLocalProvider(LocalBlockInCard provides true) {
+                                RoomHeroBlock(block.hero!!, onTap)
+                                after?.let { RoomFactsBlock(it, onTap) }
+                            }
+                        }
+                    } else {
+                        RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                    }
                 }
             }
         }

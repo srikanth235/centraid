@@ -458,3 +458,21 @@ fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].kind, "photo");
 }
+
+#[test]
+fn the_add_tag_chip_on_a_reminders_details_opens_the_tag_field() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "details-tag");
+    let id = command(&handle, "task.add", json!({ "title": "Pay rent" }), "rent")["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, &format!("reminders/task/{id}"));
+    assert!(rendered(&shown).contains("Add a tag"));
+    let shown = tapped(&handle, &shown, "tag-field/open");
+    assert!(
+        rendered(&shown).contains("Find or create a tag"),
+        "{}",
+        rendered(&shown)
+    );
+}

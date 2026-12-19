@@ -462,14 +462,16 @@ private fun RoomCardSectionBlock(
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
+    val headed = section.heading.isNotEmpty() || section.count_label.isNotEmpty()
     Column(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
             .kitCard()
+            .padding(vertical = if (headed) 0.dp else 8.dp)
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
-        Row(
+        if (headed) Row(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1280,6 +1282,11 @@ internal fun RoomChoiceBlock(
     Column(
         modifier
             .fillMaxWidth()
+            .then(
+                if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS) {
+                    Modifier.kitCard().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp)
+                } else Modifier,
+            )
             .testTag(choice.selector_id.ifEmpty { "block-choice" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

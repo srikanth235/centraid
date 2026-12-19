@@ -4045,7 +4045,7 @@ impl RoomScreen for OccurrenceTimeForm {
             "",
             2048,
         )
-        .hint(&words::conference_url_hint(EN));
+        .row(&words::conference_url_hint(EN));
         let dirty = self.values(&b.ui.fields) != self.loaded_values;
         let save = form::explicit(
             &mut b.sel,
@@ -4560,7 +4560,7 @@ impl RepeatSheet {
         if let Some(rule) = self.rule(&b.ui.fields) {
             content.push(blocks::prose(&words::calendar_repeat_rule(EN, &rule)));
         }
-        room(wire::RoomKind::Editor, key)
+        room(wire::RoomKind::Sheet, key)
             .title(&words::custom_repeat_title(EN))
             .ready(content)
             .build()

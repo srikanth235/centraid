@@ -2942,7 +2942,7 @@ impl RoomScreen for TaskDetailRoom {
             .mark(blocks::glyph_mark("Flag", "raspberry"))
             .into_block(),
         );
-        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+        if let Ok(block) = super::organize::tag_row(b, &self.id, &words::row_tags(EN)) {
             organise.push(block);
         }
         content.push(
@@ -3193,6 +3193,9 @@ impl RoomScreen for TaskDetailRoom {
             return snooze_task(e, &self.id);
         }
         let id = self.id.clone();
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
             return outcome;
         }

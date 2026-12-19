@@ -1014,8 +1014,15 @@ private fun CalendarYearView(
                                         ) {
                                             Text(
                                                 text = extractDayNumber(day),
-                                                style = kitTextStyle(KitType.Badge).copy(fontFamily = FontFamily.Monospace),
-                                                color = if (day.in_scope) Surface.meta else Surface.meta.copy(alpha = 0.4f),
+                                                style = kitTextStyle(KitType.Badge).copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = if (day.today) FontWeight.Bold else null,
+                                                ),
+                                                color = when {
+                                                    day.today -> appAccent().fill
+                                                    day.in_scope -> Surface.meta
+                                                    else -> Surface.meta.copy(alpha = 0.4f)
+                                                },
                                                 maxLines = 1,
                                             )
                                         }

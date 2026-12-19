@@ -695,6 +695,34 @@ mod tests {
     }
 
     #[test]
+    fn overdue_count_shows_when_nothing_is_due_today() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::create(dir.path().join("vault.db")).expect("vault");
+        vault.found("Test", "Test Owner").expect("found");
+        let registry = Registry::with_system_commands().expect("registry");
+        let now_ms = 1_795_773_600_000; // 2026-11-27T10:00:00Z
+        for (n, day) in ["22", "23", "25"].iter().enumerate() {
+            commit(
+                &vault,
+                &registry,
+                "task.add",
+                json!({
+                    "id": format!("0194c5d0-0000-7000-8000-00000000010{n}"),
+                    "title": format!("Late {n}"),
+                    "due": format!("2026-11-{day}T09:00:00.000Z"),
+                    "zone": "UTC"
+                }),
+            );
+        }
+        let snapshot = vault
+            .read(|c| Ok(today(c, now_ms, "UTC", "vault-test", &TestWords, false)))
+            .expect("read")
+            .expect("today");
+        assert_eq!(snapshot["reminder_count"], 0);
+        assert_eq!(snapshot["reminder_overdue"], "3 overdue");
+    }
+
+    #[test]
     fn health_glance_writes_versioned_snapshot_and_clears_on_trash() {
         let dir = tempfile::tempdir().expect("tempdir");
         let vault = Vault::create(dir.path().join("vault.db")).expect("vault");

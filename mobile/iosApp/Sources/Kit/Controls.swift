@@ -723,18 +723,31 @@ struct KitKeyboardToolbar<Key: View>: View {
     var hideIdentifier = "keyboard-hide"
     @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
 
+    private var hide: some View {
+        KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                        key(action)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                    if index > 0 { Spacer(minLength: 0) }
+                    key(action)
+                }
+                Spacer(minLength: 0)
+                hide
+            }
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                            key(action)
+                        }
                     }
                 }
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                hide
             }
         }
         .padding(.horizontal, 12)

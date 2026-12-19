@@ -46,7 +46,7 @@ public class RemindersWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.glance_title, KitWords.REMINDERS_LABEL)
             views.show(R.id.glance_count, hasTasks)
             views.show(R.id.glance_count_label, hasTasks)
-            views.show(R.id.glance_overdue, hasTasks && snapshot.reminderOverdue.isNotEmpty())
+            views.show(R.id.glance_overdue, !stale && snapshot.reminderOverdue.isNotEmpty())
             views.show(R.id.glance_flagged, hasTasks && snapshot.reminderStarred.isNotEmpty())
             views.setTextViewText(R.id.glance_overdue, snapshot.reminderOverdue)
             views.setTextViewText(R.id.glance_flagged, snapshot.reminderStarred)
