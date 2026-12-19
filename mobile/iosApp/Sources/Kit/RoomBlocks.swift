@@ -1046,11 +1046,16 @@ struct RoomRowBlock: View {
                 }
             }
             if row.menuInline, row.hasMenu {
-                KitWrapLayout(spacing: 8, lineSpacing: 8) {
+                KitWrapLayout(spacing: 20, lineSpacing: 0) {
                     ForEach(Array(row.menu.sections.flatMap(\.items).enumerated()), id: \.offset) { _, item in
-                        KitOutlineButton(label: item.label, tone: item.destructive ? "net" : "text") {
-                            onTap(item.selectorID)
+                        Button { onTap(item.selectorID) } label: {
+                            Text(item.label)
+                                .kitType(.key)
+                                .foregroundStyle(item.destructive ? StateColor.red.text : AppAccent("photos").text)
+                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .disabled(!item.enabled)
                         .accessibilityIdentifier(item.selectorID)
                     }

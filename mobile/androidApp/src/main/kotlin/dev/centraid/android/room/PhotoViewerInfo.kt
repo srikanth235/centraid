@@ -63,7 +63,6 @@ internal fun PhotoViewerInfoPanel(
                     info.when_line,
                     style = kitTextStyle(KitType.Row),
                     color = Surface.ink,
-                    maxLines = 1,
                     modifier = Modifier.weight(1f).testTag("photo-viewer-when"),
                 )
                 info.adjust?.let { adjust ->

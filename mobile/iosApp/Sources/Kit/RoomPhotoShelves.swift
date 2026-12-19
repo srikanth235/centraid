@@ -64,12 +64,31 @@ struct RoomPhotoShelvesBlock: View {
                 callbacks.tap(shelf.selectorID)
             }
             if shelf.hasAction, !shelf.action.label.isEmpty {
-                KitLink(label: shelf.action.label, dense: true, identifier: shelf.action.selectorID) {
-                    callbacks.tap(shelf.action.selectorID)
+                if side == nil {
+                    Button { callbacks.tap(shelf.action.selectorID) } label: {
+                        Text(shelf.action.label)
+                            .kitType(.key)
+                            .foregroundStyle(Surface.ink)
+                            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!shelf.action.enabled)
+                    .accessibilityIdentifier(shelf.action.selectorID)
+                    .padding(.horizontal, 14)
+                } else {
+                    KitLink(label: shelf.action.label, dense: true, identifier: shelf.action.selectorID) {
+                        callbacks.tap(shelf.action.selectorID)
+                    }
+                    .disabled(!shelf.action.enabled)
                 }
-                .disabled(!shelf.action.enabled)
             }
         }
+        .padding(.bottom, side == nil ? 8 : 0)
+        .background {
+            if side == nil { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Surface.card) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: side == nil ? 20 : 0, style: .continuous))
     }
 }
 
@@ -111,14 +130,15 @@ private struct RoomPhotoShelfCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: side == nil ? 8 : 6) {
                 shape
                     .fill(Surface.fill)
                     .frame(width: side, height: side)
-                    .aspectRatio(1, contentMode: .fit)
+                    .aspectRatio(side == nil ? 1.82 : 1, contentMode: .fit)
                     .overlay { face }
-                    .clipShape(shape)
+                    .clipShape(side == nil ? AnyShape(Rectangle()) : AnyShape(shape))
                 words
+                    .padding(.horizontal, side == nil ? 14 : 0)
             }
             .contentShape(Rectangle())
         }

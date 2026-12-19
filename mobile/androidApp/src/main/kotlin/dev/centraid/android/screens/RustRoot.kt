@@ -350,7 +350,11 @@ internal class RustRoot {
             } else {
                 RoomPresentation(roomClient, shown)
             }
-            if (under != null && top != null) RoomPresentation(roomClient, top)
+            if (under != null && top != null) {
+                CompositionLocalProvider(LocalRoomPhotoGridStateHolder provides null) {
+                    RoomPresentation(roomClient, top)
+                }
+            }
         }
     }
 

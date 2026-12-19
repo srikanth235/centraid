@@ -950,16 +950,18 @@ internal fun RoomRowBlock(
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     inline.forEach { item ->
-                        OutlineButton(
-                            label = item.label,
-                            enabled = item.enabled,
-                            testTag = item.selector_id,
-                            ink = if (item.destructive) "red" else "text",
-                            onPress = { onTap(item.selector_id) },
+                        Text(
+                            item.label,
+                            style = kitTextStyle(KitType.Key),
+                            color = if (item.destructive) StateColor.Red.text else appAccent().text,
+                            modifier = Modifier
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .wrapContentHeight(Alignment.CenterVertically)
+                                .clickable(enabled = item.enabled, role = Role.Button) { onTap(item.selector_id) }
+                                .testTag(item.selector_id),
                         )
                     }
                 }

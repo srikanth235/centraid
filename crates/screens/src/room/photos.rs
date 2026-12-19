@@ -2120,6 +2120,10 @@ impl RoomScreen for PhotoViewer {
         let tile_selector_id = format!("tile/{}", self.id);
         b.sel
             .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
+        b.sel.on(
+            "viewer/original-unavailable",
+            Handler::Tag("original:unavailable".to_owned()),
+        );
         let viewer = wire::RoomPhotoViewer {
             tile_selector_id,
             index: u32::try_from(position.index).unwrap_or(u32::MAX),
@@ -2271,6 +2275,10 @@ impl RoomScreen for PhotoViewer {
                 }
             }
             "send-copy" => send_copy(e, &self.id),
+            "original:unavailable" => {
+                self.original_error = Some(shared::original_unavailable(EN));
+                Outcome::default()
+            }
             "download" | "original:load" => {
                 self.original_error = None;
                 let reader = match e.door.reader() {
@@ -2906,6 +2914,7 @@ impl RoomScreen for AddPhotosToAlbum {
                 }],
                 next_page_selector_id,
                 viewer: None,
+                selecting: true,
                 ..Default::default()
             }));
             if b.ui.picked_count() == 0 {

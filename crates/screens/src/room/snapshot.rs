@@ -1527,7 +1527,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 .unwrap_or_default();
             out.line(
                 depth,
-                &format!("photo_grid {zoom}"),
+                &format!(
+                    "photo_grid {zoom}{}",
+                    if grid.selecting { " selecting" } else { "" }
+                ),
                 &[("next", sel(&grid.next_page_selector_id))],
             );
             for section in &grid.sections {
