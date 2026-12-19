@@ -1541,6 +1541,14 @@ message RoomWidgetChecklist {
   repeated string titles = 1;
 }
 
+// What of a photo is on this phone: nothing yet, a preview or thumbnail standing in, or the original.
+enum RoomThumbPicture {
+  ROOM_THUMB_PICTURE_UNSPECIFIED = 0;
+  ROOM_THUMB_PICTURE_ABSENT = 1;
+  ROOM_THUMB_PICTURE_STAND_IN = 2;
+  ROOM_THUMB_PICTURE_WHOLE = 3;
+}
+
 // The newest photographs, at most five; a thumb whose bytes are not on this phone draws grey.
 message RoomWidgetMosaic {
   repeated RoomThumb thumbs = 1;
@@ -1548,6 +1556,10 @@ message RoomWidgetMosaic {
   string caption = 2;
   // Said under a strip of grey cells; empty when at least one cell can be drawn.
   string absent_line = 3;
+  // What of each of `thumbs` is on this phone, in order; empty when the core could not say. It
+  // changes when a restore brings a preview or the original back, so the room is sent again and the
+  // shell asks for the pictures again; an unchanged room would never be.
+  repeated RoomThumbPicture pictures = 4;
 }
 
 // A figure and its one short word ("₹21.6k", "spent"); Locker's figure is its state and it has no word.

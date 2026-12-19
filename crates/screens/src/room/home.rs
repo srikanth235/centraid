@@ -392,6 +392,7 @@ impl Home {
                 String::new(),
             ),
         };
+        let held = pictures_held(b.door, ids.iter().map(|(id, _)| id.as_str()));
         let thumbs = ids
             .into_iter()
             .map(|(id, title)| wire::RoomThumb {
@@ -417,6 +418,7 @@ impl Home {
             wire::room_widget::Face::Mosaic(wire::RoomWidgetMosaic {
                 thumbs,
                 caption,
+                pictures: held.into_iter().map(|held| held as i32).collect(),
                 ..wire::RoomWidgetMosaic::default()
             }),
         )
@@ -798,6 +800,50 @@ impl Home {
 }
 
 /// The day's full name, "Wednesday", or empty for a day that does not parse.
+/// What of each photo is on this phone, in the order asked: unknown (unspecified) when the core
+/// could not be asked.
+fn pictures_held<'a>(
+    door: &dyn super::door::Door,
+    ids: impl Iterator<Item = &'a str>,
+) -> Vec<wire::RoomThumbPicture> {
+    let refs: Vec<wire::ContentRef> = ids
+        .map(|id| wire::ContentRef {
+            content_id: id.to_owned(),
+            owner_type: "photo".to_owned(),
+            owner_id: id.to_owned(),
+            picture: true,
+            tile: false,
+        })
+        .collect();
+    if refs.is_empty() {
+        return Vec::new();
+    }
+    let request = wire::Request {
+        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+            refs,
+        })),
+    };
+    let Ok(response) = door.call(&request) else {
+        return Vec::new();
+    };
+    let Some(wire::response::Kind::ContentUrls(answer)) = response.kind else {
+        return Vec::new();
+    };
+    answer
+        .urls
+        .iter()
+        .map(|url| {
+            let held = url.path.as_deref().is_some_and(|path| !path.is_empty())
+                || url.source() == wire::ContentSource::OsLibrary;
+            match (held, url.stand_in.is_empty()) {
+                (false, _) => wire::RoomThumbPicture::Absent,
+                (true, false) => wire::RoomThumbPicture::StandIn,
+                (true, true) => wire::RoomThumbPicture::Whole,
+            }
+        })
+        .collect()
+}
+
 fn weekday_long(day: &str) -> String {
     use crate::strings::shared as w;
     match crate::kit::civil::iso_weekday_of(day) {
@@ -1055,5 +1101,101 @@ impl RoomScreen for Home {
             tag if tag.starts_with("go:") => Outcome::push(&tag["go:".len()..]),
             _ => Outcome::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::room::door::{Done, Door, Refused};
+    use crate::room::selector::Act;
+    use std::sync::Mutex;
+
+    struct Core {
+        urls: Option<Vec<wire::ContentUrl>>,
+        asked: Mutex<Vec<wire::ContentRef>>,
+    }
+
+    impl Door for Core {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _act: &Act) -> Result<Done, Refused> {
+            unreachable!("asking what is on the phone does not act")
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!("asking what is on the phone does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
+            let Some(wire::request::Kind::ContentUrls(asked)) = &request.kind else {
+                unreachable!("only content urls are asked");
+            };
+            self.asked.lock().unwrap().extend(asked.refs.clone());
+            let urls = self
+                .urls
+                .clone()
+                .ok_or_else(|| Refused("no core".to_owned()))?;
+            Ok(wire::Response {
+                kind: Some(wire::response::Kind::ContentUrls(wire::ContentUrls {
+                    urls,
+                })),
+            })
+        }
+    }
+
+    fn url(path: Option<&str>, stand_in: &str) -> wire::ContentUrl {
+        wire::ContentUrl {
+            path: path.map(str::to_owned),
+            stand_in: stand_in.to_owned(),
+            source: wire::ContentSource::Store as i32,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_strip_says_what_of_each_photo_is_on_the_phone() {
+        let core = Core {
+            urls: Some(vec![
+                url(None, ""),
+                url(Some("/store/preview"), "preview"),
+                url(Some("/store/original"), ""),
+            ]),
+            asked: Mutex::new(Vec::new()),
+        };
+        let held = pictures_held(&core, ["a", "b", "c"].into_iter());
+        assert_eq!(
+            held,
+            [
+                wire::RoomThumbPicture::Absent,
+                wire::RoomThumbPicture::StandIn,
+                wire::RoomThumbPicture::Whole,
+            ]
+        );
+        let asked = core.asked.lock().unwrap();
+        assert_eq!(
+            asked
+                .iter()
+                .map(|r| r.owner_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert!(asked.iter().all(|r| r.picture && !r.tile));
+    }
+
+    #[test]
+    fn a_core_that_cannot_be_asked_leaves_every_photo_unsaid() {
+        let core = Core {
+            urls: None,
+            asked: Mutex::new(Vec::new()),
+        };
+        assert!(pictures_held(&core, ["a"].into_iter()).is_empty());
+        assert!(pictures_held(&core, std::iter::empty()).is_empty());
     }
 }

@@ -263,6 +263,7 @@ private struct RoomWidgetBody: View {
                     Text(title)
                         .centraidType("annotLabel")
                         .foregroundStyle(ink)
+                        .kitLineLimit(1, wide: 4)
                         .fixedSize(horizontal: false, vertical: true)
                         .alignFirstLineCenter()
                 }
@@ -365,13 +366,7 @@ private struct RoomWidgetMosaic: View {
     }
 
     private var resolveKey: String {
-        let missing = refs.contains { paths[$0] == nil }
-        return PhotoCellsKey.resolve(
-            scope: callbacks.photoScope,
-            refs: refs,
-            missing: missing,
-            revision: callbacks.roomRevision
-        )
+        PhotoCellsKey.resolve(scope: callbacks.photoScope, refs: refs, pictures: mosaic.pictures)
     }
 
     private func cell(_ index: Int) -> some View {

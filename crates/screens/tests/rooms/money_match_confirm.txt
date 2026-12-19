@@ -1,0 +1,11 @@
+room pushed_page key="money/matches/confirm/01900000-0000-7000-8000-000000000301/89335bb3-383b-7a88-86fd-ad0b71f72a03"
+  header title="Review match"
+    back "Possible matches" #back
+  ready
+    section #section/pair
+      row #hand "Corner shop" meta="Hand entered · 14 Nov" trailing="-$18.40"
+      row #statement "Market Stall" meta="Statement line · 14 Nov" trailing="-$18.40"
+    prose "The statement line will replace the hand entry after you confirm."
+    actions stacked
+      pill "Confirm match" primary #match/confirm
+      pill "Dismiss pair" #match/dismiss

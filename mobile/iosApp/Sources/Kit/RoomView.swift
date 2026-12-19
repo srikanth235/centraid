@@ -301,8 +301,7 @@ struct RoomView: View {
             photoTilePaths: { refs in await store.photoContentPaths(refs, instance: shown.instance, tile: true) },
             videoSource: { ref in await store.photoVideoSource(ref, instance: shown.instance) },
             documentFile: { hash in await store.documentFile(hash) },
-            photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)",
-            roomRevision: shown.revision
+            photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)"
         )
     }
 

@@ -3,10 +3,11 @@ package dev.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import centraid.core.v1.RoomThumb
+import centraid.core.v1.RoomThumbPicture
 import centraid.core.v1.RoomWidget
 import centraid.core.v1.RoomWidgetMosaic
 import centraid.core.v1.RoomWidgetState
@@ -27,18 +28,19 @@ import org.robolectric.annotation.GraphicsMode
 class MosaicRefreshTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun draw(asked: MutableList<List<String>>, revision: () -> Long, answer: (List<String>) -> Map<String, String>) {
-        val widget = RoomWidget(
-            widget_key = "photos",
-            name = "Photos",
-            state = RoomWidgetState.ROOM_WIDGET_STATE_CONTENT,
-            mosaic = RoomWidgetMosaic(thumbs = listOf(RoomThumb(ref = "photo-1"))),
-        )
+    private var pictures by mutableStateOf(listOf(RoomThumbPicture.ROOM_THUMB_PICTURE_ABSENT))
+
+    private fun draw(asked: MutableList<List<String>>) {
         rule.setContent {
+            val widget = RoomWidget(
+                widget_key = "photos",
+                name = "Photos",
+                state = RoomWidgetState.ROOM_WIDGET_STATE_CONTENT,
+                mosaic = RoomWidgetMosaic(thumbs = listOf(RoomThumb(ref = "photo-1")), pictures = pictures),
+            )
             CentraidTheme(dark = false) {
                 CompositionLocalProvider(
-                    LocalRoomPhotoContentResolver provides RoomPhotoContentResolver("scope") { refs -> asked += refs; answer(refs) },
-                    LocalRoomRevision provides revision(),
+                    LocalRoomPhotoContentResolver provides RoomPhotoContentResolver("scope") { refs -> asked += refs; emptyMap() },
                 ) {
                     RoomWidgetsBlock(
                         RoomWidgets(widgets = listOf(widget), rows = listOf(RoomWidgetRow(widget_keys = listOf("photos")))),
@@ -50,25 +52,16 @@ class MosaicRefreshTest {
         rule.waitForIdle()
     }
 
-    private var revision by mutableLongStateOf(1L)
-
     @Test
-    fun aMosaicAsksAgainForItsThumbnailsWhenTheRoomChanges() {
+    fun aMosaicAsksAgainWhenAPreviewAndThenTheOriginalArrive() {
         val asked = mutableListOf<List<String>>()
-        draw(asked, { revision }) { emptyMap() }
+        draw(asked)
         assertEquals(1, asked.size)
-        revision = 2L
+        pictures = listOf(RoomThumbPicture.ROOM_THUMB_PICTURE_STAND_IN)
         rule.waitForIdle()
         assertEquals(2, asked.size)
-    }
-
-    @Test
-    fun aMosaicWithEveryThumbnailInHandDoesNotAskAgain() {
-        val asked = mutableListOf<List<String>>()
-        draw(asked, { revision }) { refs -> refs.associateWith { "/tmp/$it" } }
-        assertEquals(1, asked.size)
-        revision = 2L
+        pictures = listOf(RoomThumbPicture.ROOM_THUMB_PICTURE_WHOLE)
         rule.waitForIdle()
-        assertEquals(1, asked.size)
+        assertEquals(3, asked.size)
     }
 }
