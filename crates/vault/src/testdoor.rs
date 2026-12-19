@@ -875,6 +875,15 @@ pub fn interrupt_backup_edit_tracking(
     Ok(())
 }
 
+pub fn lose_backup_reconciliation(
+    state: &crate::backup::state::DeviceState,
+) -> crate::backup::Result<()> {
+    state
+        .connection()
+        .execute("UPDATE sync_meta SET reconciled_writes_floor = 1000000", [])?;
+    Ok(())
+}
+
 pub fn remove_backup_blob_tracking(
     state: &crate::backup::state::DeviceState,
     hash: &crate::backup::naming::PlaintextHash,

@@ -14,7 +14,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +84,37 @@ internal fun KitSuggestionList(
                 SuggestionRow(candidate, "$tagPrefix-$idx", onTap)
             }
         }
+    }
+}
+
+/** The same list pinned just above the keyboard, for a field in a form where the caret is off screen. */
+@Composable
+internal fun DockedSuggestionList(
+    suggest: RoomNoteMentionSuggest,
+    tagPrefix: String,
+    onTap: (String) -> Unit,
+) {
+    val density = LocalDensity.current
+    val bottomInset = maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
+    val root = LocalView.current.rootView
+    val gap = with(density) { 8.dp.roundToPx() }
+    val position = remember(bottomInset, root, gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset = IntOffset(0, maxOf(root.height - bottomInset - gap - popupContentSize.height, 0))
+        }
+    }
+    Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
+        KitSuggestionList(
+            suggest = suggest,
+            tagPrefix = tagPrefix,
+            onTap = onTap,
+            modifier = Modifier.padding(horizontal = KitGeometry.GUTTER),
+        )
     }
 }
 

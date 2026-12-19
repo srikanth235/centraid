@@ -479,9 +479,9 @@ fn build_doc_row(
                 &kind_size(&doc.media_type, &doc.title, doc.size),
                 wire::RoomTone::Neutral,
             )
-            .mark(preview_mark(
-                doc,
+            .mark(blocks::glyph_mark(
                 kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
+                "docs",
             )),
     };
     if !selecting {
@@ -497,6 +497,7 @@ fn build_doc_row(
 }
 
 fn build_doc_card(
+    door: &dyn Door,
     sel: &mut Sel,
     doc: &reads::DocRow,
     selecting: bool,
@@ -511,8 +512,11 @@ fn build_doc_card(
     };
     let badge = badge(&doc.media_type, &doc.title);
     let meta = fill(
-        &shared::footer_kind_size(EN),
-        &[("kind", &badge), ("size", &format_bytes(doc.size))],
+        &shared::footer_date_size(EN),
+        &[
+            ("date", &when(door, &doc.at)),
+            ("size", &format_bytes(doc.size)),
+        ],
     );
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
     let mark = kind_icon(kind);
@@ -527,6 +531,27 @@ fn build_doc_card(
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
         thumb: preview(doc),
     }
+}
+
+const TEXT_CARD_LINES: usize = 12;
+const TEXT_CARD_CHARS: usize = 480;
+
+fn text_card(whole: &str) -> Option<String> {
+    if whole.lines().count() <= TEXT_CARD_LINES && whole.chars().count() <= TEXT_CARD_CHARS {
+        return None;
+    }
+    let mut room = TEXT_CARD_CHARS;
+    let mut shown = Vec::new();
+    for line in whole.lines().take(TEXT_CARD_LINES) {
+        let width = line.chars().count();
+        if width >= room {
+            shown.push(line.chars().take(room).collect::<String>());
+            break;
+        }
+        room -= width;
+        shown.push(line.to_owned());
+    }
+    Some(format!("{}\n…", shown.join("\n")))
 }
 
 pub(super) const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
@@ -891,7 +916,7 @@ impl RoomScreen for DocsList {
                     .iter()
                     .map(|row| {
                         let on = b.ui.is_picked(&row.id);
-                        build_doc_card(&mut b.sel, row, selecting, on)
+                        build_doc_card(b.door, &mut b.sel, row, selecting, on)
                     })
                     .collect();
                 vec![blocks::doc_cards(cards)]
@@ -1540,8 +1565,7 @@ impl RoomScreen for NewFolderForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
@@ -1771,8 +1795,7 @@ impl RoomScreen for TextDocForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
@@ -2094,6 +2117,7 @@ impl DocDetail {
             body_only: true,
             chips: Vec::new(),
             starred: false,
+            byline: String::new(),
             missing_label: String::new(),
             missing_action: None,
             missing_start: 0,
@@ -2133,7 +2157,13 @@ fn mentioned_in(
     (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_mentioned(EN), rows))
 }
 
-fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::RoomMenu {
+fn doc_menu(
+    sel: &mut Sel,
+    id: &str,
+    starred: bool,
+    missing: bool,
+    editable: bool,
+) -> wire::RoomMenu {
     let star_label = if starred {
         words::menu_unstar(EN)
     } else {
@@ -2152,6 +2182,12 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::Room
             "header/menu/star",
             &star_label,
             Handler::Act(star_act(id, starred)),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/tag",
+            &shared::organize(EN),
+            Handler::Open(super::organize::route(&[id])),
         ),
         blocks::menu_item(
             sel,
@@ -2176,9 +2212,20 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::Room
         ),
         trash,
     ];
+    if editable {
+        items.insert(
+            0,
+            blocks::menu_item(
+                sel,
+                "header/menu/edit",
+                &words::menu_edit(EN),
+                Handler::Tag("edit".to_owned()),
+            ),
+        );
+    }
     if !missing {
         items.insert(
-            3,
+            if editable { 5 } else { 4 },
             blocks::menu_item(
                 sel,
                 "header/menu/share",
@@ -2228,7 +2275,7 @@ impl RoomScreen for DocDetail {
                 .ok()
                 .and_then(|head| head.rows.first().map(|row| row.seq.to_string()))
                 .unwrap_or_default();
-            let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false);
+            let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false, false);
             if let Some(editing) = self.editing_room(b, base_rev, menu) {
                 return editing;
             }
@@ -2265,10 +2312,27 @@ impl RoomScreen for DocDetail {
                 preview.aspect_milli = 334 * 1_000 / 396;
             }
             content.push(blocks::media_block(preview));
+        } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "doc/open",
+                    &shared::kit_open(EN),
+                    Handler::Tag("preview".to_owned()),
+                )
+                .mark(blocks::glyph_mark(kind_icon(kind), DOCS))
+                .into_block(),
+            );
         }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
-        let body = doc.body_text.as_deref().unwrap_or_default();
+        let whole = doc.body_text.as_deref().unwrap_or_default();
+        let capped = if text_doc { text_card(whole) } else { None }.unwrap_or_default();
+        let body = if capped.is_empty() {
+            whole
+        } else {
+            capped.as_str()
+        };
         if !missing && (text_doc || !body.is_empty()) {
             let mut prose = if markdown && !body.is_empty() {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
@@ -2293,7 +2357,7 @@ impl RoomScreen for DocDetail {
                 blocks::prose(body)
             };
             if text_doc && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
-                words.edit_selector_id = b.sel.on("body/edit", Handler::Tag("edit".to_owned()));
+                words.edit_selector_id = b.sel.on("body/open", Handler::Tag("preview".to_owned()));
             }
             content.push(prose);
         }
@@ -2314,6 +2378,18 @@ impl RoomScreen for DocDetail {
             &changed,
             wire::RoomFactKind::Text,
         )];
+        if text_doc {
+            let format = if markdown {
+                words::format_markdown(EN)
+            } else {
+                words::format_text(EN)
+            };
+            facts.push(blocks::fact(
+                &words::fact_format(EN),
+                &format,
+                wire::RoomFactKind::Text,
+            ));
+        }
         if let Ok(labels) = b.run(
             &centraid_domain::apps::notes::NOTE_TAGS,
             &Args::new().text("id", &self.id),
@@ -2328,18 +2404,6 @@ impl RoomScreen for DocDetail {
         }
         content.push(blocks::inline_facts(facts));
         let mut detail_facts = Vec::new();
-        if text_doc {
-            let format = if markdown {
-                words::format_markdown(EN)
-            } else {
-                words::format_text(EN)
-            };
-            detail_facts.push(blocks::fact(
-                &words::fact_format(EN),
-                &format,
-                wire::RoomFactKind::Text,
-            ));
-        }
         if let Some(created) = doc
             .file_created_at
             .as_deref()
@@ -2420,7 +2484,13 @@ impl RoomScreen for DocDetail {
         } else {
             words::menu_star(EN)
         };
-        let menu = doc_menu(&mut b.sel, &self.id, doc.starred, missing);
+        let menu = doc_menu(
+            &mut b.sel,
+            &self.id,
+            doc.starred,
+            missing,
+            !missing && doc.media_type.to_ascii_lowercase().starts_with("text/"),
+        );
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),
@@ -2456,12 +2526,12 @@ impl RoomScreen for DocDetail {
                 Handler::Act(star_act.clone()),
             ),
             (
-                "bar/organize",
-                "Tag",
-                shared::organize(EN),
+                "bar/move",
+                "Folder",
+                shared::move_to_menu(EN),
                 false,
                 false,
-                Handler::Open(super::organize::route(&[&self.id])),
+                Handler::Open(super::organize::move_route(&[&self.id])),
             ),
             (
                 "bar/trash",
@@ -2572,9 +2642,8 @@ impl RoomScreen for FollowedFoldersPage {
         let origins = match b.run(&reads::FOLLOWED_FOLDERS, &Args::new()) {
             Ok(answer) => answer.rows,
             Err(err) => {
-                return room(wire::RoomKind::PushedPage, FOLLOWED)
+                return room(wire::RoomKind::Sheet, FOLLOWED)
                     .title(&words::followed_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2613,9 +2682,8 @@ impl RoomScreen for FollowedFoldersPage {
             content.extend(rows);
             content.push(blocks::prose(&words::followed_body(EN)));
         }
-        room(wire::RoomKind::PushedPage, FOLLOWED)
+        room(wire::RoomKind::Sheet, FOLLOWED)
             .title(&words::followed_title(EN))
-            .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()
     }
@@ -2691,7 +2759,7 @@ impl RoomScreen for DocsTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                blocks::glyph("FileEdit", "docs"),
+                blocks::glyph("FileText", "docs"),
                 rows,
                 Some(empty_btn),
             );

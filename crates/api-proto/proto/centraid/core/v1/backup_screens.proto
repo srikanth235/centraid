@@ -362,6 +362,13 @@ message BackupHomeData {
   // card) and a press is possible. A healthy or running card carries none; the page's full-width
   // "Back up now" at its end is drawn in ink when `ink` is BACK_UP_NOW, tonal otherwise.
   bool card_back_up_now = 60;
+  // THE MOVED PAGE'S WAY BACK (#1301, board BackupMovedOn): "Use this phone instead", empty unless
+  // another phone took the vault over. Pressing it sends `UsePhonePressed`.
+  string use_phone_label = 61;
+  // The confirmation it asks (board BackupUsePhone): set while the member has pressed the label
+  // and not yet answered. Continue sends `UsePhoneConfirmed` and opens the ordinary restore;
+  // Cancel or a swipe away `UsePhoneCancelled`.
+  optional Confirm use_phone = 62;
 }
 
 // "Not backed up yet", what it means, and how to pair.
@@ -449,7 +456,16 @@ message BackupHomeEvent {
     UndoHeld undo_held = 12;
     KeyMoveConfirmed key_move_confirmed = 13;
     KeyMoveCancelled key_move_cancelled = 14;
+    UsePhonePressed use_phone_pressed = 15;
+    UsePhoneConfirmed use_phone_confirmed = 16;
+    UsePhoneCancelled use_phone_cancelled = 17;
   }
+
+  message UsePhonePressed {}
+
+  message UsePhoneConfirmed {}
+
+  message UsePhoneCancelled {}
 
   message KeyMoveConfirmed {}
 

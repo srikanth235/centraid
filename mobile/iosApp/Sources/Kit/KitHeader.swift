@@ -40,8 +40,7 @@ struct KitHeader: View {
 }
 
 /// THE HEADER'S FILLED KEY (#1173): the app's create verb as a `+` in ink in every app, the one
-/// filled element in the bar. The glass tool key beside it is the system's own. On iOS 26 the bar
-/// draws it as glass tinted in ink; before it, a prominent circle.
+/// filled element in the bar. It draws its own ink circle; the bar adds no glass behind it.
 struct KitAccentKey: View {
     let iconKey: String
     let label: String
@@ -54,12 +53,13 @@ struct KitAccentKey: View {
     var body: some View {
         Button(action: action) {
             CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18)
-                .frame(width: 30, height: 30)
+                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                .background(Circle().fill(accent.fill))
+                .contentShape(Circle())
+                .mediaKeyPlateWhenOver()
         }
-        .buttonStyle(.borderedProminent)
-        .headerKeyTarget()
-        .buttonBorderShape(.circle)
-        .tint(accent.fill)
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)

@@ -254,6 +254,8 @@ pub struct CoreDoor {
     events: Arc<EventQueue>,
     owner: Principal,
     plane: crate::phone::Plane,
+    /// The phone keeps 12-hour time: the times an answer's cards say read `9:00 AM`.
+    twelve: bool,
     seq: AtomicU64,
     focused: String,
     visible: Vec<String>,
@@ -269,6 +271,7 @@ impl CoreDoor {
         events: Arc<EventQueue>,
         owner: Principal,
         plane: crate::phone::Plane,
+        twelve: bool,
     ) -> Self {
         Self {
             vault,
@@ -277,6 +280,7 @@ impl CoreDoor {
             events,
             owner,
             plane,
+            twelve,
             seq: AtomicU64::new(0),
             focused: String::new(),
             visible: Vec::new(),
@@ -591,7 +595,7 @@ impl CoreDoor {
                         centraid_vault::VaultError::from_sqlite("opening assist_preview", e)
                     })?;
 
-                match expand_bulk_calls(outer.connection(), calls, &sets, tz, now_ms) {
+                match expand_bulk_calls(outer.connection(), calls, &sets, tz, self.twelve, now_ms) {
                     Ok(expanded) => {
                         let mut mode = ExecutionMode::Preview {
                             pre_images: &mut pre_images,
@@ -715,15 +719,20 @@ impl CoreDoor {
                 }
                 outer.instant(|| vault.clock().now_text());
 
-                let expanded =
-                    match expand_bulk_calls(outer.connection(), &proposal.calls, &sets, tz, now_ms)
-                    {
-                        Ok(expanded) => expanded,
-                        Err(err) => {
-                            refused_reason = Some(err);
-                            return Err(atomic_abort());
-                        }
-                    };
+                let expanded = match expand_bulk_calls(
+                    outer.connection(),
+                    &proposal.calls,
+                    &sets,
+                    tz,
+                    self.twelve,
+                    now_ms,
+                ) {
+                    Ok(expanded) => expanded,
+                    Err(err) => {
+                        refused_reason = Some(err);
+                        return Err(atomic_abort());
+                    }
+                };
                 if expanded.is_empty() {
                     refused_reason = Some("Nothing to apply.".to_owned());
                     return Err(atomic_abort());
@@ -844,6 +853,7 @@ impl VaultDoor for CoreDoor {
                     query,
                     state,
                     tz,
+                    self.twelve,
                     v.clock().now_ms(),
                 ))
             })
@@ -878,8 +888,16 @@ impl VaultDoor for CoreDoor {
         tz: &str,
     ) -> Result<Vec<Card>, String> {
         self.with(|v| {
-            v.read(|conn| Ok(super::query::grounded_cards(conn, context, state, tz)))
-                .map_err(|e| e.to_string())?
+            v.read(|conn| {
+                Ok(super::query::grounded_cards(
+                    conn,
+                    context,
+                    state,
+                    tz,
+                    self.twelve,
+                ))
+            })
+            .map_err(|e| e.to_string())?
         })
     }
 
@@ -931,6 +949,7 @@ fn resolve_set_ids(
     set_handle: &str,
     sets: &[WorkingSet],
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Vec<String>, String> {
     let Some(set) = sets.iter().find(|s| s.handle == set_handle) else {
@@ -958,7 +977,7 @@ fn resolve_set_ids(
         aggregate: None,
         page: None,
     };
-    let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+    let res = super::query::run(conn, &query, &state, tz, twelve, now_ms)?;
     Ok(extract_query_ids(&res))
 }
 
@@ -967,6 +986,7 @@ fn expand_bulk_calls(
     calls: &[ActCall],
     sets: &[WorkingSet],
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<Vec<ActCall>, String> {
     let state = SessionState {
@@ -986,7 +1006,7 @@ fn expand_bulk_calls(
             })
             .collect();
         for (key, query) in non_id_finds {
-            let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+            let res = super::query::run(conn, &query, &state, tz, twelve, now_ms)?;
             let ids = extract_query_ids(&res);
             if ids.is_empty() {
                 return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
@@ -1021,7 +1041,7 @@ fn expand_bulk_calls(
                     continue;
                 }
                 Some(SlotValue::Find(inner)) => {
-                    let res = super::query::run(conn, &inner, &state, tz, now_ms)?;
+                    let res = super::query::run(conn, &inner, &state, tz, twelve, now_ms)?;
                     let ids = extract_query_ids(&res);
                     if ids.is_empty() {
                         return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
@@ -1037,7 +1057,7 @@ fn expand_bulk_calls(
                     continue;
                 }
                 Some(SlotValue::Handle(Handle::Set(set_handle))) => {
-                    let ids = resolve_set_ids(conn, &set_handle, sets, tz, now_ms)?;
+                    let ids = resolve_set_ids(conn, &set_handle, sets, tz, twelve, now_ms)?;
                     if ids.is_empty() {
                         return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
                     }

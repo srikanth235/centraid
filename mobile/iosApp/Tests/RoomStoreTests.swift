@@ -194,6 +194,18 @@ final class RoomStoreTests: XCTestCase {
         store.stop()
     }
 
+    func testAMosaicAsksForItsPicturesAgainOnlyWhileOneIsMissing() {
+        func asks(missing: Bool) -> Int {
+            var keys: Set<String> = []
+            for revision in 0..<5 {
+                keys.insert(PhotoCellsKey.resolve(scope: "s", refs: ["a", "b"], missing: missing, revision: UInt64(revision)))
+            }
+            return keys.count
+        }
+        XCTAssertEqual(asks(missing: true), 5)
+        XCTAssertEqual(asks(missing: false), 1)
+    }
+
     func testGenericCoreBridgeFailureUsesMemberCopyAndPreservesCoreSentences() {
         XCTAssertEqual(
             RoomStore.coreFailureSentence(NSError(domain: "bridge", code: 1)),
@@ -1184,6 +1196,26 @@ final class RoomStoreTests: XCTestCase {
         let cancel = RoomStore.ownerCheckOutcome(available: true, errorCode: LAError.userCancel.rawValue, passed: false)
         guard case .owner(let ownerCancelled) = cancel else { return XCTFail("Expected cancellation") }
         XCTAssertTrue(ownerCancelled.cancelled)
+    }
+
+    func testALateReloadOfAClosedRoomDoesNotBringItBack() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        func room(_ instance: UInt64, _ key: String, depth: UInt32, _ transition: Centraid_Core_V1_RoomTransition, revision: UInt64) -> Centraid_Core_V1_RoomShown {
+            var value = Centraid_Core_V1_RoomShown()
+            value.tab = RustScreens.homeTab
+            value.instance = instance
+            value.depth = depth
+            value.transition = transition
+            value.revision = revision
+            value.room.key = key
+            value.room.state = .ready(.init())
+            return value
+        }
+        store.apply(room(1, "photos", depth: 1, .push, revision: 1))
+        store.apply(room(2, "photos/photo/a", depth: 2, .push, revision: 1))
+        store.apply(room(1, "photos", depth: 1, .pop, revision: 2))
+        store.apply(room(2, "photos/photo/a", depth: 2, .reload, revision: 2))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["photos"])
     }
 
     func testBackgroundMasksLockerDataAndRetainsNonSecureRoom() {

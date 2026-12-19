@@ -28,13 +28,18 @@ catalog! {
     plain key_move_on_body = ("Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.", "Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.");
     plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
     plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
+    plain use_phone_label = ("Use this phone instead", "Use this phone instead");
+    plain use_phone_title = ("Use this phone instead?", "Use this phone instead?");
+    plain use_phone_body = ("This phone restores the latest backup from {device}. Your other phone becomes read-only.", "This phone restores the latest backup from {device}. Your other phone becomes read-only.");
+    plain use_phone_device = ("your backup device", "your backup device");
+    plain use_phone_continue = ("Continue", "Continue");
     plain key_move_label = ("Move", "Move");
     plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
     plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
-    plain key_saved_android = ("Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.", "Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.");
+    plain key_saved_android = ("Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.", "Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.");
     plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
     plain forget_confirm_body = ("This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.", "This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.");
-    plain key_saved_unknown = ("Can't tell whether your recovery key is saved elsewhere. Save a copy.", "Can't tell whether your recovery key is saved elsewhere. Save a copy.");
+    plain key_saved_unknown = ("Can’t tell whether your recovery key is saved elsewhere. Save a copy.", "Can’t tell whether your recovery key is saved elsewhere. Save a copy.");
 
     // WHY THE PHONE WILL NOT WAKE CENTRAID when the platform refused every window.
     plain background_off_ios = ("Background App Refresh is off, so Centraid only catches up when you open it.", "Background App Refresh is off, so Centraid only catches up when you open it.");
@@ -53,10 +58,11 @@ catalog! {
     plain device_behind = ("{name} is behind", "{name} is behind");
     plain device_full = ("{name} is full", "{name} is full");
     plain device_older = ("{name} has an older backup", "{name} has an older backup");
-    plain device_silent_since = ("{name} hasn't answered since {day}. Check it's awake and on the same network as this phone.", "{name} hasn't answered since {day}. Check it's awake and on the same network as this phone.");
+    plain device_silent_since = ("{name} hasn’t answered since {day}. Check it’s awake and on the same network as this phone.", "{name} hasn’t answered since {day}. Check it’s awake and on the same network as this phone.");
+    plain device_missed_last = ("{name} didn’t take the last backup. Check it’s awake and on the same network as this phone.", "{name} didn’t take the last backup. Check it’s awake and on the same network as this phone.");
     plain device_too_large = ("{name} refused a file", "{name} refused a file");
     plain device_refusing = ("{name} is refusing the backup", "{name} is refusing the backup");
-    plain device_unknown = ("{name} doesn't know this phone", "{name} doesn't know this phone");
+    plain device_unknown = ("{name} doesn’t know this phone", "{name} doesn’t know this phone");
     plain device_too_large_reason = ("{name} refused a file as over its {limit} limit. Update Centraid on this phone and on {name}, then back up again.", "{name} refused a file as over its {limit} limit. Update Centraid on this phone and on {name}, then back up again.");
     plain device_refusing_reason = ("{name} keeps refusing part of the backup. Check its disk and that Centraid on it is up to date, then back up again.", "{name} keeps refusing part of the backup. Check its disk and that Centraid on it is up to date, then back up again.");
     plain device_full_reason = ("{name} has no room left. Free some space on it, then back up again.", "{name} has no room left. Free some space on it, then back up again.");
@@ -78,7 +84,7 @@ catalog! {
     plain row_moved = ("Another phone took over", "Another phone took over");
     plain row_paused = ("Paused by whoever runs it", "Paused by whoever runs it");
     plain row_too_old = ("Needs an update", "Needs an update");
-    plain row_unreadable = ("One old backup can't be read", "One old backup can't be read");
+    plain row_unreadable = ("One old backup can’t be read", "One old backup can’t be read");
     plain row_damage_resent = ("A stored piece was damaged. Sending it again.", "A stored piece was damaged. Sending it again.");
     counted row_held = ("{count} old file goes {date}", "{count} old files go {date}");
     counted row_held_paused = ("{count} old file kept while it is paused", "{count} old files kept while it is paused");
@@ -102,7 +108,7 @@ catalog! {
     // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): "recovery key", never
     // "words"; no checkbox.
     plain key_prompt_title = ("Save your recovery key", "Save your recovery key");
-    plain key_prompt_body = ("Your first backup is done. Without the recovery key it can't be opened on a new phone.", "Your first backup is done. Without the recovery key it can't be opened on a new phone.");
+    plain key_prompt_body = ("Your first backup is done. Without the recovery key it can’t be opened on a new phone.", "Your first backup is done. Without the recovery key it can’t be opened on a new phone.");
     plain key_prompt_save = ("Save recovery key", "Save recovery key");
     plain key_prompt_not_now = ("Not now", "Not now");
     plain notify_ask_title = ("{name} is paired", "{name} is paired");

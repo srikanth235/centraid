@@ -276,6 +276,10 @@ impl Shelf {
         let mut writes = Vec::new();
         for home in files::homes(&front.dir) {
             let file = home.join(files::VAULT_FILE);
+            if let Err(error) = Core::recover_replacement(&file) {
+                tracing::error!(%error, "a cut-short replacement of a vault could not be put right; it is left as it is");
+                continue;
+            }
             let marker = Marker::read(&home);
             if marker.is_some() && !file.exists() {
                 // KILLED BEFORE THE CORE MADE THE FILE: an empty directory, and
@@ -516,17 +520,29 @@ impl Shelf {
                 })
             }
             None if self.secrets.seed().is_some() => {
-                let index = self
-                    .secrets
-                    .next_vault_index()
-                    .max(inner.spent.map_or(0, |spent| spent + 1));
-                inner.spent = Some(index);
-                Some(VaultKey { index, own: None })
+                // AN INDEX WHOSE DIRECTORY IS HERE IS SPENT whatever the store remembers: founding
+                // at it would give two vaults one identity.
+                let mut key = VaultKey {
+                    index: self
+                        .secrets
+                        .next_vault_index()
+                        .max(inner.spent.map_or(0, |spent| spent + 1)),
+                    own: None,
+                };
+                while self
+                    .home_name(&key)
+                    .is_some_and(|name| front.dir.join(name).exists())
+                {
+                    key.index += 1;
+                }
+                inner.spent = Some(key.index);
+                Some(key)
             }
             None => None,
         };
         let first = inner.holdings.is_empty();
-        let Ok(path) = files::fresh_vault_file(&front.dir) else {
+        let home = key.as_ref().and_then(|key| self.home_name(key));
+        let Ok(path) = files::fresh_vault_file(&front.dir, home.as_deref()) else {
             inner.spent = before;
             return refuse(FoundRefusal::NoCore);
         };
@@ -1125,6 +1141,20 @@ impl Shelf {
         self.open(path, false, None, true)
     }
 
+    fn seed_of(&self, key: &VaultKey) -> Option<Seed> {
+        let bytes = files::unhex(&self.secrets.seed_for(key)?)?;
+        <[u8; centraid_core::SEED_BYTES]>::try_from(bytes)
+            .ok()
+            .map(Seed::from_bytes)
+    }
+
+    /// The directory the vault `key` opens is kept in, `None` with no seed on this phone.
+    fn home_name(&self, key: &VaultKey) -> Option<String> {
+        centraid_core::phone::Keyring::derive(&self.seed_of(key)?, key.index)
+            .ok()
+            .map(|keyring| keyring.home_name())
+    }
+
     /// THE ONE OPEN (#1029 §1): a path, whether this call may found a vault
     /// there, and the key to open it at (#1047 W2). Answers the core and
     /// whether it was KEYED: a key with no seed on this phone opens unkeyed. The
@@ -1137,13 +1167,7 @@ impl Shelf {
         key: Option<&VaultKey>,
         prepare: bool,
     ) -> Option<(Handle, bool)> {
-        let seed = key.and_then(|key| {
-            self.secrets
-                .seed_for(key)
-                .and_then(|hex| files::unhex(&hex))
-                .and_then(|bytes| <[u8; centraid_core::SEED_BYTES]>::try_from(bytes).ok())
-                .map(|bytes| (Seed::from_bytes(bytes), key.index))
-        });
+        let seed = key.and_then(|key| self.seed_of(key).map(|seed| (seed, key.index)));
         let mut config = CoreConfig::new(path);
         if !create {
             config = config.opening_existing();

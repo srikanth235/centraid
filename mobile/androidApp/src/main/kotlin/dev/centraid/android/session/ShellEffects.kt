@@ -182,7 +182,7 @@ internal class ShellEffects(
                 } else {
                     val requested = HealthFollowReader.permissions(read)
                     healthGranted = if (read.ask_permission) {
-                        ui?.askHealthPermissions(requested)
+                        ui?.let { HealthFollowReader.ask(requested, it::askHealthPermissions) }
                     } else {
                         HealthFollowReader.granted(context)
                     }

@@ -70,6 +70,7 @@ pub struct Ui {
     lens: Option<String>,
     scroll: Option<Scroll>,
     pub fields: Fields,
+    pub around_loaded: usize,
 }
 
 #[derive(Debug, Clone, Default)]

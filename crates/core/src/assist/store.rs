@@ -253,6 +253,7 @@ fn run_save(
         quiet: false,
         actor: None,
     };
+    handle.refuse_if_moved().ok()?;
     let changes = crate::events::ChangeFeed::new(handle.events());
     let outcome = handle
         .with_vault(|vault| {
@@ -357,6 +358,9 @@ pub fn settle(
         quiet: false,
         actor: None,
     };
+    if handle.refuse_if_moved().is_err() {
+        return false;
+    }
     let changes = crate::events::ChangeFeed::new(handle.events());
     handle
         .with_vault(|vault| {

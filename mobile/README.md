@@ -101,6 +101,10 @@ Start with a disposable debug installation. Run `mobile/scripts/demo-vault.sh an
 - Verify Locker and recovery-word protections on physical devices. Check capture, app switching, sheets and relocking. Use synthetic secrets only.
 - For backup, [pair with a gateway](../deploy/gateway/README.md) and follow the [measurement protocol](maestro/backup-measurement.md). Check background transfers and recovery separately. Test notification actions after process restart and with the phone locked.
 
+### Capturing boards
+
+`mobile/scripts/capture-boards.sh <ios|android> <outdir> [Board...]` relaunches the debug app in the state each board draws, takes a screenshot and ranks the boards by distance from their images. Use the ranking to choose what to inspect. It is not a pass or fail. The [board map](../design/board-rooms.toml) names each board's room, events and demo world, and lists the boards that must be reached by hand. The [script header](scripts/capture-boards.sh) gives the setup and launch variables.
+
 ## Finding the implementation
 
 Start at the [Android session](androidApp/src/main/kotlin/dev/centraid/android/session/AppSession.kt) or [iOS shell](iosApp/Sources/ShellModel.swift). The [Kotlin binding](core/src/jnaMain) and [Swift binding](iosApp/Sources/Core.swift) call the same [C ABI](../crates/core-ffi/CONTRACT.md). Keep vault writes in Rust and platform-specific effects in the native app.

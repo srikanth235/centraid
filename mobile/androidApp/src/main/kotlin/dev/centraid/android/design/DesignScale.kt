@@ -6,6 +6,9 @@
 package dev.centraid.design
 
 public object CentraidScale {
+    public const val actionSize: Float = 15f
+    public const val actionWeight: Int = 600
+    public const val actionCaps: Boolean = false
     public const val ampmSize: Float = 8f
     public const val ampmWeight: Int = 500
     public const val ampmCaps: Boolean = false
@@ -27,6 +30,9 @@ public object CentraidScale {
     public const val hourSize: Float = 11f
     public const val hourWeight: Int = 500
     public const val hourCaps: Boolean = false
+    public const val keySize: Float = 16f
+    public const val keyWeight: Int = 600
+    public const val keyCaps: Boolean = false
     public const val metaSize: Float = 13f
     public const val metaWeight: Int = 400
     public const val metaCaps: Boolean = false
@@ -36,6 +42,12 @@ public object CentraidScale {
     public const val sectionSize: Float = 20f
     public const val sectionWeight: Int = 600
     public const val sectionCaps: Boolean = false
+    public const val sheetTitleSize: Float = 17f
+    public const val sheetTitleWeight: Int = 600
+    public const val sheetTitleCaps: Boolean = false
+    public const val subtitleSize: Float = 14f
+    public const val subtitleWeight: Int = 400
+    public const val subtitleCaps: Boolean = false
     public const val titleSize: Float = 34f
     public const val titleWeight: Int = 600
     public const val titleCaps: Boolean = false

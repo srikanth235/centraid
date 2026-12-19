@@ -198,6 +198,9 @@ pub struct RestoreAnswer {
     /// A newest backup the restore could not prove is the newest (#1191, E8). When set, nothing
     /// was restored or claimed; the member decides.
     pub unproven: Vec<UnprovenAt>,
+    /// A vault whose copy on this phone holds changes no backup has, and that this restore would
+    /// replace (#1301). When set, nothing was restored or claimed; the member decides.
+    pub unsent: Vec<UnsentAt>,
     /// The tokens the restore's claims minted. The shell keeps them in the device store (#1191 E12);
     /// the core holds none on disk.
     pub tokens: Vec<MintedToken>,
@@ -214,7 +217,7 @@ pub struct MintedToken {
 }
 
 /// The newest backup a restore could read for a vault, when it cannot prove it holds the newest.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct UnprovenAt {
     pub consent: Option<wire::RestoreConsent>,
     pub index: u32,
@@ -224,8 +227,19 @@ pub struct UnprovenAt {
     pub label: String,
 }
 
-/// One vault whose newest backup would not open and whose older one does.
+/// A vault this phone holds changes for that no backup has, and that the restore would replace.
 #[derive(Clone, PartialEq, Eq)]
+pub struct UnsentAt {
+    pub consent: Option<wire::UnsentConsent>,
+    pub index: u32,
+    /// The items with changes, or `None` when the core cannot count them truthfully.
+    pub items: Option<u64>,
+    /// When the backup that would replace the copy was taken.
+    pub taken_at_ms: i64,
+}
+
+/// One vault whose newest backup would not open and whose older one does.
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct OfferAt {
     pub consent: Option<wire::RestoreConsent>,
     pub index: u32,
@@ -239,11 +253,12 @@ impl fmt::Debug for RestoreAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "RestoreAnswer(vaults={}, unclaimed={}, offers={}, unproven={}, gap_scanned={})",
+            "RestoreAnswer(vaults={}, unclaimed={}, offers={}, unproven={}, unsent={}, gap_scanned={})",
             self.vaults.len(),
             self.unclaimed.len(),
             self.offers.len(),
             self.unproven.len(),
+            self.unsent.len(),
             self.gap_scanned
         )
     }
@@ -283,6 +298,7 @@ impl RestoreAnswer {
                 .collect(),
             offers: self.offers.clone(),
             unproven: self.unproven.clone(),
+            unsent: self.unsent.clone(),
             tokens: self.tokens.clone(),
             credentials_to_store: self.credentials_to_store.clone(),
         }
@@ -300,6 +316,7 @@ impl RestoreAnswer {
             unclaimed: answers.iter().flat_map(|a| a.unclaimed.clone()).collect(),
             offers: answers.iter().flat_map(|a| a.offers.clone()).collect(),
             unproven: answers.iter().flat_map(|a| a.unproven.clone()).collect(),
+            unsent: answers.iter().flat_map(|a| a.unsent.clone()).collect(),
             tokens: answers.iter().flat_map(|a| a.tokens.clone()).collect(),
             credentials_to_store: answers
                 .iter()
@@ -398,6 +415,16 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                 index: newest.index,
                 taken_at_ms: newest.taken_at_ms,
                 label: newest.label.clone(),
+            })
+            .collect(),
+        unsent: response
+            .unsent_local
+            .iter()
+            .map(|local| UnsentAt {
+                consent: local.consent.clone(),
+                index: local.index,
+                items: local.items,
+                taken_at_ms: local.taken_at_ms,
             })
             .collect(),
         // A VAULT THAT STAYED WITH THE OLD PHONE (R-1047-R5), by index and id.

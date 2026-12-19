@@ -2,7 +2,6 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,9 +38,10 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.rememberLargestText
-import dev.centraid.design.CentraidScale
 
 private const val DOC_COLUMNS = 3
+private val TILE_RADIUS = 20.dp
+private val TILE_PREVIEW_RADIUS = 12.dp
 
 /**
  * Docs' Recents (`Docs.dc.html`): cards three to a row, each the kind's glyph on a quiet tile with
@@ -55,12 +55,12 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
             .fillMaxWidth()
             .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 8.dp)
             .testTag("block-doc-cards"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         cards.cards.chunked(columns).forEach { line ->
             // One small centred card to a row at the largest text, so two documents stay in view.
-            Row(Modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
                 repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -71,28 +71,30 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifier) {
-    val shape = RoundedCornerShape(CentraidScale.cardRadius.dp)
+    val shape = RoundedCornerShape(TILE_PREVIEW_RADIUS)
     val thumbPath = rememberResolvedPath(card.thumb?.ref)
     val docPreview = rememberDocPreview(card.thumb)
     var menuOpen by remember { mutableStateOf(false) }
     val menu = card.menu
     Column(
         modifier
+            .clip(RoundedCornerShape(TILE_RADIUS))
+            .background(Surface.fill)
             .combinedClickable(
                 onClick = { onTap(card.selector_id) },
                 onLongClick = if (menu != null) ({ menuOpen = true }) else null,
             )
             .semantics { contentDescription = card.a11y_label }
-            .testTag(card.selector_id),
+            .testTag(card.selector_id)
+            .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.8f)
+                .aspectRatio(0.94f)
                 .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, Surface.line, shape),
+                .background(Surface.card),
             contentAlignment = Alignment.Center,
         ) {
             if (docPreview is DocPreview.Lines && card.badge.isNotEmpty()) {

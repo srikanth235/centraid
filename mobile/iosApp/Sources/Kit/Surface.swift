@@ -76,12 +76,13 @@ enum StateColor: CaseIterable {
 }
 
 /// THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 12pt group
-/// head and the 11pt badge, both in capitals. Sizes and weights are `CentraidScale`, the
+/// head in capitals and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title
+/// at 16 bold and an inline action at 15 bold. Sizes and weights are `CentraidScale`, the
 /// generated file; the face is the one the shell ships (`centraidTypeFaces`), so a weight with
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
 /// Each rung scales with Dynamic Type through the same path as every other role.
 enum KitType: String, CaseIterable {
-    case title, hero, section, row, meta, group, badge, hour, ampm, cell
+    case title, hero, section, sheetTitle, key, action, row, meta, group, badge, hour, ampm, cell
 
     /// The role name `Theme.style` resolves.
     var role: String { "kit\(rawValue.prefix(1).uppercased())\(rawValue.dropFirst())" }
@@ -91,6 +92,9 @@ enum KitType: String, CaseIterable {
         case .title: CentraidScale.titleSize
         case .hero: CentraidScale.heroSize
         case .section: CentraidScale.sectionSize
+        case .sheetTitle: CentraidScale.sheetTitleSize
+        case .key: CentraidScale.keySize
+        case .action: CentraidScale.actionSize
         case .row: CentraidScale.rowSize
         case .meta: CentraidScale.metaSize
         case .group: CentraidScale.groupSize
@@ -106,6 +110,9 @@ enum KitType: String, CaseIterable {
         case .title: CentraidScale.titleWeight
         case .hero: CentraidScale.heroWeight
         case .section: CentraidScale.sectionWeight
+        case .sheetTitle: CentraidScale.sheetTitleWeight
+        case .key: CentraidScale.keyWeight
+        case .action: CentraidScale.actionWeight
         case .row: CentraidScale.rowWeight
         case .meta: CentraidScale.metaWeight
         case .group: CentraidScale.groupWeight
@@ -121,6 +128,9 @@ enum KitType: String, CaseIterable {
         case .title: CentraidScale.titleCaps
         case .hero: CentraidScale.heroCaps
         case .section: CentraidScale.sectionCaps
+        case .sheetTitle: CentraidScale.sheetTitleCaps
+        case .key: CentraidScale.keyCaps
+        case .action: CentraidScale.actionCaps
         case .row: CentraidScale.rowCaps
         case .meta: CentraidScale.metaCaps
         case .group: CentraidScale.groupCaps
@@ -220,8 +230,7 @@ struct KitPillButton: View {
             HStack(spacing: 6) {
                 if !iconKey.isEmpty { CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: min(iconSide, 32).rounded()) }
                 Text(label)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

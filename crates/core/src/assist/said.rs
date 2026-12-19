@@ -10,15 +10,20 @@ use crate::words;
 pub(super) struct Said {
     zone: FireZone,
     today: String,
+    twelve: bool,
 }
 
 impl Said {
-    pub(super) fn new(tz: &str, now_ms: i64) -> Option<Self> {
+    pub(super) fn new(tz: &str, twelve: bool, now_ms: i64) -> Option<Self> {
         let zone = FireZone::named(if tz.is_empty() { "UTC" } else { tz })
             .or_else(|_| FireZone::named("UTC"))
             .ok()?;
         let today = civil_day(zone.zoned_parts(now_ms));
-        Some(Self { zone, today })
+        Some(Self {
+            zone,
+            today,
+            twelve,
+        })
     }
 
     pub(super) fn of(&self, kind: &str, facts: &str) -> String {
@@ -110,7 +115,7 @@ impl Said {
             }
         };
         Some(match local.get(11..16) {
-            Some(time) => words::said_at(&said, time),
+            Some(time) => words::said_at(&said, &words::clock(time, self.twelve)),
             None => said,
         })
     }
@@ -131,7 +136,7 @@ mod tests {
     #[test]
     fn an_answer_says_dates_states_and_amounts_in_plain_words() {
         let now = centraid_vault::clock::parse_iso_ms("2026-12-13T06:00:00.000Z").unwrap();
-        let said = Said::new("Asia/Kolkata", now).unwrap();
+        let said = Said::new("Asia/Kolkata", false, now).unwrap();
         for (kind, facts, words) in [
             ("task", "open 2026-12-13T10:00 ", "due today at 10:00"),
             ("task", "open 2026-12-12", "due yesterday"),

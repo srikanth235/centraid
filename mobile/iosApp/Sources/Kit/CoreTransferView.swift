@@ -38,8 +38,7 @@ struct CoreTransferView: View {
                                 .foregroundStyle(Surface.meta)
                             if !state.headline.isEmpty {
                                 Text(state.headline)
-                                    .kitType(.row)
-                                    .kitStrong()
+                                    .kitType(.key)
                                     .foregroundStyle(Surface.ink)
                                     .accessibilityIdentifier("transfer-headline")
                             }

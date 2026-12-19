@@ -85,9 +85,9 @@ catalog! {
     plain empty_search_body = ("No photo matches “{term}”.", "No photo matches “{term}”.");
     plain empty_filtered_photos = ("No photos match these filters.", "No photos match these filters.");
 
-    plain not_found = ("This photo isn't here.", "This photo isn't here.");
-    plain album_not_found = ("This album isn't here.", "This album isn't here.");
-    plain place_not_found = ("This place isn't here.", "This place isn't here.");
+    plain not_found = ("This photo isn’t here.", "This photo isn’t here.");
+    plain album_not_found = ("This album isn’t here.", "This album isn’t here.");
+    plain place_not_found = ("This place isn’t here.", "This place isn’t here.");
 
     plain starred_chip = ("Starred", "Starred");
     plain video_chip = ("Video", "Video");
@@ -122,7 +122,6 @@ catalog! {
     plain when_field = ("Date and time", "Date and time");
     plain when_invalid = ("Enter a valid date and time.", "Enter a valid date and time.");
     plain when_saved = ("Date and time changed", "Date and time changed");
-    counted photos_here = ("1 photo here", "{n} photos here");
     plain fact_albums = ("Albums", "Albums");
     plain fact_tags = ("Tags", "Tags");
     plain place_change = ("Change", "Change");
@@ -167,7 +166,7 @@ catalog! {
     plain edit_straighten = ("Straighten {degrees}", "Straighten {degrees}");
     plain edit_status_rotate = ("Rotated {degrees}", "Rotated {degrees}");
     plain edit_status_flip = ("Flipped left to right", "Flipped left to right");
-    plain edit_explanation = ("Saves a new photo with the original's date and place; the original stays untouched.", "Saves a new photo with the original's date and place; the original stays untouched.");
+    plain edit_explanation = ("Saves a new photo with the original’s date and place; the original stays untouched.", "Saves a new photo with the original’s date and place; the original stays untouched.");
     plain edit_from_dated = ("from a photo taken {date}", "from a photo taken {date}");
     plain edit_nothing = ("Crop, turn or flip the photo first.", "Crop, turn or flip the photo first.");
     plain edit_not_a_photo = ("Crop and rotate work on photos only.", "Crop and rotate work on photos only.");
@@ -183,18 +182,18 @@ catalog! {
     plain free_up_space_batch = ("{count}, {size} in this review batch", "{count}, {size} in this review batch");
     plain free_up_space_empty = ("No photos are ready to free up.", "No photos are ready to free up.");
     plain free_up_space_done = ("Freed {size} from this phone.", "Freed {size} from this phone.");
-    plain free_up_space_failed = ("Couldn't free up space. Try again.", "Couldn't free up space. Try again.");
+    plain free_up_space_failed = ("Couldn’t free up space. Try again.", "Couldn’t free up space. Try again.");
     plain keep_section = ("Always keep on this phone", "Always keep on this phone");
     plain keep_section_note = ("Photos in these albums stay on this phone.", "Photos in these albums stay on this phone.");
 
-    plain unbacked_up_warning_one = ("This photo isn't backed up yet. No backup device can bring it back.", "This photo isn't backed up yet. No backup device can bring it back.");
-    counted unbacked_up_warning_many = ("1 of these photos isn't backed up yet. No backup device can bring it back.", "{n} of these photos aren't backed up yet. No backup device can bring them back.");
-    plain unbacked_up_empty_warning = ("Some photos in trash aren't backed up yet. No backup device can bring them back.", "Some photos in trash aren't backed up yet. No backup device can bring them back.");
+    plain unbacked_up_warning_one = ("This photo isn’t backed up yet. No backup device can bring it back.", "This photo isn’t backed up yet. No backup device can bring it back.");
+    counted unbacked_up_warning_many = ("1 of these photos isn’t backed up yet. No backup device can bring it back.", "{n} of these photos aren’t backed up yet. No backup device can bring them back.");
+    plain unbacked_up_empty_warning = ("Some photos in trash aren’t backed up yet. No backup device can bring them back.", "Some photos in trash aren’t backed up yet. No backup device can bring them back.");
     counted delete_phone_title = ("Delete this photo?", "Delete {n} photos?");
-    plain delete_phone_body = ("It is in this phone's camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone's camera roll too. This phone asks you to confirm before it deletes there.");
+    plain delete_phone_body = ("It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.");
     plain delete_phone_both = ("Delete from Centraid and this phone", "Delete from Centraid and this phone");
     plain delete_phone_only = ("Remove from Centraid only", "Remove from Centraid only");
-    plain delete_phone_done = ("Moved to trash. The phone's copy is in its Recently Deleted.", "Moved to trash. The phone's copy is in its Recently Deleted.");
+    plain delete_phone_done = ("Moved to trash. The phone’s copy is in its Recently Deleted.", "Moved to trash. The phone’s copy is in its Recently Deleted.");
     plain roll_gone_entry = ("Deleted on your phone", "Deleted on your phone");
     plain roll_gone_body = ("These photos are no longer in your camera roll. Centraid still has them.", "These photos are no longer in your camera roll. Centraid still has them.");
     plain roll_gone_empty = ("Nothing was deleted on your phone.", "Nothing was deleted on your phone.");

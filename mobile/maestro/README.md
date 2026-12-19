@@ -18,6 +18,8 @@ mobile/maestro/run-android.sh --demo
 
 The default group starts with first launch and onboarding. The demo group expects the seeded calendar and photos.
 
+Chat answers from the core's test model on a debug build launched with `--es dev.centraid.MOCK_MODEL 1` (and `--es dev.centraid.MOCK_MODEL_PACE_MS <ms>` to slow the stream), the Android twin of iOS's `CENTRAID_MOCK_MODEL`. The device facts extra `dev.centraid.DEBUG_FACTS` must carry `memory=`, or Chat reads "isn't available".
+
 ## iOS
 
 Start with a fresh debug install on a booted simulator. Launch it once without making a personal vault. Use `xcrun simctl list devices booted` to find the UDID. The [iOS runner](run-ios.sh) expects the demo group first, the default group next and Health last.

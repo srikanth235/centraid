@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
-# Put boards beside the app, one pair per board, for a side-by-side check in the iOS simulator.
+# Put boards beside the app, one pair per board, for a side-by-side check.
 #
 #   mobile/scripts/verify-boards.sh <outdir> <Board>...
+#   mobile/scripts/verify-boards.sh --pair <board.png> <app.png> <out.png>
+#   mobile/scripts/verify-boards.sh --pairs <ios|android> <Board>...
 #
-# For each board it renders the light board at full height (`cargo xtask design render`) to
+# The first form renders each light board at full height (`cargo xtask design render`) to
 # `<outdir>/<Board>.board.png`, and leaves `<outdir>/<Board>.app.png` for the simulator shot.
 # `<outdir>/index.html` shows each pair side by side; a missing shot reads "no app shot yet".
+# Where an app shot already exists it also writes `<outdir>/<Board>.pair.png`.
+#
+# `--pair` writes one composite PNG: the board on the left, the app on the right, scaled to the
+# same height with a thin label above each, the whole image halved (`pair-image.py`, in the
+# headless Chrome the design render uses; `CENTRAID_CHROME` names it). One image to read, not two.
+#
+# `--pairs` does that for the audit shots: `design/audit/<platform>/<Board>.mock.png` and
+# `.app.png` become `design/audit/<platform>/<Board>.pair.png`, for the boards listed only.
 #
 # The app shot comes from the seeded demo world. Once per build:
 #
@@ -22,11 +32,32 @@
 #   xcrun simctl io <udid> screenshot <outdir>/<Board>.app.png
 set -euo pipefail
 
+usage="usage: verify-boards.sh <outdir> <Board>... | --pair <board.png> <app.png> <out.png> | --pairs <ios|android> <Board>..."
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+case "${1:-}" in
+  --pair)
+    [ "$#" -eq 4 ] || { echo "$usage" >&2; exit 2; }
+    python3 "$here/pair-image.py" "$2" "$3" "$4"
+    exit 0
+    ;;
+  --pairs)
+    [ "$#" -ge 3 ] || { echo "$usage" >&2; exit 2; }
+    platform="$2"
+    shift 2
+    for board in "$@"; do
+      board="${board%.dc.html}"
+      dir="$root/design/audit/$platform"
+      python3 "$here/pair-image.py" "$dir/$board.mock.png" "$dir/$board.app.png" "$dir/$board.pair.png"
+      echo "==> $dir/$board.pair.png"
+    done
+    exit 0
+    ;;
+esac
 if [ "$#" -lt 2 ]; then
-  echo "usage: verify-boards.sh <outdir> <Board>..." >&2
+  echo "$usage" >&2
   exit 2
 fi
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="$1"
 shift
 mkdir -p -- "$out"
@@ -36,6 +67,9 @@ out="$(cd -- "$out" && pwd -P)"
 for board in "$@"; do
   board="${board%.dc.html}"
   cp "$root/target/design-render/$board.png" "$out/$board.board.png"
+  if [ -f "$out/$board.app.png" ]; then
+    python3 "$here/pair-image.py" "$out/$board.board.png" "$out/$board.app.png" "$out/$board.pair.png"
+  fi
 done
 
 {

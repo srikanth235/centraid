@@ -73,7 +73,7 @@ struct RoomLockupBar: View {
     private var text: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(header.title)
-                .centraidType("sheetKey")
+                .kitType(.sheetTitle)
                 .foregroundStyle(Surface.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)

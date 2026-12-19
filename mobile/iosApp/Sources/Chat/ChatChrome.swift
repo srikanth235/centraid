@@ -11,10 +11,10 @@ struct ChatHeaderItems: ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             if let leading = header.keys.first(where: { $0.role == .leading }) {
                 RoomHeaderKeyView(key: leading, onTap: onTap)
-                    .padding(.horizontal, -4)
                     .accessibilityHidden(hidden)
             }
         }
+        .withoutSharedGlass()
         ToolbarItem(placement: .principal) {
             ChatTitle(title: header.title, menu: header.hasTitleMenu ? header.titleMenu : nil, onTap: onTap)
                 .accessibilityHidden(hidden)
@@ -158,7 +158,10 @@ private struct ChatDrawerBlocks: View {
 
     var body: some View {
         let actions = blocks.indices.filter { if case .actions? = blocks[$0].kind { true } else { false } }
-        let footIndex = actions.count > 1 ? actions.last : nil
+        let footIndex = actions.last.flatMap { index -> Int? in
+            guard case .actions(let last)? = blocks[index].kind, last.actions.allSatisfy(\.quiet) else { return nil }
+            return index
+        }
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -166,6 +169,7 @@ private struct ChatDrawerBlocks: View {
                     ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                         if index != footIndex { blockView(block) }
                     }
+                    if let search, search.hasAsk { askButton(search.ask) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
@@ -176,7 +180,7 @@ private struct ChatDrawerBlocks: View {
                     ForEach(actions.actions, id: \.selectorID) { action in
                         Button { callbacks.tap(action.selectorID) } label: {
                             HStack(spacing: 10) {
-                                CentraidIconView(iconKey: "Sliders", tint: Surface.meta, size: 18).accessibilityHidden(true)
+                                CentraidIconView(iconKey: action.icon.isEmpty ? "Sliders" : action.icon, tint: Surface.meta, size: 18).accessibilityHidden(true)
                                 Text(action.label).kitScaledFont(15).foregroundStyle(Surface.meta)
                                 Spacer(minLength: 0)
                             }
@@ -199,7 +203,7 @@ private struct ChatDrawerBlocks: View {
             ForEach(actions.actions, id: \.selectorID) { action in
                 Button { callbacks.tap(action.selectorID) } label: {
                     HStack(spacing: 10) {
-                        CentraidIconView(iconKey: action.icon, tint: Surface.ink, size: 18).accessibilityHidden(true)
+                        CentraidIconView(iconKey: action.icon.isEmpty ? "Compose" : action.icon, tint: Surface.ink, size: 18).accessibilityHidden(true)
                         Text(action.label).kitScaledFont(16, weight: .semibold).foregroundStyle(Surface.ink)
                         Spacer(minLength: 0)
                     }
@@ -235,12 +239,32 @@ private struct ChatDrawerBlocks: View {
         }
     }
 
+    private func askButton(_ row: Centraid_Core_V1_RoomRow) -> some View {
+        Button { callbacks.tap(row.selectorID) } label: {
+            HStack(spacing: 10) {
+                CentraidIconView(iconKey: "NewChat", tint: Surface.ink, size: 18).accessibilityHidden(true)
+                Text(row.title).kitScaledFont(16, weight: .semibold).foregroundStyle(Surface.ink)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(row.selectorID)
+    }
+
     private func threadRow(_ row: Centraid_Core_V1_RoomRow) -> some View {
         Button { callbacks.tap(row.selectorID) } label: {
-            Text(row.title)
-                .kitScaledFont(15)
-                .foregroundStyle(Surface.ink)
-                .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(searchHighlighted(row.title, row.titleHighlights))
+                    .kitScaledFont(15)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
+                if !row.meta.isEmpty {
+                    Text(row.meta).kitType(.meta).foregroundStyle(Surface.meta)
+                }
+            }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .padding(.horizontal, 12)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(row.current ? Surface.fill : Color.clear))

@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import centraid.core.v1.AssistFile
 import centraid.core.v1.AssistLoadRequest
+import centraid.core.v1.AssistNetwork
 import centraid.core.v1.AssistOffer
 import centraid.core.v1.AssistRequest
 import centraid.core.v1.ModelDownload
@@ -77,6 +78,16 @@ internal object ModelFileTransfer {
         pauses["$modelsDir/$fileName"]?.complete(Unit)
     }
 
+    internal enum class Route { DEFAULT, APPROVED_NETWORK, HOLD }
+
+    /** The page and the downloader read the one network the core was told, so a held download never starts. */
+    internal fun route(allowCellular: Boolean, told: AssistNetwork?): Route = when {
+        allowCellular -> Route.DEFAULT
+        told == null -> Route.APPROVED_NETWORK
+        told == AssistNetwork.ASSIST_NETWORK_WIFI -> Route.DEFAULT
+        else -> Route.HOLD
+    }
+
     suspend fun download(context: Context, transfer: ModelDownload): Boolean =
         downloadOutcome(context, transfer) == Outcome.KEPT
 
@@ -88,15 +99,21 @@ internal object ModelFileTransfer {
             // Without the member's consent to mobile data every redirect and byte read is pinned to
             // the unmetered network approved here: a Wi-Fi loss fails this attempt rather than
             // silently moving the socket onto mobile data.
-            val approved = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context, transfer, paused)
+            val route = route(transfer.allow_cellular, ChatDeviceFacts.debugOverride.network)
+            if (route == Route.HOLD) {
+                onProgress?.invoke(transfer, 0L, true)
+                paused.await()
+                return Outcome.PAUSED
+            }
+            val approved = if (route == Route.APPROVED_NETWORK) awaitUnmeteredNetwork(context, transfer, paused) else null
             if (paused.isCompleted) return Outcome.PAUSED
-            if (!transfer.allow_cellular && approved == null) return Outcome.FAILED
+            if (route == Route.APPROVED_NETWORK && approved == null) return Outcome.FAILED
             val kept = downloadTo(
                 transfer,
-                unmetered = transfer.allow_cellular || approved != null,
+                unmetered = route == Route.DEFAULT || approved != null,
                 open = connectionOpener(
                     transfer,
-                    openApproved = { url -> checkNotNull(approved).openConnection(url) as HttpURLConnection },
+                    openApproved = { url -> (approved?.openConnection(url) ?: url.openConnection()) as HttpURLConnection },
                     openDefault = { url -> url.openConnection() as HttpURLConnection },
                 ),
                 paused = paused,

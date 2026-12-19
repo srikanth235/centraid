@@ -98,6 +98,19 @@ pub fn labels(body: &str) -> Vec<String> {
         .collect()
 }
 
+/// The tag still being typed: the one that ends `body` with the caret right after it, and that no
+/// finished tag of the same name has already counted. A space, punctuation or a new line finishes it.
+#[must_use]
+pub fn unfinished(body: &str, caret: usize) -> Option<String> {
+    let all = spans(body);
+    let (last, earlier) = all.split_last()?;
+    let key = fold_label(&last.label);
+    (last.end == body.len()
+        && last.end == caret
+        && !earlier.iter().any(|span| fold_label(&span.label) == key))
+    .then(|| last.label.clone())
+}
+
 /// `label` as it is written in a text: its words joined by hyphens.
 #[must_use]
 pub fn written(label: &str) -> String {
@@ -166,6 +179,17 @@ mod tests {
         );
         assert!(labels("# Heading\n#1 and a#b and `#code`").is_empty());
         assert!(labels("```\n#fenced\n```").is_empty());
+    }
+
+    #[test]
+    fn a_tag_is_unfinished_only_at_the_caret_at_the_end_of_the_text() {
+        assert_eq!(unfinished("Trip #tr", 8).as_deref(), Some("tr"));
+        assert_eq!(unfinished("Trip #tr ", 9), None);
+        assert_eq!(unfinished("Trip #tr.", 9), None);
+        assert_eq!(unfinished("Trip #tr\n", 9), None);
+        assert_eq!(unfinished("Trip #tr", 3), None);
+        assert_eq!(unfinished("#tr and #Tr", 11), None);
+        assert_eq!(unfinished("Trip", 4), None);
     }
 
     #[test]

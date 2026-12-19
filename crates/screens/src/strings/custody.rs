@@ -42,6 +42,13 @@ catalog! {
     plain rekey_primary = ("Use this key", "Use this key");
     plain rekey_title = ("Enter your recovery key", "Enter your recovery key");
     plain restore_body = ("Type your recovery key and the 8-character code from your backup device.", "Type your recovery key and the 8-character code from your backup device.");
+    // THE STOP BEFORE A RESTORE REPLACES CHANGES NO BACKUP HOLDS (#1301, board RestoreUnsent).
+    plain unsent_title = ("Changes here aren’t backed up", "Changes here aren’t backed up");
+    counted unsent_body = ("{n} item on this phone has changes that never reached your backup device. If you replace this phone’s copy, those changes are gone for good.", "{n} items on this phone have changes that never reached your backup device. If you replace this phone’s copy, those changes are gone for good.");
+    plain unsent_body_some = ("Some changes on this phone never reached your backup device. If you replace this phone’s copy, those changes are gone for good.", "Some changes on this phone never reached your backup device. If you replace this phone’s copy, those changes are gone for good.");
+    plain unsent_row = ("Its backup from {date} doesn’t include them.", "Its backup from {date} doesn’t include them.");
+    plain unsent_device = ("Your backup device", "Your backup device");
+    plain unsent_action = ("Replace anyway", "Replace anyway");
     plain offer_title = ("Newest backup won’t open", "Newest backup won’t open");
     // A RESTORE THAT CANNOT PROVE IT HAS THE NEWEST BACKUP (#1191, E8): one backup device, or one
     // that listed another it could not reach. The phone claims only after the member says yes.

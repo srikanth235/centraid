@@ -133,6 +133,8 @@ struct Backup {
     /// The keychain move the member asked for and has not answered yet: `Some(on)` while the
     /// confirm is up (owner, 2026-11-30). Nothing moves until they press Move.
     key_move: Option<bool>,
+    /// The "Use this phone instead" confirm is up on a vault another phone took over (#1301).
+    use_phone: bool,
     /// Secret batches wait their turn: one in flight at a time, so an answer
     /// finds its job.
     in_flight: Option<(Job, Vec<wire::SecretOp>)>,
@@ -159,6 +161,7 @@ impl Backup {
             foreground: true,
             found: false,
             key_move: None,
+            use_phone: false,
             notice: Notice::None,
             in_flight: None,
             waiting: VecDeque::new(),
@@ -512,6 +515,32 @@ impl Backup {
                 self.key_move = None;
                 Vec::new()
             }
+            Some(B::UsePhonePressed(_)) => {
+                self.use_phone = self.frozen();
+                Vec::new()
+            }
+            Some(B::UsePhoneCancelled(_)) => {
+                self.use_phone = false;
+                Vec::new()
+            }
+            // CONTINUE IS THE ORDINARY RESTORE (#1301): the same door Home's restore opens, with
+            // its owner check, key, pairing code and verification. No second takeover path.
+            Some(B::UsePhoneConfirmed(_)) => {
+                if !std::mem::take(&mut self.use_phone) || !self.frozen() {
+                    return Vec::new();
+                }
+                ctx.post(
+                    crate::shell::HOME,
+                    wire::ScreenEvent {
+                        kind: Some(E::Home(wire::HomeEvent {
+                            kind: Some(wire::home_event::Kind::Restore(
+                                wire::home_event::RestorePressed {},
+                            )),
+                        })),
+                    },
+                );
+                Vec::new()
+            }
             Some(B::KeyPromptAnswered(_)) => {
                 self.key_prompt_answered = true;
                 self.run(Job::Prompt)
@@ -759,7 +788,13 @@ impl Backup {
             .destinations()
             .iter()
             .find(|destination| destination.gateway_id == gateway_id)?;
-        let row = self.destination_row(locale, zone, destination);
+        let mut row = self.destination_row(locale, zone, destination);
+        if let Some(at) = destination.last_ack_ms {
+            row.backed_up = fill(
+                &words::backup_dest_acked(locale),
+                &[("when", &line::ago(locale, at, self.now_ms()))],
+            );
+        }
         let name = [("name", row.label.as_str())];
         Some(wire::BackupDevicePage {
             forget_label: if self.frozen() {
@@ -922,6 +957,7 @@ impl Backup {
         let destinations = self.destinations();
         let stood = line::backlog_stood(self.reading(), frozen, now);
         let key = self.key(ctx);
+        let notify_ask = self.notify_ask(ctx);
         // EVERY DEVICE REFUSED THIS PHONE'S TOKEN (an upgrade, a gateway that lost it): "Back up now"
         // cannot help, so the page's one action is the way back, pairing it again. The same pairing
         // page as "Add backup device", worded for what it does here.
@@ -1116,6 +1152,27 @@ impl Backup {
                         warning: String::new(),
                     }
                 }),
+            use_phone_label: if frozen {
+                backup_home::use_phone_label(locale)
+            } else {
+                String::new()
+            },
+            use_phone: self.use_phone.then(|| {
+                let device = self.destinations().first().map_or_else(
+                    || backup_home::use_phone_device(locale),
+                    |destination| destination.label.clone(),
+                );
+                wire::Confirm {
+                    title: backup_home::use_phone_title(locale),
+                    body: fill(
+                        &backup_home::use_phone_body(locale),
+                        &[("device", device.as_str())],
+                    ),
+                    confirm_label: backup_home::use_phone_continue(locale),
+                    destructive: false,
+                    warning: String::new(),
+                }
+            }),
             pair_again_label: if any_pair_again {
                 words::backup_card_pair_again(locale)
             } else {
@@ -1125,9 +1182,17 @@ impl Backup {
             // NOR FORGOTTEN FROM HERE: the core refuses it, because the gateway's
             // row is where the moved mark lives (#1080, the sweep).
             forget_label: String::new(),
-            rule_choices: self.rule_choices(locale),
+            rule_choices: if frozen {
+                Vec::new()
+            } else {
+                self.rule_choices(locale)
+            },
             include_videos: self.include_videos,
-            include_videos_label: words::backup_include_videos(locale),
+            include_videos_label: if frozen {
+                String::new()
+            } else {
+                words::backup_include_videos(locale)
+            },
             back_up_now_label,
             back_up_now_enabled: self.can_back_up_now(),
             progress: self.progress(locale),
@@ -1145,7 +1210,7 @@ impl Backup {
             },
             notice,
             // THE PHONE WILL NOT WAKE CENTRAID, in the platform's own terms.
-            background_notice: if self.registered == Some(false) {
+            background_notice: if self.registered == Some(false) && !frozen {
                 if ctx.platform() == "android" {
                     backup_home::background_off_android(locale)
                 } else {
@@ -1206,9 +1271,14 @@ impl Backup {
             check_warning: self
                 .check_kept()
                 .is_some_and(|kept| kept.kind == rule::CheckKind::Problem),
-            posture: Self::posture(locale, ctx.platform()),
+            posture: if frozen {
+                String::new()
+            } else {
+                Self::posture(locale, ctx.platform())
+            },
             check: Some(super::routes::check()),
-            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, while the key is nowhere but this phone.
+            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, while the key is nowhere but this phone, and
+            // never together with the notification ask: one sheet at a time.
             key_prompt: (!frozen
                 && !self.key_prompt_answered
                 && !key.saved
@@ -1217,7 +1287,8 @@ impl Backup {
                 // platform has said whether it synchronises.
                 && self.synced.is_some()
                 && !key.carried()
-                && self.reading().is_some_and(|r| r.last_ack_ms.is_some()))
+                && self.reading().is_some_and(|r| r.last_ack_ms.is_some())
+                && notify_ask.is_none())
             .then(|| wire::BackupKeyPrompt {
                 title: backup_home::key_prompt_title(locale),
                 body: backup_home::key_prompt_body(locale),
@@ -1225,7 +1296,7 @@ impl Backup {
                 not_now_label: backup_home::key_prompt_not_now(locale),
                 save: Some(super::routes::show_key()),
             }),
-            notify_ask: self.notify_ask(ctx),
+            notify_ask,
             notify_off: self.notify_off(ctx),
             notify_settings_label: if self.notify_refused(ctx) {
                 backup_home::notify_open_settings(locale)

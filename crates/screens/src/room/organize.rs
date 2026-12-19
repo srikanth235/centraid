@@ -102,6 +102,32 @@ const TAG_FIELD: &str = "tag-field";
 const TAG_OPEN: &str = "tag-open";
 const TAG_PICK: &str = "tag-field:add:";
 
+/// A card row for an item's tags, `Tags` leading and the tags trailing; a tap opens the inline editor. An untagged item, or one whose editor is open, shows the editor's own block.
+pub fn tag_row(b: &mut Build<'_>, id: &str, label: &str) -> Result<wire::RoomBlock, String> {
+    let open = b.ui.fields.value(TAG_OPEN) == Some("1");
+    let rows = b
+        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
+        .map_err(|error| error.0)?
+        .rows;
+    if open || rows.is_empty() {
+        return tag_block(b, std::slice::from_ref(&id.to_owned()), false);
+    }
+    let titles = rows
+        .iter()
+        .map(|tag| format!("#{}", tag.title))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(blocks::row(
+        &mut b.sel,
+        "tag-field/row",
+        label,
+        Handler::Tag("tag-field:open".to_owned()),
+    )
+    .trailing(&titles, wire::RoomTone::Neutral)
+    .mark(blocks::glyph_mark("Hash", "graphite"))
+    .into_block())
+}
+
 /// The tags `ids` all wear as chips, then either the dashed add chip or, while the member is adding,
 /// the inline field with its suggestion list. `always_open` keeps the field up (a page that exists
 /// to organise); otherwise the add chip opens it and a blur closes it.
@@ -172,7 +198,7 @@ pub fn tag_block(
     }
     let typed = typed_label(b.ui.fields.value(TAG_FIELD));
     let skip: Vec<String> = worn.iter().map(|(_, title)| fold_label(title)).collect();
-    let sheet = super::mention::tag_sheet(b, typed, TAG_PICK, &skip);
+    let sheet = super::mention::tag_sheet(b, typed, TAG_PICK, &skip, None);
     let mut field = form::text(
         &mut b.sel,
         &mut b.ui.fields,

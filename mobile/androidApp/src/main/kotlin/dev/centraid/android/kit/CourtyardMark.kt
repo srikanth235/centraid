@@ -85,9 +85,6 @@ internal object CourtyardGeometry {
     val topLeft: List<Offset> = listOf(Offset(18f, 18f), Offset(78f, 18f), Offset(48f, 78f), Offset(18f, 48f))
     val sizes: List<Size> = listOf(Size(54f, 24f), Size(24f, 54f), Size(54f, 24f), Size(24f, 54f))
 
-    /** Where each room steps out to when the doors open: up, right, down, left. */
-    val outward: List<Offset> = listOf(Offset(0f, -1f), Offset(1f, 0f), Offset(0f, 1f), Offset(-1f, 0f))
-
     const val ROOM_RADIUS: Float = 8f
     const val EXTENT: Float = 92f
     const val ORIGIN: Float = 14f
@@ -95,11 +92,10 @@ internal object CourtyardGeometry {
     const val OUTLINE_STROKE: Float = 2f
 }
 
-/** How one room is painted this frame: its [look], how far its colour has [fill]ed in, and how far it stands [out] (dp). */
+/** How one room is painted this frame: its [look], how far its colour has [fill]ed in. */
 internal class RoomPaint(
     val look: CourtyardRooms.Look,
     val fill: Float = 1f,
-    val out: Dp = 0.dp,
     val alpha: Float = 1f,
 )
 
@@ -149,9 +145,7 @@ private fun DrawScope.drawRoom(
 ) {
     val at = CourtyardGeometry.topLeft[room]
     val size = CourtyardGeometry.sizes[room]
-    val step = paint.out.toPx() / factor
-    val push = CourtyardGeometry.outward[room]
-    val origin = Offset(at.x + push.x * step, at.y + push.y * step)
+    val origin = at
     val radius = CornerRadius(CourtyardGeometry.ROOM_RADIUS, CourtyardGeometry.ROOM_RADIUS)
     val dash = PathEffect.dashPathEffect(floatArrayOf(CourtyardGeometry.DASH, CourtyardGeometry.DASH))
     val stroke = Stroke(width = CourtyardGeometry.OUTLINE_STROKE, pathEffect = dash)

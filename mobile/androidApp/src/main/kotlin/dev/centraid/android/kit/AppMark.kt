@@ -23,6 +23,7 @@ public fun AppMark(
     mutedBackground: Color = Color.Transparent,
     mutedInk: Color = Color.Transparent,
     filled: Boolean = false,
+    radius: Dp? = null,
 ) {
     val app = appId
     val accent = appAccent(app)
@@ -39,7 +40,7 @@ public fun AppMark(
                     else -> accent.tint ?: accent.wash(dark)
                 },
                 shape = RoundedCornerShape(
-                    (size.value * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).toFloat().dp,
+                    radius ?: (size.value * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).toFloat().dp,
                 ),
             ),
         contentAlignment = Alignment.Center,

@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import Photos
 import SwiftUI
 import UIKit
 
@@ -15,8 +16,21 @@ final class PhotoVideoModel: ObservableObject {
     private var bag: Set<AnyCancellable> = []
     private var ended = false
 
-    init(path: String) {
-        let item = AVPlayerItem(url: URL(fileURLWithPath: path))
+    static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
+        if let path = location.path, !path.isEmpty {
+            return AVPlayerItem(url: URL(fileURLWithPath: path))
+        }
+        guard let identifier = location.assetIdentifier,
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
+        else { return nil }
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestPlayerItem(forVideo: asset, options: nil) { item, _ in
+                continuation.resume(returning: item)
+            }
+        }
+    }
+
+    init(item: AVPlayerItem) {
         player = AVPlayer(playerItem: item)
         observer = player.addPeriodicTimeObserver(
             forInterval: CMTime(value: 1, timescale: 4),

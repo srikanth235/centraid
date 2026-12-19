@@ -79,7 +79,7 @@ struct RustScreenView: View {
                 state: state,
                 send: { store.send(instance, .wordsShow($0)) },
                 onDone: {
-                    guard let entry, shell.path.last == .rust(entry) else { return }
+                    guard let entry, ShellModel.leaves(entry, path: shell.path, sheet: shell.sheet) else { return }
                     pop()
                     shell.wordsShowFinished()
                 }

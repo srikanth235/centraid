@@ -112,7 +112,9 @@
             {"name": "RecoveryKeyRefused", "title": "1 · Recovery key, not confirmed"},
             {"name": "RestoreUnreachable", "title": "2 · Restore: backup device not reached"},
             {"name": "BackupRolledBack", "title": "4 · A backup device holds an older backup (#1188)"},
-            {"name": "TrashPhotosEmpty", "title": "Photos trash, empty trash with photos not backed up (#1209)"}
+            {"name": "TrashPhotosEmpty", "title": "Photos trash, empty trash with photos not backed up (#1209)"},
+            {"name": "BackupUsePhone", "title": "Backup, use this phone instead: confirm (#1301)"},
+            {"name": "RestoreUnsent", "title": "Restore, changes on this phone are not backed up (#1301)"}
           ]
         },
         {
@@ -136,7 +138,7 @@
             {"name": "Main", "title": "2 · Reminders home"},
             {"name": "CalendarSelection", "title": "2 · Calendar list selection"},
             {"name": "CalendarYear", "title": "1 · Calendar (Year view)"},
-            {"name": "Today", "title": "3 · Today"},
+            {"name": "Today", "title": "3 · Today, Overdue first"},
             {"name": "List", "title": "4 · A list, adding inline"},
             {"name": "OrganizePicker", "title": "2 · Bulk tag, a half sheet with the inline field"},
             {"name": "CalendarImportIcs", "title": "Calendar · Import .ics from text or Files"},
@@ -419,7 +421,6 @@
             {"name": "PersonTrashConfirm", "title": "8 · Move a person to trash, with catch-ups"},
             {"name": "PersonLinks", "title": "8 · Person links (Money, Photos, Docs, Locker)"},
             {"name": "BackupChecked", "title": "4 · Check my backup, stated rate (#1191)"},
-            {"name": "RemindersToday", "title": "4 · Today, Overdue first"},
             {"name": "CalendarReminders", "title": "A day with reminders: tick, repeat, overdue"},
             {"name": "RestoreAsk", "title": "Restore, the newest backup found may not be the newest (#1191)"}
           ]

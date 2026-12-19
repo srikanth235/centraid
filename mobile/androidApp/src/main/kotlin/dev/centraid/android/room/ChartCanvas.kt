@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -201,7 +202,7 @@ internal fun ChartCanvas(
         val namedSeries = chart.series.mapIndexedNotNull { idx, s ->
             if (s.label.isNotEmpty()) idx to s.label else null
         }
-        if (namedSeries.size > 1) {
+        if (namedSeries.size > 1 && !chart.compact) {
             HoldGridText {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -228,7 +229,7 @@ internal fun ChartCanvas(
         val hasYTicks = chart.y_ticks.isNotEmpty()
         val yAxisWidth = if (hasYTicks) 48.dp else 0.dp
         val yAxisGap = if (hasYTicks) 6.dp else 0.dp
-        val plotHeight = 196.dp
+        val plotHeight = if (chart.compact) 96.dp else 196.dp
         val xAxisHeight = if (chart.x_ticks.isNotEmpty()) 22.dp else 0.dp
 
         val emitScrub: (String) -> Unit = { pointId ->
@@ -259,7 +260,7 @@ internal fun ChartCanvas(
                         Modifier
                             .fillMaxWidth()
                             .padding(start = yAxisWidth + yAxisGap, bottom = 6.dp)
-                            .height(26.dp),
+                            .heightIn(min = 26.dp),
                     ) {
                         val density = LocalDensity.current
                         val maxWidthPx = with(density) { maxWidth.toPx() }
@@ -285,7 +286,7 @@ internal fun ChartCanvas(
                                     text = readoutLabel,
                                     style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
                                     color = cardColor,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }

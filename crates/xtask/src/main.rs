@@ -26,6 +26,7 @@ mod design_emit;
 mod design_icon;
 mod design_render;
 mod design_site;
+mod design_structure;
 mod design_words;
 mod dev_paths;
 mod doc_links;
@@ -113,6 +114,11 @@ enum Command {
         /// header or band controls, a sheet off the frame, clipped text or a band off the foot.
         #[arg(long, requires = "check")]
         render: bool,
+        /// Compare each board that names a room snapshot in `design/board-rooms.toml` with
+        /// that snapshot (blocks, order, fixed copy, fields), for the boards named or all of
+        /// them; exits non-zero on a finding (#1301).
+        #[arg(long, num_args = 0.., value_name = "BOARD", conflicts_with_all = ["check", "render"])]
+        structure: Option<Vec<String>>,
     },
     /// Generate vault lookups, the edge fixture and palette keys from SQL and design tokens.
     Lists {
@@ -247,7 +253,11 @@ fn run_design(
     action: Option<DesignAction>,
     check: bool,
     render: bool,
+    structure: Option<Vec<String>>,
 ) -> anyhow::Result<()> {
+    if let Some(only) = structure {
+        return design_structure::run(root, &only);
+    }
     if let Some(DesignAction::Render { only, dark }) = action {
         let written = design_render::render(root, &only, dark)?;
         for path in &written {
@@ -414,7 +424,8 @@ fn main() -> ExitCode {
             action,
             check,
             render,
-        } => match run_design(&root, action, check, render) {
+            structure,
+        } => match run_design(&root, action, check, render, structure) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");

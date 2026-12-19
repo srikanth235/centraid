@@ -11,15 +11,11 @@ use crate::strings::{Locale, fill, room as words};
 
 pub struct Catalogue {
     pub locale: Locale,
-    pub cycle: HourCycle,
 }
 
 impl Default for Catalogue {
     fn default() -> Self {
-        Self {
-            locale: Locale::En,
-            cycle: HourCycle::of(false),
-        }
+        Self { locale: Locale::En }
     }
 }
 
@@ -27,7 +23,7 @@ impl Catalogue {
     /// "Tomorrow at 09:00 · Home": the day as it reads from the day the notification sounds, the
     /// time when the item has one, the place when it has one. A zoned instant is read in the
     /// member's zone, a floating wall clock as it is, a date with no time.
-    fn when(&self, notice: &Notice, zone: &str, fire_ms: i64) -> String {
+    fn when(&self, notice: &Notice, zone: &str, fire_ms: i64, cycle: HourCycle) -> String {
         let Some(at) = notice.at.as_deref() else {
             return String::new();
         };
@@ -59,7 +55,7 @@ impl Catalogue {
                 &words::notify_day_at_time(self.locale),
                 &[
                     ("day", &day_text),
-                    ("time", &civil::time_for(self.locale, &time, self.cycle)),
+                    ("time", &civil::time_for(self.locale, &time, cycle)),
                 ],
             ),
             None => day_text,
@@ -136,6 +132,20 @@ impl centraid_core::device::widget::Words for Catalogue {
         }
     }
 
+    fn overdue(&self, count: u64) -> String {
+        fill(
+            &words::widget_overdue(self.locale),
+            &[("n", &count.to_string())],
+        )
+    }
+
+    fn starred(&self, count: u64) -> String {
+        fill(
+            &words::widget_starred(self.locale),
+            &[("n", &count.to_string())],
+        )
+    }
+
     fn health_nothing_yet(&self) -> String {
         crate::strings::health::summary_today_nothing(self.locale)
     }
@@ -148,22 +158,22 @@ impl centraid_core::device::widget::Words for Catalogue {
         words::widget_tomorrow(self.locale)
     }
 
-    fn time(&self, hhmm: Option<&str>) -> String {
+    fn time(&self, hhmm: Option<&str>, twelve: bool) -> String {
         hhmm.map_or_else(
             || crate::strings::shared::all_day(self.locale),
-            |hhmm| civil::time_for(self.locale, hhmm, self.cycle),
+            |hhmm| civil::time_for(self.locale, hhmm, HourCycle::of(twelve)),
         )
     }
 }
 
 impl Words for Catalogue {
-    fn alert(&self, notice: &Notice, zone: &str, fire_ms: i64) -> (String, String) {
+    fn alert(&self, notice: &Notice, zone: &str, fire_ms: i64, twelve: bool) -> (String, String) {
         let title = if notice.title.trim().is_empty() {
             words::notify_untitled(self.locale)
         } else {
             notice.title.clone()
         };
-        let when = self.when(notice, zone, fire_ms);
+        let when = self.when(notice, zone, fire_ms, HourCycle::of(twelve));
         let body = match notice.kind.as_str() {
             "event" | "task" => when,
             _ => match notice.what.as_deref() {
@@ -264,7 +274,7 @@ mod tests {
     }
 
     fn body(notice: &Notice, fire_ms: i64) -> String {
-        Words::alert(&Catalogue::default(), notice, "UTC", fire_ms).1
+        Words::alert(&Catalogue::default(), notice, "UTC", fire_ms, false).1
     }
 
     #[test]
@@ -288,6 +298,21 @@ mod tests {
             body(&ev("2026-12-03"), UTC_NOON - 3 * 86_400_000),
             "Thursday at 09:00 · Home"
         );
+    }
+
+    #[test]
+    fn a_12_hour_phone_hears_its_notification_and_its_widget_in_12_hour_time() {
+        use centraid_core::device::widget::Words as _;
+        let catalogue = Catalogue::default();
+        let event = notice("event", "2026-12-03T21:05:00.000Z", "zoned", Some("Home"));
+        assert_eq!(
+            Words::alert(&catalogue, &event, "UTC", UTC_NOON, true).1,
+            "Tomorrow at 9:05 PM · Home"
+        );
+        assert_eq!(catalogue.time(Some("00:00"), true), "12:00 AM");
+        assert_eq!(catalogue.time(Some("12:00"), true), "12:00 PM");
+        assert_eq!(catalogue.time(Some("21:05"), false), "21:05");
+        assert_eq!(catalogue.time(None, true), "All day");
     }
 
     #[test]
@@ -327,7 +352,7 @@ mod tests {
         let fire = UTC_NOON + 11 * 3_600_000 + 1_800_000;
         let event = notice("event", "2026-12-03T04:30:00.000Z", "zoned", None);
         assert_eq!(
-            Words::alert(&Catalogue::default(), &event, "Asia/Kolkata", fire).1,
+            Words::alert(&Catalogue::default(), &event, "Asia/Kolkata", fire, false).1,
             "Today at 10:00"
         );
     }

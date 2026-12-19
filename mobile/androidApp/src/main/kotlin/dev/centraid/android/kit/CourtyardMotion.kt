@@ -1,7 +1,5 @@
 package dev.centraid.android.kit
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
@@ -9,9 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -35,11 +31,6 @@ internal object CourtyardTiming {
     /** A room that becomes lit fills in. */
     const val FILL_IN_MS: Int = 500
 
-    /** The unlock: the rooms step out [DOORS_STEP_DP] and back. */
-    const val DOORS_OUT_MS: Int = 200
-    const val DOORS_BACK_MS: Int = 250
-    const val DOORS_STEP_DP: Int = 2
-
     /** The courtyard loader: one trip round the four rooms. */
     const val LOADER_CYCLE_MS: Int = 600
 
@@ -51,7 +42,7 @@ internal object CourtyardTiming {
     const val LIMIT_MS: Int = 600
 
     val all: List<Int> = listOf(
-        LAUNCH_TOTAL_MS, HANDOFF_MS, FILL_IN_MS, DOORS_OUT_MS + DOORS_BACK_MS,
+        LAUNCH_TOTAL_MS, HANDOFF_MS, FILL_IN_MS,
         LOADER_CYCLE_MS, PULL_SNAP_MS,
     )
 
@@ -99,27 +90,6 @@ internal fun CourtyardLoader(
             val glow = CourtyardTiming.loaderGlow(room, phase.value)
             RoomPaint(if (glow > 0f) CourtyardRooms.Look.Lit else CourtyardRooms.Look.Neutral, fill = glow)
         }
-    }
-}
-
-/**
- * THE UNLOCK (#1273): on each change of [opens] after the first the four rooms step out [CourtyardTiming.DOORS_STEP_DP]
- * and back, like doors opening. Reduced motion changes nothing.
- */
-@Composable
-internal fun DoorsOpenMark(opens: Int, modifier: Modifier = Modifier, size: Dp = 32.dp) {
-    val step = remember { Animatable(0f) }
-    val first = remember { opens }
-    val out = motion(tween<Float>(CourtyardTiming.DOORS_OUT_MS, easing = FastOutSlowInEasing))
-    val back = motion(tween<Float>(CourtyardTiming.DOORS_BACK_MS, easing = FastOutSlowInEasing))
-    LaunchedEffect(opens) {
-        if (opens != first) {
-            step.animateTo(1f, out)
-            step.animateTo(0f, back)
-        }
-    }
-    CourtyardCanvas(modifier, size) {
-        RoomPaint(CourtyardRooms.Look.Lit, out = (CourtyardTiming.DOORS_STEP_DP * step.value).dp)
     }
 }
 

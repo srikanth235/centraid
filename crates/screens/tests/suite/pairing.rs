@@ -262,6 +262,10 @@ fn scan_asks_the_shell_to_read_a_code_and_a_code_read_pairs_at_once() {
     let pairing = state(&driver, id);
     assert_eq!(pairing.phase, Phase::Pairing as i32);
     assert_eq!(pairing.progress, "Pairing with your backup device…");
+    assert_eq!(
+        pairing.body, "",
+        "no lead sentence is left hanging over the spinner"
+    );
     // The field is not drawn while the core works.
     assert_eq!(pairing.payload_label, "");
     assert_eq!(pairing.scan_label, "");

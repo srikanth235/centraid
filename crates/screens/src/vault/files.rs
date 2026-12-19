@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 
 use rand::RngCore;
 
-/// What a founded vault's directory is called: a label, never an identity.
-pub const PREFIX: &str = "centraid-vault-";
+/// What every vault's directory starts with.
+pub use centraid_core::phone::HOME_PREFIX as PREFIX;
 
 /// What every vault file is called, one per directory — founded here or laid
 /// down by a restore. A shell that PLACES a vault (`mobile/scripts/demo-vault.sh`,
@@ -73,14 +73,21 @@ pub fn homes(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// A vault directory no vault is using, made, and the file the core founds in
-/// it. The middle is random from the operating system's generator rather than a
+/// it. `named` is the directory a vault with keys is kept in, the one a restore
+/// of it looks for (`Keyring::home_name`), and one that is there already is
+/// refused. A vault without keys can never be restored: its name is random from the operating system's generator rather than a
 /// counter: a counter would have to be stored somewhere, and a second place to
 /// keep it is a second thing that can be wrong.
 ///
 /// # Errors
-/// When the directory cannot be made.
-pub fn fresh_vault_file(dir: &Path) -> std::io::Result<PathBuf> {
+/// When the directory cannot be made, or `named` is taken.
+pub fn fresh_vault_file(dir: &Path, named: Option<&str>) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
+    if let Some(name) = named {
+        let home = dir.join(name);
+        std::fs::create_dir(&home)?;
+        return Ok(home.join(VAULT_FILE));
+    }
     loop {
         let mut bytes = [0u8; NAME_BYTES];
         rand::rng().fill_bytes(&mut bytes);

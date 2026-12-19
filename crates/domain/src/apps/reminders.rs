@@ -157,6 +157,7 @@ pub struct SmartCounts {
     pub scheduled: i64,
     pub all: i64,
     pub starred: i64,
+    pub overdue: i64,
 }
 
 pub const SMART_COUNTS: Read<SmartCounts> = read(
@@ -166,6 +167,7 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
         sql: "SELECT count(*) AS all_open, ifnull(sum(e.parent_id IS NULL), 0) AS inbox, \
                 ifnull(sum(t.due IS NOT NULL), 0) AS scheduled, \
                 ifnull(sum(e.starred_at IS NOT NULL), 0) AS starred, \
+                ifnull(sum(t.due IS NOT NULL AND substr(t.due, 1, 10) < :today), 0) AS overdue, \
                 ifnull(sum((t.due IS NOT NULL AND substr(t.due, 1, 10) <= :today) \
                   OR t.scheduled_on = :today), 0) AS today \
               FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
@@ -183,6 +185,7 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
             scheduled: row.get("scheduled")?,
             all: row.get("all_open")?,
             starred: row.get("starred")?,
+            overdue: row.get("overdue")?,
         })
     },
 );

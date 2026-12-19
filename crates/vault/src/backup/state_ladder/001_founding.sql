@@ -242,6 +242,7 @@ CREATE TABLE entity_backup_edit (
  owner_id BLOB PRIMARY KEY CHECK(length(owner_id)=16),
  writes INTEGER NOT NULL CHECK(writes>=0)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX entity_backup_edit_by_writes ON entity_backup_edit(writes);
 CREATE TABLE range_state (
  range_index INTEGER PRIMARY KEY CHECK(range_index>=0),
  range_ref BLOB CHECK(range_ref IS NULL OR length(range_ref)=70),

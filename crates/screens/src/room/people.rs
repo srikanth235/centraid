@@ -15,7 +15,9 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen, Status};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
-use crate::strings::{Locale, fill, home as home_words, people as words, shared};
+use crate::strings::{
+    Locale, fill, follow as follow_words, home as home_words, people as words, shared,
+};
 
 fn people_first_card(b: &mut Build<'_>) -> wire::RoomBlock {
     people_card(b, home_words::first_open_people(EN))
@@ -32,7 +34,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
         b,
         first::FirstOpen {
             app: "people",
-            icon: "AddressBook",
+            icon: "User",
             hue: "people",
             sentence,
             action: Some((
@@ -1102,6 +1104,7 @@ struct PendingPeopleImport {
     command: &'static str,
     input: serde_json::Value,
     counts: Vec<(String, String)>,
+    merges: Vec<String>,
     notes: Vec<String>,
     merged: u64,
     total: u64,
@@ -1109,7 +1112,7 @@ struct PendingPeopleImport {
 
 /// The import review as its own page: what the file holds against the circle, then the ways on.
 fn import_page(b: &mut Build<'_>, key: &str, pending: &PendingPeopleImport) -> wire::Room {
-    let rows: Vec<wire::RoomBlock> = pending
+    let mut rows: Vec<wire::RoomBlock> = pending
         .counts
         .iter()
         .enumerate()
@@ -1119,6 +1122,16 @@ fn import_page(b: &mut Build<'_>, key: &str, pending: &PendingPeopleImport) -> w
                 .into_block()
         })
         .collect();
+    for (at, name) in pending.merges.iter().enumerate() {
+        rows.push(
+            blocks::still_row(
+                &mut b.sel,
+                &format!("import/merge/{at}"),
+                &fill(&words::import_merges(EN), &[("name", name)]),
+            )
+            .into_block(),
+        );
+    }
     let mut content = vec![
         blocks::prose(&words::import_intro(EN)),
         blocks::section(&mut b.sel, "section/import", &words::import_ready(EN))
@@ -1138,26 +1151,34 @@ fn import_page(b: &mut Build<'_>, key: &str, pending: &PendingPeopleImport) -> w
     confirm.primary = true;
     let mut actions = vec![confirm];
     if pending.merged > 0 {
-        actions.push(blocks::action(
+        let mut new_only = blocks::action(
             &mut b.sel,
             "import/new-only",
             &words::import_new_only(EN),
             "",
             Handler::Tag("import:new-only".to_owned()),
-        ));
+        );
+        new_only.link = true;
+        actions.push(new_only);
     }
-    actions.push(blocks::action(
+    let mut again = blocks::action(
         &mut b.sel,
         "import/again",
         &words::import_choose_again(EN),
         "",
         Handler::Tag("import:again".to_owned()),
-    ));
+    );
+    again.link = true;
+    actions.push(again);
     content.push(blocks::action_stack(actions));
-    let band = people_band(b, key);
-    room(wire::RoomKind::AppPlace, &format!("{key}/import"))
+    room(wire::RoomKind::PushedPage, &format!("{key}/import"))
+        .plain_page()
         .title(&words::import_review_title(EN))
-        .band(band)
+        .back_to(
+            &mut b.sel,
+            &words::title(EN),
+            Handler::Tag("import:cancel".to_owned()),
+        )
         .ready(content)
         .build()
 }
@@ -1229,14 +1250,15 @@ fn handle_people_import(
                         if n("declined") > 0 {
                             counts.push((words::import_skipped(EN), count("declined")));
                         }
-                        let mut notes: Vec<String> = preview_result
+                        let merges: Vec<String> = preview_result
                             .get("proposals")
                             .and_then(serde_json::Value::as_array)
                             .into_iter()
                             .flatten()
                             .filter_map(serde_json::Value::as_str)
-                            .map(|name| fill(&words::import_merges(EN), &[("name", name)]))
+                            .map(str::to_owned)
                             .collect();
+                        let mut notes: Vec<String> = Vec::new();
                         if n("truncated") > 0 {
                             notes.push(words::import_truncated(EN, n("truncated")));
                         }
@@ -1244,6 +1266,7 @@ fn handle_people_import(
                             command,
                             input: command_input,
                             counts,
+                            merges,
                             notes,
                             merged: n("merged"),
                             total: n("added") + n("merged"),
@@ -1255,6 +1278,9 @@ fn handle_people_import(
             }
             _ => Some(Outcome::refuse(&words::import_failed(EN))),
         }
+    } else if tag == "import:cancel" {
+        *pending_import = None;
+        Some(Outcome::default())
     } else if tag == "import:again" {
         *pending_import = None;
         handle_more_or_nav(e, "more:import")
@@ -1508,6 +1534,7 @@ impl RoomScreen for PeopleList {
                 for (letter, rows) in letters {
                     out.push(
                         blocks::section(&mut b.sel, &format!("section/letter/{letter}"), &letter)
+                            .tone(wire::RoomTone::Accent)
                             .rail()
                             .blocks(rows)
                             .into_block(),
@@ -1624,13 +1651,15 @@ fn reach_actions(
     .into_iter()
     .filter_map(|(id, label, icon, url)| {
         url.map(|url| {
-            blocks::action(
+            let mut action = blocks::action(
                 sel,
                 &format!("reach/{id}"),
                 &label,
                 icon,
                 Handler::Tag(format!("reach:{url}")),
-            )
+            );
+            action.tonal = true;
+            action
         })
     })
     .collect()
@@ -1924,13 +1953,15 @@ impl RoomScreen for PersonDetail {
         if !is_self {
             actions = reach_actions(&mut b.sel, &sorted);
         }
-        actions.push(blocks::action(
+        let mut log = blocks::action(
             &mut b.sel,
             "reach/log",
             &words::catch_up(EN),
             "Activity",
             Handler::Tag("catch_up".to_owned()),
-        ));
+        );
+        log.primary = true;
+        actions.push(log);
         blocks_out.push(blocks::round_actions(actions));
 
         if !sorted.is_empty() {
@@ -1963,6 +1994,8 @@ impl RoomScreen for PersonDetail {
                     .into_block(),
             );
         }
+
+        let contact_end = blocks_out.len();
 
         let mut about_rows = Vec::new();
         let dates = read_person_pages(b, &reads::DATES, person_arg.clone()).ok();
@@ -2378,8 +2411,10 @@ impl RoomScreen for PersonDetail {
                         person.org.clone().map(Value::String).unwrap_or(Value::Null),
                     ),
                 ];
-                if let Some(points) = &point_values {
-                    current.push(("points", words::section_contact(EN), points.clone()));
+                if let Some(back) = point_values.as_ref().and_then(|points| {
+                    super::follow::still_has(&mut b.sel, &person.id, source, points)
+                }) {
+                    blocks_out.insert(contact_end, back);
                 }
                 if let Some(dates) = &date_values {
                     current.push(("dates", words::section_dates(EN), dates.clone()));
@@ -2390,6 +2425,18 @@ impl RoomScreen for PersonDetail {
                     blocks_out.push(says);
                 }
             }
+        }
+
+        if let Ok(differences) = b.run(
+            &entity_reads::PHONE_DIFFERENCES,
+            &Args::new().text("id", &person.id),
+        ) && differences
+            .rows
+            .iter()
+            .any(|source| source.system == "contacts")
+            && super::follow::unchecked(b.door, "contacts")
+        {
+            blocks_out.insert(0, blocks::quiet(&follow_words::phone_unchecked(EN)));
         }
 
         // Also watch touches_held so a trash check stays fresh.
@@ -3220,9 +3267,6 @@ impl RoomScreen for PersonForm {
             MAX_NAME_CHARS,
         )
         .required();
-        if self.editing.is_none() {
-            name_field = name_field.focused();
-        }
         if !self.name_error.is_empty() {
             name_field = name_field.error(&self.name_error);
         }
@@ -4099,8 +4143,7 @@ impl RoomScreen for NewListForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if !self.error.is_empty() {
             field = field.error(&self.error);
         }

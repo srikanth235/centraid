@@ -280,11 +280,26 @@ struct WordsEntryView: View {
                 // RestoreUnfinished): the verb tonal, another backup device outlined under it, and
                 // the way out as a link.
                 if answering {
-                    if !state.primaryLabel.isEmpty {
-                        WordsTonalButton(label: state.primaryLabel, identifier: "words-enter-primary") {
-                            send(Self.event { $0.primary = .init() })
+                    // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301):
+                    // Cancel is the easy key, tonal and first; Replace anyway is the outlined red
+                    // one under it.
+                    if state.primaryDestructive, !state.secondaryLabel.isEmpty {
+                        WordsTonalButton(label: state.secondaryLabel, identifier: "words-enter-leave") {
+                            send(Self.event { $0.secondary = .init() })
                         }
-                        .disabled(!state.primaryEnabled)
+                    }
+                    if !state.primaryLabel.isEmpty {
+                        if state.primaryDestructive {
+                            KitInkButton(label: state.primaryLabel, destructive: true, identifier: "words-enter-primary") {
+                                send(Self.event { $0.primary = .init() })
+                            }
+                            .disabled(!state.primaryEnabled)
+                        } else {
+                            WordsTonalButton(label: state.primaryLabel, identifier: "words-enter-primary") {
+                                send(Self.event { $0.primary = .init() })
+                            }
+                            .disabled(!state.primaryEnabled)
+                        }
                     }
                     if !state.anotherLabel.isEmpty {
                         KitOutlineButton(label: state.anotherLabel) {
@@ -294,7 +309,7 @@ struct WordsEntryView: View {
                         .background(Surface.card, in: KitPillShape())
                         .accessibilityIdentifier("words-another")
                     }
-                    if !state.secondaryLabel.isEmpty {
+                    if !state.secondaryLabel.isEmpty, !state.primaryDestructive {
                         KitLink(label: state.secondaryLabel, tint: Surface.ink, identifier: "words-enter-leave") {
                             send(Self.event { $0.secondary = .init() })
                         }
@@ -438,8 +453,7 @@ private struct WordsHeldCard: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(found)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .foregroundStyle(Surface.ink)
                 if !place.isEmpty {
                     Text(place)
@@ -559,32 +573,15 @@ private struct WordsOfferRows: View {
 /// tab.
 ///
 /// The owner check is Rust's to ask (the generic `OwnerCheck` effect, which the
-/// store performs): while `check_now` nothing is drawn; after a failed check,
-/// ASK is drawn and its primary asks again. The words reach the state only in
-/// SHOW, behind the same shield words.make draws.
+/// store performs): ASK explains it and its primary raises it; after a refused
+/// or cancelled check ASK is drawn again with why. The words reach the state only
+/// in SHOW, behind the same shield words.make draws.
 struct WordsShowView: View {
     let state: Centraid_Core_V1_WordsShowState
     let send: (Centraid_Core_V1_WordsShowEvent) -> Void
     let onDone: () -> Void
 
-    /// THE OWNER CHECK IS UP: nothing is drawn, only the page's own colour, until it answers
-    /// (every label is empty while `check_now` is set).
     var body: some View {
-        Group {
-            if state.checkNow {
-                BarePaper()
-            } else {
-                shown
-            }
-        }
-        // Cancellation can finish while the owner-check branch still draws BarePaper.
-        .onAppear { if state.finished { onDone() } }
-        .onChange(of: state.finished) { _, finished in if finished { onDone() } }
-        // A SWIPE AWAY drops the words (leaving the foreground does too, in Rust).
-        .onDisappear { if !state.finished { send(Self.event { $0.dismissed = .init() }) } }
-    }
-
-    private var shown: some View {
         WordsShield(secure: state.secure) {
             WordsFrame(
                 closeLabel: state.secondaryLabel,
@@ -623,6 +620,10 @@ struct WordsShowView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(state.accessibilityLabel)
         }
+        .onAppear { if state.finished { onDone() } }
+        .onChange(of: state.finished) { _, finished in if finished { onDone() } }
+        // A SWIPE AWAY drops the words (leaving the foreground does too, in Rust).
+        .onDisappear { if !state.finished { send(Self.event { $0.dismissed = .init() }) } }
     }
 
     static func event(_ build: (inout Centraid_Core_V1_WordsShowEvent) -> Void) -> Centraid_Core_V1_WordsShowEvent {
@@ -858,8 +859,7 @@ struct WordsTonalButton: View {
                     CentraidIconView(iconKey: iconKey, tint: enabled ? accent.text : Surface.meta, size: 16)
                 }
                 Text(label)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
             }
             .foregroundStyle(enabled ? accent.text : Surface.meta)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
@@ -945,8 +945,7 @@ private struct ShownWords: View {
                         .centraidType("mono")
                         .foregroundStyle(Surface.meta)
                     Text(cell.word)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -997,8 +996,7 @@ private struct ShownWordGroups: View {
                                     .foregroundStyle(Surface.meta)
                                     .frame(minWidth: 18, alignment: .trailing)
                                 Text(cell.word)
-                                    .kitType(.row)
-                                    .kitStrong()
+                                    .kitType(.key)
                                     .foregroundStyle(Surface.ink)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.6)

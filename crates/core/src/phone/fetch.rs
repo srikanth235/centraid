@@ -257,9 +257,16 @@ fn unavailable_restore(state: &DeviceState, hash: &PlaintextHash) -> Result<()> 
 }
 
 fn announce_arrival(handle: &Handle, hash: &PlaintextHash) -> Result<()> {
+    announce_arrivals(handle, &[*hash])
+}
+
+fn announce_arrivals(handle: &Handle, hashes: &[PlaintextHash]) -> Result<()> {
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    let hexes: Vec<String> = hashes.iter().map(PlaintextHash::to_hex).collect();
     let assets = handle.with_vault(|vault| {
-        centraid_vault::originals::assets_for_hashes(vault, &[hash.to_hex()])
-            .map_err(CoreError::from)
+        centraid_vault::originals::assets_for_hashes(vault, &hexes).map_err(CoreError::from)
     })?;
     crate::events::ChangeFeed::new(handle.events()).blobs_arrived(&assets);
     Ok(())
@@ -282,7 +289,7 @@ fn store_plain(bytes: &ByteStore, hash: &PlaintextHash, plain: &[u8]) -> Result<
 }
 
 struct PreviewFetch {
-    landed: usize,
+    landed: Vec<PlaintextHash>,
     interrupted: bool,
 }
 
@@ -300,7 +307,7 @@ fn fetch_previews(
         by_name.insert(sealed::chunk_name(keys, &row.hash), *row);
     }
     let names: Vec<_> = by_name.keys().copied().collect();
-    let mut landed = 0;
+    let mut landed = Vec::new();
     let mut failure = None;
     let response = store.get_many(&names, &mut |name, object| {
         let Some(row) = by_name.remove(name) else {
@@ -323,7 +330,7 @@ fn fetch_previews(
             Ok(stored)
         })();
         match keep {
-            Ok(true) => landed += 1,
+            Ok(true) => landed.push(row.hash),
             Ok(false) => {}
             Err(error) => {
                 failure = Some(error);
@@ -354,7 +361,7 @@ fn fetch_previews(
                 match assemble_into(store, keys, &row.hash, row.size, bytes)? {
                     Assembled::Landed(_) => {
                         remember_restored(state, row.hash)?;
-                        landed += 1;
+                        landed.push(row.hash);
                     }
                     Assembled::Missing | Assembled::Damaged => {
                         unavailable_restore(state, &row.hash)?;
@@ -437,7 +444,8 @@ pub(crate) fn bring_originals(
                 &previews,
                 &cancellation,
             )?;
-            advanced |= fetched.landed > 0 || !fetched.interrupted;
+            announce_arrivals(handle, &fetched.landed)?;
+            advanced |= !fetched.landed.is_empty() || !fetched.interrupted;
             previews.clear();
             preview_bytes = 0;
             if fetched.interrupted {
@@ -462,7 +470,8 @@ pub(crate) fn bring_originals(
                     &previews,
                     &cancellation,
                 )?;
-                advanced |= fetched.landed > 0 || !fetched.interrupted;
+                announce_arrivals(handle, &fetched.landed)?;
+                advanced |= !fetched.landed.is_empty() || !fetched.interrupted;
                 previews.clear();
                 preview_bytes = 0;
                 if fetched.interrupted {
@@ -499,7 +508,8 @@ pub(crate) fn bring_originals(
             &previews,
             &cancellation,
         )?;
-        advanced |= fetched.landed > 0 || !fetched.interrupted;
+        announce_arrivals(handle, &fetched.landed)?;
+        advanced |= !fetched.landed.is_empty() || !fetched.interrupted;
         interrupted |= fetched.interrupted;
     }
     Ok(advanced && !interrupted && !batch(1)?.is_empty())

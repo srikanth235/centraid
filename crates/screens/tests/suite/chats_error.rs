@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::room_support::{change_text, command, first, open, phone, status_of, tap};
 
-const REFUSED: &str = "That change wasn't saved.";
+const REFUSED: &str = "That change wasn’t saved.";
 
 fn save_selector(room: &wire::Room) -> (String, String) {
     let Some(wire::room::State::Ready(ready)) = &room.state else {

@@ -117,7 +117,6 @@ enum CourtyardTiming {
     static let launchStagger: Double = 0.06
     static let handoff: Double = 0.45
     static let fill: Double = 0.45
-    static let doors: Double = 0.4
     static let loaderCycle: Double = 0.6
     static let snapBack: Double = 0.3
     static let rise: Double = 0.3
@@ -129,7 +128,7 @@ enum CourtyardTiming {
     static var riseTotal: Double { rise + riseStagger * Double(welcomeRows - 1) }
 
     static var all: [Double] {
-        [launchTotal, handoff, fill, doors, loaderCycle, snapBack, riseTotal]
+        [launchTotal, handoff, fill, loaderCycle, snapBack, riseTotal]
     }
 }
 
@@ -188,20 +187,6 @@ enum CourtyardChoreography {
         let step = CourtyardTiming.loaderCycle / Double(CourtyardRoom.allCases.count)
         let index = Int((max(t, 0) / step).rounded(.down)) % CourtyardRoom.allCases.count
         return CourtyardRoom.allCases[index].bit
-    }
-
-    /// Doors open: the rooms step out 2 pt, along the way each one sits from the heart, and back.
-    static func doors(room: CourtyardRoom, at t: Double) -> CourtyardPose {
-        let p = progress(t, start: 0, length: CourtyardTiming.doors)
-        let out = sin(p * .pi) * 2
-        let away: CGSize
-        switch room {
-        case .apps: away = CGSize(width: -out, height: -out)
-        case .backups: away = CGSize(width: out, height: -out)
-        case .chat: away = CGSize(width: out, height: out)
-        case .data: away = CGSize(width: -out, height: out)
-        }
-        return CourtyardPose(offset: away)
     }
 
     /// Pull to turn: the lockup mark follows the pull up to a quarter turn.

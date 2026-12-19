@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
@@ -113,7 +114,8 @@ public enum class StateColor {
 
 /**
  * THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 12pt group head
- * and the 11pt badge, both in capitals. Sizes and weights are the generated [CentraidScale]; the
+ * in capitals and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title at 16 bold and an inline action
+ * at 15 bold. Sizes and weights are the generated [CentraidScale]; the
  * face is the shell's own, so a weight with no file of its own draws at the nearest face that
  * has one (700 draws at the semibold file). The size follows the font scale, capped at the root.
  */
@@ -123,9 +125,13 @@ public enum class KitType(
     public val caps: Boolean,
 ) {
     Title(CentraidScale.titleSize, CentraidScale.titleWeight, CentraidScale.titleCaps),
+    Subtitle(CentraidScale.subtitleSize, CentraidScale.subtitleWeight, CentraidScale.subtitleCaps),
     AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight, CentraidScale.appTitleCaps),
     Hero(CentraidScale.heroSize, CentraidScale.heroWeight, CentraidScale.heroCaps),
     Section(CentraidScale.sectionSize, CentraidScale.sectionWeight, CentraidScale.sectionCaps),
+    SheetTitle(CentraidScale.sheetTitleSize, CentraidScale.sheetTitleWeight, CentraidScale.sheetTitleCaps),
+    Key(CentraidScale.keySize, CentraidScale.keyWeight, CentraidScale.keyCaps),
+    Action(CentraidScale.actionSize, CentraidScale.actionWeight, CentraidScale.actionCaps),
     Row(CentraidScale.rowSize, CentraidScale.rowWeight, CentraidScale.rowCaps),
     Meta(CentraidScale.metaSize, CentraidScale.metaWeight, CentraidScale.metaCaps),
     Group(CentraidScale.groupSize, CentraidScale.groupWeight, CentraidScale.groupCaps),
@@ -142,7 +148,11 @@ public fun kitTextStyle(rung: KitType): TextStyle {
     // The face and its leading come from an existing role of the same weight, so the line box and
     // the font family stay the shell's; the size and weight are the scale's.
     val base = centraidType(if (rung.weight >= 600) "control" else "body")
-    val lineFactor = if (rung == KitType.Title || rung == KitType.AppTitle || rung == KitType.Hero || rung == KitType.Section) 1.18f else 1.32f
+    val lineFactor = when (rung) {
+        KitType.AppTitle -> 36f / 28f
+        KitType.Title, KitType.Hero, KitType.Section -> 1.18f
+        else -> 1.32f
+    }
     return base.copy(
         fontFamily = base.fontFamily ?: FontFamily.Default,
         fontSize = rung.size.sp,
@@ -159,6 +169,7 @@ public fun KitText(
     color: Color,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
+    onTextLayout: ((androidx.compose.ui.text.TextLayoutResult) -> Unit)? = null,
 ) {
     // THE WORDS OF A BADGE HOLD AT 1.3 (#1202): a capsule is wider than its row at the largest
     // text ("Compromised" was cut). The capsule's padding is dp, so only the word holds.
@@ -170,6 +181,7 @@ public fun KitText(
             modifier = modifier,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = onTextLayout ?: {},
         )
     }
     if (rung == KitType.Badge) HoldGridText(draw) else draw()
@@ -253,7 +265,15 @@ public fun KitPillButton(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val ink = if (enabled) appAccent("").onFill else Surface.meta
             if (iconKey.isNotEmpty()) CentraidIcon(iconKey, tint = ink, size = 16.dp)
-            Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+            val largest = rememberLargestText()
+            Text(
+                label,
+                style = kitTextStyle(KitType.Key),
+                color = ink,
+                maxLines = if (largest) Int.MAX_VALUE else 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false).padding(vertical = if (largest) 10.dp else 0.dp),
+            )
         }
     }
 }

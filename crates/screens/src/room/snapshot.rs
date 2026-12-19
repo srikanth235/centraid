@@ -620,7 +620,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
                 "snippet",
                 q_highlighted(&row.snippet, &row.snippet_highlights),
             ),
-            ("meta", q(&row.meta)),
+            ("meta", q_highlighted(&row.meta, &row.meta_highlights)),
             ("trailing", trailing),
             (
                 "toggle",
@@ -691,6 +691,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("mark", mark_of(hero.mark.as_ref())),
                     ("chips", chips_of(&hero.chips)),
                     ("leading", set(hero.leading)),
+                    ("starred", q(&hero.starred)),
                 ],
             );
             for line in &hero.lines {
@@ -710,6 +711,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("count", q(&section.count_label)),
                     ("next", sel(&section.next_page_selector_id)),
                     ("rail", flag(section.rail)),
+                    ("ruled", set(section.ruled)),
                     (
                         "style",
                         wire::RoomSectionStyle::try_from(section.style)
@@ -742,6 +744,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("", q(&fact.value)),
                         ("kind", kind),
                         ("sealed", flag(fact.sealed)),
+                        ("note", q(&fact.note)),
                         ("open", sel(&fact.open_selector_id)),
                         ("copy", sel(&fact.copy_selector_id)),
                         ("reveal", sel(&fact.reveal_selector_id)),
@@ -977,6 +980,31 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("source", q(&notice.source)),
                     ("", q(&notice.title)),
                     ("body", q(&notice.body)),
+                ],
+            );
+        }
+        B::Banner(banner) => {
+            out.line(
+                depth,
+                "banner",
+                &[
+                    ("", q(&banner.title)),
+                    ("body", q(&banner.body)),
+                    (
+                        "warning",
+                        set(banner.tone == wire::RoomTone::Warning as i32),
+                    ),
+                ],
+            );
+        }
+        B::Steps(steps) => {
+            out.line(
+                depth,
+                "steps",
+                &[
+                    ("", q(&steps.label)),
+                    ("reached", num(steps.reached)),
+                    ("of", num(steps.total)),
                 ],
             );
         }
@@ -1527,7 +1555,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 .unwrap_or_default();
             out.line(
                 depth,
-                &format!("photo_grid {zoom}"),
+                &format!(
+                    "photo_grid {zoom}{}",
+                    if grid.selecting { " selecting" } else { "" }
+                ),
                 &[("next", sel(&grid.next_page_selector_id))],
             );
             for section in &grid.sections {
@@ -1593,6 +1624,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     out.line(depth + 2, "original", &[("", q(&viewer.original_note))]);
                     action_of(out, depth + 3, "load", load);
                 }
+                if !viewer.original_error.is_empty() {
+                    out.line(
+                        depth + 2,
+                        "original_error",
+                        &[("", q(&viewer.original_error))],
+                    );
+                }
                 if let Some(info) = &viewer.info {
                     out.line(
                         depth + 2,
@@ -1618,6 +1656,25 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ],
                         );
                     }
+                    for fact in &info.facts {
+                        let glyph = q(&fact.icon);
+                        out.line(
+                            depth + 3,
+                            "fact",
+                            &[
+                                ("", sel(&fact.selector_id)),
+                                ("sym", glyph),
+                                ("label", q(&fact.label)),
+                                ("value", q(&fact.value)),
+                            ],
+                        );
+                        for link in &fact.links {
+                            action_of(out, depth + 4, "link", link);
+                        }
+                    }
+                    if let Some(tags) = &info.tags {
+                        tags_of(out, depth + 3, tags);
+                    }
                 }
                 for detail in &viewer.details {
                     block_of(out, depth + 2, detail);
@@ -1639,6 +1696,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ],
             );
             out.line(depth + 1, "body", &[("", q(&editor.body))]);
+            if !editor.byline.is_empty() {
+                out.line(depth + 1, "byline", &[("", q(&editor.byline))]);
+            }
             rich_of(out, depth + 2, &editor.rich);
             if let Some(autosave) = &editor.autosave {
                 autosave_of(out, depth + 1, autosave);
@@ -1694,6 +1754,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("readout", q(&chart.readout_point_id)),
                     ("empty", q(&chart.empty_sentence)),
                     ("bare", set(chart.bare)),
+                    ("compact", set(chart.compact)),
                 ],
             );
             for series in &chart.series {
@@ -1921,6 +1982,9 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         None => "field",
     };
     let value = match &field.input {
+        Some(I::Text(text)) if text.compact => {
+            format!("{} rev={} compact", q(&text.value), text.rev)
+        }
         Some(I::Text(text)) => format!("{} rev={}", q(&text.value), text.rev),
         Some(I::Money(money)) => format!(
             "{} minor={} currency={} exponent={}",

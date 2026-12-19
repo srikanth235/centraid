@@ -92,7 +92,7 @@ catalog! {
     plain connect_unavailable = ("Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.");
     plain connect_manual = ("Open Vitals", "Open Vitals");
     plain connect_manual_meta = ("Add readings yourself", "Add readings yourself");
-    plain follow_health_note = ("Connect your phone's health data to read it here.", "Connect your phone's health data to read it here.");
+    plain follow_health_note = ("Connect your phone’s health data to read it here.", "Connect your phone’s health data to read it here.");
     plain export_title = ("Export health data", "Export health data");
     plain export_heading = ("Choose a kind", "Choose a kind");
     plain export_measurements = ("Daily measurements", "Daily measurements");
@@ -124,7 +124,7 @@ catalog! {
 
     plain workouts_title = ("Workouts", "Workouts");
     plain workouts_empty_title = ("No workouts yet", "No workouts yet");
-    plain workouts_empty_body = ("Log a workout or connect your phone's health data.", "Log a workout or connect your phone's health data.");
+    plain workouts_empty_body = ("Log a workout or connect your phone’s health data.", "Log a workout or connect your phone’s health data.");
     plain workout_add = ("Log workout", "Log workout");
     plain workout_edit = ("Edit workout", "Edit workout");
     plain workout_not_found = ("Workout not found.", "Workout not found.");

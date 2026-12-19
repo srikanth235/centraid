@@ -304,6 +304,7 @@ fn run_controlled(
         use_older: request.use_older,
         confirm_unproven: request.confirm_unproven,
         consents: &request.consents,
+        replace: &request.replace_unsent,
         credentials: request.credentials.as_ref(),
         only,
         owner,
@@ -315,6 +316,7 @@ fn run_controlled(
     let mut offers: Vec<wire::OlderOffer> = Vec::new();
     let mut unproven = Vec::new();
     let mut pending_credentials = Vec::new();
+    let mut asks: Vec<wire::UnsentLocal> = Vec::new();
     let mut visit = |index: u32| -> Result<bool> {
         let keyring = centraid_identity::derive::restore_vault_keys(&seed, index)
             .map(Keyring::of)
@@ -323,6 +325,9 @@ fn run_controlled(
             });
         let found = keyring.and_then(|keyring| {
             scan.checkpoint()?;
+            if let Some(owner) = scan.owner {
+                owner.refuse_a_vault_held_elsewhere(&keyring, &vault_dir(&root, &keyring))?;
+            }
             let held = vault_dir(&root, &keyring).join(HELD).exists();
             if let Some(only) = scan.only
                 && vault_dir(&root, &keyring) != only
@@ -360,7 +365,8 @@ fn run_controlled(
                         });
                         true
                     }
-                    Checked::HeldIsNewer => {
+                    Checked::HeldIsNewer(ask) => {
+                        asks.extend(ask);
                         newer.push(wire::UnclaimedVault {
                             index,
                             vault_id,
@@ -404,6 +410,7 @@ fn run_controlled(
             tokens: Vec::new(),
             unproven_newest: Vec::new(),
             credentials_to_store: Vec::new(),
+            unsent_local: Vec::new(),
         });
     }
     if !unproven.is_empty() {
@@ -455,6 +462,10 @@ fn run_controlled(
                     claimed: true,
                 });
             }
+            Err(ClaimFailure::Ask(ask)) => {
+                one.forget();
+                asks.push(ask);
+            }
             Err(ClaimFailure::Claim(error)) => {
                 let error = scan.checkpoint().err().unwrap_or(error);
                 one.forget();
@@ -482,6 +493,7 @@ fn run_controlled(
         tokens: scan.minted.take(),
         unproven_newest: Vec::new(),
         credentials_to_store: Vec::new(),
+        unsent_local: asks,
     })
 }
 
@@ -505,11 +517,19 @@ fn seed_of(request: &wire::RestoreRequest) -> Result<centraid_identity::Seed> {
 }
 
 fn vault_dir(root: &Path, keyring: &Keyring) -> PathBuf {
-    root.join(&keyring.vault_hex()[..16])
+    root.join(keyring.home_name())
 }
 
+/// Delete a laid-down restore's files. A download cut short (`.restore-partial` and its
+/// checkpoint) stays: the next restore goes on from it.
 fn discard(file: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in [
+        "",
+        "-wal",
+        "-shm",
+        ".restore-partial-wal",
+        ".restore-partial-shm",
+    ] {
         let mut path = file.as_os_str().to_owned();
         path.push(suffix);
         let _ = std::fs::remove_file(PathBuf::from(path));
@@ -536,6 +556,7 @@ struct Scan<'a> {
     use_older: bool,
     confirm_unproven: bool,
     consents: &'a [wire::RestoreConsent],
+    replace: &'a [wire::UnsentConsent],
     credentials: Option<&'a wire::WriterCredentials>,
     only: Option<&'a Path>,
     owner: Option<&'a crate::handle::HandleState>,
@@ -547,7 +568,7 @@ enum Checked {
     Prepare(wire::GatewayToken),
     Unproven(wire::UnprovenNewest),
     Staged(Box<Staged>),
-    HeldIsNewer,
+    HeldIsNewer(Option<wire::UnsentLocal>),
     Offer {
         newest_ms: i64,
         offered_ms: i64,
@@ -598,52 +619,94 @@ fn held_is_newer(
     lineage.unwrap_or(writes > 0)
 }
 
-struct Aside {
-    moved: Vec<(PathBuf, PathBuf)>,
-}
-
-impl Aside {
-    const SUFFIXES: [&'static str; 3] = ["", "-wal", "-shm"];
-
-    fn named(file: &Path, suffix: &str, tag: &str) -> PathBuf {
-        let mut name = file.as_os_str().to_owned();
-        name.push(tag);
-        name.push(suffix);
-        PathBuf::from(name)
-    }
-
-    fn take(kept: &Path) -> Result<Self> {
-        let mut moved = Vec::new();
-        for suffix in Self::SUFFIXES {
-            let aside = Self::named(kept, suffix, ".replaced");
-            let _ = std::fs::remove_file(&aside);
-            let from = Self::named(kept, suffix, "");
-            if from.exists() {
-                std::fs::rename(&from, &aside).map_err(|error| CoreError::Invariant {
-                    context: format!("setting {} aside: {error}", from.display()),
-                })?;
-                moved.push((from, aside));
-            }
-        }
-        Ok(Self { moved })
-    }
-
-    fn discard(self) {
-        for (_, aside) in self.moved {
-            let _ = std::fs::remove_file(aside);
-        }
-    }
-
-    fn put_back(self) {
-        for (from, aside) in self.moved {
-            let _ = std::fs::rename(aside, from);
-        }
-    }
-}
-
 enum ClaimFailure {
     Claim(CoreError),
     Adopt(CoreError),
+    Ask(wire::UnsentLocal),
+}
+
+enum Standing {
+    Whole,
+    Permitted,
+    Unsent(Option<wire::UnsentLocal>),
+}
+
+struct Unsent {
+    frozen: bool,
+    writes: Option<u64>,
+    items: Option<u64>,
+}
+
+fn ask_of(
+    facts: &Unsent,
+    index: u32,
+    vault_id: String,
+    incoming: &Name,
+    taken_at_ms: u64,
+) -> Option<wire::UnsentLocal> {
+    let local_writes = facts.writes.filter(|_| facts.frozen)?;
+    Some(wire::UnsentLocal {
+        index,
+        vault_id: vault_id.clone(),
+        items: facts.items,
+        taken_at_ms: i64::try_from(taken_at_ms).unwrap_or(i64::MAX),
+        consent: Some(wire::UnsentConsent {
+            index,
+            vault_id,
+            incoming_root: incoming.as_bytes().to_vec(),
+            local_writes,
+        }),
+    })
+}
+
+fn shared_writes(
+    state: &centraid_vault::backup::state::DeviceState,
+    keys: &sealed::BackupKeys,
+    incoming_name: &Name,
+    incoming: &Root,
+) -> Option<u64> {
+    let (mut name, _) = state.device().ok()?.newest?;
+    for _ in 0..=tree::MAX_ANCESTORS {
+        let bytes = state.get_node(&name).ok()??;
+        sealed::records_ref(keys, &name, &bytes).ok()?;
+        let tree::Node::Root(root) = tree::Node::decode(&bytes).ok()? else {
+            return None;
+        };
+        if name == *incoming_name || incoming.has_ancestor(&name) {
+            return Some(root.writes);
+        }
+        name = root.parent_root?;
+    }
+    None
+}
+
+fn unsent_of(
+    held: &Path,
+    keys: &sealed::BackupKeys,
+    incoming_name: &Name,
+    incoming: &Root,
+) -> Unsent {
+    let state = centraid_vault::backup::state::DeviceState::open_beside(held).ok();
+    let frozen = state
+        .as_ref()
+        .is_some_and(|state| matches!(super::moved_epoch(state), Ok(Some(_))));
+    let writes = Vault::open(held).ok().and_then(|vault| {
+        let writes = vault
+            .read(centraid_vault::clock::writes_and_written_at)
+            .ok()
+            .and_then(|(writes, _)| u64::try_from(writes).ok());
+        let _ = vault.close();
+        writes
+    });
+    let items = writes.zip(state.as_ref()).and_then(|(writes, state)| {
+        let since = shared_writes(state, keys, incoming_name, incoming)?;
+        state.items_changed_since(since, writes).ok().flatten()
+    });
+    Unsent {
+        frozen,
+        writes,
+        items,
+    }
 }
 
 struct Staged {
@@ -666,6 +729,7 @@ struct Staged {
     label: String,
     pinned_checkpoints: Vec<Name>,
     writer_tokens: std::collections::BTreeMap<String, centraid_gateway::rules::ids::Token>,
+    permit: Option<wire::UnsentConsent>,
 }
 
 impl Staged {
@@ -867,6 +931,7 @@ impl Scan<'_> {
                     }));
                 }
                 let held = dir.join(HELD);
+                let mut permit = None;
                 if self.only.is_none()
                     && held.exists()
                     && held_is_newer(
@@ -876,8 +941,35 @@ impl Scan<'_> {
                         &restored.manifest,
                     )
                 {
-                    discard(&file);
-                    return Ok(Checked::HeldIsNewer);
+                    let facts = unsent_of(
+                        &held,
+                        &keyring.backup,
+                        &restored.manifest_name,
+                        &restored.manifest,
+                    );
+                    let vault_id = keyring.vault_hex();
+                    permit = self
+                        .replace
+                        .iter()
+                        .find(|consent| {
+                            facts.frozen
+                                && consent.index == index
+                                && consent.vault_id == vault_id
+                                && consent.incoming_root.as_slice()
+                                    == restored.manifest_name.as_bytes()
+                                && Some(consent.local_writes) == facts.writes
+                        })
+                        .cloned();
+                    if permit.is_none() {
+                        discard(&file);
+                        return Ok(Checked::HeldIsNewer(ask_of(
+                            &facts,
+                            index,
+                            vault_id,
+                            &restored.manifest_name,
+                            restored.manifest.taken_at_ms,
+                        )));
+                    }
                 }
                 Ok(Checked::Staged(Box::new(Staged {
                     keyring,
@@ -899,6 +991,7 @@ impl Scan<'_> {
                     label: pair::label_of(self.payload),
                     pinned_checkpoints: Vec::new(),
                     writer_tokens: Default::default(),
+                    permit,
                 })))
             }
             Err(error) => Err(error),
@@ -1072,7 +1165,15 @@ impl Scan<'_> {
             self.checkpoint().map_err(ClaimFailure::Claim)?;
             before_claim(staged.index);
             self.checkpoint().map_err(ClaimFailure::Claim)?;
-            self.preserve_local(staged).map_err(ClaimFailure::Claim)?;
+            match self.standing(staged) {
+                Standing::Whole | Standing::Permitted => {}
+                Standing::Unsent(Some(ask)) => return Err(ClaimFailure::Ask(ask)),
+                Standing::Unsent(None) => {
+                    return Err(ClaimFailure::Claim(CoreError::BackupUnreadable {
+                        detail: "this phone has changes outside this backup".to_owned(),
+                    }));
+                }
+            }
             self.preserve_sibling_checkpoints(staged)
                 .map_err(ClaimFailure::Claim)?;
             match pair::try_claim(
@@ -1177,29 +1278,44 @@ impl Scan<'_> {
         staged: &Staged,
         paired: &GrantedToken,
     ) -> std::result::Result<wire::RestoredVault, ClaimFailure> {
-        let mut last = None;
+        let mut first = None;
         for _ in 0..ADOPT_ATTEMPTS {
             match self.adopt(staged, paired) {
                 Ok(restored) => return Ok(restored),
-                Err(error) => last = Some(error),
+                Err(error) => {
+                    first.get_or_insert(error);
+                    if !staged.file.exists() {
+                        break;
+                    }
+                }
             }
         }
-        Err(ClaimFailure::Adopt(last.unwrap_or(CoreError::Invariant {
+        Err(ClaimFailure::Adopt(first.unwrap_or(CoreError::Invariant {
             context: "adopting a claimed vault was not attempted".to_owned(),
         })))
     }
 
     fn adopt(&self, staged: &Staged, paired: &GrantedToken) -> Result<wire::RestoredVault> {
+        let kept = staged.file.with_file_name(HELD);
         if let Some(owner) = self.owner {
-            return owner.install_restored_file(
-                &staged.keyring.vault_hex(),
-                &staged.file.with_file_name(HELD),
-                paired,
-                self.cancellation.as_ref(),
-                || self.adopt_locked(staged, paired),
-            );
+            return owner
+                .install_restored_file(&kept, paired, self.cancellation.as_ref(), || {
+                    self.adopt_locked(staged, paired)
+                })
+                .inspect(|_| discard(&staged.file));
         }
-        self.adopt_locked(staged, paired)
+        let restored = self.adopt_locked(staged, paired)?;
+        if let Err(error) = super::swap::opened(&kept) {
+            if let Err(recovery) = super::swap::recover(&kept) {
+                tracing::error!(%recovery, "the replaced copy could not be put back; launch will");
+            }
+            return Err(error);
+        }
+        if let Err(error) = super::swap::settle(&kept) {
+            tracing::error!(%error, "the replaced copy was not deleted; launch will");
+        }
+        discard(&staged.file);
+        Ok(restored)
     }
 
     fn adopt_locked(&self, staged: &Staged, paired: &GrantedToken) -> Result<wire::RestoredVault> {
@@ -1210,40 +1326,64 @@ impl Scan<'_> {
         }
         self.preserve_local(staged)?;
         let kept = staged.file.with_file_name(HELD);
-        let aside = Aside::take(&kept)?;
+        super::swap::begin(&kept)?;
         match self.adopt_over(staged, paired, &kept) {
-            Ok(restored) => {
-                aside.discard();
-                Ok(restored)
-            }
+            Ok(restored) => Ok(restored),
             Err(error) => {
                 if kept.exists() && !staged.file.exists() {
                     let _ = std::fs::rename(&kept, &staged.file);
                 }
-                // A failed adoption must not leave the restored index beside the previous vault.
-                let _ = centraid_vault::backup::restore::discard_index_file(&kept);
-                aside.put_back();
+                if let Err(recovery) = super::swap::recover(&kept) {
+                    tracing::error!(%recovery, "the replaced copy could not be put back; launch will");
+                }
                 Err(error)
             }
         }
     }
 
-    fn preserve_local(&self, staged: &Staged) -> Result<()> {
+    fn standing(&self, staged: &Staged) -> Standing {
         let held = staged.file.with_file_name(HELD);
-        if self.only.is_none()
-            && held.exists()
-            && held_is_newer(
+        if self.only.is_some()
+            || !held.exists()
+            || !held_is_newer(
                 &held,
                 &staged.keyring.backup,
                 &staged.restored.manifest_name,
                 &staged.restored.manifest,
             )
         {
-            return Err(CoreError::BackupUnreadable {
-                detail: "this phone has changes outside this backup".to_owned(),
-            });
+            return Standing::Whole;
         }
-        Ok(())
+        let facts = unsent_of(
+            &held,
+            &staged.keyring.backup,
+            &staged.restored.manifest_name,
+            &staged.restored.manifest,
+        );
+        let permitted = staged.permit.as_ref().is_some_and(|consent| {
+            facts.frozen
+                && Some(consent.local_writes) == facts.writes
+                && consent.incoming_root.as_slice() == staged.restored.manifest_name.as_bytes()
+        });
+        if permitted {
+            return Standing::Permitted;
+        }
+        Standing::Unsent(ask_of(
+            &facts,
+            staged.index,
+            staged.keyring.vault_hex(),
+            &staged.restored.manifest_name,
+            staged.restored.manifest.taken_at_ms,
+        ))
+    }
+
+    fn preserve_local(&self, staged: &Staged) -> Result<()> {
+        match self.standing(staged) {
+            Standing::Whole | Standing::Permitted => Ok(()),
+            Standing::Unsent(_) => Err(CoreError::BackupUnreadable {
+                detail: "this phone has changes outside this backup".to_owned(),
+            }),
+        }
     }
 
     fn adopt_over(
@@ -1362,6 +1502,7 @@ impl Scan<'_> {
         )
         .and_then(|parent| parent.sync_all())
         .map_err(|error| plane_error(error.into()))?;
+        super::swap::placed(kept)?;
         if let Err(error) =
             centraid_vault::backup::snapshot::record_restored_disk_mark(kept, &ledger)
         {
@@ -1585,50 +1726,6 @@ mod cancellation_tests {
             front.close();
         }
         runtime.block_on(gateway.shutdown());
-    }
-}
-
-#[cfg(test)]
-mod aside_tests {
-    use super::*;
-
-    fn files(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .expect("a directory")
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .collect();
-        names.sort();
-        names
-    }
-
-    #[test]
-    fn a_held_copy_leaves_the_name_for_the_whole_adoption_and_comes_back_if_it_fails() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let kept = dir.path().join(HELD);
-        for suffix in ["", "-wal", "-shm"] {
-            std::fs::write(Aside::named(&kept, suffix, ""), b"older").expect("written");
-        }
-        std::fs::write(dir.path().join("vault.db.replaced"), b"stale").expect("written");
-
-        let aside = Aside::take(&kept).expect("set aside");
-        assert!(!kept.exists(), "nothing reads as a held vault meanwhile");
-        assert_eq!(
-            std::fs::read(dir.path().join("vault.db.replaced")).expect("kept"),
-            b"older"
-        );
-        aside.put_back();
-        assert_eq!(
-            files(dir.path()),
-            ["vault.db", "vault.db-shm", "vault.db-wal"]
-        );
-        assert_eq!(std::fs::read(&kept).expect("back"), b"older");
-
-        let aside = Aside::take(&kept).expect("set aside");
-        aside.discard();
-        assert!(
-            files(dir.path()).is_empty(),
-            "the older copy is gone once the restored one is kept"
-        );
     }
 }
 

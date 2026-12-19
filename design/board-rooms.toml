@@ -1,0 +1,1625 @@
+# Board to launch state. One table per light board in design/mockups/boards.json.
+# snapshot: a file in crates/screens/tests/rooms that draws the board; room: the room key, where {kind:title} is the id of the vault item of that kind and title,
+# looked up in the seeded vault at launch; events: control ids sent in order after the room opens, or shell:more and shell:filter for the controls the shell draws itself;
+# world: demo or empty; reach: "launch", or "manual: why" when a launch cannot reach it. Read by mobile/scripts/capture-boards.sh.
+
+[DesignRules]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[Decisions]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[CodeMap]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[AppFrame]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[CourtyardIcon]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[Courtyard]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartAttachments]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartBand]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartCanvasCalendarGrid]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartCanvasChart]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartCanvasNoteEditor]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartCanvasPhotoGrid]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartChoice]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartConfirm]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartEarlierVersions]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartEmpty]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartFacts]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartFigure]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartFilter]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartForm]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartGlance]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartHero]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartLinked]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartMedia]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartMentionedIn]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartMenu]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartOrigin]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartProgress]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartProse]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartRow]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartSays]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartSearch]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartSection]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartSelection]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartStatusLine]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartTiles]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartTrash]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartWall]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartWidgets]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartHeaderLockup]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartLockerCode]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartCategoryGrid]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartIntro]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartPhotoShelves]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartHealthMetrics]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartSetup]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartChatThread]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[PartHeader]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[Welcome]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HomeWidgets]
+snapshot = "home_springboard"
+room = "home"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[BackupSettings]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[Chat]
+room = "chat"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LaunchScreen]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[BackupBehind]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[TrashPhotosConfirm]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[BackupBehindFull]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[TrashPhotosConfirmMany]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[PhotoDeleteChoice]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosRollGone]
+reach = "manual: needs an item id or a staged state"
+
+[RecoveryKey]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreWords]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreHeld]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[FirstImports]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RecoveryKeyConfirm]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RecoveryKeyRefused]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreUnreachable]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupRolledBack]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[TrashPhotosEmpty]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[BackupSettingsEnd]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PairDevice]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PairDevicePaired]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupRunning]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PairDeviceScan]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PairDeviceFailed]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupCheckRunning]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[HomeBackupPhotosWaiting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[Calendar]
+snapshot = "calendar_day"
+room = "calendar"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[CalendarMonth]
+reach = "manual: the view menu id does not change the view from a launch"
+
+[Main]
+snapshot = "reminders_root"
+room = "reminders"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[CalendarSelection]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[CalendarYear]
+reach = "manual: the view menu id does not change the view from a launch"
+
+[Today]
+snapshot = "reminders_today"
+room = "reminders/smart/today"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[List]
+room = "reminders/list/{task_list:Work}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[OrganizePicker]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[CalendarImportIcs]
+room = "calendar/import-ics"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[Details]
+snapshot = "reminders_task_detail"
+room = "reminders/task/{task:Pay electricity bill and confirm the revised payment date}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[Swipe]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[ListStyle]
+room = "reminders/lists/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[CalendarCalendars]
+room = "calendar"
+events = ["#tab/calendars"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ListStyleEdit]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[CalendarStyle]
+room = "calendar/calendars/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[CalendarStyleEdit]
+room = "calendar/calendar/{calendar:Work}/edit"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[CustomRepeat]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[EventEditorRows]
+room = "calendar/event/{event:Lunch with Ana}/edit"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[EventOccurrenceEdit]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[EventMention]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[EventCancelConfirm]
+room = "calendar/event/{event:Team standup}/cancel-confirm"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[RemindersFilterMenu]
+room = "reminders"
+events = ["shell:filter"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ListMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[EventInvite]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupCheck]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreRecords]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[UnlinkedMentions]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[ListQuickStaged]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[Locker]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerItem]
+reach = "manual: secure room: the owner check runs first"
+
+[BackupStaleNotice]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreOpened]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreOlder]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestorePhotos]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[People]
+snapshot = "people_list"
+room = "people"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[Person]
+snapshot = "people_detail"
+room = "person/{person:Ada Lindell}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PersonFromSearch]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonTouchKind]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyAccountNew]
+room = "money/account/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[RecoveryKeyPrompt]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestorePhotoOpen]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[Docs]
+snapshot = "docs_list"
+room = "docs"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocsFolder]
+room = "docs/folder/{folder:Receipts}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocViewer]
+snapshot = "docs_detail"
+room = "docs/doc/{document:Amazon invoice}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocPreview]
+reach = "manual: needs an item id or a staged state"
+
+[DocsTextEditing]
+reach = "manual: needs an item id or a staged state"
+
+[BackupCheckNotRun]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[Health]
+snapshot = "health_summary"
+room = "health"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthMetric]
+room = "health/metric/steps"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthConnect]
+room = "health/connect"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthExport]
+room = "health/export"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthConnectUnavailable]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HealthReading]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HealthVitals]
+snapshot = "health_vitals"
+room = "health/vitals"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[RestoreNone]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[Money]
+snapshot = "money_activity"
+room = "money"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneySpending]
+snapshot = "money_spending"
+room = "money/spending"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyCashflow]
+snapshot = "money_cashflow"
+room = "money/cashflow"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[BackupNotifyAsk]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupNotifyOff]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[MoneyAccounts]
+snapshot = "money_accounts"
+room = "money/accounts"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyCategories]
+snapshot = "money_categories"
+room = "money/categories"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyRules]
+snapshot = "money_rules"
+room = "money/rules"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyRecurring]
+room = "money/recurring"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyTarget]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyImport]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyMatch]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyMatchHands]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyImportUnchanged]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyMatchCandidates]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneySearch]
+reach = "manual: needs typed text"
+
+[MoneyMatchConfirm]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyImportDone]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyCsvDateOrder]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyImportStart]
+snapshot = "money_import_csv"
+room = "money/import-csv"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyImportOfxAccounts]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyFilteredEmpty]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyCategoryEdit]
+reach = "manual: the core refuses the category edit key from a launch"
+
+[MoneyRuleEdit]
+room = "money/rules/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyNewTransaction]
+snapshot = "money_new_txn"
+room = "money/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[RestoreNewer]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[AroundThis]
+snapshot = "calendar_event_detail"
+room = "calendar/event/{event:Lunch with Ana}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NotesHome]
+snapshot = "notes_list"
+room = "notes"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NoteEditor]
+snapshot = "notes_editor"
+room = "notes/note/{note:Lisbon trip}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NoteMention]
+reach = "manual: needs typed text"
+
+[NotesSearch]
+reach = "manual: needs typed text"
+
+[NotesSelection]
+room = "notes"
+events = ["#filter/select"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NotesNotebooks]
+snapshot = "notes_list"
+room = "notes"
+events = ["#tab/notebooks"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NotebookMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotesTags]
+reach = "manual: needs tags created first"
+
+[NotesTagsEmpty]
+room = "notes/tags"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NotesTagMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotesTagMerge]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotesJournal]
+snapshot = "notes_journal"
+room = "notes/journal"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NotesSearchWhyMatched]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupWaiting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[MoneyImportDuplicate]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PhotosLibrary]
+snapshot = "photos_library"
+room = "photos"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoViewer]
+snapshot = "photos_viewer"
+room = "photos/photo/{photo:The new desk}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoViewerInfo]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosSearch]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosSearchWhyMatched]
+reach = "manual: needs an item id or a staged state"
+
+[BackupBacklog]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[TaskEditor]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonEditor]
+snapshot = "people_edit_form"
+room = "person/{person:Ada Lindell}/edit"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LockerEditor]
+reach = "manual: secure room: the owner check runs first"
+
+[PhotoEditor]
+reach = "manual: needs an item id or a staged state"
+
+[MoneyTransaction]
+snapshot = "money_txn_detail"
+room = "money/txn/{txn:Olive Beach}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotoEditedCopy]
+reach = "manual: needs an item id or a staged state"
+
+[PersonEditorMention]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonEditorMentionRole]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupCheckKept]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupCheckFailed]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[ChatList]
+room = "chat/threads"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NoteHistory]
+snapshot = "notes_history"
+room = "notes/note/{note:Lisbon trip}/versions"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocVersions]
+snapshot = "docs_history"
+room = "docs/doc/{document:Lease agreement}/versions"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[DocVersionsEmpty]
+reach = "manual: needs an item id or a staged state"
+
+[NoteVersion]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[DocVersion]
+reach = "manual: needs an item id or a staged state"
+
+[NoteEditedLine]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteMentionDocked]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTagSuggest]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteTagField]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[RestoreWorking]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[HealthWorkout]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HealthWorkoutsSelection]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PhotosPlaces]
+room = "photos/places"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotosPicker]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosShelf]
+room = "photos/shelf/starred"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LockerExport]
+reach = "manual: secure room: the owner check runs first"
+
+[PhotosCollections]
+snapshot = "photos_collections"
+room = "photos/collections"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotosConnected]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosConnectedDetail]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosConnectedPartial]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosDisconnect]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosFreeUp]
+room = "photos/free-space"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[CalendarConnectedDetail]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupTooLarge]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[Search]
+reach = "manual: needs typed text"
+
+[FilterMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoreMenu]
+reach = "manual: the shell draws the More menu on a tap of band/more; no control id reaches it"
+
+[Trash]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[LockScreen]
+reach = "manual: secure room: the owner check runs first"
+
+[Settings]
+snapshot = "shell_settings"
+room = "settings"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[SettingsDownload]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[SearchWhyMatched]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[FilterSheet]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupRefusing]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[EmptyReminders]
+room = "reminders"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstHome]
+room = "home"
+events = ["#welcome/start"]
+world = "empty"
+platforms = ["android"]
+reach = "launch"
+
+[PermissionPhotos]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupFailed]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[StatusLine]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[RestoreUnfinished]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[LargeText]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[SolidBand]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextActions]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextDocs]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextCalendarList]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextHealth]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextWeek]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextRows]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextControls]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[CalendarYearLargeText]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextHome]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[LargeTextForm]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[BackupMovedOn]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupUsePhone]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreUnsent]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupPaused]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[AndroidHome]
+room = "home"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidReminders]
+room = "reminders"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidDetails]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidHealth]
+room = "health"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidHealthConnect]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidRemindersQuickAdd]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidHealthVitals]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupTooOld]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[AndroidLocker]
+reach = "manual: secure room: the owner check runs first"
+
+[AndroidPeople]
+room = "people"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidDocs]
+room = "docs"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidMoney]
+room = "money"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidNotes]
+room = "notes"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidPhotos]
+room = "photos"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[AndroidChat]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[AndroidRecoveryKey]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[AndroidScanCapture]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupHeld]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[HealthWidgets]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[CalendarWidgets]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupDeviceNotes]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[NotesImport]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotesAbout]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotesAboutPage]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleMoreContacts]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleImport]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HealthSearch]
+reach = "manual: needs typed text"
+
+[PeopleLists]
+snapshot = "people_lists"
+room = "people/lists"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PeopleListSheet]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleStopContacts]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleListsEmpty]
+room = "people/lists"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PersonTrashConfirm]
+snapshot = "people_trash_person_confirm"
+room = "person/{person:Priya Nair}/trash-confirm"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PersonLinks]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupChecked]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[CalendarReminders]
+room = "calendar/reminders"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[RestoreAsk]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[TrashNotes]
+room = "notes/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashPeople]
+snapshot = "people_trash"
+room = "people/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashReminders]
+room = "reminders/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashDocs]
+room = "docs/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashPhotos]
+room = "photos/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashCalendar]
+room = "calendar/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashHealth]
+room = "health/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashMoney]
+snapshot = "money_trash"
+room = "money/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[TrashEmpty]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[DocsStopFolder]
+reach = "manual: needs an item id or a staged state"
+
+[DocsFolderPath]
+reach = "manual: needs an item id or a staged state"
+
+[TrashHealthEmpty]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[RemindersInboxQuickAdd]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupVaultDamagedOpen]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[HealthEmptyPeriod]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoreCalendar]
+room = "calendar"
+events = ["shell:more"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoreHealth]
+room = "health"
+events = ["shell:more"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoreMoney]
+room = "money"
+events = ["shell:more"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[UndoNotes]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[UndoPeople]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[UndoHealth]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[UndoMoney]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[UndoPhotos]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[CalendarStopPhone]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoreNotes]
+room = "notes"
+events = ["shell:more"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoreDocs]
+room = "docs"
+events = ["shell:more"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthTurnOn]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[RemindersStopPhone]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyTransactionDetail]
+snapshot = "money_txn_detail"
+room = "money/txn/{txn:Olive Beach}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VersionsPerson]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[VersionsEvent]
+room = "calendar/event/{event:Lunch with Ana}/versions"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VersionsTask]
+room = "reminders/task/{task:Renew passport}/versions"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VersionsTransaction]
+room = "money/txn/{txn:Olive Beach}/versions"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VersionsPhoto]
+room = "photos/photo/{photo:The new desk}/versions"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[VersionsWorkout]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[VersionsLocker]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[LockerVersionPreview]
+reach = "manual: secure room: the owner check runs first"
+
+[NoteMenu]
+reach = "manual: needs an item id"
+
+[NoteLinks]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[VersionPreview]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteAttachments]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidTrash]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidTrashConfirm]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidUndo]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidVersions]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidNoteMenu]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidMoreMoney]
+room = "money"
+events = ["shell:more"]
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[ChatDownload]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatCellular]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatDownloading]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatWaitingWifi]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatLowStorage]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatUnavailable]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatChecking]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatModelUpdate]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatUpdateNeeded]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatStreaming]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatStoppedFailed]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatCards]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatMessageActions]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatEditResend]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatRichText]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatDictation]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatsSearch]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatsSearchNone]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatsEmpty]
+room = "chat/threads"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatsError]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatRename]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatDelete]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatCardsMore]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatReveal]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatFoundNothing]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatTooLong]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatAnswer]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatVersions]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatTitleMenu]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[ChatSettings]
+room = "chat/settings"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ChatNotUnderstood]
+reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+
+[NotifyRefusedRow]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[NotifyDateOnly]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[NotifyShowDetails]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[NotifyPaused]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[BackupSharedItems]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupPairAgain]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[NoteEditorConflict]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyCategoryMergeConflict]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidHealthRationale]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HomeRemindersEmpty]
+reach = "manual: needs a vault with content but no reminders"
+
+[DocsText]
+room = "docs/doc/{document:Packing list.txt}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotosFilteredEmpty]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoVideo]
+reach = "manual: needs an item id or a staged state"
+
+[BackupPending]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[HomePhotoOne]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PhotoRemote]
+reach = "manual: needs an item id or a staged state"
+
+[DocsMissing]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoRemoteFailure]
+reach = "manual: needs an item id or a staged state"
+
+[FirstOpenCalendar]
+snapshot = "first_open_calendar"
+room = "calendar"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstOpenNotes]
+snapshot = "first_open_notes"
+room = "notes"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstOpenDocs]
+snapshot = "first_open_docs"
+room = "docs"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstOpenPeople]
+snapshot = "first_open_people"
+room = "people"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstOpenMoney]
+snapshot = "first_open_money"
+room = "money"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstOpenHealth]
+snapshot = "first_open_health"
+room = "health"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LockerFirstCheck]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerFirstItem]
+reach = "manual: secure room: the owner check runs first"
+
+[FirstHomeRefused]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PhotosRefused]
+reach = "manual: needs an item id or a staged state"
+
+[RemindersRefused]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupUnpaired]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PeopleTouchEmpty]
+room = "people/touch"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HomeBackupDayTwo]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PeopleTouch]
+snapshot = "people_touch"
+room = "people/touch"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[NotesJournalEmpty]
+room = "notes/journal"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[AndroidFirstHome]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AndroidEmptyReminders]
+room = "reminders"
+world = "empty"
+platforms = ["android"]
+reach = "launch"
+
+[CalendarRefused]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleRefused]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[FirstOpenHealthTrends]
+room = "health"
+events = ["#tab/trends"]
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[FirstOpenHealthWorkouts]
+snapshot = "health_workouts"
+room = "health"
+events = ["#tab/workouts"]
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ReadableColumn]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[AndroidShareInFailure]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[BackupKeyMove]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupDevice]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupDiscovery]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PhotosScrubber]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosSelectDrag]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoViewerStrip]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosOnThisDay]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoViewerCamera]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosScrolling]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoViewerChromeHidden]
+reach = "manual: needs an item id or a staged state"
+
+[ConnectApps]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[CourtyardSheet]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[QuartersIcon]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[CradlePalettes]
+reach = "manual: no screen: a design sheet, part or system surface"
+
+[Backup]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"

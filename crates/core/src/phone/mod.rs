@@ -10,6 +10,7 @@ pub mod phrase;
 pub mod restore;
 pub(crate) mod shell_reads;
 mod status;
+pub(crate) mod swap;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -99,7 +100,17 @@ impl Keyring {
     pub fn vault_hex(&self) -> String {
         hex::encode(self.vault.identity.public().to_bytes())
     }
+
+    /// What the directory holding this vault is called. A found and a restore both ask here, so a
+    /// vault taken back lands on the copy this phone already holds and not beside it.
+    #[must_use]
+    pub fn home_name(&self) -> String {
+        format!("{HOME_PREFIX}{}", &self.vault_hex()[..16])
+    }
 }
+
+/// What every vault's directory starts with.
+pub const HOME_PREFIX: &str = "centraid-vault-";
 
 #[derive(Debug)]
 pub struct Plane {

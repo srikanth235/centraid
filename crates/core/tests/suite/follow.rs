@@ -644,6 +644,30 @@ fn one_reminders_answer_keeps_each_list_origin_and_parent_membership() {
 }
 
 #[test]
+fn a_limited_camera_roll_answer_with_no_cursor_yet_lands() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "camera_roll");
+    let page = json!({
+        "origin": {"ref": "camera-roll", "label": "Photos", "cursor": ""},
+        "records": [],
+        "complete": true
+    });
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "camera_roll".to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Limited as i32,
+            input_json: page.to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined, "{}", response.sentence);
+}
+
+#[test]
 fn camera_roll_pages_merge_then_continue_from_the_committed_cursor() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let handle = open(&dir.path().join("vault.sqlite3"));

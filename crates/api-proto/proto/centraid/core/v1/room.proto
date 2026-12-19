@@ -63,6 +63,8 @@ message Room {
   string foot_note = 63;
   // The page is drawn on the plain page colour, the chat canvas, not the card page's.
   bool plain_page = 64;
+  // The caption leads in bold and the note follows it, both above the foot button (the album picker's count).
+  bool foot_intro = 65;
 }
 
 message RoomActionBar {
@@ -109,6 +111,11 @@ message RoomHeader {
   string crumbs_caption = 12;
   // A chevron after the title opens this menu (a saved chat's Rename, Pin, Delete).
   RoomMenu title_menu = 13;
+  // A sheet's small mark, drawn left of its left-aligned title with the dismiss key at the right
+  // (Your courtyard). Absent on every other sheet, whose title is centred between its keys.
+  CourtyardMark mark = 14;
+  // A sheet-sized title on a pushed page: a round back chip and the 20/600 rung, the line under it.
+  bool small = 15;
 }
 
 message RoomCrumb {
@@ -145,7 +152,8 @@ message RoomBack {
   // The parent's name, spoken as "Back to {label}".
   string label = 1;
   string selector_id = 2;
-  // The words drawn beside the chevron: the parent's name when it is short, empty for the chevron alone.
+  // The words drawn beside the chevron: the parent's name when it is short, its first word when it is
+  // long, empty for the chevron alone.
   string shown = 3;
 }
 
@@ -196,8 +204,7 @@ message RoomStatusLine {
   StatusKind kind = 5;
   // As `StatusLine.seq`.
   uint64 seq = 6;
-  // The glyph before the sentence (Trash, History); empty for none.
-  string icon = 7;
+  reserved 7;
 }
 
 message RoomSearch {
@@ -285,7 +292,27 @@ message RoomBlock {
     RoomDocCards doc_cards = 83;
     RoomActions actions = 84;
     RoomSetup setup = 85;
+    RoomBanner banner = 86;
+    RoomSteps steps = 87;
   }
+}
+
+// THE BAND ON AN EARLIER VERSION ("As it was on Mon 3 March · 09:30", the read-only line under it):
+// a violet wash with the title in bold. Locker, Notes and Docs draw their versions with it.
+message RoomBanner {
+  string title = 1;
+  string body = 2;
+  // WARNING draws the band in amber, with `icon` before the title (an export's unencrypted notice).
+  RoomTone tone = 3;
+  string icon = 4;
+}
+
+// THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them
+// filled, and the words after them.
+message RoomSteps {
+  uint32 total = 1;
+  uint32 reached = 2;
+  string label = 3;
 }
 
 // A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
@@ -654,6 +681,8 @@ message RoomActions {
   // One icon toolbar: the glyphs evenly spaced on one bar, a set one (`primary`) in the accent, the
   // words kept for a screen reader.
   bool toolbar = 4;
+  // White keys of equal width in one row, each with its glyph in the app's tint, stacked at the largest text (the editor's Rotate, Flip, Reset).
+  bool keys = 5;
 }
 
 message RoomAction {
@@ -891,9 +920,8 @@ message RoomRow {
   string move_selector_id = 78;
   // How many leading characters of `title` are drawn in the state red (a priority's "!!").
   uint32 title_alert_chars = 79;
-  // The row's menu items are drawn as quiet buttons under the row, not behind a "…" (a photo's place:
-  // Change, Remove, Copy exact location).
-  bool menu_inline = 83;
+  reserved 83;
+  reserved "menu_inline";
   // The run of `meta` that names a person, drawn in People's colour ("@ Ana Díaz").
   string meta_person = 80;
   // A repeat glyph beside the meta line.
@@ -907,6 +935,10 @@ message RoomRow {
   bool informational = 86;
   // The row adds something to the list it closes (My lists' "Add list"): title and mark in the app's colour.
   bool add = 87;
+  // The title in the strong rung (an earlier-version row's date).
+  bool title_strong = 88;
+  // The runs of `meta` drawn strong, in UTF-16 units: the matched words of a search result's reason ("Photo · In Lisbon").
+  repeated RoomHighlight meta_highlights = 89;
 }
 
 message RoomSection {
@@ -929,6 +961,10 @@ message RoomSection {
   RoomAction trailing_after = 63;
   // A glyph before the heading.
   string icon = 64;
+  // The app whose colour draws the glyph before the heading; empty draws it in the heading's ink.
+  string icon_hue_key = 65;
+  // A hairline across the top of a pinned section: the foot of an earlier-version page.
+  bool ruled = 66;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -956,6 +992,8 @@ message RoomHero {
   reserved 7;
   // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
   bool carded = 9;
+  // A star drawn after the title, spoken as this label ("Starred"); empty when the item is not starred.
+  string starred = 10;
 }
 
 enum RoomFactKind {
@@ -980,6 +1018,8 @@ message RoomFact {
   string copy_selector_id = 5;
   bool sealed = 6;
   string reveal_selector_id = 7;
+  // A quiet line under the value (what an export's "What leaves" includes).
+  string note = 8;
 }
 
 message RoomFacts {
@@ -1023,6 +1063,10 @@ message RoomChoice {
   repeated RoomOption options = 5;
   // A tile leading a menu choice drawn as a row of its own (Settings' Lock Locker).
   RoomMark mark = 6;
+  // A segmented track sits in a white card of its own (Settings' Appearance and Units).
+  bool carded = 7;
+  // The chosen segment reads in the app's tint rather than ink (the editor's crop ratio).
+  bool tinted = 8;
 }
 
 enum RoomTextKind {
@@ -1053,6 +1097,8 @@ message RoomText {
   string submit_selector_id = 8;
   // Drawn as a row of the card it sits in: the label leads, the value follows on the same line.
   bool row = 9;
+  // A paragraph that starts as one line and grows (a photo's caption), not the three-line box.
+  bool compact = 10;
 }
 
 message RoomMoney {
@@ -1145,6 +1191,8 @@ message RoomField {
   bool starts_group = 67;
   // A small action drawn inside the field at its trailing edge (Money's target "Use average").
   RoomAction accessory = 68;
+  // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
+  bool title = 69;
 }
 
 message RoomFieldGroup {
@@ -1272,6 +1320,10 @@ message RoomProse {
   bool centred = 7;
   // An empty section's line: the row type in the meta colour, as an attachments list's "No attachments".
   bool quiet = 8;
+  // A small round check chip before the line, in the meta colour (a picker's "Already in this album").
+  string lead = 9;
+  // The line in the row's semibold ink (the editor's summary of what changed).
+  bool strong = 10;
 }
 
 enum RoomRichLineKind {
@@ -1752,6 +1804,8 @@ message RoomPhotoSection {
   string heading = 1;
   repeated RoomPhotoTile tiles = 2;
   string date = 4;
+  // The heading is one quiet line under the page title, not a section title (a search's "Matched Lisbon").
+  bool note = 5;
 }
 
 message RoomPhotoViewer {
@@ -1787,6 +1841,8 @@ message RoomPhotoViewer {
   string original_note = 18;
   RoomAction original_load = 19;
   uint32 slideshow_interval_ms = 20;
+  // Why the last "Load the original" did not bring it back, drawn as one red line under the key.
+  string original_error = 21;
 }
 
 // The panel under the photo when Info is open: the caption field, the capture line with its
@@ -1801,6 +1857,22 @@ message RoomPhotoInfo {
   RoomAction adjust = 3;
   string file_name = 4;
   RoomPhotoCamera camera = 5;
+  // Place and Albums, then the tags, in one white card under the camera card.
+  repeated RoomPhotoFact facts = 6;
+  RoomTags tags = 7;
+}
+
+// One row of the details card: a small glyph, a grey label over the value, and plain links under
+// it (Place: Change, Remove, Copy exact location).
+message RoomPhotoFact {
+  string icon = 1;
+  string label = 2;
+  string value = 3;
+  // Opens the value (the place); empty when it is only read.
+  string selector_id = 4;
+  repeated RoomAction links = 5;
+  // Drawn in the Photos tint, as the place glyph is; the others stay grey.
+  bool accent = 6;
 }
 
 // The camera card: every part is empty when the file did not carry it.
@@ -1968,7 +2040,7 @@ message RoomNoteEditor {
   bool body_only = 12;
   // Context chips precede the title.
   repeated RoomChip chips = 13;
-  // A star leads the line under the title.
+  // A star leads the byline under the title.
   bool starred = 14;
   // A bar above the formatting keys when the words link to a note that does not exist ("No note
   // called Packing list"), with the one key that makes it.
@@ -1984,6 +2056,9 @@ message RoomNoteEditor {
   // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
   // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
   repeated RoomAction toolbar = 20;
+  // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
+  // star when `starred`.
+  string byline = 21;
 }
 
 enum RoomChartMark {
@@ -2036,6 +2111,8 @@ message RoomChart {
   string empty_sentence = 8;
   // No card behind the chart, and the page scrolls as a whole around it.
   bool bare = 9;
+  // A short strip with the months directly under the bars and no legend (Money's cash flow).
+  bool compact = 10;
 }
 
 message RoomEvent {
@@ -2185,7 +2262,9 @@ message RoomOpen {
   // Core refuses a non-empty owner that does not match the active vault.
   string owner_vault_id = 7;
   // True only when this shell version can perform and confirm photo-library
-  // deletion. Empty/default is false so unknown platforms fail closed.
+  // deletion. Empty/default is false so unknown platforms fail closed. A fact of
+  // the build, not of the grant: the core reads the camera roll's access from its
+  // follow status, so a permission given mid-session counts at once.
   bool photo_delete_supported = 8;
   // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
   // Locker's wall words follow it. Empty keeps the last one told.

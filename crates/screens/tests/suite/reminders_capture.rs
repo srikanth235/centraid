@@ -6,12 +6,13 @@ use centraid_api_proto::core_v1 as wire;
 
 use serde_json::json;
 
+use centraid_domain::apps::entity::{ATTACHMENTS, LINKED};
 use centraid_domain::apps::notes::NOTE_TAGS;
 use centraid_domain::apps::reminders::{self as reads, TaskSummary};
 use centraid_domain::read::Args;
 
 use crate::promise_support::{
-    command, last, open, phone, push, read, rendered, send, tap, text_change,
+    command, last, open, phone, push, read, rendered, send, send_all, stage_bytes, tap, text_change,
 };
 
 const ROOM: &str = "reminders/inbox/new";
@@ -140,17 +141,16 @@ fn task(handle: &centraid_core::Handle, title: &str) -> TaskSummary {
 }
 
 #[test]
-fn the_toolbar_is_five_icons_and_has_no_details_key() {
+fn the_toolbar_has_no_details_key() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-bar");
     let shown = open(&handle, ROOM);
-    assert_eq!(keys(&shown), ["Date", "Remind", "List", "Star", "Tag"]);
+    assert_eq!(
+        keys(&shown),
+        ["Date", "Remind", "List", "Star", "Tag", "Link", "Photo"]
+    );
     let page = rendered(&shown);
     assert!(!page.contains("pill \"Details\""), "{page}");
-    assert!(
-        !page.contains("pill \"Link\"") && !page.contains("pill \"Photo\""),
-        "{page}"
-    );
     let shown = typed(&handle, &shown, 1, "Call the plumber");
     let shown = last(send(&handle, &shown, tap("capture/info")));
     let id = task(&handle, "Call the plumber").id;
@@ -297,6 +297,181 @@ fn an_at_typed_in_the_title_opens_the_mention_list_in_the_add_row() {
     let shown = typed(&handle, &shown, 1, "Call @pl");
     assert!(
         rendered(&shown).contains("trigger=\"@\""),
+        "{}",
+        rendered(&shown)
+    );
+}
+
+#[test]
+fn a_link_picked_from_the_link_key_is_a_card_and_is_linked_when_the_reminder_is_added() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-link");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
+        "lisbon",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Book flights");
+    let shown = tapped(&handle, &shown, "capture/key/link");
+    let page = rendered(&shown);
+    assert!(page.contains("Book flights @"), "{page}");
+    assert!(page.contains("trigger=\"@\""), "{page}");
+    let shown = tapped(&handle, &shown, &format!("mention:quick/{note}"));
+    let page = rendered(&shown);
+    assert!(page.contains("Link · Note"), "{page}");
+    assert!(page.contains("Lisbon trip"), "{page}");
+    assert!(!page.contains("[[Lisbon trip]]"), "{page}");
+    let _ = added(&handle, &shown);
+    let row = task(&handle, "Book flights");
+    let linked = read(&handle, &LINKED, &Args::new().text("id", &row.id));
+    assert_eq!(linked, [note]);
+}
+
+#[test]
+fn a_link_card_comes_off_with_its_cross_and_is_not_linked() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-unlink");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
+        "lisbon",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Book flights");
+    let shown = tapped(&handle, &shown, "capture/key/link");
+    let shown = tapped(&handle, &shown, &format!("mention:quick/{note}"));
+    let shown = tapped(&handle, &shown, &format!("capture/link/{note}/remove"));
+    assert!(!rendered(&shown).contains("Link · Note"));
+    let _ = added(&handle, &shown);
+    let row = task(&handle, "Book flights");
+    assert!(read(&handle, &LINKED, &Args::new().text("id", &row.id)).is_empty());
+}
+
+#[test]
+fn a_photo_picked_from_the_photo_key_is_a_card_and_is_attached_when_the_reminder_is_added() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-photo");
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Get passport photos");
+    let asked = send_all(&handle, shown.instance, tap("capture/key/photo"));
+    let effect = asked
+        .effects
+        .iter()
+        .find_map(|effect| match effect.kind.as_ref() {
+            Some(wire::shell_effect::Kind::PickPhoto(pick)) => {
+                assert!(!pick.multiple);
+                Some(effect.effect_id)
+            }
+            _ => None,
+        })
+        .expect("the Photo key opens the photo picker");
+    let bytes = b"\x89PNG staged";
+    let picked = wire::shell_effect_result::Outcome::Picked(wire::ShellPicked {
+        items: vec![wire::ShellPickedItem {
+            name: "passport.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            size: bytes.len() as u64,
+            stage_handle: Some(stage_bytes(&handle, "image/png", bytes)),
+            ..Default::default()
+        }],
+    });
+    let shown = last(send_all(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: effect,
+            outcome: Some(picked),
+        }),
+    ));
+    let page = rendered(&shown);
+    assert!(page.contains("1 photo"), "{page}");
+    let _ = added(&handle, &shown);
+    let row = task(&handle, "Get passport photos");
+    let held = read(&handle, &ATTACHMENTS, &Args::new().text("id", &row.id));
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].kind, "photo");
+}
+
+#[test]
+fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-both");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
+        "lisbon",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Plan the trip");
+    let shown = tapped(&handle, &shown, "capture/key/link");
+    let shown = tapped(&handle, &shown, &format!("mention:quick/{note}"));
+    let asked = send_all(&handle, shown.instance, tap("capture/key/photo"));
+    let effect = asked
+        .effects
+        .iter()
+        .find_map(|effect| match effect.kind.as_ref() {
+            Some(wire::shell_effect::Kind::PickPhoto(_)) => Some(effect.effect_id),
+            _ => None,
+        })
+        .expect("the Photo key opens the photo picker");
+    let bytes = b"\x89PNG both";
+    let picked = wire::shell_effect_result::Outcome::Picked(wire::ShellPicked {
+        items: vec![wire::ShellPickedItem {
+            name: "map.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            size: bytes.len() as u64,
+            stage_handle: Some(stage_bytes(&handle, "image/png", bytes)),
+            ..Default::default()
+        }],
+    });
+    let shown = last(send_all(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: effect,
+            outcome: Some(picked),
+        }),
+    ));
+    let page = rendered(&shown);
+    assert!(
+        page.contains("Link · Note") && page.contains("1 photo"),
+        "{page}"
+    );
+    let _ = added(&handle, &shown);
+    let row = task(&handle, "Plan the trip");
+    let linked = read(&handle, &LINKED, &Args::new().text("id", &row.id));
+    assert_eq!(linked, [note]);
+    let held = read(&handle, &ATTACHMENTS, &Args::new().text("id", &row.id));
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].kind, "photo");
+}
+
+#[test]
+fn the_add_tag_chip_on_a_reminders_details_opens_the_tag_field() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "details-tag");
+    let id = command(&handle, "task.add", json!({ "title": "Pay rent" }), "rent")["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, &format!("reminders/task/{id}"));
+    assert!(rendered(&shown).contains("Add a tag"));
+    let shown = tapped(&handle, &shown, "tag-field/open");
+    assert!(
+        rendered(&shown).contains("Find or create a tag"),
         "{}",
         rendered(&shown)
     );
