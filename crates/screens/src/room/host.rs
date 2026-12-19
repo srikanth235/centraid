@@ -590,7 +590,7 @@ impl Door for CtxDoor<'_> {
             .filter(|ids| ids.len() == 1)
             .and_then(|ids| ids[0].as_str())
             .map(str::to_owned);
-        let trashed_title = (decl.verb == "trash" && act.back)
+        let trashed_title = (decl.verb == "trash" && (act.back || act.replace.is_some()))
             .then(|| {
                 only_id.as_deref().and_then(|id| {
                     super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))

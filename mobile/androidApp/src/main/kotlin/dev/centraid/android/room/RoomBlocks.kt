@@ -768,7 +768,7 @@ private fun tinted(text: String, run: String, ink: Color) = buildAnnotatedString
     if (start >= 0) addStyle(SpanStyle(color = ink), start, start + run.length)
 }
 
-private fun searchHighlighted(
+internal fun searchHighlighted(
     text: String,
     spans: List<centraid.core.v1.RoomHighlight>,
     ink: Color = Color.Unspecified,

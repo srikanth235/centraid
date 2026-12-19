@@ -1357,7 +1357,40 @@ fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
     let gone = first(tap(h, detail.instance, "thread/menu/delete"));
     assert_eq!(gone.room.as_ref().unwrap().key, "chat");
     assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
+    assert_eq!(
+        status_of(&gone).map(|line| line.sentence.clone()),
+        Some("Leave dates moved to trash".to_owned())
+    );
     assert!(h.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap().is_empty());
+}
+
+#[test]
+fn the_drawer_keeps_chat_settings_at_the_foot_when_empty_and_when_full() {
+    use crate::room_support::{command, open};
+    let phone = phone(false);
+    let h = &phone.handle;
+    let foot = |room: &wire::RoomShown| {
+        let Some(wire::room::State::Ready(ready)) = &room.room.as_ref().unwrap().state else {
+            return Vec::new();
+        };
+        match ready.blocks.last().and_then(|block| block.kind.as_ref()) {
+            Some(wire::room_block::Kind::Actions(actions)) => actions
+                .actions
+                .iter()
+                .map(|action| (action.label.clone(), action.quiet))
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        }
+    };
+    let expected = vec![("Chat settings".to_owned(), true)];
+    assert_eq!(foot(&open(h, "chat/threads", false)), expected);
+    command(
+        h,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"gym membership question"},"answer":{"text":"ok","outcome":"answered"}}}),
+        "thread",
+    );
+    assert_eq!(foot(&open(h, "chat/threads", false)), expected);
 }
 
 #[test]

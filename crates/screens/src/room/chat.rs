@@ -6,7 +6,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use zeroize::Zeroizing;
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, Confirm};
 use super::chat_live::AssistChatState;
 use super::chat_stored::{self, Parts};
 use super::door::Door;
@@ -263,13 +263,14 @@ fn thread_menu(
     pinned: bool,
     leaves: bool,
 ) -> wire::RoomMenu {
-    let rename = blocks::menu_item(
+    let mut rename = blocks::menu_item(
         sel,
         &format!("{id}/rename"),
         &words::rename_action(EN),
         Handler::Open(format!("chat/{thread}/rename")),
     );
-    let pin = blocks::menu_item(
+    rename.icon = "Pencil".to_owned();
+    let mut pin = blocks::menu_item(
         sel,
         &format!("{id}/pin"),
         &if pinned {
@@ -286,6 +287,7 @@ fn thread_menu(
             json!({"ids":[thread],"flag":"starred"}),
         )),
     );
+    pin.icon = "Pin".to_owned();
     let mut trash = Act::new("entity.trash", json!({ "ids": [thread] }));
     if leaves {
         trash = trash.then_replace(CHAT);
@@ -297,6 +299,7 @@ fn thread_menu(
         Handler::Act(trash),
     );
     delete.destructive = true;
+    delete.icon = "Trash".to_owned();
     blocks::menu(
         id,
         vec![blocks::menu_section("", vec![rename, pin, delete])],
@@ -494,6 +497,18 @@ fn day_section(door: &dyn Door, at: &str) -> usize {
     }
 }
 
+fn settings_foot(b: &mut Build<'_>) -> wire::RoomBlock {
+    let mut action = blocks::action(
+        &mut b.sel,
+        "threads/settings",
+        &words::settings_title(EN),
+        "Sliders",
+        Handler::Open(SETTINGS.to_owned()),
+    );
+    action.quiet = true;
+    blocks::action_stack(vec![action])
+}
+
 struct Group {
     id: &'static str,
     title: String,
@@ -522,13 +537,12 @@ impl RoomScreen for DrawerRoom {
             }
             let mut content = thread_hits(b);
             if content.is_empty() {
-                content.push(blocks::empty(
-                    glyph("History", ""),
-                    &fill(&words::threads_no_match(EN), &[("term", &query)]),
-                    "",
-                    None,
-                ));
+                content.push(blocks::quiet(&fill(
+                    &words::threads_no_match(EN),
+                    &[("term", &query)],
+                )));
             }
+            content.push(settings_foot(b));
             return room(wire::RoomKind::Drawer, &self.key())
                 .title(&words::threads_title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -633,21 +647,10 @@ impl RoomScreen for DrawerRoom {
             blocks_out.push(section.into_block());
         }
         if chats.is_empty() {
-            blocks_out.push(blocks::empty(
-                glyph("History", ""),
-                &words::threads_empty_title(EN),
-                "",
-                None,
-            ));
+            blocks_out.push(blocks::quiet(&words::threads_empty_title(EN)));
         }
         b.ui.list(chats);
-        blocks_out.push(blocks::action_stack(vec![blocks::action(
-            &mut b.sel,
-            "threads/settings",
-            &words::settings_title(EN),
-            "",
-            Handler::Open(SETTINGS.to_owned()),
-        )]));
+        blocks_out.push(settings_foot(b));
         room(wire::RoomKind::Drawer, &self.key())
             .title(&words::threads_title(EN))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
