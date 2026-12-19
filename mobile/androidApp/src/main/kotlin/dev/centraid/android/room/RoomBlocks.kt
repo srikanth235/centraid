@@ -399,48 +399,55 @@ internal fun RoomHeroBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    val beside = hero.carded && !hero.leading && hero.mark != null
+    Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .testTag("block-hero"),
-        horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 64.dp else 72.dp) }
-        if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
-        if (hero.leading && hero.chips.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
-            }
-        }
-        KitText(hero.title, KitType.Hero, Surface.ink, Modifier.semantics { heading() })
-        val heroLines = when {
-            hero.noun.isEmpty() || hero.carded -> hero.lines
-            hero.lines.isEmpty() -> listOf(hero.noun)
-            else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
-        }
-        heroLines.forEach { line ->
-            KitText(line, KitType.Meta, Surface.body)
-        }
-        if (!hero.leading && hero.chips.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                hero.chips.forEach { chip ->
-                    dev.centraid.android.kit.StatusChipView(chip)
+        if (beside) hero.mark?.let { RoomMarkView(it, onTap, size = 48.dp) }
+        Column(
+            Modifier.weight(1f),
+            horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!beside) hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 64.dp else 72.dp) }
+            if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
+            if (hero.leading && hero.chips.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
                 }
             }
-        }
-        hero.primary?.let { primary ->
-            KitPillButton(
-                label = primary.label,
-                enabled = primary.enabled,
-                testTag = primary.selector_id.ifEmpty { "hero-primary" },
-                onPress = { onTap(primary.selector_id) },
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            KitText(hero.title, if (beside) KitType.Key else KitType.Hero, Surface.ink, Modifier.semantics { heading() })
+            val heroLines = when {
+                hero.noun.isEmpty() || hero.carded -> hero.lines
+                hero.lines.isEmpty() -> listOf(hero.noun)
+                else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
+            }
+            heroLines.forEach { line ->
+                KitText(line, KitType.Meta, Surface.body)
+            }
+            if (!hero.leading && hero.chips.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    hero.chips.forEach { chip ->
+                        dev.centraid.android.kit.StatusChipView(chip)
+                    }
+                }
+            }
+            hero.primary?.let { primary ->
+                KitPillButton(
+                    label = primary.label,
+                    enabled = primary.enabled,
+                    testTag = primary.selector_id.ifEmpty { "hero-primary" },
+                    onPress = { onTap(primary.selector_id) },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
     }
 }
@@ -1829,11 +1836,11 @@ internal fun RoomProseBlock(
         Row(
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Surface.card)
+                .padding(horizontal = gutter, vertical = 4.dp)
+                .clip(RoundedCornerShape(if (LocalOnPlainPage.current) 24.dp else 16.dp))
+                .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
                 .then(editTap)
-                .padding(14.dp)
+                .padding(if (LocalOnPlainPage.current) 16.dp else 14.dp)
                 .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

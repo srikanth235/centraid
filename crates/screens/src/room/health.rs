@@ -437,15 +437,19 @@ impl RoomScreen for ConnectRoom {
                 .carded()
                 .line(&connection_body)
                 .block(),
-            blocks::section(
-                &mut b.sel,
-                "section/connect",
-                &with_store(words::connect_from(EN)),
-            )
-            .style(wire::RoomSectionStyle::Eyebrow)
-            .blocks(rows)
-            .into_block(),
         ];
+        if !unavailable {
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/connect",
+                    &with_store(words::connect_from(EN)),
+                )
+                .style(wire::RoomSectionStyle::Eyebrow)
+                .blocks(rows)
+                .into_block(),
+            );
+        }
         if unavailable {
             content.push(
                 blocks::row(
@@ -467,7 +471,7 @@ impl RoomScreen for ConnectRoom {
                 first::import("health"),
             );
             connect.primary = true;
-            content.push(blocks::prose(&with_store(words::connect_note(EN))));
+            content.push(blocks::quiet(&with_store(words::connect_note(EN))));
             content.push(
                 blocks::section(&mut b.sel, "section/connect-key", "")
                     .pinned()
@@ -740,13 +744,15 @@ impl RoomScreen for SummaryRoom {
         } else {
             words::tab_summary(EN)
         };
-        room(wire::RoomKind::AppPlace, HEALTH)
+        let mut frame = room(wire::RoomKind::AppPlace, HEALTH)
             .title(&title)
             .subtitle(&subtitle)
             .band(health_band(b, HEALTH))
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .ready(blocks_out)
-            .build()
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+        if b.door.platform() == "android" {
+            frame = frame.plain_page();
+        }
+        frame.ready(blocks_out).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
@@ -814,6 +820,12 @@ fn figure_parts(units: Units, metric: &str, unit: &str, value: f64) -> (String, 
 fn range_words(units: Units, metric: &str, unit: &str, low: f64, high: f64) -> String {
     let (low, _) = figure_parts(units, metric, unit, low);
     let (high, _) = figure_parts(units, metric, unit, high);
+    let hours_and_minutes = low.contains(" h ") && high.contains(" h ");
+    let trim = |figure: &str| match figure.strip_suffix(" min") {
+        Some(shorter) if hours_and_minutes => shorter.to_owned(),
+        _ => figure.to_owned(),
+    };
+    let (low, high) = (trim(&low), trim(&high));
     if low.contains(' ') || high.contains(' ') {
         format!("{low} – {high}")
     } else {
@@ -1361,15 +1373,39 @@ fn default_unit(metric: &str) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Period {
     Week,
+    #[default]
     Month,
     SixMonths,
     Year,
 }
 
 impl Period {
+    fn first_day(self, today: &str) -> String {
+        match self {
+            Self::Week => shift_day(today, -6),
+            Self::Month => shift_day(today, -29),
+            Self::SixMonths | Self::Year => month_first(today, self.months().unwrap_or(1) - 1)
+                .unwrap_or_else(|| today.to_owned()),
+        }
+    }
+
+    fn caption(self, today: &str) -> String {
+        let first = self.first_day(today);
+        if self.months().is_some() {
+            format!(
+                "{} – {} {}",
+                month_short_of(&first),
+                month_short_of(today),
+                today.get(..4).unwrap_or_default()
+            )
+        } else {
+            days_caption(&first, today)
+        }
+    }
+
     const ALL: [(Self, &'static str); 4] = [
         (Self::Week, "week"),
         (Self::Month, "month"),
@@ -1671,11 +1707,9 @@ impl RoomScreen for MetricRoom {
         };
         if let Some((line, good)) = &versus {
             figure_block.note.clone_from(line);
-            figure_block.note_tone = if *good {
-                wire::RoomTone::Net as i32
-            } else {
-                wire::RoomTone::Accent as i32
-            };
+            if *good {
+                figure_block.note_tone = wire::RoomTone::Net as i32;
+            }
         }
         content.push(blocks::figure_block(figure_block));
 
@@ -2315,7 +2349,7 @@ fn kind_badge(kind: &str) -> wire::RoomMark {
 fn kind_mark(kind: &str) -> &'static str {
     let lower = kind.to_lowercase();
     if lower.contains("run") || lower.contains("jog") {
-        "Run"
+        "Gym"
     } else if lower.contains("walk") || lower.contains("hike") {
         "Footprints"
     } else {
@@ -3262,6 +3296,7 @@ impl RoomScreen for WorkoutForm {
 #[derive(Default)]
 struct VitalsRoom {
     selected_metric: Option<String>,
+    period: Period,
     loaded: usize,
     readout_point_id: String,
 }
@@ -3324,68 +3359,14 @@ impl RoomScreen for VitalsRoom {
             "vital:pick",
         )));
 
-        let points: Vec<wire::RoomChartPoint> = page
+        let today = b.door.today();
+        let first = self.period.first_day(&today);
+        let shown: Vec<&reads::ReadingRow> = page
             .rows
             .iter()
-            .rev()
-            .enumerate()
-            .map(|(idx, r)| {
-                let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
-                let x = centraid_vault::time::recurrence::parse_instant_ms(&r.at)
-                    .zip(page.rows.last().and_then(|row| {
-                        centraid_vault::time::recurrence::parse_instant_ms(&row.at)
-                    }))
-                    .map_or(idx as f64, |(instant, first)| {
-                        (instant - first) as f64 / 86_400_000.0
-                    });
-                wire::RoomChartPoint {
-                    id: format!("reading:{}", r.id),
-                    x,
-                    y: r.value,
-                    y_low: r.value2.unwrap_or(0.0),
-                    y_high: if r.value2.is_some() { r.value } else { 0.0 },
-                    x_label: crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
-                    y_label: formatted.clone(),
-                    a11y_label: format!(
-                        "{}: {formatted}",
-                        crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
-                    ),
-                }
-            })
+            .filter(|r| r.at.get(..10).is_some_and(|day| day >= first.as_str()))
             .collect();
-        let chart_sel = blocks::canvas(&mut b.sel, "chart/vitals", "chart:vitals");
         let mlabel = metric_label(&metric);
-        let series = if points.is_empty() {
-            Vec::new()
-        } else {
-            vec![wire::RoomChartSeries {
-                id: metric.clone(),
-                label: mlabel.clone(),
-                hue_key: "app.health".to_owned(),
-                mark: wire::RoomChartMark::Point as i32,
-                stack: String::new(),
-                points: points.clone(),
-            }]
-        };
-        blocks_out.push(blocks::chart(wire::RoomChart {
-            selector_id: chart_sel,
-            summary: fill(&words::vitals_chart_summary(EN), &[("metric", &mlabel)]),
-            series,
-            x_ticks: points
-                .iter()
-                .map(|p| wire::RoomChartTick {
-                    at: p.x,
-                    label: p.x_label.clone(),
-                })
-                .collect(),
-            y_ticks: Vec::new(),
-            rules: Vec::new(),
-            readout_point_id: self.readout_point_id.clone(),
-            empty_sentence: fill(&words::vitals_chart_empty(EN), &[("metric", &mlabel)]),
-            bare: false,
-            compact: false,
-        }));
-
         if page.rows.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
@@ -3400,8 +3381,92 @@ impl RoomScreen for VitalsRoom {
                 )),
             ));
         } else {
-            let rows: Vec<wire::RoomBlock> = page
-                .rows
+            blocks_out.push(blocks::choice_block(blocks::choice(
+                &mut b.sel,
+                "choice/period",
+                "",
+                wire::RoomChoiceStyle::Segmented,
+                false,
+                Period::ALL
+                    .iter()
+                    .map(|(period, id)| blocks::option(id, &period.label(), *period == self.period))
+                    .collect(),
+                "vital:range",
+            )));
+        }
+        if shown.is_empty() && !page.rows.is_empty() {
+            blocks_out.push(blocks::empty(
+                glyph("Activity", "app.health"),
+                &words::period_empty(EN),
+                &self.period.caption(&today),
+                None,
+            ));
+        }
+        if !shown.is_empty() {
+            let points: Vec<wire::RoomChartPoint> = shown
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(idx, r)| {
+                    let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
+                    let x = centraid_vault::time::recurrence::parse_instant_ms(&r.at)
+                        .zip(shown.last().and_then(|row| {
+                            centraid_vault::time::recurrence::parse_instant_ms(&row.at)
+                        }))
+                        .map_or(idx as f64, |(instant, first)| {
+                            (instant - first) as f64 / 86_400_000.0
+                        });
+                    wire::RoomChartPoint {
+                        id: format!("reading:{}", r.id),
+                        x,
+                        y: r.value,
+                        y_low: r.value2.unwrap_or(0.0),
+                        y_high: if r.value2.is_some() { r.value } else { 0.0 },
+                        x_label: crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
+                        y_label: formatted.clone(),
+                        a11y_label: format!(
+                            "{}: {formatted}",
+                            crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
+                        ),
+                    }
+                })
+                .collect();
+            let chart_sel = blocks::canvas(&mut b.sel, "chart/vitals", "chart:vitals");
+            blocks_out.push(blocks::chart(wire::RoomChart {
+                selector_id: chart_sel,
+                summary: fill(&words::vitals_chart_summary(EN), &[("metric", &mlabel)]),
+                series: vec![wire::RoomChartSeries {
+                    id: metric.clone(),
+                    label: mlabel.clone(),
+                    hue_key: "app.health".to_owned(),
+                    mark: wire::RoomChartMark::Point as i32,
+                    stack: String::new(),
+                    points: points.clone(),
+                }],
+                x_ticks: if points.len() > 1 {
+                    [points.first(), points.last()]
+                        .into_iter()
+                        .flatten()
+                        .map(|p| wire::RoomChartTick {
+                            at: p.x,
+                            label: p.x_label.clone(),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                y_ticks: Vec::new(),
+                rules: Vec::new(),
+                readout_point_id: if points.iter().any(|p| p.id == self.readout_point_id) {
+                    self.readout_point_id.clone()
+                } else {
+                    points.last().map(|p| p.id.clone()).unwrap_or_default()
+                },
+                empty_sentence: fill(&words::vitals_chart_empty(EN), &[("metric", &mlabel)]),
+                bare: false,
+                compact: false,
+            }));
+            let rows: Vec<wire::RoomBlock> = shown
                 .iter()
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
@@ -3429,7 +3494,7 @@ impl RoomScreen for VitalsRoom {
                 })
                 .collect();
             let mut section = blocks::section(&mut b.sel, "section/readings", &mlabel).blocks(rows);
-            if page.next.is_some() {
+            if page.next.is_some() && shown.len() == page.rows.len() {
                 section = section.next_page(&mut b.sel, "section/readings/next");
             }
             blocks_out.push(section.into_block());
@@ -3459,6 +3524,14 @@ impl RoomScreen for VitalsRoom {
                 if let Input::Option(code) = input {
                     self.selected_metric = Some(code.clone());
                     self.loaded = 0;
+                    self.readout_point_id.clear();
+                }
+            }
+            "vital:range" => {
+                if let Input::Option(value) = input
+                    && let Some((period, _)) = Period::ALL.iter().find(|(_, id)| id == value)
+                {
+                    self.period = *period;
                     self.readout_point_id.clear();
                 }
             }

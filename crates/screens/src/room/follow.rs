@@ -283,7 +283,11 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
             } else {
                 with_store(words::follow_row(EN))
             },
-            tag("enrol"),
+            if system == "health" {
+                Handler::Open(super::health::CONNECT.to_owned())
+            } else {
+                tag("enrol")
+            },
         );
         row.secondary = if system == "health" && !b.door.reminders_source() {
             words::follow_meta_health_connect(EN)

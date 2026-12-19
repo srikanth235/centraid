@@ -719,6 +719,7 @@ fn health_resumes_from_the_cursor_the_origin_holds_and_never_asks_in_a_pass() {
     let mut shell = Shell::new(&handle);
     shell.open("health");
     shell.tap("Connect Health");
+    shell.tap_id("connect/primary");
     let first = shell.pump().remove(0);
     assert!(
         read_of(&first).ask_permission && read_of(&first).cursor.is_empty(),
@@ -761,6 +762,7 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     let mut shell = Shell::new(&handle);
     shell.open("health");
     shell.tap("Connect Health");
+    shell.tap_id("connect/primary");
     let ask = shell.pump().remove(0);
     let done = shell.answer(
         &ask,

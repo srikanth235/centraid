@@ -46,7 +46,7 @@ public enum CentraidCatalog {
         CentraidAppMeta(id: "calendar", name: "Calendar", desc: "Your events and invites.", iconKey: "Calendar", colorKey: "forest"),
         CentraidAppMeta(id: "reminders", name: "Reminders", desc: "Your tasks and lists.", iconKey: "Todo", colorKey: "pine"),
         CentraidAppMeta(id: "money", name: "Money", desc: "Spending, targets and cash flow.", iconKey: "Coin", colorKey: "indigo"),
-        CentraidAppMeta(id: "health", name: "Health", desc: "Daily totals and workouts from your phone.", iconKey: "Activity", colorKey: "olive"),
+        CentraidAppMeta(id: "health", name: "Health", desc: "Daily totals and workouts from your phone.", iconKey: "HeartFilled", colorKey: "olive"),
     ]
 
     /// By id, for the header that names one app.
