@@ -236,4 +236,22 @@ final class ChatShellTests: XCTestCase {
         await fulfillment(of: [failed], timeout: 2)
         XCTAssertFalse(dictation.listening)
     }
+
+    func testAFieldDrawnAgainResumesAfterTheCoresCountAndASentDraftIsClearedInOrder() {
+        var sync = RoomTextSync()
+        XCTAssertEqual(ChatDraft.appear(remote: "half a thought", acceptedSeq: 9, sync: &sync), "half a thought")
+        XCTAssertEqual(sync.nextSeq(), 10)
+
+        XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", sync: &sync), 11)
+        XCTAssertNil(ChatDraft.afterSend(draft: "", sync: &sync))
+        XCTAssertFalse(sync.shouldAdopt(remoteValue: "old", acceptedSeq: 10, localText: ""))
+        XCTAssertTrue(sync.shouldAdopt(remoteValue: "next", acceptedSeq: 11, localText: ""))
+    }
+
+    func testASetupCardDrawsAChoiceSideBySideAndLowStorageAsOneOutlinedKey() {
+        XCTAssertEqual(ChatSetupKeys.of(phase: .askMobileData, actions: 2), .choice)
+        XCTAssertEqual(ChatSetupKeys.of(phase: .askMobileData, actions: 1), .stacked)
+        XCTAssertEqual(ChatSetupKeys.of(phase: .lowStorage, actions: 1), .outlinedOnly)
+        XCTAssertEqual(ChatSetupKeys.of(phase: .offer, actions: 2), .stacked)
+    }
 }

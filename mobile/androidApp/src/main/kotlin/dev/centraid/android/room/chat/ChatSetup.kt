@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -42,10 +43,21 @@ internal fun setupShowsProgressActions(phase: RoomChatPhase): Boolean =
         phase == RoomChatPhase.ROOM_CHAT_PHASE_PAUSED ||
         phase == RoomChatPhase.ROOM_CHAT_PHASE_WAITING_WIFI
 
+/** How a setup card draws its keys: a choice of two sits side by side, one outlined key stands alone. */
+internal enum class SetupKeys { STACKED, CHOICE, OUTLINED_ONLY }
+
+internal fun setupKeys(phase: RoomChatPhase, actions: Int): SetupKeys = when {
+    phase == RoomChatPhase.ROOM_CHAT_PHASE_ASK_MOBILE_DATA && actions == 2 -> SetupKeys.CHOICE
+    phase == RoomChatPhase.ROOM_CHAT_PHASE_LOW_STORAGE -> SetupKeys.OUTLINED_ONLY
+    else -> SetupKeys.STACKED
+}
+
 /** The model's lifecycle as a card over the disabled composer; the greeting stays above it. */
 @Composable
 internal fun ChatSetupCard(setup: RoomChatSetup, onTap: (String) -> Unit) {
     val progressive = setupShowsProgressActions(setup.phase)
+    val keys = setupKeys(setup.phase, setup.actions.size)
+    val roomy = LocalDensity.current.fontScale > 1.3f
     Column(
         Modifier
             .fillMaxWidth()
@@ -59,6 +71,9 @@ internal fun ChatSetupCard(setup: RoomChatSetup, onTap: (String) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (setup.phase == RoomChatPhase.ROOM_CHAT_PHASE_CHECKING) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = Surface.meta, strokeWidth = 2.dp)
+            }
+            if (setup.phase == RoomChatPhase.ROOM_CHAT_PHASE_LOW_STORAGE) {
+                CentraidIcon(iconKey = "AlertCircle", tint = StateColor.Amber.text, size = 20.dp)
             }
             Text(
                 setup.title,
@@ -88,14 +103,27 @@ internal fun ChatSetupCard(setup: RoomChatSetup, onTap: (String) -> Unit) {
         }
         if (setup.body.isNotEmpty()) Text(setup.body, color = Surface.meta, fontSize = 15.sp, lineHeight = 21.sp)
         if (setup.note.isNotEmpty()) Text(setup.note, color = Surface.meta, fontSize = 13.sp, lineHeight = 18.sp)
-        setup.actions.forEachIndexed { index, action ->
-            SetupKey(action, filled = index == 0 && !progressive, outlined = index == 0 && progressive, onTap = onTap)
+        if (keys == SetupKeys.CHOICE && !roomy) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                setup.actions.forEachIndexed { index, action ->
+                    SetupKey(action, filled = index == 0, outlined = index != 0, onTap = onTap, modifier = Modifier.weight(1f))
+                }
+            }
+        } else {
+            setup.actions.forEachIndexed { index, action ->
+                val outlined = when (keys) {
+                    SetupKeys.CHOICE -> index != 0
+                    SetupKeys.OUTLINED_ONLY -> index == 0
+                    SetupKeys.STACKED -> index == 0 && progressive
+                }
+                SetupKey(action, filled = index == 0 && !outlined && !progressive, outlined = outlined || (index == 0 && progressive), onTap = onTap)
+            }
         }
     }
 }
 
 @Composable
-private fun SetupKey(action: RoomAction, filled: Boolean, outlined: Boolean, onTap: (String) -> Unit) {
+private fun SetupKey(action: RoomAction, filled: Boolean, outlined: Boolean, onTap: (String) -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
     val shell = appAccent("")
     Text(
         action.label,
@@ -108,8 +136,7 @@ private fun SetupKey(action: RoomAction, filled: Boolean, outlined: Boolean, onT
         fontSize = 16.sp,
         fontWeight = if (filled || outlined) FontWeight.SemiBold else FontWeight.Medium,
         textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .heightIn(min = CHAT_TARGET)
             .wrapContentHeight(Alignment.CenterVertically)
             .then(
