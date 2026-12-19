@@ -336,6 +336,13 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     assert_eq!(setup.phase(), wire::RoomChatPhase::AskMobileData);
     assert_eq!(setup.title, "Use mobile data?");
     assert!(!setup.size_label.is_empty());
+    assert_eq!(
+        setup.body,
+        format!(
+            "The model is {}. Downloading it now uses that much of your mobile data.",
+            setup.size_label
+        )
+    );
 
     let now = action(&setup.actions, "Download now").selector_id.clone();
     let started = phone.tap(asked.instance, &now);
@@ -798,7 +805,9 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
         "{}",
         setup.body
     );
-    assert!(!setup.size_label.is_empty());
+    assert!(setup.size_label.is_empty());
+    assert!(setup.body.contains("The new one is "), "{}", setup.body);
+    assert!(setup.body.contains("MB;"), "{}", setup.body);
     action(&setup.actions, "Download on Wi\u{2011}Fi");
     action(&setup.actions, "Use mobile data instead");
 }
@@ -1890,4 +1899,42 @@ fn a_reopened_source_card_says_when_a_task_is_due_and_when_an_event_is() {
         items[0].meta
     );
     assert_eq!(items[1].meta, "");
+}
+
+#[test]
+fn a_reopened_answer_draws_bullets_a_table_and_code_with_a_copy_key() {
+    use crate::room_support::{command, open};
+    let phone = phone(false);
+    let text = "The biggest items were:\n- Cafe Lume, 86.40 USD\n- Noma Bar, 74.00 USD\n\n| Week | Spent | Visits |\n| --- | --- | --- |\n| 3 - 9 Nov | 98.20 USD | 4 |\n| 10 - 16 Nov | 211.40 USD | 7 |\n\n```\ngit pull\ncargo build --release\n```";
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Show it"},"answer":{"outcome":"answered","text":text}}}),
+        "rich",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let parts = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .parts;
+    let table = parts
+        .iter()
+        .find(|part| !part.rows.is_empty())
+        .expect("a table");
+    assert_eq!(table.rows.len(), 3, "the header and two rows");
+    assert_eq!(table.rows[1].cells, ["3 - 9 Nov", "98.20 USD", "4"]);
+    let code = parts
+        .iter()
+        .find(|part| !part.code.is_empty())
+        .expect("code");
+    assert_eq!(code.code, "git pull\ncargo build --release");
+    assert_eq!(code.copy_code.as_ref().unwrap().label, "Copy code");
+    let bullets = parts
+        .iter()
+        .flat_map(|part| &part.prose)
+        .filter(|line| line.kind() == wire::RoomRichLineKind::Bullet)
+        .count();
+    assert_eq!(bullets, 2);
 }
