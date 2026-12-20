@@ -23,6 +23,8 @@
 //! that shows no other public function returns a `Connection`.
 
 use std::cell::{Cell, Ref, RefCell};
+pub mod protection;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -174,6 +176,7 @@ pub(crate) fn apply_db_key_sqlite(
     let Some(key) = key else {
         return Ok(());
     };
+    connection.query_row("PRAGMA cipher_version", [], |_| Ok(()))?;
     let mut hex_key = format_raw_hex_key(key);
     let result = connection.pragma_update(None, "key", &hex_key);
     hex_key.zeroize();
@@ -536,6 +539,8 @@ impl Vault {
         db_key: Option<[u8; 32]>,
     ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let mounted = protection::key_for(&path)?;
+        let db_key = db_key.or_else(|| mounted.as_ref().map(|key| key.0));
         if path.exists() {
             return Err(VaultError::Invariant {
                 context: format!("{} already exists; open it instead", path.display()),
@@ -615,6 +620,9 @@ impl Vault {
         clock: Box<dyn Clock>,
         ids: Box<dyn Ids>,
     ) -> Result<Self> {
+        if protection::key_for(path.as_ref())?.is_some() {
+            return Self::create_with(path, clock, ids);
+        }
         struct TemplateSnapshot {
             vault_bytes: Vec<u8>,
             index_bytes: Vec<u8>,
@@ -711,6 +719,8 @@ impl Vault {
         db_key: Option<[u8; 32]>,
     ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let mounted = protection::key_for(&path)?;
+        let db_key = db_key.or_else(|| mounted.as_ref().map(|key| key.0));
         if !Founding::is_under_way(&path) {
             remove_founding_leftovers(&founding_path(&path));
         }
@@ -803,6 +813,7 @@ impl Vault {
             &path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        protection::unlock_reader(&connection, &path)?;
         let application_id: i64 = connection
             .query_row("PRAGMA application_id", [], |row| row.get(0))
             .map_err(VaultError::from)?;

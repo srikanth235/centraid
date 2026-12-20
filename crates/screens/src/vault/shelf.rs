@@ -166,9 +166,16 @@ pub struct Shelf {
     secrets: VaultSecrets,
     front: OnceLock<Front>,
     inner: Mutex<Inner>,
+    protection: OnceLock<centraid_vault::file::protection::Protection>,
 }
 
 impl Shelf {
+    pub(super) fn protect(&self, value: &str) -> Option<()> {
+        let bytes = zeroize::Zeroizing::new(files::unhex(value)?);
+        let guard = Core::protect_shelf(self.dir()?, bytes.as_slice().try_into().ok()?).ok()?;
+        self.protection.set(guard).ok()
+    }
+
     /// A shelf over `secrets`, bound to nothing: [`Self::bind`] ties it to the
     /// core that fronts it.
     #[must_use]
@@ -178,6 +185,7 @@ impl Shelf {
             secrets: secrets.clone(),
             front: OnceLock::new(),
             inner: Mutex::new(Inner::default()),
+            protection: OnceLock::new(),
         })
     }
 
@@ -298,7 +306,7 @@ impl Shelf {
             });
             let Some((vault_id, name)) = named else {
                 // A DAMAGED FILE IS THE MEMBER'S DATA (#1214, S-1), kept for the restore over it.
-                if marker.is_some() && !damaged(&file) {
+                if marker.is_some() && centraid_vault::Vault::open(&file).is_ok() {
                     files::delete_vault(&front.dir, &file);
                     writes.extend(self.released(marker.as_ref()));
                 }
@@ -1448,13 +1456,6 @@ fn identify(core: &Handle) -> Option<(String, String)> {
 /// Close a core and fold its log into the file, so what is on disk is the whole
 /// vault and a directory about to be deleted or a file about to be reopened has
 /// no other connection open on it.
-fn damaged(file: &Path) -> bool {
-    matches!(
-        centraid_vault::Vault::open(file),
-        Err(centraid_vault::VaultError::Damaged { .. })
-    )
-}
-
 fn shut(core: &Handle) {
     core.close();
     let _ = core.close_file();

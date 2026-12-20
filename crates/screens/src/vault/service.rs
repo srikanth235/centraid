@@ -8,7 +8,7 @@
 //! step waiting for the shell's answer to the last:
 //!
 //! 1. read every secret the phone keeps (skipped when a screen already did);
-//! 2. a debug build's demo seed is stored where a real seed lives;
+//! 2. mount mobile storage with its device-only secret, then a debug build's demo seed is stored where a real seed lives;
 //! 3. [`Shelf::survey`] asks each vault file which vault it is, and answers the
 //!    writes the launch owes (the index a found recorded only in its marker);
 //! 4. [`Shelf::open_all`] opens every vault, keyed when it can be.
@@ -73,6 +73,7 @@ enum Launch {
 enum Then {
     /// The cache is read: the demo seed, then the survey.
     AfterRead,
+    Protect,
     /// The demo seed is stored: survey.
     Survey,
     /// The survey writes are complete.
@@ -80,6 +81,8 @@ enum Then {
     /// Nothing follows: a settle's or a command's writes.
     Nothing,
 }
+
+const STORAGE_KEY: &str = "sqlcipher-root-v1";
 
 struct Service {
     shelf: Arc<Shelf>,
@@ -110,6 +113,40 @@ impl Service {
         match then {
             Then::AfterRead => {
                 if !self.secrets.device_loaded() {
+                    self.launch = Launch::Idle;
+                    return Vec::new();
+                }
+                if cfg!(any(target_os = "android", target_os = "ios"))
+                    && self.secrets.device_value(STORAGE_KEY).is_none()
+                {
+                    use rand::RngCore;
+                    if !self
+                        .shelf
+                        .dir()
+                        .is_some_and(centraid_vault::file::protection::Protection::can_initialize)
+                    {
+                        self.launch = Launch::Idle;
+                        return Vec::new();
+                    }
+                    let mut bytes = zeroize::Zeroizing::new([0; 32]);
+                    rand::rng().fill_bytes(bytes.as_mut());
+                    let value = zeroize::Zeroizing::new(super::files::hex(bytes.as_ref()));
+                    return self.send(
+                        vec![VaultSecrets::device_set(STORAGE_KEY, &value)],
+                        Then::Protect,
+                        ctx,
+                    );
+                }
+                self.proceed(Then::Protect, ctx)
+            }
+            Then::Protect => {
+                if cfg!(any(target_os = "android", target_os = "ios"))
+                    && self
+                        .secrets
+                        .device_value(STORAGE_KEY)
+                        .and_then(|v| self.shelf.protect(&zeroize::Zeroizing::new(v)))
+                        .is_none()
+                {
                     self.launch = Launch::Idle;
                     return Vec::new();
                 }

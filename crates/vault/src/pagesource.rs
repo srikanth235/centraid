@@ -82,7 +82,11 @@ impl PinnedPages {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        crate::file::apply_db_key_sqlite(&connection, db_key)?;
+        if db_key.is_some() {
+            crate::file::apply_db_key_sqlite(&connection, db_key)?;
+        } else {
+            crate::file::protection::unlock_reader(&connection, path)?;
+        }
         #[cfg(feature = "backup-test-support")]
         let connection = {
             let mut connection = connection;

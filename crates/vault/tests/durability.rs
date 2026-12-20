@@ -805,3 +805,71 @@ fn wal_fold_checkpoint_and_reopen_keep_all_committed_rows() {
     assert_eq!(title, "WAL Fold Survival");
     reopened.finish().expect("closes");
 }
+
+#[test]
+fn protected_shelf_migrates_and_reopens_without_plain_databases() {
+    use centraid_vault::{backup::state::DeviceState, file::protection::Protection};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let path = home.join("vault.db");
+    let vault = Vault::create(&path).unwrap();
+    vault.found("Orchids", "Me").unwrap();
+    vault.close().unwrap();
+    let state = DeviceState::open_beside(&path).unwrap();
+    state.set_exclude_videos(true).unwrap();
+    drop(state);
+    let mount = Protection::mount(dir.path(), [41; 32]).unwrap();
+    let vault = Vault::open(&path).unwrap();
+    let state = DeviceState::open_beside(&path).unwrap();
+    assert!(state.exclude_videos().unwrap());
+    let mut pinned = PinnedPages::begin(&path).unwrap();
+    assert!(pinned.range(0).is_ok());
+    drop(pinned);
+    drop(state);
+    vault.close().unwrap();
+    for file in [&path, &index_file_for(&path), &DeviceState::path_for(&path)] {
+        let bytes = std::fs::read(file).unwrap();
+        assert!(!bytes.starts_with(b"SQLite format 3"), "{}", file.display());
+        assert!(!bytes.windows(7).any(|s| s == b"Orchids"));
+        let plain = rusqlite::Connection::open(file).unwrap();
+        assert!(
+            plain
+                .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+                .is_err()
+        );
+    }
+    drop(mount);
+    assert!(Vault::open(&path).is_err());
+    assert!(Protection::mount(dir.path(), [42; 32]).is_err());
+    let _mount = Protection::mount(dir.path(), [41; 32]).unwrap();
+    let vault = Vault::open(&path).unwrap();
+    vault
+        .read(|c| {
+            assert_eq!(
+                c.query_row("SELECT name FROM vault", [], |r| r.get::<_, String>(0))?,
+                "Orchids"
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn interrupted_migration_only_resumes_with_the_original_secret() {
+    use centraid_vault::file::protection::Protection;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let path = home.join("vault.db");
+    Vault::create(&path).unwrap().close().unwrap();
+    let obstacle = path.with_extension("state.db");
+    std::fs::write(&obstacle, b"short").unwrap();
+    assert!(Protection::mount(dir.path(), [1; 32]).is_err());
+    assert!(!Protection::can_initialize(dir.path()));
+    assert!(Vault::open(&path).is_err());
+    std::fs::remove_file(obstacle).unwrap();
+    assert!(Protection::mount(dir.path(), [2; 32]).is_err());
+    let _mount = Protection::mount(dir.path(), [1; 32]).unwrap();
+    Vault::open(path).unwrap().close().unwrap();
+}

@@ -1481,6 +1481,7 @@ impl Scan<'_> {
             u32::try_from(ledger.blob_status().map_err(plane_error)?.tiers[0].total)
                 .unwrap_or(u32::MAX);
         ledger.mark_restore_sources().map_err(plane_error)?;
+        let reencoded = centraid_vault::file::protection::protect_restored(&staged.file, kept)?;
         centraid_vault::backup::restore::discard_index_file(kept)
             .map_err(|error| restore_error(error, staged.index))?;
         let restored_index = staged.file.with_extension("index.db");
@@ -1503,8 +1504,10 @@ impl Scan<'_> {
         .and_then(|parent| parent.sync_all())
         .map_err(|error| plane_error(error.into()))?;
         super::swap::placed(kept)?;
-        if let Err(error) =
-            centraid_vault::backup::snapshot::record_restored_disk_mark(kept, &ledger)
+        // SQLCipher export changes the layout. Keep the mark invalid until a full range read.
+        if !reencoded
+            && let Err(error) =
+                centraid_vault::backup::snapshot::record_restored_disk_mark(kept, &ledger)
         {
             tracing::warn!(%error,"restored vault will verify its physical ranges again");
         }

@@ -508,7 +508,10 @@ impl Core {
             recover_shelf(&shelf.dir);
         }
         Self::recover_replacement(&path)?;
-        if !without_vault && let Some(shelf) = shelf_config.as_ref() {
+        if !without_vault
+            && let Some(shelf) = shelf_config.as_ref()
+            && centraid_vault::file::protection::Protection::can_initialize(&shelf.dir)
+        {
             refuse_a_damaged_shelf(&shelf.dir)?;
         }
         let founded = path.exists();
@@ -614,6 +617,16 @@ impl Core {
     /// while this refuses.
     pub fn recover_replacement(vault_file: &std::path::Path) -> Result<()> {
         crate::phone::swap::recover_at_launch(vault_file)
+    }
+
+    /// Encrypted shelves can only be checked after the device store has answered.
+    pub fn protect_shelf(
+        dir: &std::path::Path,
+        key: [u8; 32],
+    ) -> Result<centraid_vault::file::protection::Protection> {
+        let guard = centraid_vault::file::protection::Protection::mount(dir, key)?;
+        refuse_a_damaged_shelf(dir)?;
+        Ok(guard)
     }
 
     /// Open (or create) the file and put the content store beside it.

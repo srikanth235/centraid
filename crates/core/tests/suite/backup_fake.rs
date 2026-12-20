@@ -386,3 +386,29 @@ fn moved_on_over_a_directory_that_already_holds_a_backup_claims_the_vault() {
         .writer_epoch;
     assert_eq!(epoch, 2, "another phone took the next writer epoch");
 }
+
+#[test]
+fn protected_phone_restores_under_a_different_device_key() {
+    use centraid_vault::file::protection::Protection;
+    let _guard = backup_memory_lock();
+    let runtime = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let gateway = fake(&runtime, data.path(), Condition::Healthy);
+    let source = tempfile::tempdir().unwrap();
+    let _first = Protection::mount(source.path(), [1; 32]).unwrap();
+    let phone = phone(&source.path().join("original"));
+    pair_with(&phone, &gateway.mint_pairing().0.to_json());
+    note(&phone, "Orchids");
+    note(&phone, "Tides");
+    let target = tempfile::tempdir().unwrap();
+    let _second = Protection::mount(target.path(), [2; 32]).unwrap();
+    let result = restore_from(target.path(), &gateway);
+    assert_eq!(result.vaults.len(), 1);
+    let file = Path::new(&result.vaults[0].path);
+    assert!(!std::fs::read(file).unwrap().starts_with(b"SQLite format 3"));
+    let vault = centraid_vault::Vault::open(file).unwrap();
+    let titles = vault
+        .read(|c| Ok(centraid_vault::testdoor::note_titles(c)))
+        .unwrap();
+    assert_eq!(titles, ["Orchids", "Tides"]);
+}

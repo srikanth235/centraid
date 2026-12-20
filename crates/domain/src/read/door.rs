@@ -159,9 +159,10 @@ impl Reader {
     /// What SQLite refuses.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut connection = Connection::open_with_flags(
-            path,
+            path.as_ref(),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        centraid_vault::file::protection::unlock_reader(&connection, path.as_ref())?;
         connection
             .set_prepared_statement_cache_capacity(crate::READS.len().saturating_add(32).max(128));
         connection.pragma_update(None, "query_only", "ON")?;
