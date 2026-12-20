@@ -6,8 +6,8 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
 use crate::ast::{
-    AggFunc, ArithExpr, ArithOp, BoolExpr, CmpOp, DoStep, DoValue, PredValue, RefTarget,
-    ScalarExpr, SelectItem, SelectStmt, SortDir, Statement, TableSelect,
+    AggFunc, ArithOp, BoolExpr, CmpOp, DoStep, DoValue, EvalExpr, EvalProgram, PredValue,
+    RefTarget, SelectItem, SelectStmt, SortDir, Statement, TableSelect,
 };
 use crate::escape;
 use crate::exec::{
@@ -18,7 +18,7 @@ use crate::gbnf::compile_gbnf;
 use crate::ground::{AmbiguousGroup, CeixHit, ScreenFocus};
 use crate::lex::LexedTurn;
 use crate::manifest::{CatalogManifest, FieldType};
-use crate::math::Decimal;
+use crate::math::{Decimal, DimUnit, Quantity};
 use crate::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
 };
@@ -28,7 +28,7 @@ use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
 use crate::schema::{AssistSchema, TableDef};
 use crate::state::{EntityHandle, Proposal, SessionState, TurnTrace, WorkingSet};
 use crate::temporal::{
-    EvaluatedTemporal, IntervalSpec, TemporalSpec, apply_interval_shift, weekday_name_of,
+    EvaluatedTemporal, HolidayKind, IntervalSpec, TemporalSpec, apply_interval_shift,
 };
 
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
@@ -180,6 +180,16 @@ pub trait VaultDoor: Send + Sync {
 
     fn read_scalar_time(&self, _kind: &str, _id: &str) -> Option<String> {
         None
+    }
+
+    fn eval_binding(
+        &self,
+        _query: &QueryCall,
+        _select_col: Option<&str>,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Result<Option<(Quantity, String)>, String> {
+        Ok(None)
     }
 }
 
@@ -338,9 +348,13 @@ impl TurnEngine {
             && vision.is_none()
             && state.ocr_retention.is_empty()
             && state.pending_proposal.is_none()
-            && let Some(scalar) = crate::parse::calculation(user_text)
+            && let Some(expr) = crate::parse::calculation(user_text)
         {
-            let stmt = Statement::Select(SelectStmt::Scalar(scalar.clone()));
+            let prog = EvalProgram {
+                bindings: Vec::new(),
+                expr,
+            };
+            let stmt = Statement::Eval(prog.clone());
             let numbers = LexedTurn::extract(user_text, &[], None);
             if validate_statement(&stmt, &self.schema).is_ok()
                 && check_number_provenance(&stmt, &numbers).is_none()
@@ -349,8 +363,9 @@ impl TurnEngine {
                 state.prev_stmt.clone_from(&trace.selected_ir);
                 trace.guard_status = Some("calculation".to_owned());
                 let mut executed = None;
-                let outcome = Self::run_scalar(
-                    &scalar,
+                let outcome = self.run_eval_program(
+                    &prog,
+                    user_text,
                     &resolve_now(None, tz),
                     None,
                     door,
@@ -489,6 +504,24 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
+        if matches!(stmt, Statement::Do(_))
+            && !is_compose_request(user_text)
+            && is_external_send_request(user_text)
+        {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("external_send_boundary".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
         if let Some(msg) = check_number_provenance(&stmt, &lexed) {
             trace.selected_ir = Some(stmt.to_string());
             trace.guard_status = Some("number_provenance".to_owned());
@@ -511,7 +544,26 @@ impl TurnEngine {
         let mut executed_query = None;
 
         let outcome = match stmt {
-            Statement::Open(id) => self.handle_open(&id),
+            Statement::Open(id) => {
+                if id == "locker.wall"
+                    && classify_locker_secret_request(user_text).is_none()
+                    && prob.is_some_and(|p| p < LOW_MARGIN_SCALAR_PROB)
+                {
+                    trace.guard_status = Some("low_margin_open".to_owned());
+                    self.run_chat(
+                        model,
+                        door,
+                        state,
+                        user_text,
+                        &hits,
+                        vision,
+                        cancel.clone(),
+                        on_event,
+                    )?
+                } else {
+                    self.handle_open(&id)
+                }
+            }
             Statement::More => {
                 if let Some(set) = active_page_set(state) {
                     let set_handle = set.handle.clone();
@@ -565,8 +617,18 @@ impl TurnEngine {
             Statement::Chat => self.run_chat(
                 model, door, state, user_text, &hits, vision, cancel, on_event,
             )?,
-            Statement::Select(SelectStmt::Scalar(scalar)) => Self::run_scalar(
-                &scalar,
+            Statement::Select(SelectStmt::FreeAt(t)) => Self::run_free_at(
+                &t,
+                &now,
+                door,
+                state,
+                tz,
+                &mut guard_status,
+                &mut executed_query,
+            ),
+            Statement::Eval(prog) => self.run_eval_program(
+                &prog,
+                user_text,
                 &now,
                 prob,
                 door,
@@ -1097,8 +1159,92 @@ impl TurnEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_scalar(
-        scalar: &ScalarExpr,
+    fn run_free_at(
+        t: &str,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
+    ) -> TurnOutcome {
+        match eval_temporal_zoned(t, now) {
+            Ok(eval) => {
+                let (filter_val, window_label) = match &eval {
+                    EvaluatedTemporal::Instant(s) => {
+                        let end = s
+                            .parse::<jiff::civil::DateTime>()
+                            .ok()
+                            .and_then(|dt| dt.checked_add(jiff::Span::new().minutes(1)).ok())
+                            .map(|dt| dt.strftime("%Y-%m-%dT%H:%M").to_string())
+                            .unwrap_or_else(|| s.clone());
+                        (format!("{s}..{end}"), s.clone())
+                    }
+                    EvaluatedTemporal::DateTimeRange { start, end }
+                    | EvaluatedTemporal::DateRange { start, end } => {
+                        (format!("{start}..{end}"), format!("{start} – {end}"))
+                    }
+                    EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => {
+                        (d.clone(), d.clone())
+                    }
+                };
+                let mut filters = BTreeMap::new();
+                filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
+                let query = QueryCall {
+                    kind: "event".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters,
+                    aggregate: None,
+                    page: Some(CARD_CAP as u32),
+                };
+                *executed_query = Some(format!("free_at({filter_val})"));
+                match door.execute_scoped_query(&query, state, tz) {
+                    Ok(res) => {
+                        let header = format!("Schedule · {window_label}");
+                        let body = if res.cards.is_empty() {
+                            "Yes, you're free then.".to_owned()
+                        } else {
+                            let conflicts: Vec<String> = res
+                                .cards
+                                .iter()
+                                .take(CARD_CAP)
+                                .map(summarize_card)
+                                .collect();
+                            format!("No, you're busy then: {}.", conflicts.join(", "))
+                        };
+                        TurnOutcome::Answered {
+                            text: format!("{header}\n\n{body}"),
+                            cards: res.cards,
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                    Err(detail) => TurnOutcome::Refused {
+                        reason: "query_failed".to_owned(),
+                        detail,
+                    },
+                }
+            }
+            Err(e) => {
+                *guard_status = Some("temporal_parse_error".to_owned());
+                TurnOutcome::Answered {
+                    text: format!("I couldn't resolve that time ({e})."),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_eval_program(
+        &self,
+        prog: &EvalProgram,
+        user_text: &str,
         now: &Zoned,
         prob: Option<f32>,
         door: &dyn VaultDoor,
@@ -1107,7 +1253,8 @@ impl TurnEngine {
         guard_status: &mut Option<String>,
         executed_query: &mut Option<String>,
     ) -> TurnOutcome {
-        if matches!(scalar, ScalarExpr::Weekday(_) | ScalarExpr::Percent { .. })
+        if prog.bindings.is_empty()
+            && eval_expr_needs_scalar_guard(&prog.expr)
             && prob.is_some_and(|p| p < LOW_MARGIN_SCALAR_PROB)
         {
             *guard_status = Some("low_margin_scalar".to_owned());
@@ -1119,175 +1266,150 @@ impl TurnEngine {
                 pending: None,
             };
         }
-        match scalar {
-            ScalarExpr::Percent { part, whole } => match (eval_arith(part), eval_arith(whole)) {
-                (Some(p), Some(w)) => match p.percent_of(w) {
-                    Some(res) => {
-                        let h = format!(
-                            "Calculation · {}% of {}",
-                            p.format_human(),
-                            w.format_human()
-                        );
-                        let text = format!("{h}\n\n{}", res.format_human());
-                        *executed_query = Some(format!(
-                            "percent({}, {})",
-                            p.format_human(),
-                            w.format_human()
-                        ));
-                        TurnOutcome::Answered {
-                            text,
+
+        let mut regs: Vec<Quantity> = Vec::with_capacity(prog.bindings.len());
+        let mut headers: Vec<String> = Vec::with_capacity(prog.bindings.len());
+        let mut receipts: Vec<String> = Vec::with_capacity(prog.bindings.len());
+
+        for (idx, sel) in prog.bindings.iter().enumerate() {
+            let Some(table) = self.schema.table(&sel.table) else {
+                return TurnOutcome::Refused {
+                    reason: "unknown_table".to_owned(),
+                    detail: format!("Unknown table `{}`.", sel.table),
+                };
+            };
+            let query_and_header =
+                match compile_table_select(sel, table, user_text, now, door, state) {
+                    CompiledSelect::Single(q, header) => (q, header),
+                    CompiledSelect::Error(detail) => {
+                        return TurnOutcome::Answered {
+                            text: detail,
                             cards: Vec::new(),
                             chips: Vec::new(),
                             guide: None,
                             pending: None,
-                        }
+                        };
                     }
-                    None => TurnOutcome::Answered {
-                        text: "That calculation overflowed the safe numeric range.".to_owned(),
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    },
-                },
-                _ => {
-                    *guard_status = Some("math_failed".to_owned());
-                    TurnOutcome::Answered {
-                        text: "I couldn't compute that calculation.".to_owned(),
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
+                    CompiledSelect::Compare(_, _) => {
+                        return TurnOutcome::Refused {
+                            reason: "unsupported_eval_binding".to_owned(),
+                            detail: "I couldn't evaluate a multi-branch query inside a formula."
+                                .to_owned(),
+                        };
                     }
-                }
-            },
-            ScalarExpr::Arith(expr) => match eval_arith(expr) {
-                Some(res) => {
-                    *executed_query = Some(expr.to_string());
-                    let text = format!("Calculation · {expr}\n\n{}", res.format_human());
-                    TurnOutcome::Answered {
-                        text,
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    }
-                }
-                None => {
-                    *guard_status = Some("math_failed".to_owned());
-                    TurnOutcome::Answered {
-                        text: "I couldn't compute that calculation cleanly.".to_owned(),
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    }
-                }
-            },
-            ScalarExpr::Weekday(t) => match eval_temporal_zoned(t, now) {
-                Ok(eval) => {
-                    let iso = temporal_start_str(&eval);
-                    let day_iso = iso.get(..10).unwrap_or(iso).to_owned();
-                    if let Some(wd) = weekday_name_of(&day_iso) {
-                        *executed_query = Some(format!("weekday({day_iso})"));
-                        let text = format!("Calendar · {day_iso}\n\n{day_iso} is a {wd}.");
-                        TurnOutcome::Answered {
-                            text,
-                            cards: Vec::new(),
-                            chips: Vec::new(),
-                            guide: None,
-                            pending: None,
-                        }
-                    } else {
-                        TurnOutcome::Answered {
-                            text: format!("Resolved date: {day_iso}."),
-                            cards: Vec::new(),
-                            chips: Vec::new(),
-                            guide: None,
-                            pending: None,
-                        }
-                    }
-                }
-                Err(e) => {
-                    *guard_status = Some("temporal_parse_error".to_owned());
-                    TurnOutcome::Answered {
-                        text: format!("I couldn't resolve that date ({e})."),
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    }
-                }
-            },
-            ScalarExpr::FreeAt(t) => match eval_temporal_zoned(t, now) {
-                Ok(eval) => {
-                    let target_iso = temporal_start_str(&eval).to_owned();
-                    let filter_val = match &eval {
-                        EvaluatedTemporal::Instant(s) => {
-                            let end = s
-                                .parse::<jiff::civil::DateTime>()
-                                .ok()
-                                .and_then(|dt| dt.checked_add(jiff::Span::new().minutes(1)).ok())
-                                .map(|dt| dt.strftime("%Y-%m-%dT%H:%M").to_string())
-                                .unwrap_or_else(|| s.clone());
-                            format!("{s}..{end}")
-                        }
-                        EvaluatedTemporal::DateTimeRange { start, end }
-                        | EvaluatedTemporal::DateRange { start, end } => {
-                            format!("{start}..{end}")
-                        }
-                        EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
-                    };
-                    let mut filters = BTreeMap::new();
-                    filters.insert("start".to_owned(), SlotValue::Text(filter_val));
-                    let query = QueryCall {
-                        kind: "event".to_owned(),
-                        within: None,
-                        exclude: Vec::new(),
-                        filters,
-                        aggregate: None,
-                        page: Some(CARD_CAP as u32),
-                    };
-                    *executed_query = Some(format!("free_at({target_iso})"));
-                    match door.execute_scoped_query(&query, state, tz) {
-                        Ok(res) => {
-                            let header = format!("Schedule · {target_iso}");
-                            let body = if res.cards.is_empty() {
-                                "Yes, you're free then.".to_owned()
-                            } else {
-                                let conflicts: Vec<String> = res
-                                    .cards
-                                    .iter()
-                                    .take(CARD_CAP)
-                                    .map(summarize_card)
-                                    .collect();
-                                format!("No, you're busy then: {}.", conflicts.join(", "))
-                            };
-                            TurnOutcome::Answered {
-                                text: format!("{header}\n\n{body}"),
-                                cards: res.cards,
-                                chips: Vec::new(),
-                                guide: None,
-                                pending: None,
-                            }
-                        }
-                        Err(detail) => TurnOutcome::Refused {
+                };
+            let (query, header) = query_and_header;
+            let select_col = sel.columns.iter().find_map(|c| match c {
+                SelectItem::Column(col) if col != "*" => Some(col.as_str()),
+                _ => None,
+            });
+            let bound = match door.eval_binding(&query, select_col, state, tz) {
+                Ok(Some(found)) => Some(found),
+                Ok(None) => match extract_eval_result_from_mock_query(door, &query, state, tz) {
+                    Ok(found) => found,
+                    Err(detail) => {
+                        return TurnOutcome::Refused {
                             reason: "query_failed".to_owned(),
                             detail,
+                        };
+                    }
+                },
+                Err(detail) => {
+                    return TurnOutcome::Refused {
+                        reason: "query_failed".to_owned(),
+                        detail,
+                    };
+                }
+            };
+            if let Some((qty, desc)) = bound {
+                regs.push(qty);
+                headers.push(header);
+                receipts.push(format!("${} = {desc}", idx + 1));
+            } else if idx > 0
+                && let Some(first) = regs.first()
+                && sel.columns.iter().any(|c| {
+                    matches!(
+                        c,
+                        SelectItem::CountStar
+                            | SelectItem::Agg {
+                                func: AggFunc::Sum,
+                                ..
+                            }
+                    )
+                })
+            {
+                let zero = zero_quantity_like(first, &query);
+                receipts.push(format!("${} = {}", idx + 1, zero.format_human()));
+                regs.push(zero);
+                headers.push(header);
+            } else {
+                *executed_query = Some(prog.to_string());
+                return TurnOutcome::Answered {
+                    text: format!("{header}\n\n{NOTHING_FOUND}"),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+            }
+        }
+
+        match eval_eval_expr(&prog.expr, &regs, now, false) {
+            Ok(result) => {
+                *executed_query = Some(prog.to_string());
+                let text = if prog.bindings.is_empty() {
+                    match &prog.expr {
+                        EvalExpr::Today => {
+                            let d = now.date();
+                            format!("Today · {d}\n\n{}", result.format_human())
+                        }
+                        EvalExpr::Weekday(_) => match &result {
+                            Quantity::WeekdayName { date, weekday } => {
+                                format!("Calendar · {date}\n\n{date} is a {weekday}.")
+                            }
+                            other => format!("Calendar\n\n{}", other.format_human()),
                         },
+                        EvalExpr::InUnit { unit, .. } => {
+                            format!(
+                                "Convert · {} → {}\n\n{}",
+                                prog.expr,
+                                unit.as_str(),
+                                result.format_human()
+                            )
+                        }
+                        _ if matches!(result, Quantity::Date(_) | Quantity::WeekdayName { .. })
+                            || eval_expr_is_date_math(&prog.expr) =>
+                        {
+                            format!("Date math · {}\n\n{}", prog.expr, result.format_human())
+                        }
+                        _ => format!("Calculation · {}\n\n{}", prog.expr, result.format_human()),
                     }
+                } else {
+                    let header = headers.join(" · ");
+                    format!(
+                        "{header}\n\n{} ({})",
+                        result.format_human(),
+                        receipts.join("; ")
+                    )
+                };
+                TurnOutcome::Answered {
+                    text,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
                 }
-                Err(e) => {
-                    *guard_status = Some("temporal_parse_error".to_owned());
-                    TurnOutcome::Answered {
-                        text: format!("I couldn't resolve that time ({e})."),
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    }
+            }
+            Err(msg) => {
+                *guard_status = Some("math_failed".to_owned());
+                TurnOutcome::Answered {
+                    text: msg,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
                 }
-            },
+            }
         }
     }
 
@@ -1320,8 +1442,11 @@ impl TurnEngine {
             CompiledSelect::Single(query, header) => {
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
-                if table.kind_id == "account"
-                    && matches!(outcome, TurnOutcome::Answered { ref text, ref cards, .. } if cards.is_empty() && text.contains(NOTHING_FOUND))
+                let has_person_hint = hints.iter().any(|h| h.kind == "person");
+                let empty_account = table.kind_id == "account"
+                    && matches!(outcome, TurnOutcome::Answered { ref text, ref cards, .. } if cards.is_empty() && text.contains(NOTHING_FOUND));
+                if table.kind_id != "person"
+                    && (has_person_hint || empty_account)
                     && let Some(person_q) = extract_who_is_query(user_text)
                 {
                     let mut p_filters = BTreeMap::new();
@@ -1821,9 +1946,9 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. Use plain text without LaTeX markup.\n<|im_end|>\n";
+        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. Use plain text without markdown headings or LaTeX markup.\n<|im_end|>\n";
         const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, or draft messages directly. You have no live internet access for current weather, news, or prices, so never invent live forecasts, never offer to look up current weather or live data, and never ask for dates or locations to look them up.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, or draft messages directly in plain text without markdown headings or LaTeX markup. You have no live internet access for current weather, news, or prices, so never invent live forecasts, never offer to look up current weather or live data, and never ask for dates or locations to look them up.\n<|im_end|>\n";
 
         if vision.is_none() && !is_compose_request(user_text) && is_external_send_request(user_text)
         {
@@ -1848,7 +1973,11 @@ impl TurnEngine {
         }
 
         let mut context_facts = Vec::new();
-        for h in hints.iter().take(3) {
+        for h in hints
+            .iter()
+            .filter(|h| hint_relevant_to_chat(h, user_text, state))
+            .take(3)
+        {
             if let Some(body) = door.full_record_text(&h.kind, &h.entity_id) {
                 let clean = strip_wiki_links(&body);
                 context_facts.push(format!("[{}: {}]\n{}", h.kind, h.title, clean));
@@ -1909,8 +2038,9 @@ impl TurnEngine {
                 emitted_len = clean.len();
             }
         })?;
-        let reply =
-            strip_false_live_lookup(&strip_wiki_links(strip_thinking(out.text.trim()).trim()));
+        let reply = strip_markdown_noise(&strip_false_live_lookup(&strip_wiki_links(
+            strip_thinking(out.text.trim()).trim(),
+        )));
         Ok(TurnOutcome::Answered {
             text: if reply.is_empty() {
                 "I'm here offline on your device and ready to help with your vault.".to_owned()
@@ -1979,6 +2109,10 @@ fn compile_table_select(
             ("amount" | "amount_minor", SortDir::Asc) => "amount_asc",
             ("value", SortDir::Desc) => "value_desc",
             ("value", SortDir::Asc) => "value_asc",
+            ("moving", SortDir::Desc) => "moving_desc",
+            ("moving", SortDir::Asc) => "moving_asc",
+            ("distance", SortDir::Desc) => "distance_desc",
+            ("distance", SortDir::Asc) => "distance_asc",
             ("due", SortDir::Asc) => "due_asc",
             ("due", SortDir::Desc) => "due_desc",
             ("starts" | "taken_at" | "posted_on" | "day", SortDir::Desc) => "newest",
@@ -2271,6 +2405,7 @@ fn apply_bool_expr(
             }
             let key = match (table.kind_id.as_str(), column.as_str()) {
                 (_, "flow") => "flow",
+                ("person", "reconnect") => "due_reconnect",
                 ("transaction", "posted_on") => "posted",
                 ("event", "starts") => "start",
                 ("task", "due") => "due",
@@ -2572,6 +2707,7 @@ fn lower_do_step(
                         "note.edit",
                         "id",
                         target,
+                        user_text,
                         hints,
                         state,
                         ambiguous,
@@ -2619,7 +2755,7 @@ fn lower_do_step(
         }
         let val = match v {
             DoValue::Ref(target) => resolve_ref_slot(
-                step_idx, &step.op, k, target, hints, state, ambiguous, missing,
+                step_idx, &step.op, k, target, user_text, hints, state, ambiguous, missing,
             ),
             DoValue::SelectIds(subq) => {
                 let Some(t) = AssistSchema::compiled().table(&subq.table) else {
@@ -2780,6 +2916,7 @@ fn resolve_ref_slot(
     op: &str,
     field: &str,
     target: &RefTarget,
+    user_text: &str,
     hints: &[CeixHit],
     state: &SessionState,
     ambiguous: &mut Vec<AmbiguousGroup>,
@@ -2836,6 +2973,19 @@ fn resolve_ref_slot(
                 cands = matching_title;
             }
 
+            if matches!(op.split('.').next(), Some("flag" | "tag"))
+                && let Some(expected_kind) = explicit_kind_in_text(user_text)
+            {
+                let by_kind: Vec<EntityHandle> = cands
+                    .iter()
+                    .filter(|c| c.kind == expected_kind)
+                    .cloned()
+                    .collect();
+                if !by_kind.is_empty() {
+                    cands = by_kind;
+                }
+            }
+
             cands.sort_by_key(|c| (!c.exact, !c.last_committed));
 
             if cands.len() == 1 || (cands.len() > 1 && cands[0].exact && !cands[1].exact) {
@@ -2856,21 +3006,15 @@ fn resolve_ref_slot(
 fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Option<String> {
     let mut bad = Vec::new();
     match stmt {
-        Statement::Select(SelectStmt::Scalar(scalar)) => match scalar {
-            ScalarExpr::Percent { part, whole } => {
-                collect_unproven_arith(part, lexed, &mut bad);
-                collect_unproven_arith(whole, lexed, &mut bad);
-            }
-            ScalarExpr::Arith(expr) => collect_unproven_arith(expr, lexed, &mut bad),
-            ScalarExpr::Weekday(_) | ScalarExpr::FreeAt(_) => {}
-        },
+        Statement::Select(SelectStmt::FreeAt(_)) => {}
         Statement::Select(SelectStmt::Table(t)) => {
-            if let Some(lim) = t.limit {
-                let s = lim.to_string();
-                if s != "1" && !lexed.contains_number(&s) {
-                    bad.push(s);
-                }
+            collect_unproven_table_numbers(t, lexed, &mut bad);
+        }
+        Statement::Eval(prog) => {
+            for binding in &prog.bindings {
+                collect_unproven_table_numbers(binding, lexed, &mut bad);
             }
+            collect_unproven_eval_expr(&prog.expr, lexed, &mut bad);
         }
         Statement::Do(steps) => {
             for s in steps {
@@ -2895,47 +3039,413 @@ fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Option<String
     }
 }
 
-fn collect_unproven_arith(expr: &ArithExpr, lexed: &LexedTurn, bad: &mut Vec<String>) {
+fn collect_unproven_table_numbers(t: &TableSelect, lexed: &LexedTurn, bad: &mut Vec<String>) {
+    if let Some(lim) = t.limit {
+        let s = lim.to_string();
+        if !matches!(s.as_str(), "1" | "3" | "5" | "10") && !lexed.contains_number(&s) {
+            bad.push(s);
+        }
+    }
+    if let Some(filter) = &t.filter {
+        collect_unproven_filter_numbers(filter, lexed, bad);
+    }
+}
+
+fn collect_unproven_filter_numbers(expr: &BoolExpr, lexed: &LexedTurn, bad: &mut Vec<String>) {
     match expr {
-        ArithExpr::Number(n) => {
+        BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
+            collect_unproven_filter_numbers(l, lexed, bad);
+            collect_unproven_filter_numbers(r, lexed, bad);
+        }
+        BoolExpr::Cmp {
+            value: PredValue::Number(n),
+            ..
+        } => {
+            if !lexed.contains_number(n) {
+                bad.push(n.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_unproven_eval_expr(expr: &EvalExpr, lexed: &LexedTurn, bad: &mut Vec<String>) {
+    match expr {
+        EvalExpr::Reg(_) | EvalExpr::Today | EvalExpr::DateOf(_) | EvalExpr::DaysIn(_) => {}
+        EvalExpr::Number(n) | EvalExpr::Percent(n) | EvalExpr::WithUnit { value: n, .. } => {
             if n != "100" && !lexed.contains_number(n) {
                 bad.push(n.clone());
             }
         }
-        ArithExpr::PercentOf { part, whole } => {
-            collect_unproven_arith(part, lexed, bad);
-            collect_unproven_arith(whole, lexed, bad);
+        EvalExpr::Weekday(inner) | EvalExpr::Neg(inner) | EvalExpr::InUnit { expr: inner, .. } => {
+            collect_unproven_eval_expr(inner, lexed, bad);
         }
-        ArithExpr::Binary { left, right, .. } => {
-            collect_unproven_arith(left, lexed, bad);
-            collect_unproven_arith(right, lexed, bad);
+        EvalExpr::Binary { left, right, .. } => {
+            collect_unproven_eval_expr(left, lexed, bad);
+            collect_unproven_eval_expr(right, lexed, bad);
         }
-        ArithExpr::Neg(inner) => collect_unproven_arith(inner, lexed, bad),
     }
 }
 
-fn eval_arith(expr: &ArithExpr) -> Option<Decimal> {
-    match expr {
-        ArithExpr::Number(n) => Decimal::parse(n),
-        ArithExpr::Neg(inner) => {
-            let v = eval_arith(inner)?;
-            Decimal::parse("-1")?.checked_mul(v)
-        }
-        ArithExpr::PercentOf { part, whole } => {
-            let p = eval_arith(part)?;
-            let w = eval_arith(whole)?;
-            p.percent_of(w)
-        }
-        ArithExpr::Binary { op, left, right } => {
-            let l = eval_arith(left)?;
-            let r = eval_arith(right)?;
-            match op {
-                ArithOp::Add => l.checked_add(r),
-                ArithOp::Sub => l.checked_sub(r),
-                ArithOp::Mul => l.checked_mul(r),
-                ArithOp::Div => l.checked_div(r),
+fn hint_relevant_to_chat(hit: &CeixHit, user_text: &str, state: &SessionState) -> bool {
+    if hit.exact {
+        return true;
+    }
+    if state
+        .focus_entity
+        .as_ref()
+        .is_some_and(|f| !f.deleted && f.entity_id == hit.entity_id)
+    {
+        return true;
+    }
+    let u_lower = user_text.to_ascii_lowercase();
+    let t_lower = hit.title.to_ascii_lowercase();
+    if t_lower.len() >= 3 && u_lower.contains(&t_lower) {
+        return true;
+    }
+    let user_tokens: BTreeSet<String> = u_lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 4)
+        .map(str::to_owned)
+        .collect();
+    hit.title
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| {
+            w.len() >= 4
+                && !matches!(
+                    *w,
+                    "with" | "from" | "this" | "that" | "your" | "have" | "note" | "plan" | "list"
+                )
+        })
+        .any(|w| user_tokens.contains(w))
+}
+
+fn strip_markdown_noise(text: &str) -> String {
+    let cleaned = text
+        .replace("\\(", "")
+        .replace("\\)", "")
+        .replace("\\[", "")
+        .replace("\\]", "")
+        .replace("$$", "");
+    let lines: Vec<&str> = cleaned
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with('#') {
+                trimmed.trim_start_matches('#').trim_start()
+            } else {
+                line
             }
+        })
+        .collect();
+    lines.join("\n").trim().to_owned()
+}
+
+fn explicit_kind_in_text(user_text: &str) -> Option<&'static str> {
+    let words = normalize_spaced_words(user_text);
+    let has = |needle: &str| words.contains(needle);
+    if has(" note ") || has(" notes ") {
+        Some("note")
+    } else if has(" reminder ")
+        || has(" reminders ")
+        || has(" task ")
+        || has(" tasks ")
+        || has(" todo ")
+        || has(" to do ")
+    {
+        Some("task")
+    } else if has(" event ")
+        || has(" events ")
+        || has(" meeting ")
+        || has(" meetings ")
+        || has(" appointment ")
+        || has(" appointments ")
+    {
+        Some("event")
+    } else if has(" person ") || has(" people ") || has(" contact ") || has(" contacts ") {
+        Some("person")
+    } else if has(" document ") || has(" documents ") || has(" doc ") || has(" docs ") {
+        Some("document")
+    } else if has(" photo ") || has(" photos ") || has(" picture ") || has(" pictures ") {
+        Some("photo")
+    } else if has(" workout ") || has(" workouts ") || has(" run ") || has(" runs ") {
+        Some("workout")
+    } else if has(" account ") || has(" accounts ") {
+        Some("account")
+    } else if has(" transaction ") || has(" transactions ") {
+        Some("transaction")
+    } else {
+        None
+    }
+}
+
+fn eval_expr_needs_scalar_guard(expr: &EvalExpr) -> bool {
+    match expr {
+        EvalExpr::Percent(_)
+        | EvalExpr::WithUnit { .. }
+        | EvalExpr::DateOf(_)
+        | EvalExpr::DaysIn(_)
+        | EvalExpr::Weekday(_)
+        | EvalExpr::InUnit { .. } => true,
+        EvalExpr::Reg(_) | EvalExpr::Number(_) | EvalExpr::Today => false,
+        EvalExpr::Neg(inner) => eval_expr_needs_scalar_guard(inner),
+        EvalExpr::Binary { left, right, .. } => {
+            eval_expr_needs_scalar_guard(left) || eval_expr_needs_scalar_guard(right)
         }
+    }
+}
+
+fn eval_expr_is_date_math(expr: &EvalExpr) -> bool {
+    match expr {
+        EvalExpr::Today | EvalExpr::DateOf(_) | EvalExpr::Weekday(_) => true,
+        EvalExpr::Reg(_)
+        | EvalExpr::Number(_)
+        | EvalExpr::Percent(_)
+        | EvalExpr::WithUnit { .. }
+        | EvalExpr::DaysIn(_) => false,
+        EvalExpr::Neg(inner) | EvalExpr::InUnit { expr: inner, .. } => {
+            eval_expr_is_date_math(inner)
+        }
+        EvalExpr::Binary { left, right, .. } => {
+            eval_expr_is_date_math(left) || eval_expr_is_date_math(right)
+        }
+    }
+}
+
+fn eval_eval_expr(
+    expr: &EvalExpr,
+    regs: &[Quantity],
+    now: &Zoned,
+    roll_future_month_day: bool,
+) -> Result<Quantity, String> {
+    match expr {
+        EvalExpr::Reg(idx) => regs
+            .get(usize::from(idx.saturating_sub(1)))
+            .cloned()
+            .ok_or_else(|| format!("Missing binding ${idx}.")),
+        EvalExpr::Number(raw) => Decimal::parse(raw)
+            .map(Quantity::Number)
+            .ok_or_else(|| format!("I couldn't read `{raw}` as a number.")),
+        EvalExpr::Percent(raw) => Decimal::parse(raw)
+            .map(Quantity::Percent)
+            .ok_or_else(|| format!("I couldn't read `{raw}` as a percentage.")),
+        EvalExpr::WithUnit { value, unit } => Decimal::parse(value)
+            .map(|v| Quantity::Physical {
+                value: v,
+                unit: *unit,
+            })
+            .ok_or_else(|| format!("I couldn't read `{value}` as a number.")),
+        EvalExpr::Today => Ok(Quantity::Date(now.date())),
+        EvalExpr::DateOf(raw) => {
+            let eval = eval_temporal_zoned(raw, now)?;
+            let raw_iso = temporal_start_str(&eval);
+            let short = raw_iso.get(..10).unwrap_or(raw_iso);
+            let mut target = short
+                .parse::<jiff::civil::Date>()
+                .map_err(|_| format!("I couldn't read `{raw}` as a calendar date."))?;
+            let has_year = raw
+                .split(|c: char| !c.is_ascii_digit())
+                .any(|w| w.len() == 4);
+            let is_new_year = matches!(
+                TemporalSpec::parse(raw),
+                Ok(TemporalSpec::Holiday {
+                    kind: HolidayKind::NewYear,
+                    year: None
+                })
+            );
+            if !has_year
+                && target < now.date()
+                && (roll_future_month_day || is_new_year)
+                && let Ok(next_y) =
+                    jiff::civil::Date::new(target.year() + 1, target.month(), target.day())
+            {
+                target = next_y;
+            }
+            Ok(Quantity::Date(target))
+        }
+        EvalExpr::DaysIn(raw) => {
+            let eval = eval_temporal_zoned(raw, now)?;
+            let days = match &eval {
+                EvaluatedTemporal::DateRange { start, end }
+                | EvaluatedTemporal::DateTimeRange { start, end } => {
+                    let s = start
+                        .get(..10)
+                        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+                        .ok_or_else(|| format!("I couldn't read range start `{start}`."))?;
+                    let mut e = end
+                        .get(..10)
+                        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+                        .ok_or_else(|| format!("I couldn't read range end `{end}`."))?;
+                    if s <= now.date() && e > now.date() {
+                        e = now.date();
+                    }
+                    i64::from(s.until(e).map(|sp| sp.get_days()).unwrap_or(0))
+                        .saturating_add(1)
+                        .max(1)
+                }
+                EvaluatedTemporal::Date(_)
+                | EvaluatedTemporal::Instant(_)
+                | EvaluatedTemporal::BeforeDate(_) => 1,
+            };
+            Ok(Quantity::Physical {
+                value: Decimal::from_i64(days),
+                unit: DimUnit::Day,
+            })
+        }
+        EvalExpr::Weekday(inner) => {
+            eval_eval_expr(inner, regs, now, roll_future_month_day)?.weekday()
+        }
+        EvalExpr::Neg(inner) => eval_eval_expr(inner, regs, now, roll_future_month_day)?.negate(),
+        EvalExpr::InUnit { expr: inner, unit } => {
+            eval_eval_expr(inner, regs, now, roll_future_month_day)?.in_unit(*unit)
+        }
+        EvalExpr::Binary { op, left, right } => {
+            let roll_left = roll_future_month_day
+                || (*op == ArithOp::Sub && matches!(right.as_ref(), EvalExpr::Today));
+            let lhs = eval_eval_expr(left, regs, now, roll_left)?;
+            let rhs = eval_eval_expr(right, regs, now, false)?;
+            Quantity::apply_binary(*op, lhs, rhs)
+        }
+    }
+}
+
+fn extract_eval_result_from_mock_query(
+    door: &dyn VaultDoor,
+    query: &QueryCall,
+    state: &SessionState,
+    tz: &str,
+) -> Result<Option<(Quantity, String)>, String> {
+    let res = door.execute_scoped_query(query, state, tz)?;
+    if res.working_set.total_count == 0 {
+        return Ok(None);
+    }
+    let summary = res.summary.as_deref().unwrap_or("");
+    if summary.contains(NOTHING_FOUND) {
+        return Ok(None);
+    }
+    let chars: Vec<(usize, char)> = summary.char_indices().collect();
+    let parsed = chars
+        .iter()
+        .position(|(_, c)| c.is_ascii_digit())
+        .and_then(|digit_pos| {
+            let digit_byte = chars[digit_pos].0;
+            let currency = if digit_pos > 0 {
+                match chars[digit_pos - 1].1 {
+                    '₹' => Some("INR"),
+                    '$' => Some("USD"),
+                    '€' => Some("EUR"),
+                    '£' => Some("GBP"),
+                    '¥' => Some("JPY"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let mut end_byte = digit_byte;
+            let mut num_clean = String::new();
+            let mut seen_dot = false;
+            for &(b, c) in &chars[digit_pos..] {
+                if c.is_ascii_digit() {
+                    num_clean.push(c);
+                    end_byte = b + c.len_utf8();
+                } else if c == '.' && !seen_dot {
+                    num_clean.push('.');
+                    seen_dot = true;
+                    end_byte = b + c.len_utf8();
+                } else if c == ',' && !seen_dot {
+                    end_byte = b + c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let val = Decimal::parse(&num_clean)?;
+            let disp = if currency.is_some() {
+                summary[chars[digit_pos - 1].0..end_byte].to_owned()
+            } else {
+                summary[digit_byte..end_byte].to_owned()
+            };
+            Some((currency, val, disp))
+        });
+    let (currency, val, disp) = match parsed {
+        Some(p) => p,
+        None if query.aggregate.as_deref() == Some("count") => {
+            let n = res.working_set.total_count;
+            (None, Decimal::from_i64(n as i64), n.to_string())
+        }
+        None => return Ok(None),
+    };
+    let field = query.filters.get("field").and_then(|v| match v {
+        SlotValue::Enum(s) | SlotValue::Text(s) => Some(s.as_str()),
+        _ => None,
+    });
+    let qty = if let Some(code) = currency {
+        Quantity::Money {
+            amount: val,
+            currency: code.to_owned(),
+        }
+    } else if query.kind == "daily_figure" {
+        match field {
+            Some("sleep_min") => Quantity::Physical {
+                value: val,
+                unit: DimUnit::Min,
+            },
+            Some("weight_kg") => Quantity::Physical {
+                value: val,
+                unit: DimUnit::Kg,
+            },
+            Some("steps") => Quantity::Count {
+                value: val,
+                noun: "steps".to_owned(),
+            },
+            Some("active_cal") => Quantity::Count {
+                value: val,
+                noun: "kcal".to_owned(),
+            },
+            Some("resting_hr_bpm") => Quantity::Count {
+                value: val,
+                noun: "bpm".to_owned(),
+            },
+            _ => Quantity::Number(val),
+        }
+    } else if query.kind == "workout" {
+        match field {
+            Some("distance_m") => Quantity::Physical {
+                value: val,
+                unit: DimUnit::M,
+            },
+            Some("moving_s") => Quantity::Physical {
+                value: val,
+                unit: DimUnit::S,
+            },
+            _ => Quantity::Number(val),
+        }
+    } else if query.aggregate.as_deref() == Some("count") {
+        Quantity::Count {
+            value: val,
+            noun: kind_label(&query.kind, res.working_set.total_count).to_owned(),
+        }
+    } else {
+        Quantity::Number(val)
+    };
+    Ok(Some((qty, disp)))
+}
+
+fn zero_quantity_like(first: &Quantity, query: &QueryCall) -> Quantity {
+    match first {
+        Quantity::Money { currency, .. } if query.kind == "transaction" => Quantity::Money {
+            amount: Decimal::ZERO,
+            currency: currency.clone(),
+        },
+        Quantity::Physical { unit, .. } => Quantity::Physical {
+            value: Decimal::ZERO,
+            unit: *unit,
+        },
+        Quantity::Count { noun, .. } => Quantity::Count {
+            value: Decimal::ZERO,
+            noun: noun.clone(),
+        },
+        _ => Quantity::Number(Decimal::ZERO),
     }
 }
 

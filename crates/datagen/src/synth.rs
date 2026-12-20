@@ -12,7 +12,7 @@ use centraid_assist::parse::{parse_statement, validate_statement};
 use centraid_assist::prompt::{PromptContext, render_dynamic_prompt, render_static_prefix};
 use centraid_assist::schema::{AssistSchema, ColType, TableDef};
 use centraid_assist_eval::Slice;
-use centraid_domain::chat_dialect::SELECT_KW;
+use centraid_domain::chat_dialect::{SELECT_KW, eval_expr, eval_with, select_where};
 use serde::{Deserialize, Serialize};
 
 use crate::gbnf::gbnf_accepts;
@@ -319,11 +319,11 @@ pub(crate) fn generate_raw_examples(
     } else {
         match split {
             Split::Train => (
-                20usize, 32usize, 1200usize, 700, 500, 500, 900, 550, 480, 720, 1000, 300, 56, 550,
-                360, 2600, 1500,
+                20usize, 32usize, 1200usize, 1000, 500, 500, 900, 550, 480, 720, 1000, 300, 56,
+                550, 360, 2600, 1500,
             ),
             Split::Val | Split::Test => (
-                2usize, 4usize, 120usize, 70, 50, 50, 90, 55, 48, 72, 100, 30, 8, 60, 36, 260, 150,
+                2usize, 4usize, 120usize, 100, 50, 50, 90, 55, 48, 72, 100, 30, 8, 60, 36, 260, 150,
             ),
         }
     };
@@ -354,6 +354,14 @@ pub(crate) fn generate_raw_examples(
         120usize
     };
     build_round6_contrastives(pool, n_r6, &mut raw);
+    let n_v17 = if smoke {
+        10usize
+    } else if matches!(split, Split::Train) {
+        1400usize
+    } else {
+        140usize
+    };
+    build_v17_contrastives(pool, n_v17, &mut raw);
 
     let mut out = Vec::with_capacity(raw.len());
     let mut seen_utterances = BTreeSet::new();
@@ -1085,7 +1093,7 @@ fn build_scalar_math_dates(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
         } else {
             format!("{lead} ")
         };
-        let (u, s) = match i % 5 {
+        let (u, s) = match i % 9 {
             0 => {
                 let p = 4 + ((i * 3 + split_off) % 45);
                 let w = 100 + ((i * 37 + split_off * 13) % 9000);
@@ -1105,7 +1113,7 @@ fn build_scalar_math_dates(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 );
                 (
                     format!("{lead_opt}{ph} {p} {pct_word} {w}?"),
-                    format!("{SELECT_KW} percent({p}, {w})"),
+                    eval_expr(&format!("{p}% * {w}")),
                 )
             }
             1 => {
@@ -1115,7 +1123,7 @@ fn build_scalar_math_dates(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 let prep = split_phrase(pool, &["by"], &["into"], &["divided by"], i);
                 (
                     format!("{lead_opt}{ph} {a} {prep} {b}"),
-                    format!("{SELECT_KW} {a} / {b}"),
+                    eval_expr(&format!("{a} / {b}")),
                 )
             }
             2 => {
@@ -1137,7 +1145,7 @@ fn build_scalar_math_dates(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 );
                 (
                     format!("{lead_opt}{a} {conj} {b} {pct}"),
-                    format!("{SELECT_KW} {a} + percent({b}, {a})"),
+                    eval_expr(&format!("{a} + {b}% * {a}")),
                 )
             }
             3 => {
@@ -1162,10 +1170,10 @@ fn build_scalar_math_dates(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 };
                 (
                     format!("{lead_opt}{ask} {nat}{tail}"),
-                    format!("{SELECT_KW} weekday({})", sq(expr)),
+                    eval_expr(&format!("weekday(date({}))", sq(expr))),
                 )
             }
-            _ => {
+            4 => {
                 let (nat, expr) = pick_clock_window(i);
                 let ask = split_phrase(
                     pool,
@@ -1177,6 +1185,99 @@ fn build_scalar_math_dates(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 (
                     format!("{lead_opt}{ask} {nat}?"),
                     format!("{SELECT_KW} free_at({})", sq(expr)),
+                )
+            }
+            5 => {
+                let ask = split_phrase(
+                    pool,
+                    &["what is today's date", "what date is it today"],
+                    &["tell me today's date", "what day and date is today"],
+                    &["whats today's date", "what is the date today"],
+                    i,
+                );
+                (format!("{lead_opt}{ask}?"), eval_expr("today()"))
+            }
+            6 => {
+                let (nat, expr) = match i % 5 {
+                    0 => ("christmas", "christmas"),
+                    1 => ("christmas eve", "christmas eve"),
+                    2 => ("new year's day", "new year"),
+                    3 => ("new years eve", "new years eve"),
+                    _ => ("2026-12-31", "2026-12-31"),
+                };
+                let ask = split_phrase(
+                    pool,
+                    &["how many days until", "days left until"],
+                    &["how many days till", "count the days until"],
+                    &["how many days away is", "days remaining to"],
+                    i,
+                );
+                (
+                    format!("{lead_opt}{ask} {nat}?"),
+                    eval_expr(&format!("date({}) - today()", sq(expr))),
+                )
+            }
+            7 => {
+                let n = 2 + ((i * 5 + split_off) % 30);
+                let (unit_nat, unit_sql) = match i % 2 {
+                    0 => ("days", "days"),
+                    _ => ("weeks", "weeks"),
+                };
+                let n_clamped = if unit_sql == "days" { n } else { 1 + (n % 6) };
+                let (base_nat, base_sql) = match (i / 3) % 3 {
+                    0 => ("today", "today"),
+                    1 => ("tomorrow", "tomorrow"),
+                    _ => ("monday", "monday"),
+                };
+                let ask = split_phrase(
+                    pool,
+                    &["what date is", "what day is"],
+                    &["which date falls", "date for"],
+                    &["tell me the date", "what will the date be"],
+                    i,
+                );
+                let expr = if base_sql == "today" {
+                    format!("today() + {n_clamped} {unit_sql}")
+                } else {
+                    format!("date({}) + {n_clamped} {unit_sql}", sq(base_sql))
+                };
+                (
+                    format!("{lead_opt}{ask} {n_clamped} {unit_nat} from {base_nat}?"),
+                    eval_expr(&expr),
+                )
+            }
+            _ => {
+                const PAIRS: &[(&str, &str, &str, &str)] = &[
+                    ("km", "kilometers", "mi", "miles"),
+                    ("mi", "miles", "km", "km"),
+                    ("m", "meters", "ft", "feet"),
+                    ("cm", "cm", "in", "inches"),
+                    ("kg", "kg", "lb", "pounds"),
+                    ("lb", "pounds", "kg", "kg"),
+                    ("g", "grams", "oz", "ounces"),
+                    ("l", "liters", "ml", "ml"),
+                    ("cup", "cups", "ml", "ml"),
+                    ("fl_oz", "fl oz", "ml", "ml"),
+                    ("c", "celsius", "f", "fahrenheit"),
+                    ("f", "fahrenheit", "c", "celsius"),
+                ];
+                let (from_u, from_w, to_u, to_w) = PAIRS[i % PAIRS.len()];
+                let val = 2 + ((i * 7 + split_off * 3) % 120);
+                let ask = split_phrase(
+                    pool,
+                    &["convert", "how much is"],
+                    &["what is", "change"],
+                    &["turn", "express"],
+                    i,
+                );
+                let prep = if ask == "convert" || ask == "change" || ask == "turn" {
+                    "to"
+                } else {
+                    "in"
+                };
+                (
+                    format!("{lead_opt}{ask} {val} {from_w} {prep} {to_w}?"),
+                    eval_expr(&format!("{val} {from_u} in {to_u}")),
                 )
             }
         };
@@ -4165,7 +4266,7 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
                 RawSample::simple(
                     Slice::S1,
                     format!("{ask} {hol_phrase}{tail}"),
-                    format!("{SELECT_KW} weekday({})", sq(hol_norm)),
+                    eval_expr(&format!("weekday(date({}))", sq(hol_norm))),
                 )
             }
             3 => {
@@ -4201,20 +4302,27 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
                     ),
                 )
             }
-            5 => {
-                // Unsupported ratio-of-aggregates percentage question stays out of percent(a, b)
-                RawSample::simple(
-                    Slice::S1,
-                    format!("what share of my spending {per_phrase} went to {cat1}"),
-                    format!(
-                        "{SELECT_KW} sum(amount) FROM transactions WHERE flow = 'spending' AND about({}) AND during({})",
-                        sq(cat1),
-                        sq(per_norm)
+            5 => eval_with_sample(
+                format!("what share of my spending {per_phrase} went to {cat1}"),
+                &[
+                    select_where(
+                        "sum(amount)",
+                        "transactions",
+                        &format!("flow = 'spending' AND during({})", sq(per_norm)),
                     ),
-                )
-            }
+                    select_where(
+                        "sum(amount)",
+                        "transactions",
+                        &format!(
+                            "flow = 'spending' AND during({}) AND about({})",
+                            sq(per_norm),
+                            sq(cat1)
+                        ),
+                    ),
+                ],
+                "($2 / $1) in %",
+            ),
             6 => {
-                // Date-difference questions stay on CHAT() rather than bogus daily_figures queries
                 let ask = split_phrase(
                     pool,
                     &["how many days left until", "how many days remain until"],
@@ -4223,9 +4331,9 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
                     i,
                 );
                 RawSample::simple(
-                    Slice::S4,
+                    Slice::S1,
                     format!("{ask} {hol_phrase}"),
-                    "CHAT()".to_owned(),
+                    eval_expr(&format!("date({}) - today()", sq(hol_norm))),
                 )
             }
             _ => {
@@ -4252,4 +4360,341 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
         };
         out.push(ex);
     }
+}
+
+fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
+    const PERIODS: &[(&str, &str)] = &[
+        ("this month", "this month"),
+        ("last month", "last month"),
+        ("this week", "this week"),
+        ("last week", "last week"),
+    ];
+    const ROLES: &[&str] = &[
+        "landlord",
+        "accountant",
+        "dentist",
+        "trainer",
+        "doctor",
+        "advisor",
+    ];
+    for i in 0..count {
+        let lead = pick(pool.leadins, i);
+        let person = pick(pool.people_a, i);
+        let cat = pick(pool.categories, i);
+        let merch = pick(pool.merchants, i);
+        let event = pick(pool.events, i);
+        let workout = pick(pool.workouts, i);
+        let (per_phrase, per_norm) = PERIODS[i % PERIODS.len()];
+        let role = ROLES[i % ROLES.len()];
+        let ex = match i % 14 {
+            0 => {
+                let ask = split_phrase(
+                    pool,
+                    &["what is my average daily spend", "daily average spending"],
+                    &["how much do i spend per day", "avg daily expenses"],
+                    &["average spend a day", "daily spend rate"],
+                    i,
+                );
+                eval_with_sample(
+                    format!("{lead} {ask} {per_phrase}?"),
+                    &[select_where(
+                        "sum(amount)",
+                        "transactions",
+                        &format!("flow = 'spending' AND during({})", sq(per_norm)),
+                    )],
+                    &format!("$1 / days({})", sq(per_norm)),
+                )
+            }
+            1 => {
+                let target = if i % 20 < 10 { cat } else { merch };
+                let ask = split_phrase(
+                    pool,
+                    &["what percent of my spending", "what share of my spending"],
+                    &["what percentage of spending", "portion of my spending"],
+                    &["percent of spending", "share of expenses"],
+                    i,
+                );
+                eval_with_sample(
+                    format!("{ask} {per_phrase} was {target}?"),
+                    &[
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!("flow = 'spending' AND during({})", sq(per_norm)),
+                        ),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND during({}) AND about({})",
+                                sq(per_norm),
+                                sq(target)
+                            ),
+                        ),
+                    ],
+                    "($2 / $1) in %",
+                )
+            }
+            2 => {
+                let ask = split_phrase(
+                    pool,
+                    &[
+                        "which people should i reach out to?",
+                        "who should i reconnect with?",
+                    ],
+                    &[
+                        "which friends should i get back in touch with?",
+                        "who haven't i spoken to in a while?",
+                    ],
+                    &[
+                        "any contacts overdue for a catchup?",
+                        "which contacts need a follow up?",
+                    ],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{lead} {ask}"),
+                    format!("{SELECT_KW} * FROM people WHERE reconnect = true"),
+                )
+            }
+            3 => {
+                let (ask, order_col) = match i % 3 {
+                    0 => ("what was my longest", "moving DESC"),
+                    1 => ("what was my shortest", "moving ASC"),
+                    _ => ("what was my furthest", "distance DESC"),
+                };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{ask} {workout} {per_phrase}?"),
+                    format!(
+                        "{SELECT_KW} * FROM workouts WHERE during({}) ORDER BY {order_col} LIMIT 1",
+                        sq(per_norm)
+                    ),
+                )
+            }
+            4 => {
+                let (ask, fn_name, col) = match i % 4 {
+                    0 => ("shortest sleep", "min", "sleep_min"),
+                    1 => ("longest sleep", "max", "sleep_min"),
+                    2 => ("lowest resting heart rate", "min", "resting_hr_bpm"),
+                    _ => ("highest step count", "max", "steps"),
+                };
+                let stem = split_phrase(
+                    pool,
+                    &["what was my", "what is my"],
+                    &["show my", "check my"],
+                    &["find my", "tell me my"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{stem} {ask} {per_phrase}?"),
+                    format!(
+                        "{SELECT_KW} {fn_name}(value) FROM daily_figures WHERE metric = '{col}' AND during({})",
+                        sq(per_norm)
+                    ),
+                )
+            }
+            5 => {
+                if i % 20 < 10 {
+                    let mut r = RawSample::simple(
+                        Slice::S1,
+                        format!("remind me to call {person} tomorrow"),
+                        format!(
+                            "do(task.add(title={}, due=at('tomorrow')))",
+                            sq(&format!("Call {person}"))
+                        ),
+                    );
+                    r.hints
+                        .push(hit(&format!("v17-p-{i}"), "person", person, true));
+                    r
+                } else {
+                    let mut r = RawSample::simple(
+                        Slice::S1,
+                        format!("i just called {person}"),
+                        format!("do(touch.log(people=ref({}), kind=call))", sq(person)),
+                    );
+                    r.hints
+                        .push(hit(&format!("v17-p2-{i}"), "person", person, true));
+                    r
+                }
+            }
+            6 => {
+                let stem = split_phrase(
+                    pool,
+                    &["who is my", "which person is my"],
+                    &["whos my", "tell me who is my"],
+                    &["look up my", "find out who is my"],
+                    i,
+                );
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("{stem} {role}?"),
+                    format!("{SELECT_KW} * FROM people WHERE about({})", sq(role)),
+                );
+                r.hints.push(hit(
+                    &format!("v17-ev-{i}"),
+                    "event",
+                    &format!("{role} visit"),
+                    false,
+                ));
+                r.hints
+                    .push(hit(&format!("v17-pe-{i}"), "person", person, false));
+                r
+            }
+            7 => {
+                let ask = split_phrase(
+                    pool,
+                    &["when was my last workout?", "when did i last work out?"],
+                    &[
+                        "when was my most recent workout?",
+                        "when did i last go for a run?",
+                    ],
+                    &["last time i exercised?", "most recent exercise session?"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    ask.to_owned(),
+                    format!("{SELECT_KW} * FROM workouts ORDER BY start DESC LIMIT 1"),
+                )
+            }
+            8 => {
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("when was my last {event}?"),
+                    format!(
+                        "{SELECT_KW} * FROM events WHERE about({}) AND start <= at('now') ORDER BY start DESC LIMIT 1",
+                        sq(event)
+                    ),
+                );
+                r.hints
+                    .push(hit(&format!("v17-le-{i}"), "event", event, false));
+                r
+            }
+            9 => {
+                let n = 3 + (i % 15);
+                let stem = split_phrase(
+                    pool,
+                    &["what date is", "calculate the date"],
+                    &["which date is", "tell me the date"],
+                    &["what day falls", "find the date"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{stem} {n} days after today?"),
+                    eval_expr(&format!("today() + {n} days")),
+                )
+            }
+            10 => {
+                let (p1_nat, p1_sql) = PERIODS[i % PERIODS.len()];
+                let (p2_nat, p2_sql) = PERIODS[(i + 1) % PERIODS.len()];
+                let ask = split_phrase(
+                    pool,
+                    &[
+                        "how much more did i spend",
+                        "difference in spending between",
+                    ],
+                    &["compare spending difference for", "spending gap between"],
+                    &["spend difference between", "how much less did i spend"],
+                    i,
+                );
+                let u = if ask.contains("between") {
+                    format!("{ask} {p1_nat} and {p2_nat}?")
+                } else {
+                    format!("{ask} {p1_nat} vs {p2_nat}?")
+                };
+                eval_with_sample(
+                    u,
+                    &[
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!("flow = 'spending' AND during({})", sq(p1_sql)),
+                        ),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!("flow = 'spending' AND during({})", sq(p2_sql)),
+                        ),
+                    ],
+                    "$1 - $2",
+                )
+            }
+            11 => {
+                let doc = pick(pool.docs, i);
+                let task = pick(pool.tasks, i);
+                if i % 2 == 0 {
+                    let mut r = eval_with_sample(
+                        format!("how many days until my {doc} expires?"),
+                        &[select_where(
+                            "expires",
+                            "documents",
+                            &format!("ref({})", sq(doc)),
+                        )],
+                        "$1 - today()",
+                    );
+                    r.hints
+                        .push(hit(&format!("v17-doc-{i}"), "document", doc, true));
+                    r
+                } else {
+                    let mut r = eval_with_sample(
+                        format!("how many days left until {task} is due?"),
+                        &[select_where("due", "tasks", &format!("ref({})", sq(task)))],
+                        "$1 - today()",
+                    );
+                    r.hints
+                        .push(hit(&format!("v17-tsk-{i}"), "task", task, true));
+                    r
+                }
+            }
+            12 => {
+                if i % 2 == 0 {
+                    eval_with_sample(
+                        format!("how many miles was my last {workout}?"),
+                        &[format!(
+                            "{SELECT_KW} distance FROM workouts WHERE about({}) ORDER BY start DESC LIMIT 1",
+                            sq(workout)
+                        )],
+                        "$1 in mi",
+                    )
+                } else {
+                    eval_with_sample(
+                        format!("how many minutes was my last {workout}?"),
+                        &[format!(
+                            "{SELECT_KW} moving FROM workouts WHERE about({}) ORDER BY start DESC LIMIT 1",
+                            sq(workout)
+                        )],
+                        "$1 in min",
+                    )
+                }
+            }
+            _ => {
+                let ask = split_phrase(
+                    pool,
+                    &["what was my average daily steps", "average steps per day"],
+                    &["how many steps per day did i average", "daily step average"],
+                    &["what are my average daily steps", "steps per day on average"],
+                    i,
+                );
+                eval_with_sample(
+                    format!("{lead} {ask} {per_phrase}?"),
+                    &[select_where(
+                        "sum(value)",
+                        "daily_figures",
+                        &format!("metric = 'steps' AND during({})", sq(per_norm)),
+                    )],
+                    &format!("$1 / days({})", sq(per_norm)),
+                )
+            }
+        };
+        out.push(ex);
+    }
+}
+
+fn eval_with_sample(user_text: String, bindings: &[String], expr: &str) -> RawSample {
+    let refs: Vec<&str> = bindings.iter().map(String::as_str).collect();
+    RawSample::simple(Slice::S1, user_text, eval_with(&refs, expr))
 }

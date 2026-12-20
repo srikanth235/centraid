@@ -219,7 +219,8 @@ pub fn proposal_to_wire(
     let mut steps = Vec::with_capacity(proposal.calls.len());
     for call in &proposal.calls {
         let (_, _, command) = resolve_op(&call.op);
-        let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
+        let flag = slot_text(&call.slots, "flag");
+        let verb = human_step_verb(&command, flag.as_deref());
         let kind = command.split('.').next().unwrap_or("item").to_owned();
         let title = slot_text(&call.slots, "title")
             .or_else(|| slot_text(&call.slots, "name"))
@@ -254,6 +255,21 @@ pub fn proposal_to_wire(
         fields,
         editor_route,
         op,
+    }
+}
+
+fn human_step_verb(command: &str, flag: Option<&str>) -> String {
+    let raw = command.split('.').nth(1).unwrap_or(command);
+    let (base, suffix) = match raw.split_once('/') {
+        Some((b, s)) => (b, Some(s)),
+        None => (raw, flag),
+    };
+    match (base, suffix) {
+        ("set", Some("archived")) => "archive".to_owned(),
+        ("clear", Some("archived")) => "unarchive".to_owned(),
+        ("set", Some("starred")) => "star".to_owned(),
+        ("clear", Some("starred")) => "unstar".to_owned(),
+        _ => base.to_owned(),
     }
 }
 
@@ -429,6 +445,21 @@ impl CoreDoor {
 
             let is_create = mints_id(&command);
             let mut resolved_call = call.clone();
+            if matches!(mode, ExecutionMode::Preview { .. }) {
+                for key in ["account_id", "posted_on"] {
+                    if !resolved_call.slots.contains_key(key)
+                        && let Some(val) = input_map.get(key).and_then(Value::as_str)
+                        && !val.is_empty()
+                    {
+                        let slot_val = if key == "account_id" {
+                            SlotValue::Handle(Handle::Entity(val.to_owned()))
+                        } else {
+                            SlotValue::Text(val.to_owned())
+                        };
+                        resolved_call.slots.insert(key.to_owned(), slot_val);
+                    }
+                }
+            }
             if is_create && !input_map.contains_key("id") {
                 let minted = vault.ids().next();
                 if matches!(mode, ExecutionMode::Preview { .. }) {
@@ -549,10 +580,17 @@ impl CoreDoor {
                     let destructive = is_destructive_op(&command);
                     **any_destructive |= destructive;
                     let is_undo = command == "history.restore_many";
+                    let flag_slot = slot_text(&call.slots, "flag");
                     let verb = if is_undo {
                         "undo".to_owned()
                     } else {
-                        command.split('.').nth(1).unwrap_or(&command).to_owned()
+                        human_step_verb(
+                            &command,
+                            input_map
+                                .get("flag")
+                                .and_then(Value::as_str)
+                                .or(flag_slot.as_deref()),
+                        )
                     };
                     let raw_kind = command.split('.').next().unwrap_or("item");
                     let kind = if is_undo {
@@ -618,6 +656,50 @@ impl CoreDoor {
                                 .as_ref()
                                 .and_then(|s| s.event_span(starts, ends))
                                 .unwrap_or_else(|| starts.to_owned());
+                            when_parts.push(formatted);
+                        }
+                    } else if command.starts_with("txn.") {
+                        if let Some(minor) = input_map.get("amount_minor").and_then(Value::as_i64) {
+                            let code = input_map
+                                .get("currency")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .or_else(|| {
+                                    let acc = input_map
+                                        .get("account_id")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default();
+                                    let id = input_map
+                                        .get("id")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default();
+                                    centraid_domain::read::door::run_on(
+                                        outer.connection(),
+                                        &centraid_domain::apps::money::CURRENCY_OF,
+                                        &centraid_domain::read::Args::new()
+                                            .text("account", acc)
+                                            .text("id", id),
+                                    )
+                                    .ok()
+                                    .and_then(|r| r.rows.into_iter().next())
+                                    .map(|row| row.currency)
+                                })
+                                .filter(|c| !c.is_empty());
+                            if let Some(code) = code {
+                                let exp = u32::from(centraid_domain::money::minor_units(&code));
+                                let amt = centraid_domain::money::Amount::new(
+                                    minor.saturating_abs(),
+                                    &code,
+                                    exp,
+                                );
+                                when_parts.push(centraid_domain::money::format(&amt, "en"));
+                            }
+                        }
+                        if let Some(posted) = input_map.get("posted_on").and_then(Value::as_str) {
+                            let formatted = said
+                                .as_ref()
+                                .and_then(|s| s.when(posted))
+                                .unwrap_or_else(|| posted.to_owned());
                             when_parts.push(formatted);
                         }
                     } else if let Some(raw_when) = input_map
@@ -1035,6 +1117,28 @@ impl VaultDoor for CoreDoor {
                     state,
                     tz,
                     self.twelve,
+                    v.clock().now_ms(),
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        })
+    }
+
+    fn eval_binding(
+        &self,
+        query: &QueryCall,
+        select_col: Option<&str>,
+        state: &SessionState,
+        tz: &str,
+    ) -> Result<Option<(centraid_assist::math::Quantity, String)>, String> {
+        self.with(|v| {
+            v.read(|conn| {
+                Ok(super::query::eval_binding(
+                    conn,
+                    query,
+                    select_col,
+                    state,
+                    tz,
                     v.clock().now_ms(),
                 ))
             })
@@ -1691,6 +1795,21 @@ fn resolve_slots(
             };
             if !ids.is_empty() {
                 out.insert("with".to_owned(), Value::Array(ids));
+            }
+        }
+        if matches!(command, "touch.log" | "touch.edit")
+            && let Some(raw_people) = out.remove("people")
+        {
+            let ids: Vec<Value> = match raw_people {
+                Value::String(s) if !s.trim().is_empty() => vec![Value::String(s)],
+                Value::Array(arr) => arr
+                    .into_iter()
+                    .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !ids.is_empty() {
+                out.insert("people".to_owned(), Value::Array(ids));
             }
         }
         if command == "event.add_guest"
@@ -2973,9 +3092,74 @@ mod tests {
             "transaction.add should default account_id and posted_on: {:?}",
             preview.summary_lines
         );
+        assert!(
+            preview.summary_lines[0].contains("₹450.00"),
+            "expected formatted txn amount in summary: {:?}",
+            preview.summary_lines
+        );
+        assert!(
+            preview.proposal.missing_slots.is_empty(),
+            "expected no missing slots after syncing defaults: {:?}",
+            preview.proposal.missing_slots
+        );
+        let detailed = door
+            .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            detailed.steps[0].when.contains("₹450.00"),
+            "expected formatted txn amount in step when: {:?}",
+            detailed.steps[0].when
+        );
         let committed = door
             .commit_pending(&preview.proposal, "Asia/Kolkata")
             .unwrap();
         assert!(matches!(committed, CommitOutcome::Applied { .. }));
+    }
+
+    #[test]
+    fn touch_log_accepts_scalar_person_id_and_flag_set_humanizes_archive() {
+        let (_dir, handle) = open_test_core();
+        let person = handle
+            .command(
+                "person.add",
+                &serde_json::json!({ "title": "Ana Díaz" }),
+                "seed-ana",
+            )
+            .unwrap();
+        let person_id = person.output["id"].as_str().unwrap().to_owned();
+        let note = handle
+            .command(
+                "note.create",
+                &serde_json::json!({ "title": "Lisbon trip", "body": "Tickets" }),
+                "seed-lisbon-note",
+            )
+            .unwrap();
+        let note_id = note.output["id"].as_str().unwrap().to_owned();
+
+        let door = handle.assist_door();
+        let touch_calls = vec![ActCall {
+            op: "touch.log".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "people".to_owned(),
+                    SlotValue::Handle(Handle::Entity(person_id)),
+                ),
+                ("kind".to_owned(), SlotValue::Text("call".to_owned())),
+            ]),
+        }];
+        let touch_preview = door
+            .dry_run_savepoint_detailed(&touch_calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(touch_preview.preview.proposal.ready);
+
+        let flag_calls = vec![ActCall {
+            op: "flag.set/archived".to_owned(),
+            slots: BTreeMap::from([("id".to_owned(), SlotValue::Handle(Handle::Entity(note_id)))]),
+        }];
+        let flag_preview = door
+            .dry_run_savepoint_detailed(&flag_calls, "Asia/Kolkata")
+            .unwrap();
+        assert_eq!(flag_preview.steps[0].verb, "archive");
+        assert_eq!(flag_preview.steps[0].kind, "note");
     }
 }

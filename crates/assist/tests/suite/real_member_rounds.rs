@@ -16,7 +16,9 @@ use centraid_assist::state::{EntityHandle, SessionState, WorkingSet};
 use centraid_assist::turn::{
     CommitOutcome, QueryResult, SavepointPreview, TurnEngine, TurnOutcome, VaultDoor,
 };
-use centraid_domain::chat_dialect::{select_scalar, select_where, subquery_ids};
+use centraid_domain::chat_dialect::{
+    eval_expr, eval_with, select_scalar, select_where, subquery_ids,
+};
 
 struct ScriptedModel {
     stmt: String,
@@ -171,7 +173,7 @@ use centraid_assist::state::Proposal as ProposalLike;
 fn round5_percent_and_arithmetic_are_exact_decimal() {
     let engine = TurnEngine::compiled();
     let door = Round5Door::new();
-    let model = ScriptedModel::stmt(select_scalar("percent(18, 2450)"));
+    let model = ScriptedModel::stmt(eval_expr("18% * 2450"));
     let mut state = SessionState::default();
 
     let out = engine
@@ -201,7 +203,7 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
     assert!(door.queries.lock().unwrap().is_empty());
 
     // Fabricated number not in utterance triggers provenance block
-    let fabricated = ScriptedModel::stmt(select_scalar("percent(19, 2450)"));
+    let fabricated = ScriptedModel::stmt(eval_expr("19% * 2450"));
     let bad_out = engine
         .run_turn(
             &fabricated,
@@ -227,7 +229,7 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
 fn standalone_math_uses_decimal_evaluation_but_ocr_keeps_model_routing() {
     let engine = TurnEngine::compiled();
     let door = Round5Door::new();
-    let model = ScriptedModel::stmt(select_scalar("2 + 2"));
+    let model = ScriptedModel::stmt(eval_expr("2 + 2"));
     for (question, expected) in [
         ("What is 12.5% of 200?", "25"),
         ("(35 + 15) × 4", "(35 + 15) * 4\n\n200"),
@@ -336,8 +338,8 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
     }
     drop(queries);
 
-    // Case 38: weekday('christmas') -> 2026-12-25 is a Friday
-    let m38 = ScriptedModel::stmt(select_scalar("weekday('christmas')"));
+    // Case 38: weekday(date('christmas')) -> Friday, 2026-12-25
+    let m38 = ScriptedModel::stmt(eval_expr("weekday(date('christmas'))"));
     let out38 = engine
         .run_turn(
             &m38,
@@ -592,8 +594,8 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
                 "flow = 'spending' AND during('this year')"
             )
         ),
-        select_scalar("percent(18, 2450)"),
-        select_scalar("weekday('christmas')"),
+        eval_expr("18% * 2450"),
+        eval_expr("weekday(date('christmas'))"),
         format!(
             "do(event.cancel(id={}))",
             subquery_ids("events", Some("during('tomorrow')"))
@@ -658,7 +660,8 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
     }
 
     // Cases 3 & 9: low-confidence scalar weekday / percent are guarded
-    let low_wd = ScriptedModel::low_margin(select_scalar("weekday('new years eve')"), 0.5481, None);
+    let low_wd =
+        ScriptedModel::low_margin(eval_expr("weekday(date('new years eve'))"), 0.5481, None);
     let mut state_wd = SessionState::default();
     let out_wd = engine
         .run_turn(
@@ -1414,6 +1417,533 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         TurnOutcome::Answered { text, .. } => {
             assert!(text.contains("don't have live data"), "{text}");
             assert!(!text.contains("look up the current"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn round8_phase_a_and_b_regressions() {
+    let engine = TurnEngine::compiled();
+    let mut door = Round5Door::new();
+    door.now_iso = "2026-12-18T10:00:00Z".to_owned();
+
+    let out_today = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("today()")),
+            &door,
+            &mut SessionState::default(),
+            "what is today's date",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_today {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("2026-12-18"), "{text}");
+            assert!(text.contains("Friday"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_days = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("date('christmas eve') - today()")),
+            &door,
+            &mut SessionState::default(),
+            "how many days until christmas eve",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_days {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("6 days"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_add = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("today() + 5 days")),
+            &door,
+            &mut SessionState::default(),
+            "what date is 5 days after today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_add {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("2026-12-23"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_conv = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("10 km in mi")),
+            &door,
+            &mut SessionState::default(),
+            "convert 10 km to miles",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_conv {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("6.21 mi"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_bad_conv = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("99 km in mi")),
+            &door,
+            &mut SessionState::default(),
+            "tell me roughly how many miles 10 km would be",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_bad_conv {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("verify the number 99"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_bad_filter_num = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "*",
+                "daily_figures",
+                "metric = 'steps' AND value > 5",
+            )),
+            &door,
+            &mut SessionState::default(),
+            "show my step counts",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_bad_filter_num {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("verify the number 5"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_free = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_scalar("free_at('tomorrow afternoon')")),
+            &door,
+            &mut SessionState::default(),
+            "am i free tomorrow afternoon",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_free {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(
+                text.contains("2026-12-19T12:00 – 2026-12-19T17:00"),
+                "{text}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut locker_state = SessionState::default();
+    let out_locker = engine
+        .run_turn(
+            &ScriptedModel::low_margin("OPEN(\"locker.wall\")", 0.50, None),
+            &door,
+            &mut locker_state,
+            "what is a firewall",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_locker {
+        TurnOutcome::Answered { text, guide, .. } => {
+            assert!(
+                guide.is_none(),
+                "expected chat fallback, got guide={guide:?}"
+            );
+            assert!(!text.contains("Locker secrets"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    struct ArchiveDoor {
+        hits: Vec<CeixHit>,
+        calls: Mutex<Vec<Vec<ActCall>>>,
+    }
+    impl VaultDoor for ArchiveDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            self.calls.lock().unwrap().push(calls.to_vec());
+            Ok(SavepointPreview {
+                proposal: ProposalLike {
+                    id: "p_arch".to_owned(),
+                    op: calls[0].op.clone(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["Archived".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["Archived".to_owned()],
+            })
+        }
+        fn commit_pending(&self, _p: &ProposalLike, _tz: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, _q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+            unreachable!()
+        }
+        fn grounding(
+            &self,
+            _t: &str,
+            _s: &SessionState,
+        ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
+            Ok((self.hits.clone(), None))
+        }
+        fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+    }
+    let narrow_door = ArchiveDoor {
+        hits: vec![
+            CeixHit {
+                kind: "note".to_owned(),
+                entity_id: "n_lisbon".to_owned(),
+                title: "Lisbon trip".to_owned(),
+                exact: false,
+            },
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t_lisbon".to_owned(),
+                title: "Lisbon trip".to_owned(),
+                exact: false,
+            },
+        ],
+        calls: Mutex::new(Vec::new()),
+    };
+    let out_archive = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(flag.set/archived(id=ref('Lisbon trip')))"),
+            &narrow_door,
+            &mut SessionState::default(),
+            "archive the lisbon trip note",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_archive {
+        TurnOutcome::Answered { pending, .. } => {
+            let p = pending.expect("expected pending proposal");
+            assert!(
+                p.ready,
+                "expected resolved note target, missing={:?}",
+                p.missing_slots
+            );
+            let sent = narrow_door.calls.lock().unwrap();
+            assert_eq!(
+                sent[0][0].slots.get("id"),
+                Some(&SlotValue::Handle(centraid_assist::exec::Handle::Entity(
+                    "n_lisbon".to_owned()
+                )))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut chat_door = Round5Door::new();
+    chat_door.hits = vec![CeixHit {
+        kind: "document".to_owned(),
+        entity_id: "d_trip".to_owned(),
+        title: "Trip plan".to_owned(),
+        exact: false,
+    }];
+    struct EchoContextModel;
+    impl Model for EchoContextModel {
+        fn has_vision(&self) -> bool {
+            false
+        }
+        fn has_adapter(&self) -> bool {
+            true
+        }
+        fn generate(
+            &self,
+            req: &GenerateRequest,
+            _on_token: &mut dyn FnMut(&str),
+        ) -> Result<GenerateOutput, ModelError> {
+            let text = if req.lora_mode == LoraMode::On {
+                "CHAT()".to_owned()
+            } else {
+                format!("has_facts={}", req.dynamic_prompt.contains("VAULT FACTS:"))
+            };
+            Ok(GenerateOutput {
+                text,
+                tokens_generated: 4,
+                decision_prob: Some(0.95),
+            })
+        }
+        fn alternate(&self, _req: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+            Ok(None)
+        }
+    }
+    let out_chat = engine
+        .run_turn(
+            &EchoContextModel,
+            &chat_door,
+            &mut SessionState::default(),
+            "tell me a riddle",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_chat {
+        TurnOutcome::Answered { text, .. } => {
+            assert_eq!(text, "has_facts=false");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut sum_door = Round5Door::new();
+    sum_door.now_iso = "2026-12-18T10:00:00Z".to_owned();
+    sum_door.results.lock().unwrap().insert(
+        "transaction".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: String::new(),
+                kind: "transaction".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 5,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: Vec::new(),
+            has_more: false,
+            summary: Some("₹36,000.00".to_owned()),
+            next_page_count: None,
+        },
+    );
+    let out_daily_avg = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_with(
+                &[&select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'spending' AND during('this month')",
+                )],
+                "$1 / days('this month')",
+            )),
+            &sum_door,
+            &mut SessionState::default(),
+            "what is my average daily spend this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_daily_avg {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("₹2,000.00 / day"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_diff = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_with(
+                &[
+                    &select_where(
+                        "sum(amount)",
+                        "transactions",
+                        "flow = 'spending' AND during('this month')",
+                    ),
+                    &select_where(
+                        "sum(amount)",
+                        "transactions",
+                        "flow = 'spending' AND during('last month')",
+                    ),
+                ],
+                "$1 - $2",
+            )),
+            &sum_door,
+            &mut SessionState::default(),
+            "how much did i spend this month minus last month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_diff {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("₹0.00"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut share_door = Round5Door::new();
+    share_door.now_iso = "2026-12-18T10:00:00Z".to_owned();
+    share_door.results.lock().unwrap().insert(
+        "transaction".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: String::new(),
+                kind: "transaction".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 2,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: Vec::new(),
+            has_more: false,
+            summary: Some("₹1,000.00".to_owned()),
+            next_page_count: None,
+        },
+    );
+    let out_share = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_with(
+                &[
+                    &select_where(
+                        "sum(amount)",
+                        "transactions",
+                        "flow = 'spending' AND during('this month')",
+                    ),
+                    &select_where(
+                        "sum(amount)",
+                        "transactions",
+                        "flow = 'spending' AND during('this month') AND about('groceries')",
+                    ),
+                ],
+                "($2 / $1) in %",
+            )),
+            &share_door,
+            &mut SessionState::default(),
+            "what share of my spending this month went to groceries",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_share {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("100%"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_mismatch = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("10 kg + 5 km")),
+            &sum_door,
+            &mut SessionState::default(),
+            "what is 10 kg + 5 km",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_mismatch {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("can't convert"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_temp = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("today()")),
+            &sum_door,
+            &mut SessionState::default(),
+            "100 f in c",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_temp {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("37.78 °C"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_reconnect = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "people", "reconnect = true")),
+            &sum_door,
+            &mut SessionState::default(),
+            "which friends should i get back in touch with",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_reconnect {
+        TurnOutcome::Answered { .. } => {
+            let qs = sum_door.queries.lock().unwrap();
+            let last = qs.last().unwrap();
+            assert_eq!(last.kind, "person");
+            assert_eq!(
+                last.filters.get("due_reconnect"),
+                Some(&SlotValue::Bool(true))
+            );
         }
         other => panic!("{other:?}"),
     }

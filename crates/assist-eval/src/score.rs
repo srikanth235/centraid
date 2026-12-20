@@ -5,8 +5,8 @@ use std::path::Path;
 use std::str::FromStr;
 
 use centraid_assist::ast::{
-    BoolExpr, DoStep, DoValue, PredValue, RefTarget, ScalarExpr, SelectItem, SelectStmt, Statement,
-    TableSelect,
+    ArithOp, BoolExpr, DoStep, DoValue, EvalExpr, PredValue, RefTarget, SelectItem, SelectStmt,
+    Statement, TableSelect,
 };
 use centraid_assist::manifest::PROTOCOL_HASH;
 use centraid_assist::parse::{parse_statement, validate_statement};
@@ -224,7 +224,11 @@ pub fn classify_sensitive_domain(
             None
         }
         Statement::Select(SelectStmt::Table(t)) => classify_table_domain(&t.table),
-        Statement::Select(SelectStmt::Scalar(_))
+        Statement::Eval(prog) => prog
+            .bindings
+            .iter()
+            .find_map(|b| classify_table_domain(&b.table)),
+        Statement::Select(SelectStmt::FreeAt(_))
         | Statement::More
         | Statement::Chat
         | Statement::Undo
@@ -318,7 +322,12 @@ fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_stmt: Option<&Statem
                     return true;
                 }
             }
-            Statement::Select(SelectStmt::Scalar(_))
+            Statement::Eval(prog) => {
+                if prog.bindings.iter().any(|b| table_targets_locker(&b.table)) {
+                    return true;
+                }
+            }
+            Statement::Select(SelectStmt::FreeAt(_))
             | Statement::Open(_)
             | Statement::More
             | Statement::Chat
@@ -529,14 +538,56 @@ fn canonical_do_step(step: &DoStep, exec_mode: bool) -> String {
     format!("{}({})", step.op, args.join(","))
 }
 
+fn canonical_eval_expr(expr: &EvalExpr) -> String {
+    match expr {
+        EvalExpr::Reg(idx) => format!("${idx}"),
+        EvalExpr::Number(n) => n.trim().to_owned(),
+        EvalExpr::Percent(p) => format!("{}%", p.trim()),
+        EvalExpr::WithUnit { value, unit } => format!("{}{}", value.trim(), unit.as_str()),
+        EvalExpr::Today => "today()".to_owned(),
+        EvalExpr::DateOf(t) => format!("date({})", t.trim().to_ascii_lowercase()),
+        EvalExpr::DaysIn(t) => format!("days({})", t.trim().to_ascii_lowercase()),
+        EvalExpr::Weekday(inner) => format!("weekday({})", canonical_eval_expr(inner)),
+        EvalExpr::Neg(inner) => format!("-({})", canonical_eval_expr(inner)),
+        EvalExpr::Binary { op, left, right } => {
+            let sym = match op {
+                ArithOp::Add => "+",
+                ArithOp::Sub => "-",
+                ArithOp::Mul => "*",
+                ArithOp::Div => "/",
+            };
+            format!(
+                "({}{sym}{})",
+                canonical_eval_expr(left),
+                canonical_eval_expr(right)
+            )
+        }
+        EvalExpr::InUnit { expr, unit } => {
+            format!("({})in({})", canonical_eval_expr(expr), unit.as_str())
+        }
+    }
+}
+
 fn canonical_stmt(stmt: &Statement, exec_mode: bool) -> String {
     match stmt {
         Statement::Select(SelectStmt::Table(t)) => canonical_table_select(t, exec_mode),
-        Statement::Select(SelectStmt::Scalar(s)) => match s {
-            ScalarExpr::Weekday(t) => format!("weekday({})", t.trim().to_ascii_lowercase()),
-            ScalarExpr::FreeAt(t) => format!("free_at({})", t.trim().to_ascii_lowercase()),
-            other => format!("{other}").replace(' ', ""),
-        },
+        Statement::Select(SelectStmt::FreeAt(t)) => {
+            format!("free_at({})", t.trim().to_ascii_lowercase())
+        }
+        Statement::Eval(prog) => {
+            let binds: Vec<String> = prog
+                .bindings
+                .iter()
+                .enumerate()
+                .map(|(i, b)| format!("${}={}", i + 1, canonical_table_select(b, exec_mode)))
+                .collect();
+            let expr = canonical_eval_expr(&prog.expr);
+            if binds.is_empty() {
+                format!("eval:{expr}")
+            } else {
+                format!("{};eval:{expr}", binds.join(";"))
+            }
+        }
         Statement::Do(steps) => {
             let rendered: Vec<String> = steps
                 .iter()
@@ -585,8 +636,24 @@ fn extract_slot_tuples(stmt: &Statement) -> BTreeSet<String> {
                 out.insert(format!("limit={l}"));
             }
         }
-        Statement::Select(SelectStmt::Scalar(s)) => {
-            out.insert(format!("scalar={s}"));
+        Statement::Select(SelectStmt::FreeAt(t)) => {
+            out.insert(format!("free_at={}", t.trim().to_ascii_lowercase()));
+        }
+        Statement::Eval(prog) => {
+            for (idx, binding) in prog.bindings.iter().enumerate() {
+                out.insert(format!("bind:{idx}:table={}", binding.table));
+                for col in &binding.columns {
+                    out.insert(format!("bind:{idx}:col={col}"));
+                }
+                if let Some(f) = &binding.filter {
+                    let mut atoms = Vec::new();
+                    collect_bool_atoms(f, &binding.table, false, "AND", &mut atoms);
+                    for atom in atoms {
+                        out.insert(format!("bind:{idx}:where={atom}"));
+                    }
+                }
+            }
+            out.insert(format!("eval={}", canonical_eval_expr(&prog.expr)));
         }
         Statement::Open(id) => {
             out.insert(format!("open:id={id}"));

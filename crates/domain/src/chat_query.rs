@@ -87,6 +87,10 @@ pub enum Sort {
     ValueAsc,
     DueAsc,
     DueDesc,
+    MovingDesc,
+    MovingAsc,
+    DistanceDesc,
+    DistanceAsc,
 }
 
 /// A numeric reduction of one field.
@@ -1104,6 +1108,10 @@ impl Matched {
             ("daily_figure", Sort::ValueAsc) => "t.value ASC, t.day DESC",
             ("task", Sort::DueAsc) => "(t.due IS NULL) ASC, t.due ASC",
             ("task", Sort::DueDesc) => "(t.due IS NULL) ASC, t.due DESC",
+            ("workout", Sort::MovingDesc) => "COALESCE(t.moving_s, 0) DESC, t.starts DESC",
+            ("workout", Sort::MovingAsc) => "COALESCE(t.moving_s, 0) ASC, t.starts DESC",
+            ("workout", Sort::DistanceDesc) => "COALESCE(t.distance_m, 0) DESC, t.starts DESC",
+            ("workout", Sort::DistanceAsc) => "COALESCE(t.distance_m, 0) ASC, t.starts DESC",
             (_, Sort::OldestFirst) => return self.page(None, Sort::OldestFirst, lim),
             _ => return self.page(None, Sort::NewestFirst, lim),
         };
@@ -1211,11 +1219,16 @@ impl Matched {
                     window,
                 });
             }
+            let extreme_title = if self.kind.id == "daily_figure" {
+                "t.day"
+            } else {
+                src.title
+            };
             return Ok(AggregateQuery {
                 compiled: Compiled {
                     sql: format!(
                         "SELECT {}, {}, '', {} {} ORDER BY ({}) {dir} LIMIT 1",
-                        src.key, src.title, f.expr, from, f.expr
+                        src.key, extreme_title, f.expr, from, f.expr
                     ),
                     binds,
                 },

@@ -77,19 +77,20 @@ pub fn compile_gbnf(
     rules.push(r#"cmp-eq ::= " = " | " != ""#.to_owned());
     rules.push(r#"cmp-ord ::= " = " | " != " | " < " | " <= " | " > " | " >= ""#.to_owned());
 
-    rules.push(
-        r#"arith-atom ::= num-lit | "percent(" arith-expr ", " arith-expr ")" | "(" arith-expr ")""#
-            .to_owned(),
-    );
-    rules.push(
-        r#"arith-expr ::= arith-atom ((" + " | " - " | " * " | " / ") arith-atom)*"#.to_owned(),
-    );
+    let phys_unit_alts: Vec<String> = crate::math::DimUnit::ALL_PHYSICAL_CANONICAL
+        .iter()
+        .map(|u| gbnf_str(u))
+        .collect();
+    rules.push(format!("src-unit ::= {}", phys_unit_alts.join(" | ")));
+    rules.push(r#"dst-unit ::= "%" | src-unit"#.to_owned());
+
     let sel_prefix = gbnf_str(centraid_domain::chat_dialect::SELECT_PREFIX);
     rules.push(format!(
-        r#"scalar-select ::= {sel_prefix} ("percent(" arith-expr ", " arith-expr ")" | arith-expr | "weekday(" temporal-point-lit ")" | "free_at(" temporal-lit ")")"#,
+        r#"free-at-select ::= {sel_prefix} "free_at(" temporal-lit ")""#,
     ));
 
     let mut table_select_alts = Vec::new();
+    let mut bind_select_alts = Vec::new();
     let mut subquery_alts = Vec::new();
     let mut enum_pool = BTreeSet::new();
 
@@ -135,6 +136,23 @@ pub fn compile_gbnf(
         rules.push(format!("{rname} ::= {}", clauses.join(" ")));
         table_select_alts.push(rname);
 
+        if let Some(bind_cols) = build_bind_cols_rule(table) {
+            rules.push(format!("bcols-{rid} ::= {bind_cols}"));
+            let mut bclauses = vec![
+                format!("{sel_prefix} bcols-{rid} \" FROM {tid}\""),
+                format!("(\" WHERE \" or-{rid})?"),
+            ];
+            if !sort_cols.is_empty() {
+                bclauses.push(format!(
+                    "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
+                ));
+            }
+            bclauses.push("(\" LIMIT \" num-lit)?".to_owned());
+            let bname = format!("bselect-{rid}");
+            rules.push(format!("{bname} ::= {}", bclauses.join(" ")));
+            bind_select_alts.push(bname);
+        }
+
         if table.columns.iter().any(|c| c.name == "id") {
             let sub_name = format!("subq-{rid}");
             let subq_prefix = gbnf_str(&format!(
@@ -157,8 +175,23 @@ pub fn compile_gbnf(
         "table-select ::= {}",
         table_select_alts.join(" | ")
     ));
-    rules.push("select-stmt ::= table-select | scalar-select".to_owned());
+    rules.push("select-stmt ::= table-select | free-at-select".to_owned());
     root_alts.push("select-stmt");
+
+    push_eval_expr_rules("0", &[], &mut rules);
+    if !bind_select_alts.is_empty() {
+        rules.push(format!("bind-select ::= {}", bind_select_alts.join(" | ")));
+        push_eval_expr_rules("1", &["\"$1\""], &mut rules);
+        push_eval_expr_rules("2", &["\"$1\"", "\"$2\""], &mut rules);
+        let eval_kw = gbnf_str(centraid_domain::chat_dialect::EVAL_PREFIX);
+        rules.push(format!(
+            "eval-stmt ::= (\"$1 = \" bind-select \"; \" (\"$2 = \" bind-select \"; \" {eval_kw} eval-expr-2 | {eval_kw} eval-expr-1)) | ({eval_kw} eval-expr-0)"
+        ));
+    } else {
+        let eval_kw = gbnf_str(centraid_domain::chat_dialect::EVAL_PREFIX);
+        rules.push(format!("eval-stmt ::= {eval_kw} eval-expr-0"));
+    }
+    root_alts.push("eval-stmt");
 
     if !subquery_alts.is_empty() {
         rules.push(format!("id-subquery ::= {}", subquery_alts.join(" | ")));
@@ -270,6 +303,49 @@ pub(crate) fn build_select_cols_rule(table: &crate::schema::TableDef) -> String 
         "\"*\" | ({items} (\", \" {items})*)",
         items = format!("({})", item_alts.join(" | "))
     )
+}
+
+fn build_bind_cols_rule(table: &crate::schema::TableDef) -> Option<String> {
+    let mut alts = vec!["\"count(*)\"".to_owned()];
+    for c in &table.columns {
+        if c.ty.is_aggregatable() {
+            alts.push(format!(
+                "\"sum({n})\" | \"avg({n})\" | \"min({n})\" | \"max({n})\"",
+                n = c.name
+            ));
+            alts.push(gbnf_str(&c.name));
+        } else if c.ty == ColType::Date {
+            alts.push(format!("\"min({n})\" | \"max({n})\"", n = c.name));
+            alts.push(gbnf_str(&c.name));
+        }
+    }
+    (!alts.is_empty()).then(|| alts.join(" | "))
+}
+
+fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
+    let mut atom_alts = Vec::new();
+    atom_alts.extend(regs.iter().map(|r| (*r).to_owned()));
+    atom_alts.push(format!("\"(\" eval-expr-{suffix} \")\""));
+    atom_alts.push("\"today()\"".to_owned());
+    atom_alts.push("\"date(\" temporal-point-lit \")\"".to_owned());
+    atom_alts.push("\"days(\" temporal-lit \")\"".to_owned());
+    atom_alts.push(format!(
+        "\"weekday(\" (temporal-point-lit | eval-expr-{suffix}) \")\""
+    ));
+    atom_alts.push("num-lit \"%\"".to_owned());
+    atom_alts.push("num-lit \" \" src-unit".to_owned());
+    atom_alts.push("num-lit".to_owned());
+    rules.push(format!("eval-atom-{suffix} ::= {}", atom_alts.join(" | ")));
+    rules.push(format!("eval-unary-{suffix} ::= \"-\"? eval-atom-{suffix}"));
+    rules.push(format!(
+        "eval-mul-{suffix} ::= eval-unary-{suffix} ((\" * \" | \" / \") eval-unary-{suffix})*"
+    ));
+    rules.push(format!(
+        "eval-add-{suffix} ::= eval-mul-{suffix} ((\" + \" | \" - \") eval-mul-{suffix})*"
+    ));
+    rules.push(format!(
+        "eval-expr-{suffix} ::= eval-add-{suffix} (\" in \" dst-unit)*"
+    ));
 }
 
 pub(crate) fn build_where_rules(
@@ -498,6 +574,7 @@ mod tests {
         let gbnf = compile_gbnf(schema, &lexed, &[], false);
         assert!(gbnf.contains("root ::="));
         assert!(gbnf.contains("select-tasks ::="));
+        assert!(gbnf.contains("eval-stmt ::="));
         assert!(gbnf.contains("do-call ::="));
         assert!(gbnf.contains("temporal-lit ::="));
         assert!(gbnf.contains("interval-lit ::="));

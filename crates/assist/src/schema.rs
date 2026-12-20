@@ -233,6 +233,9 @@ fn table_from_kind(kind: &ChatKind) -> TableDef {
     if kind.id == "transaction" {
         push_col("flow".to_owned(), ColType::Enum(FLOW_VALUES), None);
     }
+    if kind.id == "person" {
+        push_col("reconnect".to_owned(), ColType::Bool, None);
+    }
 
     for field in kind.fields {
         let col_name = match (kind.id, field.name) {

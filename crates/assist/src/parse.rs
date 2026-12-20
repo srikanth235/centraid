@@ -1,10 +1,11 @@
-use centraid_domain::chat_dialect::SELECT_KW;
+use centraid_domain::chat_dialect::{EVAL_KW, SELECT_KW};
 use thiserror::Error;
 
 use crate::ast::{
-    AggFunc, ArithExpr, ArithOp, BoolExpr, CmpOp, DoStep, DoValue, OrderSpec, PredValue, RefTarget,
-    ScalarExpr, SelectItem, SelectStmt, SortDir, Statement, TableSelect,
+    AggFunc, ArithOp, BoolExpr, CmpOp, DoStep, DoValue, EvalExpr, EvalProgram, OrderSpec,
+    PredValue, RefTarget, SelectItem, SelectStmt, SortDir, Statement, TableSelect,
 };
+use crate::math::DimUnit;
 use crate::schema::{AssistSchema, ColType, supports_bulk_subquery};
 use crate::temporal::{IntervalSpec, TemporalSpec};
 
@@ -22,18 +23,23 @@ pub enum ParseError {
     Schema(String),
 }
 
-pub(crate) fn calculation(text: &str) -> Option<ScalarExpr> {
+pub(crate) fn calculation(text: &str) -> Option<EvalExpr> {
     if text.len() > 96 {
         return None;
     }
     let lower = text.trim().to_ascii_lowercase();
     let question = lower.strip_suffix('?').unwrap_or(&lower).trim();
+
+    if let Some(conv) = parse_direct_unit_conversion(question) {
+        return Some(conv);
+    }
+
     let body = ["what is ", "what's ", "calculate "]
         .iter()
         .find_map(|prefix| question.strip_prefix(prefix))
         .unwrap_or(question);
     let expression = body.replace('×', "*").replace('÷', "/").replace('−', "-");
-    let parse = |input: &str| {
+    let parse_pure = |input: &str| {
         if !input
             .bytes()
             .all(|b| b.is_ascii_digit() || b" .+-*/()".contains(&b))
@@ -50,7 +56,7 @@ pub(crate) fn calculation(text: &str) -> Option<ScalarExpr> {
             }
         }
         let mut parser = Parser::new(input);
-        let expr = parser.parse_arith_expr().ok()?;
+        let expr = parser.parse_eval_add().ok()?;
         parser.skip_ws();
         parser.is_eof().then_some(expr)
     };
@@ -58,16 +64,14 @@ pub(crate) fn calculation(text: &str) -> Option<ScalarExpr> {
         .split_once("% of ")
         .or_else(|| expression.split_once(" percent of "))
     {
-        let (part, whole) = (parse(part)?, parse(whole)?);
-        if !matches!(
-            (&part, &whole),
-            (ArithExpr::Number(_), ArithExpr::Number(_))
-        ) {
+        let (EvalExpr::Number(p), EvalExpr::Number(w)) = (parse_pure(part)?, parse_pure(whole)?)
+        else {
             return None;
-        }
-        return Some(ScalarExpr::Percent {
-            part: Box::new(part),
-            whole: Box::new(whole),
+        };
+        return Some(EvalExpr::Binary {
+            op: ArithOp::Mul,
+            left: Box::new(EvalExpr::Percent(p)),
+            right: Box::new(EvalExpr::Number(w)),
         });
     }
     if !body.contains(['÷', '−'])
@@ -78,8 +82,55 @@ pub(crate) fn calculation(text: &str) -> Option<ScalarExpr> {
     {
         return None;
     }
-    let expr = parse(&expression)?;
-    matches!(expr, ArithExpr::Binary { .. }).then_some(ScalarExpr::Arith(expr))
+    let expr = parse_pure(&expression)?;
+    matches!(expr, EvalExpr::Binary { .. }).then_some(expr)
+}
+
+fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
+    let body = ["convert ", "what is ", "what's ", "how much is "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .unwrap_or(question)
+        .trim();
+    let (lhs, rhs_raw) = body
+        .split_once(" to ")
+        .or_else(|| body.split_once(" into "))
+        .or_else(|| body.split_once(" in "))?;
+    let to_unit = DimUnit::parse(rhs_raw.trim())?;
+    if to_unit == DimUnit::Percent {
+        return None;
+    }
+    let lhs = lhs.trim();
+    let mut num_end = 0usize;
+    for (idx, ch) in lhs.char_indices() {
+        if ch.is_ascii_digit() || ch == '.' || (idx == 0 && ch == '-') {
+            num_end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if num_end == 0 || num_end > 16 {
+        return None;
+    }
+    let num_str = &lhs[..num_end];
+    if num_str
+        .split_once('.')
+        .is_some_and(|(_, f)| f.len() > 6 || f.is_empty())
+    {
+        return None;
+    }
+    let from_raw = lhs[num_end..].trim();
+    let from_unit = DimUnit::parse(from_raw)?;
+    if from_unit == DimUnit::Percent {
+        return None;
+    }
+    Some(EvalExpr::InUnit {
+        expr: Box::new(EvalExpr::WithUnit {
+            value: num_str.to_owned(),
+            unit: from_unit,
+        }),
+        unit: to_unit,
+    })
 }
 
 pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
@@ -98,8 +149,12 @@ pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
 
 pub fn validate_statement(stmt: &Statement, schema: &AssistSchema) -> Result<(), ParseError> {
     match stmt {
-        Statement::Select(SelectStmt::Scalar(scalar)) => validate_scalar(scalar),
+        Statement::Select(SelectStmt::FreeAt(t)) => {
+            TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
+            Ok(())
+        }
         Statement::Select(SelectStmt::Table(table_sel)) => validate_table_select(table_sel, schema),
+        Statement::Eval(prog) => validate_eval_program(prog, schema),
         Statement::Do(steps) => {
             if steps.is_empty() || steps.len() > 3 {
                 return Err(ParseError::Schema(
@@ -122,13 +177,82 @@ pub fn validate_statement(stmt: &Statement, schema: &AssistSchema) -> Result<(),
     }
 }
 
-fn validate_scalar(scalar: &ScalarExpr) -> Result<(), ParseError> {
-    match scalar {
-        ScalarExpr::Weekday(t) | ScalarExpr::FreeAt(t) => {
+fn validate_eval_program(prog: &EvalProgram, schema: &AssistSchema) -> Result<(), ParseError> {
+    if prog.bindings.len() > 2 {
+        return Err(ParseError::Schema(
+            "EVAL supports at most 2 query bindings ($1, $2)".to_owned(),
+        ));
+    }
+    for (idx, sel) in prog.bindings.iter().enumerate() {
+        validate_table_select(sel, schema)?;
+        if sel.group_by.is_some() {
+            return Err(ParseError::Schema(format!(
+                "${} binding cannot use GROUP BY",
+                idx + 1
+            )));
+        }
+        if sel.columns.len() != 1 {
+            return Err(ParseError::Schema(format!(
+                "${} binding must select a single scalar value",
+                idx + 1
+            )));
+        }
+        match &sel.columns[0] {
+            SelectItem::CountStar | SelectItem::Agg { .. } => {}
+            SelectItem::Column(col) => {
+                let table = schema
+                    .table(&sel.table)
+                    .ok_or_else(|| ParseError::Schema(format!("unknown table `{}`", sel.table)))?;
+                let cdef = table
+                    .columns
+                    .iter()
+                    .find(|c| c.name == *col)
+                    .ok_or_else(|| {
+                        ParseError::Schema(format!("unknown column `{col}` on `{}`", table.name))
+                    })?;
+                if !matches!(cdef.ty, ColType::Date | ColType::Money | ColType::Number) {
+                    return Err(ParseError::Schema(format!(
+                        "column `{col}` on `{}` is not a scalar quantity or date",
+                        table.name
+                    )));
+                }
+            }
+            SelectItem::Wildcard => {
+                return Err(ParseError::Schema(format!(
+                    "${} binding cannot use {SELECT_KW} *",
+                    idx + 1
+                )));
+            }
+        }
+    }
+    let max_reg = u8::try_from(prog.bindings.len()).unwrap_or(0);
+    validate_eval_expr(&prog.expr, max_reg)
+}
+
+fn validate_eval_expr(expr: &EvalExpr, max_reg: u8) -> Result<(), ParseError> {
+    match expr {
+        EvalExpr::Reg(n) => {
+            if *n == 0 || *n > max_reg {
+                return Err(ParseError::Schema(format!(
+                    "unbound register `${n}` (have {max_reg} bindings)"
+                )));
+            }
+            Ok(())
+        }
+        EvalExpr::Number(_)
+        | EvalExpr::Percent(_)
+        | EvalExpr::WithUnit { .. }
+        | EvalExpr::Today => Ok(()),
+        EvalExpr::DateOf(t) | EvalExpr::DaysIn(t) => {
             TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
             Ok(())
         }
-        ScalarExpr::Percent { .. } | ScalarExpr::Arith(_) => Ok(()),
+        EvalExpr::Weekday(inner) | EvalExpr::Neg(inner) => validate_eval_expr(inner, max_reg),
+        EvalExpr::Binary { left, right, .. } => {
+            validate_eval_expr(left, max_reg)?;
+            validate_eval_expr(right, max_reg)
+        }
+        EvalExpr::InUnit { expr: inner, .. } => validate_eval_expr(inner, max_reg),
     }
 }
 
@@ -453,7 +577,9 @@ impl<'a> Parser<'a> {
 
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
         self.skip_ws();
-        if self.starts_with_ci_kw(SELECT_KW) {
+        if self.rest().starts_with('$') || self.starts_with_ci_kw(EVAL_KW) {
+            Ok(Statement::Eval(self.parse_eval_program()?))
+        } else if self.starts_with_ci_kw(SELECT_KW) {
             Ok(Statement::Select(self.parse_select()?))
         } else if self.starts_with_ci_kw("do") {
             Ok(Statement::Do(self.parse_do()?))
@@ -485,41 +611,50 @@ impl<'a> Parser<'a> {
             Ok(Statement::Cancel)
         } else {
             Err(self.err(&format!(
-                "{SELECT_KW}, do, OPEN, MORE, CHAT, UNDO, or CANCEL"
+                "{SELECT_KW}, {EVAL_KW}, do, OPEN, MORE, CHAT, UNDO, or CANCEL"
             )))
         }
+    }
+
+    fn parse_eval_program(&mut self) -> Result<EvalProgram, ParseError> {
+        let mut bindings = Vec::new();
+        loop {
+            self.skip_ws();
+            if !self.rest().starts_with('$') {
+                break;
+            }
+            self.pos += 1;
+            let reg_idx = self.parse_uint()?;
+            let expected_idx = u32::try_from(bindings.len() + 1).unwrap_or(0);
+            if reg_idx != expected_idx {
+                return Err(ParseError::Unexpected {
+                    pos: self.pos,
+                    found: format!("${reg_idx}"),
+                    expected: format!("${expected_idx}"),
+                });
+            }
+            self.expect_char('=')?;
+            self.expect_kw(SELECT_KW)?;
+            let sel = self.parse_table_select_body()?;
+            self.expect_char(';')?;
+            bindings.push(sel);
+        }
+        self.expect_kw(EVAL_KW)?;
+        let expr = self.parse_eval_expr()?;
+        Ok(EvalProgram { bindings, expr })
     }
 
     fn parse_select(&mut self) -> Result<SelectStmt, ParseError> {
         self.expect_kw(SELECT_KW)?;
         self.skip_ws();
 
-        if self.starts_with_ci_kw("weekday") {
-            self.eat_kw("weekday");
-            self.expect_char('(')?;
-            let t = self.parse_single_str()?;
-            self.expect_char(')')?;
-            return Ok(SelectStmt::Scalar(ScalarExpr::Weekday(t)));
-        }
         if self.starts_with_ci_kw("free_at") {
             self.eat_kw("free_at");
             self.expect_char('(')?;
             let t = self.parse_single_str()?;
             self.expect_char(')')?;
-            return Ok(SelectStmt::Scalar(ScalarExpr::FreeAt(t)));
+            return Ok(SelectStmt::FreeAt(t));
         }
-
-        let save = self.pos;
-        if let Ok(arith) = self.parse_arith_expr() {
-            self.skip_ws();
-            if !self.starts_with_ci_kw("FROM") && self.is_eof() {
-                if let ArithExpr::PercentOf { part, whole } = arith {
-                    return Ok(SelectStmt::Scalar(ScalarExpr::Percent { part, whole }));
-                }
-                return Ok(SelectStmt::Scalar(ScalarExpr::Arith(arith)));
-            }
-        }
-        self.pos = save;
 
         let table_sel = self.parse_table_select_body()?;
         Ok(SelectStmt::Table(Box::new(table_sel)))
@@ -723,19 +858,31 @@ impl<'a> Parser<'a> {
         Ok(target)
     }
 
-    fn parse_arith_expr(&mut self) -> Result<ArithExpr, ParseError> {
-        let mut lhs = self.parse_arith_term()?;
+    fn parse_eval_expr(&mut self) -> Result<EvalExpr, ParseError> {
+        let mut expr = self.parse_eval_add()?;
+        while self.eat_kw("in") {
+            let unit = self.parse_target_unit()?;
+            expr = EvalExpr::InUnit {
+                expr: Box::new(expr),
+                unit,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_eval_add(&mut self) -> Result<EvalExpr, ParseError> {
+        let mut lhs = self.parse_eval_mul()?;
         loop {
             if self.eat_char('+') {
-                let rhs = self.parse_arith_term()?;
-                lhs = ArithExpr::Binary {
+                let rhs = self.parse_eval_mul()?;
+                lhs = EvalExpr::Binary {
                     op: ArithOp::Add,
                     left: Box::new(lhs),
                     right: Box::new(rhs),
                 };
             } else if self.eat_char('-') {
-                let rhs = self.parse_arith_term()?;
-                lhs = ArithExpr::Binary {
+                let rhs = self.parse_eval_mul()?;
+                lhs = EvalExpr::Binary {
                     op: ArithOp::Sub,
                     left: Box::new(lhs),
                     right: Box::new(rhs),
@@ -747,19 +894,19 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
-    fn parse_arith_term(&mut self) -> Result<ArithExpr, ParseError> {
-        let mut lhs = self.parse_arith_factor()?;
+    fn parse_eval_mul(&mut self) -> Result<EvalExpr, ParseError> {
+        let mut lhs = self.parse_eval_unary()?;
         loop {
             if self.eat_char('*') {
-                let rhs = self.parse_arith_factor()?;
-                lhs = ArithExpr::Binary {
+                let rhs = self.parse_eval_unary()?;
+                lhs = EvalExpr::Binary {
                     op: ArithOp::Mul,
                     left: Box::new(lhs),
                     right: Box::new(rhs),
                 };
             } else if self.eat_char('/') {
-                let rhs = self.parse_arith_factor()?;
-                lhs = ArithExpr::Binary {
+                let rhs = self.parse_eval_unary()?;
+                lhs = EvalExpr::Binary {
                     op: ArithOp::Div,
                     left: Box::new(lhs),
                     right: Box::new(rhs),
@@ -771,29 +918,110 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
-    fn parse_arith_factor(&mut self) -> Result<ArithExpr, ParseError> {
+    fn parse_eval_unary(&mut self) -> Result<EvalExpr, ParseError> {
         self.skip_ws();
         if self.eat_char('-') {
-            return Ok(ArithExpr::Neg(Box::new(self.parse_arith_factor()?)));
+            return Ok(EvalExpr::Neg(Box::new(self.parse_eval_unary()?)));
         }
+        self.parse_eval_atom()
+    }
+
+    fn parse_eval_atom(&mut self) -> Result<EvalExpr, ParseError> {
+        self.skip_ws();
         if self.eat_char('(') {
-            let inner = self.parse_arith_expr()?;
+            let inner = self.parse_eval_expr()?;
             self.expect_char(')')?;
             return Ok(inner);
         }
-        if self.starts_with_ci_kw("percent") {
-            self.eat_kw("percent");
-            self.expect_char('(')?;
-            let part = self.parse_arith_expr()?;
-            self.expect_char(',')?;
-            let whole = self.parse_arith_expr()?;
-            self.expect_char(')')?;
-            return Ok(ArithExpr::PercentOf {
-                part: Box::new(part),
-                whole: Box::new(whole),
-            });
+        if self.rest().starts_with('$') {
+            self.pos += 1;
+            let n = self.parse_uint()?;
+            let reg = u8::try_from(n).map_err(|_| self.err("register $1 or $2"))?;
+            return Ok(EvalExpr::Reg(reg));
         }
-        Ok(ArithExpr::Number(self.parse_number_lit()?))
+        if self.starts_with_ci_kw("today") {
+            self.eat_kw("today");
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            return Ok(EvalExpr::Today);
+        }
+        if self.starts_with_ci_kw("date") {
+            self.eat_kw("date");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(EvalExpr::DateOf(t));
+        }
+        if self.starts_with_ci_kw("days") {
+            let save = self.pos;
+            self.eat_kw("days");
+            if self.eat_char('(') {
+                let t = self.parse_single_str()?;
+                self.expect_char(')')?;
+                return Ok(EvalExpr::DaysIn(t));
+            }
+            self.pos = save;
+        }
+        if self.starts_with_ci_kw("weekday") {
+            self.eat_kw("weekday");
+            self.expect_char('(')?;
+            self.skip_ws();
+            let inner = if self.rest().starts_with('\'') {
+                EvalExpr::DateOf(self.parse_single_str()?)
+            } else {
+                self.parse_eval_expr()?
+            };
+            self.expect_char(')')?;
+            return Ok(EvalExpr::Weekday(Box::new(inner)));
+        }
+        let num = self.parse_number_lit()?;
+        if self.rest().starts_with('%') {
+            self.pos += 1;
+            return Ok(EvalExpr::Percent(num));
+        }
+        if let Some(unit) = self.try_parse_source_unit() {
+            return Ok(EvalExpr::WithUnit { value: num, unit });
+        }
+        Ok(EvalExpr::Number(num))
+    }
+
+    fn try_parse_source_unit(&mut self) -> Option<DimUnit> {
+        let save = self.pos;
+        self.skip_ws();
+        let ident = self.parse_ident().ok()?;
+        let unit = DimUnit::parse(&ident)?;
+        if unit == DimUnit::Percent {
+            self.pos = save;
+            return None;
+        }
+        if ident.eq_ignore_ascii_case("in") {
+            let after_in = self.pos;
+            if self.eat_kw("in") {
+                self.pos = after_in;
+                return Some(DimUnit::In);
+            }
+            let probe = self.pos;
+            let followed_by_target_unit = self.parse_target_unit().is_ok();
+            self.pos = probe;
+            if followed_by_target_unit {
+                self.pos = save;
+                return None;
+            }
+        }
+        Some(unit)
+    }
+
+    fn parse_target_unit(&mut self) -> Result<DimUnit, ParseError> {
+        self.skip_ws();
+        if self.eat_char('%') {
+            return Ok(DimUnit::Percent);
+        }
+        let ident = self.parse_ident()?;
+        DimUnit::parse(&ident).ok_or_else(|| ParseError::Unexpected {
+            pos: self.pos,
+            found: ident,
+            expected: "unit".to_owned(),
+        })
     }
 
     fn parse_do(&mut self) -> Result<Vec<DoStep>, ParseError> {
@@ -1053,6 +1281,8 @@ mod tests {
             "(35 + 15) × 4",
             "8÷2",
             "20 percent of 5",
+            "convert 10 km to miles",
+            "100 f in c",
         ] {
             assert!(calculation(input).is_some(), "{input}");
         }
@@ -1067,6 +1297,7 @@ mod tests {
             "20% of rent",
             "1+2; CHAT()",
             "1..0 + 2",
+            "convert my longest run to miles",
         ] {
             assert!(calculation(input).is_none(), "{input}");
         }
@@ -1104,11 +1335,38 @@ mod tests {
                 "transactions",
                 "flow = 'spending' AND about('electricity')",
             ),
-            dialect::select_scalar("percent(18, 2450)"),
+            dialect::eval_expr("18% * 2450"),
+            dialect::eval_expr("10 km in mi"),
+            dialect::eval_expr("10 in in cm"),
+            dialect::eval_expr("date('christmas eve') - today()"),
+            dialect::eval_expr("today() + 5 days"),
+            dialect::eval_expr("weekday('christmas')"),
+            dialect::eval_with(
+                &[&dialect::select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'spending' AND during('this month')",
+                )],
+                "$1 / days('this month')",
+            ),
+            dialect::eval_with(
+                &[
+                    &dialect::select_where(
+                        "sum(amount)",
+                        "transactions",
+                        "flow = 'spending' AND during('december')",
+                    ),
+                    &dialect::select_where(
+                        "sum(amount)",
+                        "transactions",
+                        "flow = 'spending' AND about('groceries') AND during('december')",
+                    ),
+                ],
+                "($2 / $1) in %",
+            ),
             "do(event.edit(id=ref('coffee'), starts=at('today 17:00')))".to_owned(),
             "do(note.append(id=ref('groceries'), items=['milk', 'eggs']))".to_owned(),
             "do(task.edit(id=ref('dentist call'), shift=interval '2 hours'))".to_owned(),
-            dialect::select_scalar("weekday('christmas')"),
             "do(entity.trash(id=ref('pick up dry cleaning')))".to_owned(),
             dialect::select_where("*", "vault", "about('passport')"),
             dialect::select_scalar("free_at('tomorrow 14:30')"),
@@ -1147,6 +1405,8 @@ mod tests {
             "do(container.create(title='Tahoe Trip'))".to_owned(),
             "do(person.save_contact_point(id=ref('Maya'), value='maya@example.org'))".to_owned(),
             "do(task.add(rule='FREQ=DAILY'))".to_owned(),
+            dialect::eval_expr("$1 + 5"),
+            dialect::eval_with(&[&format!("{} * FROM notes", dialect::SELECT_KW)], "$1 + 1"),
         ] {
             let parsed = parse_statement(&bad).expect("parses syntactically");
             assert!(

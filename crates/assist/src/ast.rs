@@ -2,9 +2,12 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::math::DimUnit;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Statement {
     Select(SelectStmt),
+    Eval(EvalProgram),
     Do(Vec<DoStep>),
     Open(String),
     More,
@@ -15,34 +18,39 @@ pub enum Statement {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SelectStmt {
-    Scalar(ScalarExpr),
     Table(Box<TableSelect>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ScalarExpr {
-    Percent {
-        part: Box<ArithExpr>,
-        whole: Box<ArithExpr>,
-    },
-    Weekday(String),
     FreeAt(String),
-    Arith(ArithExpr),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ArithExpr {
+pub struct EvalProgram {
+    pub bindings: Vec<TableSelect>,
+    pub expr: EvalExpr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EvalExpr {
+    Reg(u8),
     Number(String),
-    PercentOf {
-        part: Box<Self>,
-        whole: Box<Self>,
+    Percent(String),
+    WithUnit {
+        value: String,
+        unit: DimUnit,
     },
+    Today,
+    DateOf(String),
+    DaysIn(String),
+    Weekday(Box<Self>),
+    Neg(Box<Self>),
     Binary {
         op: ArithOp,
         left: Box<Self>,
         right: Box<Self>,
     },
-    Neg(Box<Self>),
+    InUnit {
+        expr: Box<Self>,
+        unit: DimUnit,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +170,7 @@ impl fmt::Display for Statement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Select(s) => write!(f, "{s}"),
+            Self::Eval(p) => write!(f, "{p}"),
             Self::Do(steps) => {
                 write!(f, "do(")?;
                 for (i, step) in steps.iter().enumerate() {
@@ -184,29 +193,55 @@ impl fmt::Display for Statement {
 impl fmt::Display for SelectStmt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Scalar(e) => write!(f, "{} {e}", centraid_domain::chat_dialect::SELECT_KW),
             Self::Table(t) => write!(f, "{t}"),
+            Self::FreeAt(t) => write!(
+                f,
+                "{} free_at({})",
+                centraid_domain::chat_dialect::SELECT_KW,
+                fmt_sql_str(t)
+            ),
         }
     }
 }
 
-impl fmt::Display for ScalarExpr {
+impl fmt::Display for EvalProgram {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Percent { part, whole } => write!(f, "percent({part}, {whole})"),
-            Self::Weekday(t) => write!(f, "weekday({})", fmt_sql_str(t)),
-            Self::FreeAt(t) => write!(f, "free_at({})", fmt_sql_str(t)),
-            Self::Arith(a) => write!(f, "{a}"),
+        for (idx, sel) in self.bindings.iter().enumerate() {
+            write!(f, "${} = {sel}; ", idx + 1)?;
         }
+        write!(
+            f,
+            "{} {}",
+            centraid_domain::chat_dialect::EVAL_KW,
+            self.expr
+        )
     }
 }
 
-impl fmt::Display for ArithExpr {
+impl fmt::Display for EvalExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Reg(n) => write!(f, "${n}"),
             Self::Number(n) => f.write_str(n),
-            Self::PercentOf { part, whole } => write!(f, "percent({part}, {whole})"),
-            Self::Neg(inner) => write!(f, "-({inner})"),
+            Self::Percent(n) => write!(f, "{n}%"),
+            Self::WithUnit { value, unit } => write!(f, "{value} {unit}"),
+            Self::Today => f.write_str("today()"),
+            Self::DateOf(t) => write!(f, "date({})", fmt_sql_str(t)),
+            Self::DaysIn(t) => write!(f, "days({})", fmt_sql_str(t)),
+            Self::Weekday(inner) => {
+                if let Self::DateOf(t) = inner.as_ref() {
+                    write!(f, "weekday({})", fmt_sql_str(t))
+                } else {
+                    write!(f, "weekday({inner})")
+                }
+            }
+            Self::Neg(inner) => {
+                if matches!(inner.as_ref(), Self::Binary { .. } | Self::InUnit { .. }) {
+                    write!(f, "-({inner})")
+                } else {
+                    write!(f, "-{inner}")
+                }
+            }
             Self::Binary { op, left, right } => {
                 let sym = match op {
                     ArithOp::Add => "+",
@@ -214,16 +249,26 @@ impl fmt::Display for ArithExpr {
                     ArithOp::Mul => "*",
                     ArithOp::Div => "/",
                 };
-                let operand = |f: &mut fmt::Formatter<'_>, expr: &Self| {
-                    if matches!(expr, Self::Binary { .. }) {
+                let wrap = |f: &mut fmt::Formatter<'_>, expr: &Self| {
+                    if matches!(expr, Self::Binary { .. } | Self::InUnit { .. }) {
                         write!(f, "({expr})")
                     } else {
                         write!(f, "{expr}")
                     }
                 };
-                operand(f, left)?;
+                wrap(f, left)?;
                 write!(f, " {sym} ")?;
-                operand(f, right)
+                wrap(f, right)
+            }
+            Self::InUnit { expr, unit } => {
+                if matches!(
+                    expr.as_ref(),
+                    Self::Binary { .. } | Self::Neg(_) | Self::InUnit { .. }
+                ) {
+                    write!(f, "({expr}) in {unit}")
+                } else {
+                    write!(f, "{expr} in {unit}")
+                }
             }
         }
     }

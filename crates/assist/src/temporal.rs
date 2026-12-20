@@ -112,6 +112,7 @@ pub enum DaySuffix {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolidayKind {
     Christmas,
+    ChristmasEve,
     NewYear,
     NewYearsEve,
 }
@@ -210,6 +211,12 @@ impl TemporalSpec {
         if tokens.as_slice() == ["day", "after", "tomorrow"] {
             return Ok(Self::DayAfterTomorrow);
         }
+        if tokens.as_slice() == ["christmas", "eve"] {
+            return Ok(Self::Holiday {
+                kind: HolidayKind::ChristmasEve,
+                year: None,
+            });
+        }
         if tokens.as_slice() == ["new", "year"] {
             return Ok(Self::Holiday {
                 kind: HolidayKind::NewYear,
@@ -244,6 +251,16 @@ impl TemporalSpec {
         {
             return Ok(Self::Holiday {
                 kind: HolidayKind::Christmas,
+                year: Some(y),
+            });
+        }
+        if tokens.len() == 3
+            && tokens[0] == "christmas"
+            && tokens[1] == "eve"
+            && let Some(y) = parse_year(tokens[2])
+        {
+            return Ok(Self::Holiday {
+                kind: HolidayKind::ChristmasEve,
                 year: Some(y),
             });
         }
@@ -507,6 +524,7 @@ impl TemporalSpec {
                 let y = year.unwrap_or(today.year());
                 let (m, d) = match kind {
                     HolidayKind::Christmas => (12, 25),
+                    HolidayKind::ChristmasEve => (12, 24),
                     HolidayKind::NewYear => (1, 1),
                     HolidayKind::NewYearsEve => (12, 31),
                 };
@@ -635,7 +653,7 @@ pub fn gbnf_temporal_rules() -> String {
         r#"temporal-month-name ::= "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december""#,
         r#"temporal-day-int ::= [1-9] | [12] [0-9] | "3" [01]"#,
         r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
-        r#"temporal-holiday ::= ("christmas" | "new year" | "new years eve") (" " temporal-year)?"#,
+        r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve") (" " temporal-year)?"#,
     ]
     .join("\n")
 }

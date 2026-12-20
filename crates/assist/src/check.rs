@@ -104,11 +104,16 @@ impl CheckError {
             Self::MathError { detail } => detail.clone(),
             Self::Other(detail) => {
                 let trimmed = detail.trim();
+                let lower = trimmed.to_ascii_lowercase();
                 if trimmed.contains('`')
-                    || trimmed.contains("JSON")
-                    || trimmed.contains("schema")
+                    || trimmed.starts_with('/')
+                    || lower.contains("json")
+                    || lower.contains("schema")
+                    || lower.contains("is not of type")
+                    || lower.contains("required property")
+                    || lower.contains("additional properties")
                     || trimmed.contains("FREQ")
-                    || trimmed.contains("recurrence rule")
+                    || lower.contains("recurrence rule")
                 {
                     "I couldn't prepare that change with the details given. Could you rephrase?"
                         .to_owned()

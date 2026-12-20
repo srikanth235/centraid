@@ -183,7 +183,7 @@ impl Said {
         }
     }
 
-    fn day_label(&self, day: &str) -> Option<String> {
+    pub(super) fn day_label(&self, day: &str) -> Option<String> {
         if day == self.today {
             Some(words::said_today().to_owned())
         } else if shift_day(&self.today, 1).as_deref() == Some(day) {

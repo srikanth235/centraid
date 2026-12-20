@@ -8,15 +8,10 @@ pub struct LexedTurn {
     pub emails: Vec<String>,
 }
 
-const ALWAYS_ALLOWED_NUMBERS: &[&str] = &["1", "3", "5", "10", "100"];
-
 impl LexedTurn {
     #[must_use]
     pub fn extract(user_text: &str, ocr_lines: &[String], prev_stmt: Option<&str>) -> Self {
         let mut nums = BTreeSet::new();
-        for n in ALWAYS_ALLOWED_NUMBERS {
-            nums.insert((*n).to_owned());
-        }
         let mut money = BTreeSet::new();
         let mut phones = BTreeSet::new();
         let mut emails = BTreeSet::new();

@@ -2555,6 +2555,26 @@ pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<S
             words::change_cancel(EN),
             words::change_canceled(EN),
         ),
+        "archive" => (
+            words::change_archive(EN),
+            words::primary_archive(EN),
+            words::change_archived(EN),
+        ),
+        "unarchive" => (
+            words::change_unarchive(EN),
+            words::primary_unarchive(EN),
+            words::change_unarchived(EN),
+        ),
+        "star" => (
+            words::change_star(EN),
+            words::primary_star(EN),
+            words::change_starred(EN),
+        ),
+        "unstar" => (
+            words::change_unstar(EN),
+            words::primary_unstar(EN),
+            words::change_unstarred(EN),
+        ),
         _ => return None,
     };
     Some(StepWords {

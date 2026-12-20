@@ -246,6 +246,7 @@ fn predict(
             stop: vec!["<|im_end|>".into()],
             image_png: input.image_png,
             return_ids: false,
+            count_only: false,
         }
         .to_generate_request()
         .map_err(anyhow::Error::msg)?;

@@ -152,7 +152,8 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
             let is_decision_quote = expecting_enum_quote
                 || prefix.ends_with("during(")
                 || prefix.ends_with("at(")
-                || prefix.ends_with("weekday(")
+                || prefix.ends_with("date(")
+                || prefix.ends_with("days(")
                 || prefix.ends_with("free_at(")
                 || prefix.ends_with("interval ");
             let w = if is_decision_quote {
@@ -233,7 +234,9 @@ mod tests {
     use centraid_assist::lex::LexedTurn;
     use centraid_assist::prompt::{PromptContext, render_dynamic_prompt};
     use centraid_assist::schema::AssistSchema;
-    use centraid_domain::chat_dialect::{select_scalar, select_where, subquery_ids};
+    use centraid_domain::chat_dialect::{
+        eval_expr, eval_with, select_scalar, select_where, subquery_ids,
+    };
 
     use super::*;
     use crate::gbnf::gbnf_accepts;
@@ -301,9 +304,24 @@ mod tests {
                 ),
                 false,
             ),
+            ("what is 18 percent of 2450", eval_expr("18% * 2450"), false),
             (
-                "what is 18 percent of 2450",
-                select_scalar("percent(18, 2450)"),
+                "what share of my spending this month went to groceries",
+                eval_with(
+                    &[
+                        &select_where(
+                            "sum(amount)",
+                            "transactions",
+                            "flow = 'spending' AND during('this month')",
+                        ),
+                        &select_where(
+                            "sum(amount)",
+                            "transactions",
+                            "flow = 'spending' AND during('this month') AND about('groceries')",
+                        ),
+                    ],
+                    "($2 / $1) in %",
+                ),
                 false,
             ),
             (
@@ -323,7 +341,7 @@ mod tests {
             ),
             (
                 "what day of the week is christmas this year",
-                select_scalar("weekday('christmas')"),
+                eval_expr("weekday(date('christmas'))"),
                 false,
             ),
             (

@@ -5,10 +5,11 @@ use centraid_vault::rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_assist::exec::{Handle, QueryCall, SlotValue};
+use centraid_assist::math::{Decimal, DimUnit, Quantity};
 use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{SessionState, WORKING_SET_ID_CAP, WorkingSet};
 use centraid_assist::turn::QueryResult;
-use centraid_domain::apps::{calendar, entity};
+use centraid_domain::apps::{calendar, docs, entity, health, money, reminders};
 use centraid_domain::chat::ChatKind;
 use centraid_domain::chat_query::{self as compile, Aggregate, AggregateShape, Bind};
 use centraid_domain::read::{Args, Read, door::run_on};
@@ -386,6 +387,450 @@ pub(super) fn run(
     Ok(result)
 }
 
+pub(super) fn eval_binding(
+    conn: &Connection,
+    q: &QueryCall,
+    select_col: Option<&str>,
+    state: &SessionState,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<(Quantity, String)>, String> {
+    if !conn.is_autocommit() {
+        return eval_binding_tx(conn, q, select_col, state, tz, now_ms);
+    }
+    let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let out = eval_binding_tx(&transaction, q, select_col, state, tz, now_ms)?;
+    transaction.commit().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn eval_binding_tx(
+    conn: &Connection,
+    q: &QueryCall,
+    select_col: Option<&str>,
+    state: &SessionState,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<(Quantity, String)>, String> {
+    let (mut pred, _base) = prepare(q, state, tz)?;
+    let kind = catalog(&pred.kind)?;
+    if kind.id == "person"
+        && pred
+            .fields
+            .iter()
+            .any(|f| f.name == "due_reconnect" && f.value == "true")
+    {
+        let ids = overdue_reconnect_ids(conn, tz, now_ms)?;
+        pred.fields.retain(|f| f.name != "due_reconnect");
+        pred.only = Some(ids);
+    }
+    let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+    let metric_name = pred
+        .fields
+        .iter()
+        .find(|f| f.name == "metric")
+        .map(|f| f.value.as_str());
+    let metric_unit = metric_name.and_then(|m| match m {
+        "sleep_min" => Some("min"),
+        "steps" => Some("steps"),
+        "resting_hr_bpm" => Some("bpm"),
+        "active_cal" => Some("kcal"),
+        "weight_kg" => Some("kg"),
+        _ => None,
+    });
+    let is_outflow = kind.id == "transaction"
+        && pred
+            .fields
+            .iter()
+            .any(|f| f.name == "flow" && f.value == "outflow");
+
+    if let Some(op) = q.aggregate.as_deref() {
+        if op == "count" {
+            let count_q = matched.count(WORKING_SET_ID_CAP + 1);
+            let count: i64 = conn
+                .query_row(
+                    &count_q.sql,
+                    params_from_iter(values(&count_q.binds)),
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let qty = Quantity::Count {
+                value: Decimal::from_i64(count),
+                noun: kind.plural.to_owned(),
+            };
+            return Ok(Some((qty.clone(), qty.format_human())));
+        }
+        let field_name = match q.filters.get("field").map(literal).transpose()? {
+            Some(f) => f,
+            None => match select_col {
+                Some(col) => col.to_owned(),
+                None => return Err("Name a numeric field for this aggregate.".into()),
+            },
+        };
+        let reduction = match op {
+            "sum" => Aggregate::Sum(field_name),
+            "avg" => Aggregate::Avg(field_name),
+            "max" => Aggregate::Max(field_name),
+            "min" => Aggregate::Min(field_name),
+            _ => return Err("Unsupported aggregate operation".into()),
+        };
+        let agg_q = matched
+            .aggregate(&reduction, &window(tz, now_ms))
+            .map_err(|e| e.0)?;
+        let args = values(&agg_q.compiled.binds);
+        let mut stmt = conn
+            .prepare_cached(&agg_q.compiled.sql)
+            .map_err(|e| e.to_string())?;
+        return match agg_q.shape {
+            AggregateShape::PerCurrency => {
+                let rows = stmt
+                    .query_map(params_from_iter(&args), |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?;
+                let mut found: Vec<(String, i64)> = Vec::new();
+                for row in rows {
+                    let (code, v) = row.map_err(|e| e.to_string())?;
+                    let mut minor = match v {
+                        Value::Integer(i) => i,
+                        Value::Real(x) => x.round() as i64,
+                        _ => continue,
+                    };
+                    if is_outflow && minor < 0 {
+                        minor = minor.saturating_abs();
+                    }
+                    found.push((code, minor));
+                }
+                match found.len() {
+                    0 => Ok(None),
+                    1 => {
+                        let (code, minor) = found.remove(0);
+                        let exp = u32::from(centraid_domain::money::minor_units(&code));
+                        let qty = Quantity::Money {
+                            amount: Decimal::from_minor(minor, exp),
+                            currency: code,
+                        };
+                        Ok(Some((qty.clone(), qty.format_human())))
+                    }
+                    _ => Err(
+                        "Cannot combine multiple currencies in a single formula binding.".into(),
+                    ),
+                }
+            }
+            AggregateShape::PerRow { mean } => {
+                let rows = stmt
+                    .query_map(params_from_iter(&args), |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?;
+                let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+                for row in rows {
+                    let (code, v) = row.map_err(|e| e.to_string())?;
+                    let minor = match v {
+                        Value::Integer(i) => i,
+                        Value::Real(x) => x.round() as i64,
+                        _ => continue,
+                    };
+                    let entry = totals.entry(code).or_default();
+                    entry.0 = entry.0.saturating_add(minor);
+                    entry.1 += 1;
+                }
+                let entries: Vec<(String, i64, i64)> = totals
+                    .into_iter()
+                    .filter(|(_, (_, rows))| *rows > 0)
+                    .map(|(c, (s, r))| (c, s, r))
+                    .collect();
+                match entries.len() {
+                    0 => Ok(None),
+                    1 => {
+                        let (code, mut sum, count) = entries[0].clone();
+                        if is_outflow && sum < 0 {
+                            sum = sum.saturating_abs();
+                        }
+                        let exp = u32::from(centraid_domain::money::minor_units(&code));
+                        let sum_dec = Decimal::from_minor(sum, exp);
+                        let amount = if mean {
+                            sum_dec
+                                .checked_div(Decimal::from_i64(count))
+                                .ok_or("Average division failed.")?
+                        } else {
+                            sum_dec
+                        };
+                        let qty = Quantity::Money {
+                            amount,
+                            currency: code,
+                        };
+                        Ok(Some((qty.clone(), qty.format_human())))
+                    }
+                    _ => Err(
+                        "Cannot combine multiple currencies in a single formula binding.".into(),
+                    ),
+                }
+            }
+            AggregateShape::Total { unit } => {
+                let val: Option<f64> = stmt
+                    .query_row(params_from_iter(&args), |r| r.get(0))
+                    .map_err(|e| e.to_string())?;
+                let Some(v) = val else {
+                    return Ok(None);
+                };
+                let dec = Decimal::from_f64(v).ok_or("Numeric aggregate out of range.")?;
+                let qty = quantity_from_unit(dec, unit.or(metric_unit));
+                Ok(Some((qty.clone(), qty.format_human())))
+            }
+            AggregateShape::Extreme { is_money, unit } => {
+                let row = stmt
+                    .query_row(params_from_iter(&args), |r| {
+                        Ok((
+                            r.get::<_, Vec<u8>>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, Value>(3)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                let Some((_raw_id, title, code, val)) = row else {
+                    return Ok(None);
+                };
+                let qty = if is_money {
+                    let mut minor = match val {
+                        Value::Integer(i) => i,
+                        Value::Real(x) => x.round() as i64,
+                        _ => 0,
+                    };
+                    if minor < 0 {
+                        minor = minor.saturating_abs();
+                    }
+                    let exp = u32::from(centraid_domain::money::minor_units(&code));
+                    Quantity::Money {
+                        amount: Decimal::from_minor(minor, exp),
+                        currency: code,
+                    }
+                } else {
+                    let num = match val {
+                        Value::Integer(i) => Decimal::from_i64(i),
+                        Value::Real(x) => {
+                            Decimal::from_f64(x).ok_or("Numeric value out of range.")?
+                        }
+                        _ => return Ok(None),
+                    };
+                    quantity_from_unit(num, unit.or(metric_unit))
+                };
+                let receipt = if title.trim().is_empty() {
+                    qty.format_human()
+                } else {
+                    format!("{title}: {}", qty.format_human())
+                };
+                Ok(Some((qty, receipt)))
+            }
+            AggregateShape::PerAccount { .. } => Ok(None),
+        };
+    }
+
+    let Some(col) = select_col else {
+        return Ok(None);
+    };
+    let sort_override = q
+        .filters
+        .get("sort")
+        .and_then(|v| literal(v).ok())
+        .and_then(|s| match s.as_str() {
+            "newest" => Some(compile::Sort::NewestFirst),
+            "oldest" => Some(compile::Sort::OldestFirst),
+            "amount_desc" => Some(compile::Sort::AmountDesc),
+            "amount_asc" => Some(compile::Sort::AmountAsc),
+            "value_desc" => Some(compile::Sort::ValueDesc),
+            "value_asc" => Some(compile::Sort::ValueAsc),
+            "moving_desc" => Some(compile::Sort::MovingDesc),
+            "moving_asc" => Some(compile::Sort::MovingAsc),
+            "distance_desc" => Some(compile::Sort::DistanceDesc),
+            "distance_asc" => Some(compile::Sort::DistanceAsc),
+            "due_asc" => Some(compile::Sort::DueAsc),
+            "due_desc" => Some(compile::Sort::DueDesc),
+            _ => None,
+        });
+    let sort = sort_override.unwrap_or_else(|| {
+        if matched.prefers_oldest_first() {
+            compile::Sort::OldestFirst
+        } else {
+            compile::Sort::NewestFirst
+        }
+    });
+    let page = if matches!(
+        sort,
+        compile::Sort::AmountDesc
+            | compile::Sort::AmountAsc
+            | compile::Sort::ValueDesc
+            | compile::Sort::ValueAsc
+            | compile::Sort::MovingDesc
+            | compile::Sort::MovingAsc
+            | compile::Sort::DistanceDesc
+            | compile::Sort::DistanceAsc
+            | compile::Sort::DueAsc
+            | compile::Sort::DueDesc
+    ) {
+        matched.ranked(sort, 1).map_err(|e| e.0)?
+    } else {
+        matched.page(None, sort, 1).map_err(|e| e.0)?
+    };
+    let row = conn
+        .prepare_cached(&page.sql)
+        .map_err(|e| e.to_string())?
+        .query_row(params_from_iter(values(&page.binds)), |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(2)?))
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((id, title)) = row else {
+        return Ok(None);
+    };
+    let id_str = if compile::key_is_id(kind) {
+        centraid_vault::id::format_id_bytes(&id).unwrap_or_default()
+    } else {
+        String::from_utf8_lossy(&id).into_owned()
+    };
+    let qty = match (kind.id, col) {
+        ("document", "expires") => {
+            let Some(doc) = one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))? else {
+                return Ok(None);
+            };
+            let Some(raw_date) = doc.expires_on.as_deref() else {
+                return Ok(None);
+            };
+            Quantity::date_from_prefix(raw_date)
+        }
+        ("task", "due") => {
+            let Some(task) = one(conn, &reminders::BY_ID, &Args::new().text("id", &id_str))? else {
+                return Ok(None);
+            };
+            let Some(raw_date) = task.due.as_deref() else {
+                return Ok(None);
+            };
+            Quantity::date_from_prefix(raw_date)
+        }
+        ("event", "starts") => {
+            let Some(ev) = one(conn, &calendar::BY_ID, &Args::new().text("id", &id_str))? else {
+                return Ok(None);
+            };
+            Quantity::date_from_prefix(&ev.starts)
+        }
+        ("workout", "start") => {
+            let Some(w) = one(
+                conn,
+                &health::WORKOUT_BY_ID,
+                &Args::new().text("id", &id_str),
+            )?
+            else {
+                return Ok(None);
+            };
+            Quantity::date_from_prefix(&w.starts)
+        }
+        ("workout", "distance") => {
+            let Some(w) = one(
+                conn,
+                &health::WORKOUT_BY_ID,
+                &Args::new().text("id", &id_str),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(dist) = w.distance_m.and_then(Decimal::from_f64) else {
+                return Ok(None);
+            };
+            Some(Quantity::Physical {
+                value: dist,
+                unit: DimUnit::M,
+            })
+        }
+        ("workout", "moving") => {
+            let Some(w) = one(
+                conn,
+                &health::WORKOUT_BY_ID,
+                &Args::new().text("id", &id_str),
+            )?
+            else {
+                return Ok(None);
+            };
+            w.moving_s.map(|s| Quantity::Physical {
+                value: Decimal::from_i64(s),
+                unit: DimUnit::S,
+            })
+        }
+        ("transaction", "amount") => {
+            let Some(txn) = one(conn, &money::TXN_BY_ID, &Args::new().text("id", &id_str))? else {
+                return Ok(None);
+            };
+            let minor = if is_outflow && txn.amount_minor < 0 {
+                txn.amount_minor.saturating_abs()
+            } else {
+                txn.amount_minor
+            };
+            let exp = u32::from(centraid_domain::money::minor_units(&txn.currency));
+            Some(Quantity::Money {
+                amount: Decimal::from_minor(minor, exp),
+                currency: txn.currency,
+            })
+        }
+        ("daily_figure", "value") => {
+            let Some(reading) = one(
+                conn,
+                &health::READING_BY_ID,
+                &Args::new().text("id", &id_str),
+            )?
+            else {
+                return Ok(None);
+            };
+            let dec = Decimal::from_f64(reading.value).ok_or("Reading value out of range.")?;
+            let unit = match reading.metric.as_str() {
+                "sleep_min" => Some("min"),
+                "steps" => Some("steps"),
+                "resting_hr_bpm" => Some("bpm"),
+                "active_cal" => Some("kcal"),
+                "weight_kg" => Some("kg"),
+                _ => None,
+            };
+            Some(quantity_from_unit(dec, unit))
+        }
+        _ => None,
+    };
+    let Some(qty) = qty else {
+        return Ok(None);
+    };
+    let receipt = if title.trim().is_empty() {
+        qty.format_human()
+    } else {
+        format!("{title}: {}", qty.format_human())
+    };
+    Ok(Some((qty, receipt)))
+}
+
+fn quantity_from_unit(value: Decimal, unit: Option<&str>) -> Quantity {
+    match unit {
+        Some("min") => Quantity::Physical {
+            value,
+            unit: DimUnit::Min,
+        },
+        Some("kg") => Quantity::Physical {
+            value,
+            unit: DimUnit::Kg,
+        },
+        Some("m") => Quantity::Physical {
+            value,
+            unit: DimUnit::M,
+        },
+        Some("s") => Quantity::Physical {
+            value,
+            unit: DimUnit::S,
+        },
+        Some(noun) if !noun.is_empty() => Quantity::Count {
+            value,
+            noun: noun.to_owned(),
+        },
+        _ => Quantity::Number(value),
+    }
+}
+
 pub(super) fn sum_per_currency(
     totals: BTreeMap<String, (i64, i64)>,
     mean: bool,
@@ -423,6 +868,7 @@ struct AggregateRequest<'a> {
     total: u64,
     metric_unit: Option<&'static str>,
     is_outflow: bool,
+    said: Option<&'a super::said::Said>,
 }
 
 fn run_aggregate(
@@ -453,8 +899,14 @@ fn run_aggregate(
     };
     let query = matched.aggregate(&reduction, now).map_err(|e| e.0)?;
     let named = query.window.clone();
-    let (summary, card) =
-        read_totals(conn, matched.kind(), query, req.metric_unit, req.is_outflow)?;
+    let (summary, card) = read_totals(
+        conn,
+        matched.kind(),
+        query,
+        req.metric_unit,
+        req.is_outflow,
+        req.said,
+    )?;
     let formatted = match named {
         Some(window) => match summary.strip_suffix('.') {
             Some(sentence) => format!("{sentence} {window}."),
@@ -471,6 +923,7 @@ fn read_totals(
     query: compile::AggregateQuery,
     metric_unit: Option<&'static str>,
     is_outflow: bool,
+    said: Option<&super::said::Said>,
 ) -> Result<(String, Option<Card>), String> {
     let args = values(&query.compiled.binds);
     let mut stmt = conn
@@ -650,10 +1103,15 @@ fn read_totals(
             } else {
                 None
             };
-            let label = if title.is_empty() {
+            let display_title = if kind.id == "daily_figure" {
+                said.and_then(|s| s.day_label(&title)).unwrap_or(title)
+            } else {
+                title
+            };
+            let label = if display_title.is_empty() {
                 formatted_val
             } else {
-                format!("{title} ({formatted_val})")
+                format!("{display_title} ({formatted_val})")
             };
             Ok((label, card))
         }
@@ -916,6 +1374,7 @@ fn query_rows(
                 .fields
                 .iter()
                 .any(|f| f.name == "flow" && f.value == "outflow");
+        let said = super::said::Said::new(tz, twelve, now_ms);
         let (summary, extreme_card) = run_aggregate(
             conn,
             &matched,
@@ -926,11 +1385,11 @@ fn query_rows(
                 total,
                 metric_unit,
                 is_outflow,
+                said: said.as_ref(),
             },
         )?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
-        let said = super::said::Said::new(tz, twelve, now_ms);
         let (cards, has_more, next_page_count) = if let Some(card) = extreme_card {
             (vec![card], false, None)
         } else if op == "count" && total > 0 {
@@ -990,6 +1449,10 @@ fn query_rows(
             "amount_asc" => Some(compile::Sort::AmountAsc),
             "value_desc" => Some(compile::Sort::ValueDesc),
             "value_asc" => Some(compile::Sort::ValueAsc),
+            "moving_desc" => Some(compile::Sort::MovingDesc),
+            "moving_asc" => Some(compile::Sort::MovingAsc),
+            "distance_desc" => Some(compile::Sort::DistanceDesc),
+            "distance_asc" => Some(compile::Sort::DistanceAsc),
             "due_asc" => Some(compile::Sort::DueAsc),
             "due_desc" => Some(compile::Sort::DueDesc),
             _ => None,
@@ -1100,6 +1563,10 @@ fn fetch_page_cards(
             | compile::Sort::AmountAsc
             | compile::Sort::ValueDesc
             | compile::Sort::ValueAsc
+            | compile::Sort::MovingDesc
+            | compile::Sort::MovingAsc
+            | compile::Sort::DistanceDesc
+            | compile::Sort::DistanceAsc
             | compile::Sort::DueAsc
             | compile::Sort::DueDesc
     ) {
@@ -2035,7 +2502,10 @@ pub(super) fn ground(
                             || cat_kind.id == "person"
                             || (content_hits * 2 >= title_words.len()
                                 && (content_words.len() <= 2 || max_matched_len >= 5))));
-                let snippet_admitted = if !title_admitted && content_words.len() >= 2 {
+                let snippet_admitted = if !title_admitted
+                    && (content_words.len() >= 2
+                        || (cat_kind.id == "person" && !content_words.is_empty()))
+                {
                     let snip_words: Vec<String> =
                         centraid_ontology::text::search_index_words(&t.snippet)
                             .into_iter()
@@ -2046,7 +2516,9 @@ pub(super) fn ground(
                         .filter(|w| snip_words.iter().any(|sw| stems_match(sw, w)))
                         .collect::<BTreeSet<_>>()
                         .len();
-                    matched_words >= 2 && (kind_match || priors.is_empty())
+                    let min_hits = if cat_kind.id == "person" { 1 } else { 2 };
+                    matched_words >= min_hits
+                        && (cat_kind.id == "person" || kind_match || priors.is_empty())
                 } else {
                     false
                 };
@@ -3312,5 +3784,157 @@ mod tests {
             .unwrap_or_default();
         assert!(!full_note.contains("[["), "{full_note}");
         assert!(full_note.contains("Lisbon itinerary and Passport"));
+    }
+
+    #[test]
+    fn round8_person_snippet_workout_sort_and_daily_min_label() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        handle
+            .command(
+                "person.add",
+                &serde_json::json!({ "title": "Ana Díaz", "notes": "Landlord for flat" }),
+                "seed-landlord",
+            )
+            .unwrap();
+        handle
+            .command(
+                "measurement.log",
+                &serde_json::json!({ "day": "2026-12-16", "metric": "steps", "value": 4300.0 }),
+                "m-steps-16",
+            )
+            .unwrap();
+        handle
+            .command(
+                "measurement.log",
+                &serde_json::json!({ "day": "2026-12-17", "metric": "steps", "value": 9100.0 }),
+                "m-steps-17",
+            )
+            .unwrap();
+        handle
+            .command(
+                "workout.log",
+                &serde_json::json!({
+                    "title": "Short run",
+                    "type": "run",
+                    "starts": "2026-12-15T07:00",
+                    "moving_s": 1200,
+                    "distance_m": 3000.0
+                }),
+                "wk-short",
+            )
+            .unwrap();
+        handle
+            .command(
+                "workout.log",
+                &serde_json::json!({
+                    "title": "Long run",
+                    "type": "run",
+                    "starts": "2026-12-16T07:00",
+                    "moving_s": 3600,
+                    "distance_m": 10000.0
+                }),
+                "wk-long",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let state = centraid_assist::state::SessionState::default();
+        let (hits, _) = door.grounding("who is my landlord", &state).unwrap();
+        assert!(
+            hits.iter()
+                .any(|h| h.kind == "person" && h.title == "Ana Díaz"),
+            "expected landlord person hit: {hits:?}"
+        );
+
+        let wk_res = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "workout".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([
+                        ("sort".to_owned(), SlotValue::Enum("moving_desc".to_owned())),
+                        ("limit".to_owned(), SlotValue::Text("1".to_owned())),
+                    ]),
+                    aggregate: None,
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(wk_res.cards.len(), 1);
+        assert_eq!(wk_res.cards[0].title, "Long run");
+
+        let df_res = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "daily_figure".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([
+                        ("metric".to_owned(), SlotValue::Enum("steps".to_owned())),
+                        ("field".to_owned(), SlotValue::Enum("value".to_owned())),
+                    ]),
+                    aggregate: Some("min".to_owned()),
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let sum = df_res.summary.unwrap_or_default();
+        assert!(!sum.starts_with("steps "), "unexpected metric label: {sum}");
+        assert!(sum.contains("4,300 steps"), "{sum}");
+
+        let (wk_qty, wk_receipt) = door
+            .eval_binding(
+                &QueryCall {
+                    kind: "workout".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([
+                        ("sort".to_owned(), SlotValue::Enum("moving_desc".to_owned())),
+                        ("limit".to_owned(), SlotValue::Text("1".to_owned())),
+                    ]),
+                    aggregate: None,
+                    page: None,
+                },
+                Some("distance"),
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap()
+            .expect("workout distance binding");
+        assert!(wk_receipt.contains("Long run"), "{wk_receipt}");
+        let in_miles = wk_qty.in_unit(centraid_assist::math::DimUnit::Mi).unwrap();
+        assert_eq!(in_miles.format_human(), "6.21 mi");
+
+        let (steps_qty, _) = door
+            .eval_binding(
+                &QueryCall {
+                    kind: "daily_figure".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([
+                        ("metric".to_owned(), SlotValue::Enum("steps".to_owned())),
+                        ("field".to_owned(), SlotValue::Enum("value".to_owned())),
+                    ]),
+                    aggregate: Some("min".to_owned()),
+                    page: None,
+                },
+                None,
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap()
+            .expect("steps min binding");
+        assert_eq!(steps_qty.format_human(), "4,300 steps");
     }
 }
