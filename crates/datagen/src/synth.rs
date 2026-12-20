@@ -4676,7 +4676,10 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     pool,
                     &["what was my average daily steps", "average steps per day"],
                     &["how many steps per day did i average", "daily step average"],
-                    &["what are my average daily steps", "steps per day on average"],
+                    &[
+                        "what are my average daily steps",
+                        "steps per day on average",
+                    ],
                     i,
                 );
                 eval_with_sample(
