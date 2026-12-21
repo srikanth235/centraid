@@ -6,7 +6,7 @@ catalog! {
     plain select_text = ("Select text", "Select text");
     plain share = ("Share", "Share");
     plain stop_reading = ("Stop reading", "Stop reading");
-    plain copy_code = ("Copy code", "Copy code");
+    plain copy_code = ("Copy", "Copy");
     plain continue_answer = ("Continue", "Continue");
     plain shorter = ("Make it shorter", "Make it shorter");
     plain pin = ("Pin", "Pin");

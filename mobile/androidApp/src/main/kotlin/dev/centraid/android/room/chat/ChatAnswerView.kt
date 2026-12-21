@@ -3,6 +3,7 @@ package dev.centraid.android.room.chat
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -41,12 +42,14 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomChatEnded
 import centraid.core.v1.RoomChatItem
 import centraid.core.v1.RoomChatMessage
+import centraid.core.v1.RoomChatPart
 import centraid.core.v1.RoomChatWork
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomFacts
@@ -122,33 +125,29 @@ internal fun ChatAnswer(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuSt
                 val copy = part.copy_code
                 when {
                     copy != null -> Column(
-                        Modifier.fillMaxWidth().background(Surface.fill, RoundedCornerShape(12.dp)).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        Modifier.fillMaxWidth().background(Surface.fill, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp).padding(bottom = 12.dp),
                     ) {
+                        Row(
+                            Modifier
+                                .align(Alignment.End)
+                                .heightIn(min = CHAT_TARGET)
+                                .clickable(enabled = copy.enabled, role = Role.Button) { env.onTap(copy.selector_id) }
+                                .testTag(copy.selector_id)
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CentraidIcon(iconKey = copy.icon, tint = Surface.meta, size = 14.dp)
+                            Text(copy.label, color = Surface.meta, fontSize = 14.sp)
+                        }
                         Text(
                             part.code,
                             color = Surface.ink,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                         )
-                        ChatChips(listOf(copy), env.onTap)
                     }
-                    part.rows.isNotEmpty() -> Column(
-                        Modifier.horizontalScroll(rememberScrollState()).background(Surface.fill, RoundedCornerShape(12.dp)).padding(12.dp),
-                    ) {
-                        part.rows.forEachIndexed { index, row ->
-                            Row {
-                                row.cells.forEach { cell ->
-                                    Text(
-                                        cell,
-                                        color = Surface.ink,
-                                        fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                        modifier = Modifier.width(148.dp).padding(6.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    part.rows.isNotEmpty() -> ChatTable(part)
                     else -> RoomRichText(part.prose, env.onTap)
                 }
             }
@@ -265,6 +264,37 @@ internal fun ChatActions(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
         rest.forEach { ChatGlyphKey(it.icon, it.label, it.selector_id, Surface.meta, enabled = it.enabled) { env.onTap(it.selector_id) } }
         if (message.menu.isNotEmpty()) {
             ChatGlyphKey("MoreHoriz", KitWords.BAND_MORE, "chat-more-" + message.key, Surface.meta) { menu.open = true }
+        }
+    }
+}
+
+@Composable
+private fun ChatTable(part: RoomChatPart) {
+    val right = part.right_columns.toSet()
+    val wide = (part.rows.firstOrNull()?.cells?.size ?: 0) > 3
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Surface.card)
+            .border(1.dp, Surface.line, shape)
+            .then(if (wide) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+    ) {
+        part.rows.forEachIndexed { index, row ->
+            if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Surface.line))
+            Row(if (wide) Modifier else Modifier.fillMaxWidth()) {
+                row.cells.forEachIndexed { column, cell ->
+                    Text(
+                        cell,
+                        color = Surface.ink,
+                        fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
+                        textAlign = if (column in right) TextAlign.End else TextAlign.Start,
+                        modifier = (if (wide) Modifier.width(148.dp) else Modifier.weight(if (column == 0) 2f else 1f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
         }
     }
 }

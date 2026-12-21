@@ -66,6 +66,7 @@ import dev.centraid.android.room.RoomRowBlock
 import dev.centraid.android.room.RoomDropdownMenu
 import dev.centraid.android.room.RoomPlaceholder
 import dev.centraid.android.room.RoomSearchHints
+import dev.centraid.android.room.RoomStatusLineSlot
 import dev.centraid.android.room.searchHighlighted
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomRow
@@ -131,6 +132,7 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
                 DrawerSearch(search, onTap, onChange)
                 if (search.open_) RoomSearchHints(search)
             }
+            room.status_line?.let { RoomStatusLineSlot(it, onTap, Modifier.padding(top = 8.dp)) }
             DrawerList(room, onTap, onChange)
         }
     }

@@ -21,6 +21,12 @@ fn table(lines: &[&str]) -> Option<wire::RoomChatPart> {
         return None;
     }
     let count = header.len();
+    let right_columns = separator
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| rule.ends_with(':'))
+        .filter_map(|(column, _)| u32::try_from(column).ok())
+        .collect();
     let mut rows = vec![wire::RoomChatRow { cells: header }];
     for line in &lines[2..] {
         let Some(cells) = cells(line).filter(|v| v.len() == count) else {
@@ -30,6 +36,7 @@ fn table(lines: &[&str]) -> Option<wire::RoomChatPart> {
     }
     Some(wire::RoomChatPart {
         rows,
+        right_columns,
         ..Default::default()
     })
 }
@@ -64,6 +71,7 @@ pub(super) fn parts(
                 code,
                 copy_code: Some(wire::RoomAction {
                     label: words::copy_code(Locale::En),
+                    icon: "Copy".to_owned(),
                     selector_id,
                     enabled: true,
                     ..Default::default()
@@ -117,8 +125,9 @@ mod tests {
         );
         assert_eq!(blocks.len(), 4);
         assert_eq!(blocks[1].rows[1].cells, ["1", "25"]);
+        assert_eq!(blocks[1].right_columns, [1]);
         assert_eq!(snippets, ["  **raw**"]);
-        assert!(blocks[2].copy_code.is_some());
+        assert_eq!(blocks[2].copy_code.as_ref().map(|copy| copy.icon.as_str()), Some("Copy"));
         assert_eq!(blocks[3].prose[0].spans[0].text, "Next");
     }
 }

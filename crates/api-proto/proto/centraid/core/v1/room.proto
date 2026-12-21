@@ -478,6 +478,8 @@ message RoomChatPart {
   string code = 2;
   RoomAction copy_code = 3;
   repeated RoomChatRow rows = 4;
+  // The table's columns drawn right-aligned (its separator row ends in a colon).
+  repeated uint32 right_columns = 5;
 }
 
 message RoomChatRow {

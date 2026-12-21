@@ -133,6 +133,10 @@ struct ChatDrawerPanel<Fallback: View>: View {
                     .accessibilityFocused($focused)
                 if room.search.open { RoomSearchHints(search: room.search) }
             }
+            if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
+                RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
+                    .padding(.top, 8)
+            }
             if let blocks {
                 ChatDrawerBlocks(blocks: blocks, search: room.search.open ? room.search : nil, callbacks: callbacks)
             } else {
