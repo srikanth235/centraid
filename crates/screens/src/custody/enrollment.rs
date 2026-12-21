@@ -83,7 +83,7 @@ pub struct Assessed {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Restored {
     Done {
-        answer: RestoreAnswer,
+        answer: Box<RestoreAnswer>,
         added: usize,
         /// Vaults on their own words (R-1047-E18) whose key came back and for
         /// which the backup device held nothing, by name.
@@ -1019,7 +1019,7 @@ impl RestoreJob {
                         Step::Done(Err(why)) => return done(Restored::Refused(why)),
                         Step::Done(Ok(added)) => {
                             return done(Restored::Done {
-                                answer: self.answer.clone(),
+                                answer: Box::new(self.answer.clone()),
                                 added,
                                 missing: Vec::new(),
                             });
@@ -1232,7 +1232,7 @@ impl Held {
             return done(self.refusal.take().unwrap_or(Restored::NothingHeld));
         }
         done(Restored::Done {
-            answer: RestoreAnswer::merged(std::mem::take(&mut self.answers)),
+            answer: Box::new(RestoreAnswer::merged(std::mem::take(&mut self.answers))),
             added: self.added,
             missing: std::mem::take(&mut self.missing),
         })

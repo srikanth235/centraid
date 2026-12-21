@@ -754,7 +754,7 @@ fn a_job_and_what_it_holds_never_print_a_word() {
         !format!(
             "{:?}",
             Restored::Done {
-                answer,
+                answer: Box::new(answer),
                 added: 1,
                 missing: vec![]
             }
