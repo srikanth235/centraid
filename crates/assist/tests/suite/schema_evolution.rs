@@ -1,6 +1,5 @@
 use centraid_assist::ast::{DoValue, Statement};
 use centraid_assist::gbnf::compile_gbnf;
-use centraid_assist::ground::CeixHit;
 use centraid_assist::lex::LexedTurn;
 use centraid_assist::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, PROTOCOL_HASH};
 use centraid_assist::parse::{parse_statement, validate_statement};
@@ -66,12 +65,6 @@ fn runtime_added_and_mutated_action_cards_pass_prompt_gbnf_and_validation_withou
     assert_eq!(base_proto, PROTOCOL_HASH);
     assert_eq!(mutated.protocol_hash, PROTOCOL_HASH);
 
-    let hits = vec![CeixHit {
-        kind: "vehicle".to_owned(),
-        entity_id: "veh_civic".to_owned(),
-        title: "Honda Civic".to_owned(),
-        exact: true,
-    }];
     let user_text = "Log an oil change for Honda Civic today for $85.00 at 45000 miles";
     let lexed = LexedTurn::extract(user_text, &[], None);
     let extras = vec![extra.clone()];
@@ -81,7 +74,6 @@ fn runtime_added_and_mutated_action_cards_pass_prompt_gbnf_and_validation_withou
         focus: None,
         pending: None,
         undo: None,
-        hints: &hits,
         extra_actions: &extras,
         ocr_lines: &[],
         user_text,

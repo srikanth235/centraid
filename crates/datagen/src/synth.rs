@@ -5,7 +5,6 @@ use std::path::Path;
 
 use base64::Engine as _;
 use centraid_assist::gbnf::compile_gbnf;
-use centraid_assist::ground::CeixHit;
 use centraid_assist::lex::LexedTurn;
 use centraid_assist::manifest::{ActionCard, FieldCard, FieldType};
 use centraid_assist::parse::{parse_statement, validate_statement};
@@ -67,7 +66,6 @@ pub(crate) struct RawSample {
     pub focus: Option<(String, String)>,
     pub pending: Option<String>,
     pub undo: Option<String>,
-    pub hints: Vec<CeixHit>,
     pub extra_actions: Vec<ActionCard>,
     pub ocr_lines: Vec<String>,
     pub image_card: Option<(CardKind, String)>,
@@ -83,7 +81,6 @@ impl RawSample {
             focus: None,
             pending: None,
             undo: None,
-            hints: Vec::new(),
             extra_actions: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
@@ -170,8 +167,6 @@ pub struct EvalCaseInput {
     #[serde(default)]
     pub undo: Option<String>,
     #[serde(default)]
-    pub hints: Vec<CeixHit>,
-    #[serde(default)]
     pub extra_actions: Vec<ActionCard>,
     #[serde(default)]
     pub ocr_lines: Vec<String>,
@@ -230,7 +225,6 @@ pub fn eval_prep(input_path: &Path, output_path: &Path) -> Result<usize, String>
             focus: case.focus.as_ref().map(|(k, t)| (k.as_str(), t.as_str())),
             pending: case.pending.as_deref(),
             undo: case.undo.as_deref(),
-            hints: &case.hints,
             extra_actions: &case.extra_actions,
             ocr_lines: &case.ocr_lines,
             user_text: &case.user_text,
@@ -428,7 +422,6 @@ pub fn generate_split_scaled(
             focus: ex.focus.as_ref().map(|(k, t)| (k.as_str(), t.as_str())),
             pending: ex.pending.as_deref(),
             undo: ex.undo.as_deref(),
-            hints: &ex.hints,
             extra_actions: &ex.extra_actions,
             ocr_lines: &ex.ocr_lines,
             user_text: &ex.user_text,
@@ -484,15 +477,6 @@ fn sq(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-fn hit(id: &str, kind: &str, title: &str, exact: bool) -> CeixHit {
-    CeixHit {
-        entity_id: id.to_owned(),
-        kind: kind.to_owned(),
-        title: title.to_owned(),
-        exact,
-    }
-}
-
 fn cap_first(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -518,7 +502,6 @@ fn build_actions(
                 .unwrap_or_else(|| card.gloss.clone());
             let mut phrase = Vec::new();
             let mut args = Vec::new();
-            let mut hints = Vec::new();
 
             for (f_idx, f) in card.fields.iter().enumerate() {
                 if f.name == "shift" {
@@ -546,9 +529,8 @@ fn build_actions(
                 }
                 match &f.field_type {
                     FieldType::EntityRef => {
-                        let (kind, title) =
+                        let (_kind, title) =
                             sample_entity(pool, &card.op, &f.name, &card.app, salt + f_idx);
-                        hints.push(hit(&format!("h-{a_idx}-{v}-{f_idx}"), &kind, &title, true));
                         phrase.push(format!("for {title}"));
                         args.push((f.name.clone(), format!("ref({})", sq(&title))));
                     }
@@ -638,8 +620,7 @@ fn build_actions(
             } else {
                 format!("{lead} {stem} {}", phrase.join(" "))
             };
-            let mut ex = RawSample::simple(Slice::S1, user_text, stmt);
-            ex.hints = hints;
+            let ex = RawSample::simple(Slice::S1, user_text, stmt);
             out.push(ex);
         }
     }
@@ -843,7 +824,7 @@ fn build_temporal_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<Raw
             }
             3 => {
                 let (w, fut) = FUTURE_WD[i % FUTURE_WD.len()];
-                let mut ex = RawSample::simple(
+                let ex = RawSample::simple(
                     Slice::S1,
                     format!("{lead} move {event} to {w} at 3pm"),
                     format!(
@@ -852,8 +833,6 @@ fn build_temporal_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<Raw
                         sq(&format!("{fut} 15:00"))
                     ),
                 );
-                ex.hints
-                    .push(hit(&format!("t-ev-{i}"), "event", event, true));
                 out.push(ex);
                 continue;
             }
@@ -1492,10 +1471,8 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
         let task = cap_first(pick(pool.tasks, i));
         let event = pick(pool.events, i);
         let merch = pick(pool.merchants, i);
-        let doc = pick(pool.docs, i);
-        let note = pick(pool.notes, i);
         let person = pick(pool.people_a, i);
-        let mut ex = match i % 10 {
+        let ex = match i % 10 {
             0 => {
                 let verb = split_phrase(
                     pool,
@@ -1504,19 +1481,15 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     &["push my", "change my"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} {verb} {} to 5pm", event.to_ascii_lowercase()),
                     format!(
                         "do(event.edit(id=ref({}), starts=at('today 17:00')))",
                         sq(event)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("hr-ev-{i}"), "event", event, true));
-                r.hints
-                    .push(hit(&format!("hr-tk-{i}"), "task", &task, false));
-                r
+                )
             }
             1 => {
                 let verb = split_phrase(
@@ -1526,18 +1499,15 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     &["cross off", "close out"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!(
                         "{lead} {verb} {}, already handled",
                         task.to_ascii_lowercase()
                     ),
                     format!("do(task.complete(id=ref({})))", sq(&task)),
-                );
-                r.hints.push(hit(&format!("hr-t-{i}"), "task", &task, true));
-                r.hints
-                    .push(hit(&format!("hr-tx-{i}"), "transaction", merch, false));
-                r
+                )
             }
             2 => {
                 let ask = split_phrase(
@@ -1547,17 +1517,15 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     &["total paid toward"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} {ask} {merch} overall"),
                     format!(
                         "{SELECT_KW} sum(amount) FROM transactions WHERE flow = 'spending' AND about({})",
                         sq(merch)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("hr-m-{i}"), "transaction", merch, true));
-                r
+                )
             }
             3 => {
                 let ask = split_phrase(
@@ -1567,28 +1535,21 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     &["pull up everything for"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} {ask} {task}"),
                     format!("{SELECT_KW} * FROM vault WHERE about({})", sq(&task)),
-                );
-                r.hints.push(hit(&format!("hr-h-{i}"), "task", &task, true));
-                r.hints
-                    .push(hit(&format!("hr-v2-{i}"), "document", doc, false));
-                r.hints
-                    .push(hit(&format!("hr-v3-{i}"), "note", note, false));
-                r
+                )
             }
             4 => {
                 let verb = split_phrase(pool, &["delete the"], &["trash the"], &["discard the"], i);
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} {verb} {} reminder", task.to_ascii_lowercase()),
                     format!("do(entity.trash(id=ref({})))", sq(&task)),
-                );
-                r.hints
-                    .push(hit(&format!("hr-rm-{i}"), "task", &task, true));
-                r
+                )
             }
             5 => {
                 let ask = split_phrase(
@@ -1599,19 +1560,15 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!(
                         "{lead} {ask} {}'s phone number?",
                         first.to_ascii_lowercase()
                     ),
                     format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
-                );
-                r.hints
-                    .push(hit(&format!("hr-p1-{i}"), "person", person, false));
-                r.hints
-                    .push(hit(&format!("hr-evp-{i}"), "event", event, false));
-                r
+                )
             }
             6 => {
                 let ask = split_phrase(
@@ -1622,16 +1579,12 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} {ask} {}?", first.to_ascii_lowercase()),
                     format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
-                );
-                r.hints
-                    .push(hit(&format!("hr-p2-{i}"), "person", person, false));
-                r.hints
-                    .push(hit(&format!("hr-tkp-{i}"), "task", &task, false));
-                r
+                )
             }
             7 => {
                 let ask = split_phrase(
@@ -1642,14 +1595,12 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} {ask} {}?", first.to_ascii_lowercase()),
                     format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
-                );
-                r.hints
-                    .push(hit(&format!("hr-p3-{i}"), "person", person, false));
-                r
+                )
             }
             8 => {
                 let first_low = pool.homonym_first.to_ascii_lowercase();
@@ -1676,19 +1627,15 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                         "call",
                     )
                 };
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S3,
                     format!("{verb} {first_low}"),
                     format!(
                         "do(touch.log(people=ref({}), kind={kind_val}))",
                         sq(&first_low)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("hr-ha-{i}"), "person", pool.homonym_a, false));
-                r.hints
-                    .push(hit(&format!("hr-hb-{i}"), "person", pool.homonym_b, false));
-                r
+                )
             }
             _ => {
                 let ask = split_phrase(
@@ -1716,10 +1663,6 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                 )
             }
         };
-        if ex.hints.is_empty() && i % 2 == 0 {
-            ex.hints
-                .push(hit(&format!("dist-{i}"), "note", note, false));
-        }
         out.push(ex);
     }
 }
@@ -1731,7 +1674,7 @@ fn build_note_ops(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
         let a = pick(pool.append_items, i);
         let b = pick(pool.append_items, i + 5);
         let c = pick(pool.append_items, i + 9);
-        let mut ex = match i % 5 {
+        let ex = match i % 5 {
             0 => RawSample::simple(
                 Slice::S1,
                 format!("{lead} add {a} and {b} to the {note} note"),
@@ -1771,7 +1714,6 @@ fn build_note_ops(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
                 format!("do(note.edit(id=ref({}), title={}))", sq(note), sq(c)),
             ),
         };
-        ex.hints.push(hit(&format!("n-{i}"), "note", note, true));
         out.push(ex);
     }
 }
@@ -1881,7 +1823,7 @@ fn build_bulk_and_chains(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
-                let mut r = RawSample::simple(
+                let r = RawSample::simple(
                     Slice::S6,
                     format!("{lead} {ph} {event} with {first} tmrw at 12:30pm and invite them"),
                     format!(
@@ -1890,8 +1832,6 @@ fn build_bulk_and_chains(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                         sq(person)
                     ),
                 );
-                r.hints
-                    .push(hit(&format!("bk-p-{i}"), "person", person, false));
                 out.push(r);
                 continue;
             }
@@ -2110,11 +2050,7 @@ fn build_chat_and_refusals(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
         let person = pick(pool.people_a, i);
         let city = pick(pool.places, i);
         let topic = pick(pool.tags, i);
-        let event = pick(pool.events, i);
-        let note = pick(pool.notes, i);
-        let task = cap_first(pick(pool.tasks, i));
-        let doc = pick(pool.docs, i);
-        let mut ex = match i % 17 {
+        let ex = match i % 17 {
             0 => {
                 let ask = split_phrase(
                     pool,
@@ -2296,10 +2232,8 @@ fn build_chat_and_refusals(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                     ],
                     i,
                 );
-                let mut r = RawSample::simple(Slice::S2, ask.to_owned(), "CHAT()".to_owned());
-                r.hints
-                    .push(hit(&format!("ch-yg-{i}"), "event", event, false));
-                r
+
+                RawSample::simple(Slice::S2, ask.to_owned(), "CHAT()".to_owned())
             }
             13 => {
                 let ask = split_phrase(
@@ -2370,14 +2304,6 @@ fn build_chat_and_refusals(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 )
             }
         };
-        if ex.hints.is_empty() && i % 5 < 3 {
-            ex.hints
-                .push(hit(&format!("ch-d1-{i}"), "note", note, false));
-            ex.hints
-                .push(hit(&format!("ch-d2-{i}"), "task", &task, false));
-            ex.hints
-                .push(hit(&format!("ch-d3-{i}"), "document", doc, false));
-        }
         out.push(ex);
     }
 }
@@ -2635,7 +2561,6 @@ fn build_schema_mutations(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     ),
                 );
                 r.extra_actions = vec![card];
-                r.hints.push(hit(&format!("s11-{i}"), "device", dev, true));
                 r
             }
             1 => {
@@ -2686,8 +2611,6 @@ fn build_schema_mutations(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     ),
                 );
                 r.extra_actions = vec![card];
-                r.hints
-                    .push(hit(&format!("s11-{i}"), "subscription", sub, true));
                 r
             }
             2 => {
@@ -2757,7 +2680,6 @@ fn build_schema_mutations(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     ),
                 );
                 r.extra_actions = vec![card];
-                r.hints.push(hit(&format!("s11-{i}"), "vehicle", car, true));
                 r
             }
             _ => {
@@ -2813,7 +2735,6 @@ fn build_schema_mutations(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     ),
                 );
                 r.extra_actions = vec![card];
-                r.hints.push(hit(&format!("s11-{i}"), "pet", pet, true));
                 r
             }
         };
@@ -3043,19 +2964,17 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         &["delay", "push"],
                         i,
                     );
-                    let mut r = RawSample::simple(
+
+                    RawSample::simple(
                         Slice::S1,
                         format!("{lead} {verb} {task_low} back by {hrs} hours"),
                         format!(
                             "do(task.edit(id=ref({}), shift=interval '{hrs} hours'))",
                             sq(&task)
                         ),
-                    );
-                    r.hints
-                        .push(hit(&format!("t1-te-{i}"), "task", &task, true));
-                    r
+                    )
                 } else {
-                    let mut r = RawSample::simple(
+                    RawSample::simple(
                         Slice::S1,
                         format!("{lead} move {task_low} to {day_nat}"),
                         format!(
@@ -3063,105 +2982,85 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                             sq(&task),
                             sq(day_can)
                         ),
-                    );
-                    r.hints
-                        .push(hit(&format!("t1-td-{i}"), "task", &task, true));
-                    r
+                    )
                 }
             }
-            4 => {
-                let (mut r, hint_task) = match i % 66 {
-                    4 | 26 => {
-                        let verb = split_phrase(
-                            pool,
-                            &["finished", "check off"],
-                            &["completed", "tick off"],
-                            &["just finished", "cross off"],
-                            i,
-                        );
-                        let (ask_txt, target) = if i % 44 < 22 {
-                            (format!("{verb} {task_low}"), task.clone())
-                        } else {
-                            let short = task_low
-                                .split_whitespace()
-                                .take(3)
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            (format!("{verb} {short}"), task.clone())
-                        };
-                        (
-                            RawSample::simple(
-                                Slice::S1,
-                                ask_txt,
-                                format!("do(task.complete(id=ref({})))", sq(&target)),
-                            ),
-                            target,
-                        )
-                    }
-                    48 => {
-                        let bill = split_phrase(
-                            pool,
-                            &["water bill", "internet bill"],
-                            &["gas bill", "phone bill"],
-                            &["utility bill", "cable bill"],
-                            i,
-                        );
-                        let long_title = format!("Pay {bill} and confirm the revised payment date");
-                        let verb = split_phrase(
-                            pool,
-                            &["tick off the", "mark off the"],
-                            &["check off the", "cross off the"],
-                            &["finish up the", "complete the"],
-                            i,
-                        );
-                        (
-                            RawSample::simple(
-                                Slice::S1,
-                                format!("{verb} {bill} one, i paid it"),
-                                format!("do(task.complete(id=ref({})))", sq(&long_title)),
-                            ),
-                            long_title,
-                        )
-                    }
-                    20 => {
-                        let verb = split_phrase(
-                            pool,
-                            &["uncheck", "reopen"],
-                            &["mark incomplete", "undo done on"],
-                            &["put back to open", "unmark"],
-                            i,
-                        );
-                        (
-                            RawSample::simple(
-                                Slice::S1,
-                                format!("{verb} {task_low}"),
-                                format!("do(task.reopen(id=ref({})))", sq(&task)),
-                            ),
-                            task.clone(),
-                        )
-                    }
-                    _ => {
-                        let verb = split_phrase(
-                            pool,
-                            &["remove", "delete"],
-                            &["trash", "get rid of"],
-                            &["drop", "remove"],
-                            i,
-                        );
-                        (
-                            RawSample::simple(
-                                Slice::S1,
-                                format!("{verb} the {task_low} reminder"),
-                                format!("do(entity.trash(id=ref({})))", sq(&task)),
-                            ),
-                            task.clone(),
-                        )
-                    }
-                };
-                r.hints
-                    .push(hit(&format!("t1-tc-{i}"), "task", &hint_task, true));
-                r
-            }
+            4 => match i % 66 {
+                4 | 26 => {
+                    let verb = split_phrase(
+                        pool,
+                        &["finished", "check off"],
+                        &["completed", "tick off"],
+                        &["just finished", "cross off"],
+                        i,
+                    );
+                    let (ask_txt, target) = if i % 44 < 22 {
+                        (format!("{verb} {task_low}"), task.clone())
+                    } else {
+                        let short = task_low
+                            .split_whitespace()
+                            .take(3)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        (format!("{verb} {short}"), task.clone())
+                    };
+                    RawSample::simple(
+                        Slice::S1,
+                        ask_txt,
+                        format!("do(task.complete(id=ref({})))", sq(&target)),
+                    )
+                }
+                48 => {
+                    let bill = split_phrase(
+                        pool,
+                        &["water bill", "internet bill"],
+                        &["gas bill", "phone bill"],
+                        &["utility bill", "cable bill"],
+                        i,
+                    );
+                    let long_title = format!("Pay {bill} and confirm the revised payment date");
+                    let verb = split_phrase(
+                        pool,
+                        &["tick off the", "mark off the"],
+                        &["check off the", "cross off the"],
+                        &["finish up the", "complete the"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{verb} {bill} one, i paid it"),
+                        format!("do(task.complete(id=ref({})))", sq(&long_title)),
+                    )
+                }
+                20 => {
+                    let verb = split_phrase(
+                        pool,
+                        &["uncheck", "reopen"],
+                        &["mark incomplete", "undo done on"],
+                        &["put back to open", "unmark"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{verb} {task_low}"),
+                        format!("do(task.reopen(id=ref({})))", sq(&task)),
+                    )
+                }
+                _ => {
+                    let verb = split_phrase(
+                        pool,
+                        &["remove", "delete"],
+                        &["trash", "get rid of"],
+                        &["drop", "remove"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{verb} the {task_low} reminder"),
+                        format!("do(entity.trash(id=ref({})))", sq(&task)),
+                    )
+                }
+            },
             5 => {
                 let verb = split_phrase(
                     pool,
@@ -3205,7 +3104,8 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
             }
             6 => {
                 let first = person.split_whitespace().next().unwrap_or(person);
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{lead} invite {first} to {event}"),
                     format!(
@@ -3213,12 +3113,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         sq(event),
                         sq(person)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("t1-eg1-{i}"), "event", event, true));
-                r.hints
-                    .push(hit(&format!("t1-eg2-{i}"), "person", person, false));
-                r
+                )
             }
             7 => {
                 if i % 66 < 22 {
@@ -3344,7 +3239,8 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     &["put on my", "tack onto my"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ph} {note} note with {snippet}"),
                     format!(
@@ -3352,9 +3248,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         sq(note),
                         sq(snippet)
                     ),
-                );
-                r.hints.push(hit(&format!("t1-na-{i}"), "note", note, true));
-                r
+                )
             }
             9 => {
                 let when_tok = if day_can == "today" || day_can == "yesterday" {
@@ -3412,20 +3306,15 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     )
                 }
             }
-            10 => {
-                let mut r = RawSample::simple(
-                    Slice::S1,
-                    format!("{lead} change the {merch} charge to {amt}"),
-                    format!(
-                        "do(transaction.edit(id=ref({}), amount={}))",
-                        sq(merch),
-                        sq(amt)
-                    ),
-                );
-                r.hints
-                    .push(hit(&format!("t1-txe-{i}"), "transaction", merch, true));
-                r
-            }
+            10 => RawSample::simple(
+                Slice::S1,
+                format!("{lead} change the {merch} charge to {amt}"),
+                format!(
+                    "do(transaction.edit(id=ref({}), amount={}))",
+                    sq(merch),
+                    sq(amt)
+                ),
+            ),
             11 => {
                 let first = person.split_whitespace().next().unwrap_or(person);
                 let (phrase, kind_v, when_can) = match i % 66 {
@@ -3437,7 +3326,8 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     ),
                     _ => (format!("met {first} yesterday"), "in_person", "yesterday"),
                 };
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     phrase,
                     format!(
@@ -3445,13 +3335,10 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         sq(person),
                         sq(when_can)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("t1-tl-{i}"), "person", person, false));
-                r
+                )
             }
             12 => {
-                let mut r = if i % 44 < 22 {
+                if i % 44 < 22 {
                     RawSample::simple(
                         Slice::S1,
                         format!("save {person} email {email}"),
@@ -3471,10 +3358,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                             sq(phone)
                         ),
                     )
-                };
-                r.hints
-                    .push(hit(&format!("t1-cp-{i}"), "person", person, true));
-                r
+                }
             }
             13 => {
                 if i % 44 < 22 {
@@ -3510,7 +3394,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         ),
                     )
                 } else {
-                    let mut r = RawSample::simple(
+                    RawSample::simple(
                         Slice::S1,
                         format!("set my {cat} budget to {amt} this month"),
                         format!(
@@ -3518,10 +3402,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                             sq(cat),
                             sq(amt)
                         ),
-                    );
-                    r.hints
-                        .push(hit(&format!("t1-bg-{i}"), "category", cat, true));
-                    r
+                    )
                 }
             }
             14 => {
@@ -3559,14 +3440,11 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         ),
                     )
                 } else {
-                    let mut r = RawSample::simple(
+                    RawSample::simple(
                         Slice::S1,
                         format!("{lead} star my {doc}"),
                         format!("do(flag.set/starred(id=ref({})))", sq(doc)),
-                    );
-                    r.hints
-                        .push(hit(&format!("t1-st-{i}"), "document", doc, true));
-                    r
+                    )
                 }
             }
             16 => {
@@ -3577,13 +3455,12 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     &["delete my old", "discard my"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{verb} {note} note"),
                     format!("do(entity.trash(id=ref({})))", sq(note)),
-                );
-                r.hints.push(hit(&format!("t1-dn-{i}"), "note", note, true));
-                r
+                )
             }
             17 => {
                 let hrs = pick(&["2", "3", "4", "15", "30"], i);
@@ -3602,7 +3479,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                 )
             }
             18 => {
-                let mut r = if i % 44 < 22 {
+                if i % 44 < 22 {
                     RawSample::simple(
                         Slice::S1,
                         format!("rename {task_low} to {}", task2.to_ascii_lowercase()),
@@ -3614,13 +3491,10 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         format!("rename {task_low} task to {}", task2.to_ascii_lowercase()),
                         format!("do(task.edit(id=ref({}), title={}))", sq(&task), sq(&task2)),
                     )
-                };
-                r.hints
-                    .push(hit(&format!("t1-rn-{i}"), "task", &task, true));
-                r
+                }
             }
             19 => {
-                let mut r = if i % 44 < 22 {
+                if i % 44 < 22 {
                     RawSample::simple(
                         Slice::S1,
                         format!("change {event} to {clk_nat}"),
@@ -3638,10 +3512,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                             sq(event)
                         ),
                     )
-                };
-                r.hints
-                    .push(hit(&format!("t1-ev-{i}"), "event", event, true));
-                r
+                }
             }
             20 => {
                 if i % 44 < 22 {
@@ -3713,14 +3584,12 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 } else {
                     "?"
                 };
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ask} {event}{tail}"),
                     format!("{SELECT_KW} * FROM events WHERE status = 'cancelled'"),
-                );
-                r.hints
-                    .push(hit(&format!("rc-ec-{i}"), "event", event, false));
-                r
+                )
             }
             1 => {
                 let ask = split_phrase(
@@ -3731,14 +3600,12 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                     i,
                 );
                 let tail = if ask == "have i paid" { " yet?" } else { "?" };
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ask} {} {tail}", task.to_ascii_lowercase()),
                     format!("{SELECT_KW} * FROM tasks WHERE status = 'completed'"),
-                );
-                r.hints
-                    .push(hit(&format!("rc-tc-{i}"), "task", &task, false));
-                r
+                )
             }
             2 => {
                 let ask = split_phrase(
@@ -3755,17 +3622,15 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                 } else {
                     " doc"
                 };
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ask} {doc}{tail}"),
                     format!("{SELECT_KW} * FROM documents WHERE ref({})", sq(doc)),
-                );
-                r.hints
-                    .push(hit(&format!("rc-dc-{i}"), "document", doc, true));
-                r
+                )
             }
             3 => {
-                let mut r = if i % 36 < 18 {
+                if i % 36 < 18 {
                     RawSample::simple(
                         Slice::S1,
                         format!("summarize my notes about {note}"),
@@ -3784,10 +3649,7 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                         format!("{ph} {note} notes"),
                         format!("{SELECT_KW} * FROM notes WHERE about({})", sq(note)),
                     )
-                };
-                r.hints
-                    .push(hit(&format!("rc-nt-{i}"), "note", note, false));
-                r
+                }
             }
             4 => {
                 let ask = split_phrase(
@@ -3797,14 +3659,12 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                     &["when do i next have", "upcoming"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ask} {event}?"),
                     format!("{SELECT_KW} * FROM events WHERE ref({})", sq(event)),
-                );
-                r.hints
-                    .push(hit(&format!("rc-ev-{i}"), "event", event, false));
-                r
+                )
             }
             5 => {
                 let ask = split_phrase(
@@ -4004,16 +3864,12 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                     &["tax refund", "car warranty"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("where do things stand with my {topic}"),
                     format!("{SELECT_KW} * FROM vault WHERE about({})", sq(topic)),
-                );
-                r.hints
-                    .push(hit(&format!("rc-vlt-{i}"), "note", note, false));
-                r.hints
-                    .push(hit(&format!("rc-v2-{i}"), "task", &task, false));
-                r
+                )
             }
             18 => {
                 let ask = split_phrase(
@@ -4023,14 +3879,12 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                     &["show me", "lookup"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ask} {person}"),
                     format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
-                );
-                r.hints
-                    .push(hit(&format!("rc-pp-{i}"), "person", person, true));
-                r
+                )
             }
             19 => {
                 let appt = split_phrase(
@@ -4068,13 +3922,12 @@ fn build_read_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
                     &["pull up my", "show whats in my"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{ask} {note} note?"),
                     format!("{SELECT_KW} * FROM notes WHERE ref({})", sq(note)),
-                );
-                r.hints.push(hit(&format!("rc-ns-{i}"), "note", note, true));
-                r
+                )
             }
         };
         out.push(ex);
@@ -4216,7 +4069,8 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
         let ex = match i % 8 {
             0 => {
                 // Question-vs-write contrast: asking what time an event starts must SELECT, not propose
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("what time does my {event} start on {wd1}"),
                     format!(
@@ -4224,10 +4078,7 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
                         sq(event),
                         sq(wd1)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("r6-ev-{i}"), "event", event, false));
-                r
+                )
             }
             1 => {
                 // Parenthesized OR comparison with flow + period distributed across both items
@@ -4271,17 +4122,15 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
             }
             3 => {
                 // "when is my next <event>" uses ORDER BY start ASC LIMIT 1, never ref('next')
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("when is my next {event}"),
                     format!(
                         "{SELECT_KW} * FROM events WHERE about({}) AND start >= at('now') ORDER BY start ASC LIMIT 1",
                         sq(event)
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("r6-nx-{i}"), "event", event, false));
-                r
+                )
             }
             4 => {
                 // Past-tense daily_figures comparison uses explicit last <weekday>
@@ -4338,7 +4187,8 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
             }
             _ => {
                 // Distractor-resistant task.add title: keep spoken action instead of existing note title
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("remind me on {wd1} at 6pm to call {person}"),
                     format!(
@@ -4346,16 +4196,7 @@ fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSa
                         sq(&format!("Call {person}")),
                         sq(&format!("{wd1} 18:00"))
                     ),
-                );
-                r.hints
-                    .push(hit(&format!("r6-p-{i}"), "person", person, true));
-                r.hints.push(hit(
-                    &format!("r6-n-{i}"),
-                    "note",
-                    &format!("Call with {person}"),
-                    false,
-                ));
-                r
+                )
             }
         };
         out.push(ex);
@@ -4498,26 +4339,20 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
             }
             5 => {
                 if i % 20 < 10 {
-                    let mut r = RawSample::simple(
+                    RawSample::simple(
                         Slice::S1,
                         format!("remind me to call {person} tomorrow"),
                         format!(
                             "do(task.add(title={}, due=at('tomorrow')))",
                             sq(&format!("Call {person}"))
                         ),
-                    );
-                    r.hints
-                        .push(hit(&format!("v17-p-{i}"), "person", person, true));
-                    r
+                    )
                 } else {
-                    let mut r = RawSample::simple(
+                    RawSample::simple(
                         Slice::S1,
                         format!("i just called {person}"),
                         format!("do(touch.log(people=ref({}), kind=call))", sq(person)),
-                    );
-                    r.hints
-                        .push(hit(&format!("v17-p2-{i}"), "person", person, true));
-                    r
+                    )
                 }
             }
             6 => {
@@ -4528,20 +4363,12 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     &["look up my", "find out who is my"],
                     i,
                 );
-                let mut r = RawSample::simple(
+
+                RawSample::simple(
                     Slice::S1,
                     format!("{stem} {role}?"),
                     format!("{SELECT_KW} * FROM people WHERE about({})", sq(role)),
-                );
-                r.hints.push(hit(
-                    &format!("v17-ev-{i}"),
-                    "event",
-                    &format!("{role} visit"),
-                    false,
-                ));
-                r.hints
-                    .push(hit(&format!("v17-pe-{i}"), "person", person, false));
-                r
+                )
             }
             7 => {
                 let ask = split_phrase(
@@ -4560,19 +4387,14 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     format!("{SELECT_KW} * FROM workouts ORDER BY start DESC LIMIT 1"),
                 )
             }
-            8 => {
-                let mut r = RawSample::simple(
-                    Slice::S1,
-                    format!("when was my last {event}?"),
-                    format!(
-                        "{SELECT_KW} * FROM events WHERE about({}) AND start <= at('now') ORDER BY start DESC LIMIT 1",
-                        sq(event)
-                    ),
-                );
-                r.hints
-                    .push(hit(&format!("v17-le-{i}"), "event", event, false));
-                r
-            }
+            8 => RawSample::simple(
+                Slice::S1,
+                format!("when was my last {event}?"),
+                format!(
+                    "{SELECT_KW} * FROM events WHERE about({}) AND start <= at('now') ORDER BY start DESC LIMIT 1",
+                    sq(event)
+                ),
+            ),
             9 => {
                 let n = 3 + (i % 15);
                 let stem = split_phrase(
@@ -4627,7 +4449,7 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 let doc = pick(pool.docs, i);
                 let task = pick(pool.tasks, i);
                 if i % 2 == 0 {
-                    let mut r = eval_with_sample(
+                    eval_with_sample(
                         format!("how many days until my {doc} expires?"),
                         &[select_where(
                             "expires",
@@ -4635,19 +4457,13 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                             &format!("ref({})", sq(doc)),
                         )],
                         "$1 - today()",
-                    );
-                    r.hints
-                        .push(hit(&format!("v17-doc-{i}"), "document", doc, true));
-                    r
+                    )
                 } else {
-                    let mut r = eval_with_sample(
+                    eval_with_sample(
                         format!("how many days left until {task} is due?"),
                         &[select_where("due", "tasks", &format!("ref({})", sq(task)))],
                         "$1 - today()",
-                    );
-                    r.hints
-                        .push(hit(&format!("v17-tsk-{i}"), "task", task, true));
-                    r
+                    )
                 }
             }
             12 => {

@@ -2,7 +2,6 @@
 //! OCR line's, or member's text takes into a prompt.
 
 use centraid_assist::escape::CORPUS;
-use centraid_assist::ground::CeixHit;
 use centraid_assist::prompt::{PromptContext, render_dynamic_prompt};
 
 /// The structure a prompt may carry: what the template itself writes.
@@ -16,12 +15,6 @@ fn structure(text: &str) -> (usize, usize, usize) {
 
 #[test]
 fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
-    let baseline_hits = vec![CeixHit {
-        kind: "task".to_owned(),
-        entity_id: "id1".to_owned(),
-        title: "x".to_owned(),
-        exact: true,
-    }];
     let baseline_ocr = vec!["receipt total $12".to_owned()];
     let baseline_ctx = PromptContext {
         today_line: "2026-12-17 (Thursday)",
@@ -29,7 +22,6 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
         focus: Some(("task", "x")),
         pending: None,
         undo: None,
-        hints: &baseline_hits,
         extra_actions: &[],
         ocr_lines: &baseline_ocr,
         user_text: "hello",
@@ -38,12 +30,6 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
     let baseline = structure(&render_dynamic_prompt(&baseline_ctx));
 
     for sample in CORPUS {
-        let hostile_hits = vec![CeixHit {
-            kind: "task".to_owned(),
-            entity_id: "id1".to_owned(),
-            title: (*sample).to_owned(),
-            exact: true,
-        }];
         let hostile_ocr = vec![(*sample).to_owned()];
         let hostile_ctx = PromptContext {
             today_line: "2026-12-17 (Thursday)",
@@ -51,7 +37,6 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
             focus: Some(("task", *sample)),
             pending: Some(*sample),
             undo: Some(*sample),
-            hints: &hostile_hits,
             extra_actions: &[],
             ocr_lines: &hostile_ocr,
             user_text: sample,

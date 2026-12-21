@@ -230,7 +230,6 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use centraid_assist::gbnf::compile_gbnf;
-    use centraid_assist::ground::CeixHit;
     use centraid_assist::lex::LexedTurn;
     use centraid_assist::prompt::{PromptContext, render_dynamic_prompt};
     use centraid_assist::schema::AssistSchema;
@@ -400,12 +399,6 @@ mod tests {
                 render_static_prefix(),
                 render_dynamic_prompt(&PromptContext {
                     today_line: "2026-12-17 Thu 09:00",
-                    hints: &[CeixHit {
-                        kind: "task".to_owned(),
-                        entity_id: "e1".to_owned(),
-                        title: "Renew passport".to_owned(),
-                        exact: false,
-                    }],
                     user_text,
                     ..Default::default()
                 })

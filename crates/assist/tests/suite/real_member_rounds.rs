@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use centraid_assist::check::CheckError;
 use centraid_assist::exec::{ActCall, QueryCall, SlotValue};
 use centraid_assist::gbnf::compile_gbnf;
-use centraid_assist::ground::{CeixHit, ScreenFocus};
+use centraid_assist::ground::CeixHit;
 use centraid_assist::lex::LexedTurn;
 use centraid_assist::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError,
@@ -17,7 +17,7 @@ use centraid_assist::turn::{
     CommitOutcome, QueryResult, SavepointPreview, TurnEngine, TurnOutcome, VaultDoor,
 };
 use centraid_domain::chat_dialect::{
-    eval_expr, eval_with, select_scalar, select_where, subquery_ids,
+    eval_expr, eval_with, select_cols, select_scalar, select_where, subquery_ids,
 };
 
 struct ScriptedModel {
@@ -152,18 +152,64 @@ impl VaultDoor for Round5Door {
         })
     }
 
-    fn grounding(
+    fn resolve_mention(
         &self,
-        _text: &str,
+        surface: &str,
+        allowed_kinds: &[&str],
         _state: &SessionState,
-    ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
-        Ok((self.hits.clone(), None))
+    ) -> Vec<CeixHit> {
+        let needle = surface.trim().to_ascii_lowercase();
+        let mut out: Vec<CeixHit> = self
+            .hits
+            .iter()
+            .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+            .filter(|h| {
+                needle.is_empty()
+                    || h.title.to_ascii_lowercase().contains(&needle)
+                    || needle.contains(&h.title.to_ascii_lowercase())
+            })
+            .cloned()
+            .collect();
+        if out.is_empty() {
+            out = self
+                .hits
+                .iter()
+                .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+                .cloned()
+                .collect();
+        }
+        out
     }
 
     fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
 
     fn vault_now_iso(&self, _tz: &str) -> Option<String> {
         Some(self.now_iso.clone())
+    }
+
+    fn eval_binding(
+        &self,
+        query: &QueryCall,
+        _select_col: Option<&str>,
+        _state: &SessionState,
+        tz: &str,
+    ) -> Result<Option<(centraid_assist::math::Quantity, String)>, String> {
+        let res = self.execute_query(query, tz)?;
+        let Some(summary) = res.summary.as_deref() else {
+            return Ok(None);
+        };
+        if let Some(rest) = summary.strip_prefix('₹')
+            && let Some(amount) = centraid_assist::math::Decimal::parse(rest)
+        {
+            return Ok(Some((
+                centraid_assist::math::Quantity::Money {
+                    amount,
+                    currency: "INR".to_owned(),
+                },
+                String::new(),
+            )));
+        }
+        Ok(None)
     }
 }
 
@@ -982,28 +1028,10 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
                 &mut |_| {},
             )
             .unwrap();
-        let dec_20 = ScriptedModel::stmt(select_where(
-            "category, sum(amount)",
-            "transactions",
-            "during('december 20')",
-        ));
+        let jan_bare = ScriptedModel::stmt(select_where("*", "events", "during('january')"));
         let _ = engine
             .run_turn(
-                &dec_20,
-                &door,
-                &mut SessionState::default(),
-                "how much went to each category in december",
-                &[],
-                None,
-                "UTC",
-                CancelFlag::new(),
-                &mut |_| {},
-            )
-            .unwrap();
-        let jan_20 = ScriptedModel::stmt(select_where("*", "events", "during('january 20')"));
-        let _ = engine
-            .run_turn(
-                &jan_20,
+                &jan_bare,
                 &door,
                 &mut SessionState::default(),
                 "what meetings do i have in january",
@@ -1023,10 +1051,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
             .collect();
         assert_eq!(
             txn_ranges,
-            vec![
-                SlotValue::Text("2026-12-01..2026-12-31".to_owned()),
-                SlotValue::Text("2026-12-01..2026-12-31".to_owned()),
-            ]
+            vec![SlotValue::Text("2026-12-01..2026-12-31".to_owned())]
         );
         let ev = queries
             .iter()
@@ -1072,12 +1097,35 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         fn execute_query(&self, _q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
             unreachable!()
         }
-        fn grounding(
+        fn resolve_mention(
             &self,
-            _t: &str,
+            surface: &str,
+            allowed_kinds: &[&str],
             _s: &SessionState,
-        ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
-            Ok((self.hits.clone(), None))
+        ) -> Vec<CeixHit> {
+            let needle = surface.trim().to_ascii_lowercase();
+            let mut out: Vec<CeixHit> = self
+                .hits
+                .iter()
+                .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+                .filter(|h| {
+                    needle.is_empty()
+                        || h.title.to_ascii_lowercase().contains(&needle)
+                        || needle.contains(&h.title.to_ascii_lowercase())
+                })
+                .cloned()
+                .collect();
+            if out.is_empty() {
+                out = self
+                    .hits
+                    .iter()
+                    .filter(|h| {
+                        allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str())
+                    })
+                    .cloned()
+                    .collect();
+            }
+            out
         }
         fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
         fn vault_now_iso(&self, _tz: &str) -> Option<String> {
@@ -1206,14 +1254,26 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         "{out39:?}"
     );
 
-    // Case 17: in_notebook unsupported filter falls back cleanly to grounded note hints
-    let mut door17 = Round5Door::new();
-    door17.hits = vec![CeixHit {
-        kind: "note".to_owned(),
-        entity_id: "n_trip".to_owned(),
-        title: "Lisbon trip".to_owned(),
-        exact: true,
-    }];
+    // Case 17: in_notebook maps to note search query cleanly
+    let door17 = Round5Door::new();
+    door17.results.lock().unwrap().insert(
+        "note".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: String::new(),
+                kind: "note".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: vec![Card::new("notes", "note", "n_trip", "Lisbon trip")],
+            has_more: false,
+            summary: None,
+            next_page_count: None,
+        },
+    );
     let m17 = ScriptedModel::stmt(select_where(
         "*",
         "notes",
@@ -1287,139 +1347,6 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
             .and_then(|t| t.guard_status.as_deref()),
         Some("external_send_boundary")
     );
-
-    // Case 38: low_margin_read promotes grounded alt over ungrounded primary temporal
-    let door38 = Round5Door::new();
-    let m38 = ScriptedModel::low_margin(
-        select_where(
-            "day, value",
-            "daily_figures",
-            "metric = 'steps' AND (during('last year') OR during('today'))",
-        ),
-        0.52,
-        Some(select_where(
-            "day, value",
-            "daily_figures",
-            "metric = 'steps' AND (during('yesterday') OR during('today'))",
-        )),
-    );
-    let _ = engine
-        .run_turn(
-            &m38,
-            &door38,
-            &mut SessionState::default(),
-            "how many steps did i take yesterday compared to today",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    {
-        let queries = door38.queries.lock().unwrap();
-        assert_eq!(
-            queries[0].filters.get("day"),
-            Some(&SlotValue::Text("2026-12-16,2026-12-17".to_owned()))
-        );
-    }
-
-    // Case 42: "who is my accountant" on accounts falls back to person query
-    let door42 = Round5Door::new();
-    door42.results.lock().unwrap().insert(
-        "person".to_owned(),
-        QueryResult {
-            working_set: WorkingSet {
-                handle: String::new(),
-                kind: "person".to_owned(),
-                predicate: String::new(),
-                sort: String::new(),
-                total_count: 1,
-                cursor: None,
-                entity_ids: Vec::new(),
-            },
-            cards: vec![Card::new("people", "person", "p_acc", "Rohan Mehta")],
-            has_more: false,
-            summary: None,
-            next_page_count: None,
-        },
-    );
-    let m42 = ScriptedModel::stmt(select_where(
-        "*",
-        "accounts",
-        "ref('Notes for the accountant')",
-    ));
-    let out42 = engine
-        .run_turn(
-            &m42,
-            &door42,
-            &mut SessionState::default(),
-            "who is my accountant",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    match out42 {
-        TurnOutcome::Answered { cards, .. } => {
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].title, "Rohan Mehta");
-        }
-        other => panic!("{other:?}"),
-    }
-
-    // Case 10: strip_false_live_lookup removes "I can look up the current weather" offers
-    struct LiveOfferModel;
-    impl Model for LiveOfferModel {
-        fn has_vision(&self) -> bool {
-            false
-        }
-        fn has_adapter(&self) -> bool {
-            true
-        }
-        fn generate(
-            &self,
-            req: &GenerateRequest,
-            on_token: &mut dyn FnMut(&str),
-        ) -> Result<GenerateOutput, ModelError> {
-            let text = if req.lora_mode == LoraMode::On {
-                "CHAT()".to_owned()
-            } else {
-                "I don't have live data on your device. However, I can look up the current weather for you.".to_owned()
-            };
-            on_token(&text);
-            Ok(GenerateOutput {
-                text,
-                decision_prob: Some(0.95),
-                tokens_generated: 12,
-            })
-        }
-        fn alternate(&self, _req: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
-            Ok(None)
-        }
-    }
-    let out10 = engine
-        .run_turn(
-            &LiveOfferModel,
-            &door26,
-            &mut SessionState::default(),
-            "what is the weather like today",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    match out10 {
-        TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("don't have live data"), "{text}");
-            assert!(!text.contains("look up the current"), "{text}");
-        }
-        other => panic!("{other:?}"),
-    }
 }
 
 #[test]
@@ -1634,12 +1561,35 @@ fn round8_phase_a_and_b_regressions() {
         fn execute_query(&self, _q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
             unreachable!()
         }
-        fn grounding(
+        fn resolve_mention(
             &self,
-            _t: &str,
+            surface: &str,
+            allowed_kinds: &[&str],
             _s: &SessionState,
-        ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
-            Ok((self.hits.clone(), None))
+        ) -> Vec<CeixHit> {
+            let needle = surface.trim().to_ascii_lowercase();
+            let mut out: Vec<CeixHit> = self
+                .hits
+                .iter()
+                .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+                .filter(|h| {
+                    needle.is_empty()
+                        || h.title.to_ascii_lowercase().contains(&needle)
+                        || needle.contains(&h.title.to_ascii_lowercase())
+                })
+                .cloned()
+                .collect();
+            if out.is_empty() {
+                out = self
+                    .hits
+                    .iter()
+                    .filter(|h| {
+                        allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str())
+                    })
+                    .cloned()
+                    .collect();
+            }
+            out
         }
         fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
     }
@@ -1947,4 +1897,268 @@ fn round8_phase_a_and_b_regressions() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn round9_regressions() {
+    let engine = TurnEngine::compiled();
+
+    let limit_door = Round5Door::new();
+    limit_door.results.lock().unwrap().insert(
+        "workout".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: "ws1".to_owned(),
+                kind: "workout".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 9,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: vec![
+                Card::new("health", "workout", "w1", "Run").said("yesterday at 12:30 PM, 34 min"),
+            ],
+            summary: None,
+            has_more: false,
+            next_page_count: None,
+        },
+    );
+    let out_limit = engine
+        .run_turn(
+            &ScriptedModel::stmt(format!(
+                "{} ORDER BY moving DESC LIMIT 1",
+                select_cols("*", "workouts")
+            )),
+            &limit_door,
+            &mut SessionState::default(),
+            "my longest run",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_limit {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(!text.contains("Found 9"), "{text}");
+            assert!(text.contains("Run"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let date_door = Round5Door::new();
+    let out_nye = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("today()")),
+            &date_door,
+            &mut SessionState::default(),
+            "how many days until new year's eve",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_nye {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("14 days"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_between = engine
+        .run_turn(
+            &ScriptedModel::stmt(eval_expr("today()")),
+            &date_door,
+            &mut SessionState::default(),
+            "how many days between christmas and new year",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_between {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("7 days"), "{text}");
+            assert!(!text.contains("-7 days"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut ident_state = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt("EVAL date('new year') - date('new year')"),
+            &date_door,
+            &mut ident_state,
+            "arbitrary question",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        ident_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("schema_rejected")
+    );
+
+    let mut ppl_door = Round5Door::new();
+    ppl_door.hits = vec![
+        CeixHit {
+            kind: "person".to_owned(),
+            entity_id: "p1".to_owned(),
+            title: "Jules Moreau".to_owned(),
+            exact: false,
+        },
+        CeixHit {
+            kind: "person".to_owned(),
+            entity_id: "p2".to_owned(),
+            title: "Sana Sheikh".to_owned(),
+            exact: false,
+        },
+    ];
+    let out_ppl = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "people", "during('afternoon')")),
+            &ppl_door,
+            &mut SessionState::default(),
+            "which friends haven't i spoken to in a while",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_ppl {
+        TurnOutcome::Answered { text, cards, .. } => {
+            assert!(cards.is_empty(), "{cards:?}");
+            assert!(!text.contains("Jules Moreau"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut alt_do_door = Round5Door::new();
+    alt_do_door.hits = vec![
+        CeixHit {
+            kind: "event".to_owned(),
+            entity_id: "ev_dent".to_owned(),
+            title: "Dentist".to_owned(),
+            exact: true,
+        },
+        CeixHit {
+            kind: "task".to_owned(),
+            entity_id: "t_dent".to_owned(),
+            title: "Book dentist appointment".to_owned(),
+            exact: false,
+        },
+    ];
+    let mut alt_do_state = SessionState::default();
+    let out_alt_do = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                "do(event.edit(id=ref('Dentist'), starts=at('friday')))",
+                0.5355,
+                Some(
+                    "do(task.edit(id=ref('Book dentist appointment'), due=at('friday')))"
+                        .to_owned(),
+                ),
+            ),
+            &alt_do_door,
+            &mut alt_do_state,
+            "move the dentist appointment to friday",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        alt_do_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("low_margin_write")
+    );
+    assert!(
+        matches!(out_alt_do, TurnOutcome::Answered { pending: None, .. }),
+        "{out_alt_do:?}"
+    );
+
+    let mut trash_door = Round5Door::new();
+    trash_door.hits = vec![
+        CeixHit {
+            kind: "task".to_owned(),
+            entity_id: "t_pass1".to_owned(),
+            title: "Passport".to_owned(),
+            exact: true,
+        },
+        CeixHit {
+            kind: "task".to_owned(),
+            entity_id: "t_pass2".to_owned(),
+            title: "Renew passport".to_owned(),
+            exact: false,
+        },
+    ];
+    let out_trash = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(entity.trash(id=ref('Passport')))"),
+            &trash_door,
+            &mut SessionState::default(),
+            "delete the passport reminder",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_trash {
+        TurnOutcome::Answered {
+            chips,
+            pending: Some(p),
+            ..
+        } => {
+            assert!(!p.ready);
+            assert_eq!(chips.len(), 2);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut chat_alt_state = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                "CHAT()",
+                0.5334,
+                Some(select_where("*", "events", "during('this week')")),
+            ),
+            &date_door,
+            &mut chat_alt_state,
+            "summarize my week",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        chat_alt_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("low_margin_chat_to_read")
+    );
 }

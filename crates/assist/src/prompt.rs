@@ -1,5 +1,4 @@
 use crate::escape::vault_text;
-use crate::ground::CeixHit;
 use crate::manifest::ActionCard;
 use crate::schema::{AssistSchema, canonicalize_action_fields};
 use crate::state::ASSISTANT_START;
@@ -11,7 +10,6 @@ pub struct PromptContext<'a> {
     pub focus: Option<(&'a str, &'a str)>,
     pub pending: Option<&'a str>,
     pub undo: Option<&'a str>,
-    pub hints: &'a [CeixHit],
     pub extra_actions: &'a [ActionCard],
     pub ocr_lines: &'a [String],
     pub user_text: &'a str,
@@ -66,17 +64,6 @@ pub fn render_dynamic_prompt(ctx: &PromptContext<'_>) -> String {
     if let Some(u) = ctx.undo {
         out.push_str("UNDO: ");
         out.push_str(&vault_text(u));
-        out.push('\n');
-    }
-    if !ctx.hints.is_empty() {
-        out.push_str("HINTS:");
-        for hit in ctx.hints.iter().take(6) {
-            out.push(' ');
-            out.push_str(&vault_text(&hit.kind));
-            out.push_str(":\"");
-            out.push_str(&vault_text(&hit.title));
-            out.push('"');
-        }
         out.push('\n');
     }
     if !ctx.ocr_lines.is_empty() {

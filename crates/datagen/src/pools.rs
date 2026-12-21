@@ -2,8 +2,6 @@ pub struct SplitPool {
     pub split_tag: &'static str,
     pub people_a: &'static [&'static str],
     pub homonym_first: &'static str,
-    pub homonym_a: &'static str,
-    pub homonym_b: &'static str,
     pub tasks: &'static [&'static str],
     pub events: &'static [&'static str],
     pub notes: &'static [&'static str],
@@ -48,8 +46,6 @@ pub const POOLS: [SplitPool; 3] = [
             "Callum Ross",
         ],
         homonym_first: "Alex",
-        homonym_a: "Alex Rivera",
-        homonym_b: "Alex Kim",
         tasks: &[
             "buy oat milk",
             "renew passport",
@@ -295,8 +291,6 @@ pub const POOLS: [SplitPool; 3] = [
             "Soren Lindqvist",
         ],
         homonym_first: "Jordan",
-        homonym_a: "Jordan Patel",
-        homonym_b: "Jordan Webb",
         tasks: &[
             "order air filters",
             "call plumber",
@@ -459,8 +453,6 @@ pub const POOLS: [SplitPool; 3] = [
             "Maeve Gallagher",
         ],
         homonym_first: "Sam",
-        homonym_a: "Sam Okafor",
-        homonym_b: "Sam Kowalski",
         tasks: &[
             "schedule tire rotation",
             "patch drywall dent",

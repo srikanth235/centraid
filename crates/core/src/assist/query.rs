@@ -222,143 +222,6 @@ struct Hit {
     card: Card,
 }
 
-fn within_one_edit(a: &str, b: &str) -> bool {
-    let ab = a.as_bytes();
-    let bb = b.as_bytes();
-    let min_len = ab.len().min(bb.len());
-    if min_len < 3 || ab[0] != bb[0] {
-        return false;
-    }
-    let diff = ab.len().abs_diff(bb.len());
-    if diff > 1 || (min_len == 3 && diff == 0) {
-        return false;
-    }
-    let (mut i, mut j, mut edits) = (0usize, 0usize, 0usize);
-    while i < ab.len() && j < bb.len() {
-        if ab[i] == bb[j] {
-            i += 1;
-            j += 1;
-        } else {
-            edits += 1;
-            if edits > 1 {
-                return false;
-            }
-            if ab.len() == bb.len() {
-                if i + 1 < ab.len() && ab[i + 1] == bb[j] && ab[i] == bb[j + 1] {
-                    i += 2;
-                    j += 2;
-                } else {
-                    i += 1;
-                    j += 1;
-                }
-            } else if ab.len() > bb.len() {
-                i += 1;
-            } else {
-                j += 1;
-            }
-        }
-    }
-    if i < ab.len() || j < bb.len() {
-        edits += 1;
-    }
-    edits == 1
-}
-
-fn typo_fallback_query(
-    conn: &Connection,
-    q: &QueryCall,
-    state: &SessionState,
-    tz: &str,
-    twelve: bool,
-    now_ms: i64,
-) -> Result<Option<QueryResult>, String> {
-    if q.aggregate.is_some() || q.within.is_some() || !matches!(q.page, None | Some(0)) {
-        return Ok(None);
-    }
-    let Some(SlotValue::Text(raw_q)) = q.filters.get("query") else {
-        return Ok(None);
-    };
-    let Ok(kind) = catalog(&q.kind) else {
-        return Ok(None);
-    };
-    let normalized = compile::normalize_query_text(kind, raw_q).to_ascii_lowercase();
-    if !normalized.is_ascii() {
-        return Ok(None);
-    }
-    let tokens: Vec<&str> = normalized
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|t| {
-            t.len() >= 3
-                && !matches!(
-                    *t,
-                    "the" | "and" | "for" | "with" | "from" | "about" | "this" | "that" | "into"
-                )
-        })
-        .collect();
-    if tokens.is_empty() || tokens.len() > 4 {
-        return Ok(None);
-    }
-    let mut probe = q.clone();
-    probe.filters.remove("query");
-    probe.page = Some(0);
-    let Ok(broad) = query_rows(conn, &probe, state, tz, twelve, now_ms) else {
-        return Ok(None);
-    };
-    let check_title = |title: &str| -> Option<String> {
-        let title_words: Vec<String> = title
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| w.len() >= 3)
-            .map(str::to_ascii_lowercase)
-            .collect();
-        let mut corrected_tokens = Vec::with_capacity(tokens.len());
-        let mut any_fuzzy = false;
-        for tok in &tokens {
-            if let Some(exact) = title_words.iter().find(|w| w.as_str() == *tok) {
-                corrected_tokens.push(exact.clone());
-            } else if let Some(fuzzy) = title_words.iter().find(|w| within_one_edit(tok, w)) {
-                corrected_tokens.push(fuzzy.clone());
-                any_fuzzy = true;
-            } else {
-                return None;
-            }
-        }
-        any_fuzzy.then(|| corrected_tokens.join(" "))
-    };
-    let mut matched_query: Option<String> = None;
-    for card in &broad.cards {
-        if let Some(cq) = check_title(&card.title) {
-            matched_query = Some(cq);
-            break;
-        }
-    }
-    if matched_query.is_none() {
-        for id in broad
-            .working_set
-            .entity_ids
-            .iter()
-            .skip(broad.cards.len())
-            .take(58)
-        {
-            if let Ok(id_str) = centraid_vault::id::format_id_bytes(id)
-                && let Ok(Some(card)) = trusted_card(conn, &q.kind, &id_str)
-                && let Some(cq) = check_title(&card.title)
-            {
-                matched_query = Some(cq);
-                break;
-            }
-        }
-    }
-    let Some(corrected) = matched_query else {
-        return Ok(None);
-    };
-    let mut retry = q.clone();
-    retry
-        .filters
-        .insert("query".to_owned(), SlotValue::Text(corrected));
-    let res = query_rows(conn, &retry, state, tz, twelve, now_ms)?;
-    Ok((res.working_set.total_count > 0).then_some(res))
-}
-
 pub(super) fn run(
     conn: &Connection,
     q: &QueryCall,
@@ -368,21 +231,10 @@ pub(super) fn run(
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        let result = query_rows(conn, q, state, tz, twelve, now_ms)?;
-        if result.working_set.total_count == 0
-            && let Some(fallback) = typo_fallback_query(conn, q, state, tz, twelve, now_ms)?
-        {
-            return Ok(fallback);
-        }
-        return Ok(result);
+        return query_rows(conn, q, state, tz, twelve, now_ms);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let mut result = query_rows(&transaction, q, state, tz, twelve, now_ms)?;
-    if result.working_set.total_count == 0
-        && let Some(fallback) = typo_fallback_query(&transaction, q, state, tz, twelve, now_ms)?
-    {
-        result = fallback;
-    }
+    let result = query_rows(&transaction, q, state, tz, twelve, now_ms)?;
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
@@ -404,16 +256,39 @@ pub(super) fn eval_binding(
     Ok(out)
 }
 
-fn eval_binding_tx(
+fn metric_unit_name(metric: &str) -> Option<&'static str> {
+    match metric {
+        "sleep_min" => Some("min"),
+        "steps" => Some("steps"),
+        "resting_hr_bpm" => Some("bpm"),
+        "active_cal" => Some("kcal"),
+        "weight_kg" => Some("kg"),
+        _ => None,
+    }
+}
+
+fn metric_unit_for(pred: &Predicate) -> Option<&'static str> {
+    pred.fields
+        .iter()
+        .find(|f| f.name == "metric")
+        .and_then(|f| metric_unit_name(f.value.as_str()))
+}
+
+fn is_outflow_pred(kind: &ChatKind, pred: &Predicate) -> bool {
+    kind.id == "transaction"
+        && pred
+            .fields
+            .iter()
+            .any(|f| f.name == "flow" && f.value == "outflow")
+}
+
+fn apply_reconnect_filter(
     conn: &Connection,
-    q: &QueryCall,
-    select_col: Option<&str>,
-    state: &SessionState,
+    kind: &ChatKind,
+    pred: &mut Predicate,
     tz: &str,
     now_ms: i64,
-) -> Result<Option<(Quantity, String)>, String> {
-    let (mut pred, _base) = prepare(q, state, tz)?;
-    let kind = catalog(&pred.kind)?;
+) -> Result<(), String> {
     if kind.id == "person"
         && pred
             .fields
@@ -424,25 +299,100 @@ fn eval_binding_tx(
         pred.fields.retain(|f| f.name != "due_reconnect");
         pred.only = Some(ids);
     }
-    let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
-    let metric_name = pred
-        .fields
-        .iter()
-        .find(|f| f.name == "metric")
-        .map(|f| f.value.as_str());
-    let metric_unit = metric_name.and_then(|m| match m {
-        "sleep_min" => Some("min"),
-        "steps" => Some("steps"),
-        "resting_hr_bpm" => Some("bpm"),
-        "active_cal" => Some("kcal"),
-        "weight_kg" => Some("kg"),
+    Ok(())
+}
+
+fn parse_sort(q: &QueryCall) -> Option<compile::Sort> {
+    q.filters
+        .get("sort")
+        .and_then(|v| literal(v).ok())
+        .and_then(|s| match s.as_str() {
+            "newest" => Some(compile::Sort::NewestFirst),
+            "oldest" => Some(compile::Sort::OldestFirst),
+            "amount_desc" => Some(compile::Sort::AmountDesc),
+            "amount_asc" => Some(compile::Sort::AmountAsc),
+            "value_desc" => Some(compile::Sort::ValueDesc),
+            "value_asc" => Some(compile::Sort::ValueAsc),
+            "moving_desc" => Some(compile::Sort::MovingDesc),
+            "moving_asc" => Some(compile::Sort::MovingAsc),
+            "distance_desc" => Some(compile::Sort::DistanceDesc),
+            "distance_asc" => Some(compile::Sort::DistanceAsc),
+            "due_asc" => Some(compile::Sort::DueAsc),
+            "due_desc" => Some(compile::Sort::DueDesc),
+            _ => None,
+        })
+}
+
+fn value_to_minor(v: &Value) -> Option<i64> {
+    match v {
+        Value::Integer(i) => Some(*i),
+        Value::Real(x) => Some(x.round() as i64),
         _ => None,
-    });
-    let is_outflow = kind.id == "transaction"
-        && pred
-            .fields
-            .iter()
-            .any(|f| f.name == "flow" && f.value == "outflow");
+    }
+}
+
+fn is_ranked_sort(sort: compile::Sort) -> bool {
+    matches!(
+        sort,
+        compile::Sort::AmountDesc
+            | compile::Sort::AmountAsc
+            | compile::Sort::ValueDesc
+            | compile::Sort::ValueAsc
+            | compile::Sort::MovingDesc
+            | compile::Sort::MovingAsc
+            | compile::Sort::DistanceDesc
+            | compile::Sort::DistanceAsc
+            | compile::Sort::DueAsc
+            | compile::Sort::DueDesc
+    )
+}
+
+fn format_money_minor(minor: i64, code: &str, abs_outflow: bool) -> String {
+    let m = if abs_outflow && minor < 0 {
+        minor.saturating_abs()
+    } else {
+        minor
+    };
+    let exp = u32::from(centraid_domain::money::minor_units(code));
+    centraid_domain::money::format(&centraid_domain::money::Amount::new(m, code, exp), "en")
+}
+
+fn collect_per_row_totals(
+    stmt: &mut centraid_vault::rusqlite::CachedStatement<'_>,
+    args: &[Value],
+) -> Result<BTreeMap<String, (i64, i64)>, String> {
+    let rows = stmt
+        .query_map(params_from_iter(args), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for row in rows {
+        let (code, v) = row.map_err(|e| e.to_string())?;
+        let Some(minor) = value_to_minor(&v) else {
+            continue;
+        };
+        let entry = totals.entry(code).or_default();
+        entry.0 = entry.0.saturating_add(minor);
+        entry.1 += 1;
+    }
+    Ok(totals)
+}
+
+fn eval_binding_tx(
+    conn: &Connection,
+    q: &QueryCall,
+    select_col: Option<&str>,
+    state: &SessionState,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<(Quantity, String)>, String> {
+    let (mut pred, _base) = prepare(q, state, tz)?;
+    let kind = catalog(&pred.kind)?;
+    apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
+    let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+    let metric_unit = metric_unit_for(&pred);
+    let is_outflow = is_outflow_pred(kind, &pred);
 
     if let Some(op) = q.aggregate.as_deref() {
         if op == "count" {
@@ -483,24 +433,17 @@ fn eval_binding_tx(
             .map_err(|e| e.to_string())?;
         return match agg_q.shape {
             AggregateShape::PerCurrency => {
-                let rows = stmt
-                    .query_map(params_from_iter(&args), |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
+                let mut found: Vec<(String, i64)> = collect_per_row_totals(&mut stmt, &args)?
+                    .into_iter()
+                    .map(|(code, (sum, _))| {
+                        let m = if is_outflow && sum < 0 {
+                            sum.saturating_abs()
+                        } else {
+                            sum
+                        };
+                        (code, m)
                     })
-                    .map_err(|e| e.to_string())?;
-                let mut found: Vec<(String, i64)> = Vec::new();
-                for row in rows {
-                    let (code, v) = row.map_err(|e| e.to_string())?;
-                    let mut minor = match v {
-                        Value::Integer(i) => i,
-                        Value::Real(x) => x.round() as i64,
-                        _ => continue,
-                    };
-                    if is_outflow && minor < 0 {
-                        minor = minor.saturating_abs();
-                    }
-                    found.push((code, minor));
-                }
+                    .collect();
                 match found.len() {
                     0 => Ok(None),
                     1 => {
@@ -518,24 +461,7 @@ fn eval_binding_tx(
                 }
             }
             AggregateShape::PerRow { mean } => {
-                let rows = stmt
-                    .query_map(params_from_iter(&args), |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
-                    })
-                    .map_err(|e| e.to_string())?;
-                let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-                for row in rows {
-                    let (code, v) = row.map_err(|e| e.to_string())?;
-                    let minor = match v {
-                        Value::Integer(i) => i,
-                        Value::Real(x) => x.round() as i64,
-                        _ => continue,
-                    };
-                    let entry = totals.entry(code).or_default();
-                    entry.0 = entry.0.saturating_add(minor);
-                    entry.1 += 1;
-                }
-                let entries: Vec<(String, i64, i64)> = totals
+                let entries: Vec<(String, i64, i64)> = collect_per_row_totals(&mut stmt, &args)?
                     .into_iter()
                     .filter(|(_, (_, rows))| *rows > 0)
                     .map(|(c, (s, r))| (c, s, r))
@@ -594,14 +520,9 @@ fn eval_binding_tx(
                     return Ok(None);
                 };
                 let qty = if is_money {
-                    let mut minor = match val {
-                        Value::Integer(i) => i,
-                        Value::Real(x) => x.round() as i64,
-                        _ => 0,
-                    };
-                    if minor < 0 {
-                        minor = minor.saturating_abs();
-                    }
+                    let minor = value_to_minor(&val)
+                        .map(|m| if m < 0 { m.saturating_abs() } else { m })
+                        .unwrap_or(0);
                     let exp = u32::from(centraid_domain::money::minor_units(&code));
                     Quantity::Money {
                         amount: Decimal::from_minor(minor, exp),
@@ -631,45 +552,14 @@ fn eval_binding_tx(
     let Some(col) = select_col else {
         return Ok(None);
     };
-    let sort_override = q
-        .filters
-        .get("sort")
-        .and_then(|v| literal(v).ok())
-        .and_then(|s| match s.as_str() {
-            "newest" => Some(compile::Sort::NewestFirst),
-            "oldest" => Some(compile::Sort::OldestFirst),
-            "amount_desc" => Some(compile::Sort::AmountDesc),
-            "amount_asc" => Some(compile::Sort::AmountAsc),
-            "value_desc" => Some(compile::Sort::ValueDesc),
-            "value_asc" => Some(compile::Sort::ValueAsc),
-            "moving_desc" => Some(compile::Sort::MovingDesc),
-            "moving_asc" => Some(compile::Sort::MovingAsc),
-            "distance_desc" => Some(compile::Sort::DistanceDesc),
-            "distance_asc" => Some(compile::Sort::DistanceAsc),
-            "due_asc" => Some(compile::Sort::DueAsc),
-            "due_desc" => Some(compile::Sort::DueDesc),
-            _ => None,
-        });
-    let sort = sort_override.unwrap_or_else(|| {
+    let sort = parse_sort(q).unwrap_or_else(|| {
         if matched.prefers_oldest_first() {
             compile::Sort::OldestFirst
         } else {
             compile::Sort::NewestFirst
         }
     });
-    let page = if matches!(
-        sort,
-        compile::Sort::AmountDesc
-            | compile::Sort::AmountAsc
-            | compile::Sort::ValueDesc
-            | compile::Sort::ValueAsc
-            | compile::Sort::MovingDesc
-            | compile::Sort::MovingAsc
-            | compile::Sort::DistanceDesc
-            | compile::Sort::DistanceAsc
-            | compile::Sort::DueAsc
-            | compile::Sort::DueDesc
-    ) {
+    let page = if is_ranked_sort(sort) {
         matched.ranked(sort, 1).map_err(|e| e.0)?
     } else {
         matched.page(None, sort, 1).map_err(|e| e.0)?
@@ -691,72 +581,41 @@ fn eval_binding_tx(
         String::from_utf8_lossy(&id).into_owned()
     };
     let qty = match (kind.id, col) {
-        ("document", "expires") => {
-            let Some(doc) = one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))? else {
-                return Ok(None);
-            };
-            let Some(raw_date) = doc.expires_on.as_deref() else {
-                return Ok(None);
-            };
-            Quantity::date_from_prefix(raw_date)
-        }
-        ("task", "due") => {
-            let Some(task) = one(conn, &reminders::BY_ID, &Args::new().text("id", &id_str))? else {
-                return Ok(None);
-            };
-            let Some(raw_date) = task.due.as_deref() else {
-                return Ok(None);
-            };
-            Quantity::date_from_prefix(raw_date)
-        }
-        ("event", "starts") => {
-            let Some(ev) = one(conn, &calendar::BY_ID, &Args::new().text("id", &id_str))? else {
-                return Ok(None);
-            };
-            Quantity::date_from_prefix(&ev.starts)
-        }
-        ("workout", "start") => {
-            let Some(w) = one(
-                conn,
-                &health::WORKOUT_BY_ID,
-                &Args::new().text("id", &id_str),
-            )?
-            else {
-                return Ok(None);
-            };
-            Quantity::date_from_prefix(&w.starts)
-        }
-        ("workout", "distance") => {
-            let Some(w) = one(
-                conn,
-                &health::WORKOUT_BY_ID,
-                &Args::new().text("id", &id_str),
-            )?
-            else {
-                return Ok(None);
-            };
-            let Some(dist) = w.distance_m.and_then(Decimal::from_f64) else {
-                return Ok(None);
-            };
-            Some(Quantity::Physical {
-                value: dist,
-                unit: DimUnit::M,
-            })
-        }
-        ("workout", "moving") => {
-            let Some(w) = one(
-                conn,
-                &health::WORKOUT_BY_ID,
-                &Args::new().text("id", &id_str),
-            )?
-            else {
-                return Ok(None);
-            };
-            w.moving_s.map(|s| Quantity::Physical {
-                value: Decimal::from_i64(s),
-                unit: DimUnit::S,
-            })
-        }
+        ("document", "expires") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
+            .and_then(|d| d.expires_on)
+            .and_then(|raw| Quantity::date_from_prefix(&raw)),
+        ("task", "due") => one(conn, &reminders::BY_ID, &Args::new().text("id", &id_str))?
+            .and_then(|t| t.due)
+            .and_then(|raw| Quantity::date_from_prefix(&raw)),
+        ("event", "starts") => one(conn, &calendar::BY_ID, &Args::new().text("id", &id_str))?
+            .and_then(|e| Quantity::date_from_prefix(&e.starts)),
+        ("workout", "start") => one(
+            conn,
+            &health::WORKOUT_BY_ID,
+            &Args::new().text("id", &id_str),
+        )?
+        .and_then(|w| Quantity::date_from_prefix(&w.starts)),
+        ("workout", "distance") => one(
+            conn,
+            &health::WORKOUT_BY_ID,
+            &Args::new().text("id", &id_str),
+        )?
+        .and_then(|w| w.distance_m)
+        .and_then(Decimal::from_f64)
+        .map(|value| Quantity::Physical {
+            value,
+            unit: DimUnit::M,
+        }),
+        ("workout", "moving") => one(
+            conn,
+            &health::WORKOUT_BY_ID,
+            &Args::new().text("id", &id_str),
+        )?
+        .and_then(|w| w.moving_s)
+        .map(|s| Quantity::Physical {
+            value: Decimal::from_i64(s),
+            unit: DimUnit::S,
+        }),
         ("transaction", "amount") => {
             let Some(txn) = one(conn, &money::TXN_BY_ID, &Args::new().text("id", &id_str))? else {
                 return Ok(None);
@@ -782,15 +641,7 @@ fn eval_binding_tx(
                 return Ok(None);
             };
             let dec = Decimal::from_f64(reading.value).ok_or("Reading value out of range.")?;
-            let unit = match reading.metric.as_str() {
-                "sleep_min" => Some("min"),
-                "steps" => Some("steps"),
-                "resting_hr_bpm" => Some("bpm"),
-                "active_cal" => Some("kcal"),
-                "weight_kg" => Some("kg"),
-                _ => None,
-            };
-            Some(quantity_from_unit(dec, unit))
+            Some(quantity_from_unit(dec, metric_unit_name(&reading.metric)))
         }
         _ => None,
     };
@@ -840,19 +691,12 @@ pub(super) fn sum_per_currency(
         .into_iter()
         .filter(|(_, (_, rows))| *rows > 0)
         .map(|(code, (sum, rows))| {
-            let mut minor = if mean {
+            let minor = if mean {
                 (sum as f64 / rows as f64).round() as i64
             } else {
                 sum
             };
-            if abs_outflow && minor < 0 {
-                minor = minor.saturating_abs();
-            }
-            let exponent = u32::from(centraid_domain::money::minor_units(&code));
-            centraid_domain::money::format(
-                &centraid_domain::money::Amount::new(minor, &code, exponent),
-                "en",
-            )
+            format_money_minor(minor, &code, abs_outflow)
         })
         .collect();
     if amounts.is_empty() {
@@ -931,28 +775,10 @@ fn read_totals(
         .map_err(|e| e.to_string())?;
     match query.shape {
         AggregateShape::PerCurrency => {
-            let rows = stmt
-                .query_map(params_from_iter(&args), |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
-                })
-                .map_err(|e| e.to_string())?;
-            let mut amounts = Vec::new();
-            for row in rows {
-                let (code, v) = row.map_err(|e| e.to_string())?;
-                let mut minor = match v {
-                    Value::Integer(i) => i,
-                    Value::Real(x) => x.round() as i64,
-                    _ => continue,
-                };
-                if is_outflow && minor < 0 {
-                    minor = minor.saturating_abs();
-                }
-                let exponent = u32::from(centraid_domain::money::minor_units(&code));
-                amounts.push(centraid_domain::money::format(
-                    &centraid_domain::money::Amount::new(minor, &code, exponent),
-                    "en",
-                ));
-            }
+            let amounts: Vec<String> = collect_per_row_totals(&mut stmt, &args)?
+                .into_iter()
+                .map(|(code, (minor, _))| format_money_minor(minor, &code, is_outflow))
+                .collect();
             Ok((
                 if amounts.is_empty() {
                     "No matching amounts.".into()
@@ -987,23 +813,7 @@ fn read_totals(
             Ok((sum_per_currency(totals, mean, is_outflow), None))
         }
         AggregateShape::PerRow { mean } => {
-            let rows = stmt
-                .query_map(params_from_iter(&args), |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
-                })
-                .map_err(|e| e.to_string())?;
-            let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-            for row in rows {
-                let (code, v) = row.map_err(|e| e.to_string())?;
-                let minor = match v {
-                    Value::Integer(i) => i,
-                    Value::Real(x) => x.round() as i64,
-                    _ => continue,
-                };
-                let entry = totals.entry(code).or_default();
-                entry.0 = entry.0.saturating_add(minor);
-                entry.1 += 1;
-            }
+            let totals = collect_per_row_totals(&mut stmt, &args)?;
             Ok((sum_per_currency(totals, mean, is_outflow), None))
         }
         AggregateShape::Total { unit } => {
@@ -1057,19 +867,7 @@ fn read_totals(
                 ));
             };
             let formatted_val = if is_money {
-                let mut minor = match val {
-                    Value::Integer(i) => i,
-                    Value::Real(x) => x.round() as i64,
-                    _ => 0,
-                };
-                if minor < 0 {
-                    minor = minor.saturating_abs();
-                }
-                let exponent = u32::from(centraid_domain::money::minor_units(&code));
-                centraid_domain::money::format(
-                    &centraid_domain::money::Amount::new(minor, &code, exponent),
-                    "en",
-                )
+                format_money_minor(value_to_minor(&val).unwrap_or(0), &code, true)
             } else {
                 let v = match val {
                     Value::Integer(i) => i as f64,
@@ -1211,16 +1009,7 @@ fn query_rows(
 ) -> Result<QueryResult, String> {
     let (mut pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
-    if kind.id == "person"
-        && pred
-            .fields
-            .iter()
-            .any(|f| f.name == "due_reconnect" && f.value == "true")
-    {
-        let ids = overdue_reconnect_ids(conn, tz, now_ms)?;
-        pred.fields.retain(|f| f.name != "due_reconnect");
-        pred.only = Some(ids);
-    }
+    apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     if kind.id == "event"
         && q.filters
             .get("sort")
@@ -1329,17 +1118,13 @@ fn query_rows(
             let mut lines = Vec::new();
             for row in rows {
                 let (cat, code, v) = row.map_err(|e| e.to_string())?;
-                let minor = match v {
-                    Value::Integer(i) => i,
-                    Value::Real(x) => x.round() as i64,
-                    _ => continue,
+                let Some(minor) = value_to_minor(&v) else {
+                    continue;
                 };
-                let exponent = u32::from(centraid_domain::money::minor_units(&code));
-                let formatted = centraid_domain::money::format(
-                    &centraid_domain::money::Amount::new(minor, &code, exponent),
-                    "en",
-                );
-                lines.push(format!("{cat}: {formatted}"));
+                lines.push(format!(
+                    "{cat}: {}",
+                    format_money_minor(minor, &code, false)
+                ));
             }
             let summary = if lines.is_empty() {
                 "No matching amounts.".to_owned()
@@ -1357,23 +1142,8 @@ fn query_rows(
             });
         }
         let field_name = q.filters.get("field").map(literal).transpose()?;
-        let metric_unit = pred
-            .fields
-            .iter()
-            .find(|f| f.name == "metric")
-            .and_then(|f| match f.value.as_str() {
-                "sleep_min" => Some("min"),
-                "steps" => Some("steps"),
-                "resting_hr_bpm" => Some("bpm"),
-                "active_cal" => Some("kcal"),
-                "weight_kg" => Some("kg"),
-                _ => None,
-            });
-        let is_outflow = kind.id == "transaction"
-            && pred
-                .fields
-                .iter()
-                .any(|f| f.name == "flow" && f.value == "outflow");
+        let metric_unit = metric_unit_for(&pred);
+        let is_outflow = is_outflow_pred(kind, &pred);
         let said = super::said::Said::new(tz, twelve, now_ms);
         let (summary, extreme_card) = run_aggregate(
             conn,
@@ -1438,25 +1208,7 @@ fn query_rows(
         .and_then(|v| literal(v).ok())
         .and_then(|s| s.parse::<f64>().ok())
         .map(|n| (n.round() as usize).clamp(1, 20));
-    let sort_override = q
-        .filters
-        .get("sort")
-        .and_then(|v| literal(v).ok())
-        .and_then(|s| match s.as_str() {
-            "newest" => Some(compile::Sort::NewestFirst),
-            "oldest" => Some(compile::Sort::OldestFirst),
-            "amount_desc" => Some(compile::Sort::AmountDesc),
-            "amount_asc" => Some(compile::Sort::AmountAsc),
-            "value_desc" => Some(compile::Sort::ValueDesc),
-            "value_asc" => Some(compile::Sort::ValueAsc),
-            "moving_desc" => Some(compile::Sort::MovingDesc),
-            "moving_asc" => Some(compile::Sort::MovingAsc),
-            "distance_desc" => Some(compile::Sort::DistanceDesc),
-            "distance_asc" => Some(compile::Sort::DistanceAsc),
-            "due_asc" => Some(compile::Sort::DueAsc),
-            "due_desc" => Some(compile::Sort::DueDesc),
-            _ => None,
-        });
+    let sort_override = parse_sort(q);
     let limit = if let Some(lim) = explicit_limit {
         lim
     } else if paging {
@@ -1557,19 +1309,7 @@ fn fetch_page_cards(
     } else {
         compile::Sort::NewestFirst
     };
-    let page = if matches!(
-        sort,
-        compile::Sort::AmountDesc
-            | compile::Sort::AmountAsc
-            | compile::Sort::ValueDesc
-            | compile::Sort::ValueAsc
-            | compile::Sort::MovingDesc
-            | compile::Sort::MovingAsc
-            | compile::Sort::DistanceDesc
-            | compile::Sort::DistanceAsc
-            | compile::Sort::DueAsc
-            | compile::Sort::DueDesc
-    ) {
+    let page = if is_ranked_sort(sort) {
         matched.ranked(sort, limit).map_err(|e| e.0)?
     } else {
         matched
@@ -2107,34 +1847,12 @@ pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<Entit
     }))
 }
 
-fn kind_prior_targets(word: &str) -> &'static [&'static str] {
-    match word {
-        "appointment" | "appointments" | "meeting" | "meetings" | "event" | "events"
-        | "calendar" => &["event"],
-        "reminder" | "reminders" | "task" | "tasks" | "todo" | "todos" => &["task"],
-        "note" | "notes" | "journal" | "diary" => &["note"],
-        "document" | "documents" | "doc" | "docs" | "pdf" | "scan" | "file" | "receipt" => {
-            &["document"]
-        }
-        "list" | "lists" => &["list", "note"],
-        "person" | "people" | "contact" | "contacts" => &["person"],
-        "photo" | "photos" | "picture" | "pictures" | "pic" | "pics" => &["photo"],
-        "workout" | "workouts" => &["workout"],
-        "account" | "accounts" => &["account"],
-        _ => &[],
-    }
-}
-
-pub(super) fn ground(
+pub(super) fn screen_focus(
     conn: &Connection,
-    vault: &centraid_vault::Vault,
-    text: &str,
     state: &SessionState,
     focused: &str,
     visible: &[String],
-) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
-    use centraid_search::{Principal, Search, SearchRequest, SqliteDoor};
-    let scope = state.scope_app.as_deref();
+) -> Result<Option<ScreenFocus>, String> {
     let mut focus = ScreenFocus {
         app: state.scope_app.clone(),
         ..Default::default()
@@ -2156,440 +1874,155 @@ pub(super) fn ground(
             &Args::new().text("id", &e.entity_id),
         )?;
     }
-    let kinds = centraid_vault::index::SEARCHABLE
+    let used = focus.app.is_some() || focus.entity.is_some() || !focus.visible_cards.is_empty();
+    Ok(used.then_some(focus))
+}
+
+pub(super) fn resolve_mentions(
+    conn: &Connection,
+    vault: &centraid_vault::Vault,
+    surface: &str,
+    allowed_kinds: &[&str],
+    state: &SessionState,
+) -> Result<Vec<CeixHit>, String> {
+    use centraid_search::{Principal, Search, SearchRequest, SqliteDoor};
+
+    let kinds: Vec<String> = centraid_vault::index::SEARCHABLE
         .iter()
         .map(|k| k.as_str())
-        .filter(|s| catalog(s).is_ok())
+        .filter(|s| catalog(s).is_ok() && (allowed_kinds.is_empty() || allowed_kinds.contains(s)))
         .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let mut hits = Vec::new();
-    if !kinds.is_empty() {
-        let search = SqliteDoor::open(conn, vault.words()).map_err(|e| e.to_string())?;
-        let mut seen = BTreeSet::new();
-        let lower_text = text.to_lowercase();
-        const FUNCTION_WORDS: &[&str] = &[
-            "the",
-            "and",
-            "for",
-            "from",
-            "with",
-            "into",
-            "onto",
-            "over",
-            "under",
-            "about",
-            "this",
-            "that",
-            "these",
-            "those",
-            "what",
-            "when",
-            "where",
-            "who",
-            "how",
-            "why",
-            "which",
-            "are",
-            "was",
-            "were",
-            "been",
-            "have",
-            "has",
-            "had",
-            "does",
-            "did",
-            "will",
-            "would",
-            "can",
-            "could",
-            "should",
-            "may",
-            "might",
-            "you",
-            "your",
-            "our",
-            "his",
-            "her",
-            "their",
-            "they",
-            "them",
-            "there",
-            "here",
-            "all",
-            "some",
-            "any",
-            "more",
-            "show",
-            "find",
-            "get",
-            "tell",
-            "give",
-            "make",
-            "create",
-            "add",
-            "delete",
-            "remove",
-            "trash",
-            "cancel",
-            "move",
-            "edit",
-            "change",
-            "open",
-            "please",
-            "today",
-            "tomorrow",
-            "yesterday",
-            "week",
-            "month",
-            "year",
-            "due",
-            "overdue",
-            "open",
-            "done",
-            "completed",
-            "cancelled",
-            "canceled",
-            "free",
-            "busy",
-            "spent",
-            "paid",
-            "schedule",
-            "book",
-            "remind",
-            "remember",
-            "steps",
-            "sleep",
-            "slept",
-            "resting",
-            "heart",
-            "rate",
-            "weight",
-            "monday",
-            "tuesday",
-            "wednesday",
-            "thursday",
-            "friday",
-            "saturday",
-            "sunday",
-            "mon",
-            "tue",
-            "wed",
-            "thu",
-            "fri",
-            "sat",
-            "sun",
-            "january",
-            "february",
-            "march",
-            "april",
-            "may",
-            "june",
-            "july",
-            "august",
-            "september",
-            "october",
-            "november",
-            "december",
-            "jan",
-            "feb",
-            "mar",
-            "apr",
-            "jun",
-            "jul",
-            "aug",
-            "sep",
-            "sept",
-            "oct",
-            "nov",
-            "dec",
-            "kal",
-            "every",
-            "next",
-            "last",
-            "morning",
-            "evening",
-            "night",
-            "afternoon",
-            "already",
-            "just",
-            "really",
-            "actually",
-            "still",
-            "also",
-            "plus",
-            "same",
-            "time",
-            "call",
-            "check",
-            "put",
-            "list",
-            "keep",
-            "want",
-            "need",
-            "like",
-            "back",
-            "first",
-            "second",
-            "third",
-            "thing",
-            "things",
-            "one",
-            "ones",
-            "rid",
-            "push",
-            "set",
-            "log",
-            "to",
-            "on",
-            "in",
-            "at",
-            "by",
-            "of",
-            "is",
-            "am",
-            "pm",
-            "do",
-            "be",
-            "go",
-            "me",
-            "my",
-            "it",
-            "up",
-            "no",
-            "or",
-            "as",
-            "so",
-            "we",
-            "us",
-            "if",
-            "an",
-            "he",
-            "anything",
-            "something",
-            "nothing",
-            "weekend",
-            "weekends",
-            "weekday",
-            "weekdays",
-            "past",
-            "upcoming",
-            "busy",
-            "available",
-            "minutes",
-            "minute",
-            "mins",
-            "hours",
-            "hour",
-            "hrs",
-        ];
-        let is_clock_or_small_num = |w: &str| {
-            let b = w.as_bytes();
-            if b.len() <= 2 && b.iter().all(u8::is_ascii_digit) {
-                return true;
-            }
-            (b.len() == 3 || b.len() == 4)
-                && b[..b.len() - 2].iter().all(u8::is_ascii_digit)
-                && (w.ends_with("am") || w.ends_with("pm"))
+        .collect();
+    if kinds.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let words: Vec<String> = centraid_ontology::text::search_words(surface)
+        .into_iter()
+        .filter(|w| {
+            w.chars().count() >= centraid_search::MIN_WORD_LETTERS
+                || w.chars().any(centraid_ontology::text::segmented)
+        })
+        .take(12)
+        .collect();
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let search = SqliteDoor::open(conn, vault.words()).map_err(|e| e.to_string())?;
+    let request = SearchRequest::across(kinds, words.join(" "), 40).any_words();
+    let answer = match search.query(&Principal::Owner, &request) {
+        Ok(a) => Some(a),
+        Err(centraid_search::SearchError::NoSearchableWords { .. }) => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let candidates = answer
+        .as_ref()
+        .and_then(|a| a.targets())
+        .unwrap_or_default();
+
+    let surface_lower = surface.trim().to_lowercase();
+    let scope = state.scope_app.as_deref();
+
+    struct Scored<'a> {
+        target: &'a centraid_search::Target,
+        kind_id: String,
+        exact: bool,
+        title_hits: usize,
+        coverage_pct: usize,
+        scope_match: bool,
+        orig_idx: usize,
+    }
+
+    let mut scored = Vec::new();
+    for (orig_idx, t) in candidates
+        .iter()
+        .filter(|t| !t.in_earlier_version)
+        .enumerate()
+    {
+        let Ok(cat_kind) = catalog(&t.entity) else {
+            continue;
         };
-        let raw_words: Vec<String> = centraid_ontology::text::search_words(text)
-            .into_iter()
-            .filter(|w| {
-                (w.chars().count() >= centraid_search::MIN_WORD_LETTERS
-                    || w.chars().any(centraid_ontology::text::segmented))
-                    && !FUNCTION_WORDS.contains(&w.as_str())
-                    && !is_clock_or_small_num(w)
-            })
-            .take(16)
-            .collect();
-        let mut priors: Vec<&'static str> = Vec::new();
-        for w in &raw_words {
-            for &target in kind_prior_targets(w) {
-                if !priors.contains(&target) {
-                    priors.push(target);
-                }
-            }
-        }
-        let non_kind_words: Vec<String> = raw_words
+        let title_lower = t.title.to_lowercase();
+        let exact = !title_lower.is_empty()
+            && (title_lower == surface_lower
+                || contains_whole_phrase(&surface_lower, &title_lower));
+        let title_words = centraid_ontology::text::search_index_words(&t.title);
+        let title_hits = words
             .iter()
-            .filter(|w| kind_prior_targets(w).is_empty())
-            .cloned()
-            .collect();
-        let content_words = if non_kind_words.is_empty() && !priors.is_empty() {
-            Vec::new()
-        } else if non_kind_words.is_empty() {
-            raw_words
+            .filter(|w| {
+                title_words
+                    .iter()
+                    .any(|tw| tw == *w || tw.starts_with(w.as_str()))
+            })
+            .count();
+        let coverage_pct = if title_words.is_empty() {
+            0
         } else {
-            non_kind_words
+            (title_hits * 100) / title_words.len()
         };
-        let mut fts_terms = Vec::new();
-        for w in &content_words {
-            if !fts_terms.contains(w) {
-                fts_terms.push(w.clone());
-            }
-            let stem = stem_en(w);
-            if stem.len() >= 3 && stem != w.as_str() {
-                let s = stem.to_owned();
-                if !fts_terms.contains(&s) {
-                    fts_terms.push(s);
-                }
-            }
+        let snippet_match = if title_hits == 0 && !exact && cat_kind.id == "person" {
+            let snip_words = centraid_ontology::text::search_index_words(&t.snippet);
+            words.iter().any(|w| snip_words.contains(w))
+        } else {
+            false
+        };
+        if !exact && title_hits == 0 && !snippet_match {
+            continue;
         }
-        let query = fts_terms.join(" ");
-        if !query.is_empty() {
-            let request = SearchRequest::across(kinds.clone(), &query, 80).any_words();
-            let answer = match search.query(&Principal::Owner, &request) {
-                Ok(a) => Some(a),
-                Err(centraid_search::SearchError::NoSearchableWords { .. }) => None,
-                Err(e) => return Err(e.to_string()),
-            };
-            let candidates = answer
-                .as_ref()
-                .and_then(|a| a.targets())
-                .unwrap_or_default();
+        scored.push(Scored {
+            target: t,
+            kind_id: cat_kind.id.into(),
+            exact,
+            title_hits,
+            coverage_pct,
+            scope_match: scope == Some(cat_kind.app),
+            orig_idx,
+        });
+    }
 
-            struct ScoredCandidate<'a> {
-                target: &'a centraid_search::Target,
-                kind_id: String,
-                exact: bool,
-                kind_match: bool,
-                content_hits: usize,
-                coverage_pct: usize,
-                scope_match: bool,
-                orig_idx: usize,
-            }
+    for idx in 0..scored.len() {
+        if !scored[idx].exact {
+            continue;
+        }
+        let kind_i = scored[idx].kind_id.as_str();
+        let title_i = scored[idx].target.title.to_lowercase();
+        if title_i.split_whitespace().count() == 1
+            && scored.iter().enumerate().any(|(j, other)| {
+                j != idx
+                    && other.kind_id == kind_i
+                    && contains_whole_phrase(&other.target.title.to_lowercase(), &title_i)
+            })
+        {
+            scored[idx].exact = false;
+        }
+    }
 
-            let mut scored: Vec<ScoredCandidate<'_>> = Vec::new();
-            for (orig_idx, t) in candidates
-                .iter()
-                .filter(|t| !t.in_earlier_version)
-                .enumerate()
-            {
-                let Ok(cat_kind) = catalog(&t.entity) else {
-                    continue;
-                };
-                let title_lower = t.title.to_lowercase();
-                let exact =
-                    !title_lower.is_empty() && contains_whole_phrase(&lower_text, &title_lower);
-                let is_segmented = t.title.chars().any(centraid_ontology::text::segmented);
-                let title_words: Vec<String> =
-                    centraid_ontology::text::search_index_words(&t.title)
-                        .into_iter()
-                        .filter(|w| !FUNCTION_WORDS.contains(&w.as_str()))
-                        .collect();
-                let matched_title_words: Vec<&String> = content_words
-                    .iter()
-                    .filter(|w| title_words.iter().any(|tw| stems_match(tw, w)))
-                    .collect();
-                let content_hits = matched_title_words.len();
-                let max_matched_len = matched_title_words
-                    .iter()
-                    .map(|w| w.chars().count())
-                    .max()
-                    .unwrap_or(0);
-                let kind_match = !priors.is_empty() && priors.contains(&cat_kind.id);
-                let coverage_pct = if title_words.is_empty() {
-                    0
-                } else {
-                    (content_hits * 100) / title_words.len()
-                };
-                let exact_long_enough = exact
-                    && (t.title.chars().count() >= 3 || cat_kind.id == "person" || is_segmented);
-                let title_admitted = exact_long_enough
-                    || content_hits >= 2
-                    || (content_hits == 1
-                        && (title_words.len() == 1
-                            || kind_match
-                            || cat_kind.id == "person"
-                            || (content_hits * 2 >= title_words.len()
-                                && (content_words.len() <= 2 || max_matched_len >= 5))));
-                let snippet_admitted = if !title_admitted
-                    && (content_words.len() >= 2
-                        || (cat_kind.id == "person" && !content_words.is_empty()))
-                {
-                    let snip_words: Vec<String> =
-                        centraid_ontology::text::search_index_words(&t.snippet)
-                            .into_iter()
-                            .filter(|w| !FUNCTION_WORDS.contains(&w.as_str()))
-                            .collect();
-                    let matched_words = content_words
-                        .iter()
-                        .filter(|w| snip_words.iter().any(|sw| stems_match(sw, w)))
-                        .collect::<BTreeSet<_>>()
-                        .len();
-                    let min_hits = if cat_kind.id == "person" { 1 } else { 2 };
-                    matched_words >= min_hits
-                        && (cat_kind.id == "person" || kind_match || priors.is_empty())
-                } else {
-                    false
-                };
-                if !title_admitted && !snippet_admitted {
-                    continue;
-                }
-                scored.push(ScoredCandidate {
-                    target: t,
-                    kind_id: cat_kind.id.into(),
-                    exact,
-                    kind_match,
-                    content_hits,
-                    coverage_pct,
-                    scope_match: scope == Some(cat_kind.app),
-                    orig_idx,
-                });
-            }
+    scored.sort_by(|a, b| {
+        b.exact
+            .cmp(&a.exact)
+            .then_with(|| b.title_hits.cmp(&a.title_hits))
+            .then_with(|| b.coverage_pct.cmp(&a.coverage_pct))
+            .then_with(|| b.scope_match.cmp(&a.scope_match))
+            .then_with(|| a.orig_idx.cmp(&b.orig_idx))
+    });
 
-            // If a single-word exact hit shares its kind and keyword with another admitted hit
-            // (e.g. done task "Passport" vs open task "Renew passport"), don't let exact=true
-            // mask the sibling from ambiguity grouping.
-            for idx in 0..scored.len() {
-                if !scored[idx].exact {
-                    continue;
-                }
-                let kind_i = scored[idx].kind_id.as_str();
-                let title_i = scored[idx].target.title.to_lowercase();
-                if title_i.split_whitespace().count() == 1
-                    && scored.iter().enumerate().any(|(j, other)| {
-                        j != idx
-                            && other.kind_id == kind_i
-                            && contains_whole_phrase(&other.target.title.to_lowercase(), &title_i)
-                    })
-                {
-                    scored[idx].exact = false;
-                }
-            }
-
-            scored.sort_by(|a, b| {
-                b.kind_match
-                    .cmp(&a.kind_match)
-                    .then_with(|| b.exact.cmp(&a.exact))
-                    .then_with(|| b.content_hits.cmp(&a.content_hits))
-                    .then_with(|| b.coverage_pct.cmp(&a.coverage_pct))
-                    .then_with(|| b.scope_match.cmp(&a.scope_match))
-                    .then_with(|| a.orig_idx.cmp(&b.orig_idx))
+    let mut seen = BTreeSet::new();
+    let mut hits = Vec::new();
+    for item in scored {
+        if seen.insert(item.target.id.clone()) {
+            hits.push(CeixHit {
+                kind: item.kind_id,
+                entity_id: item.target.id.clone(),
+                title: item.target.title.clone(),
+                exact: item.exact,
             });
-
-            for item in scored {
-                if !seen.insert(item.target.id.clone())
-                    || hits.iter().any(|e: &CeixHit| e.entity_id == item.target.id)
-                {
-                    continue;
-                }
-                hits.push(CeixHit {
-                    kind: item.kind_id,
-                    entity_id: item.target.id.clone(),
-                    title: item.target.title.clone(),
-                    exact: item.exact,
-                });
-                if hits.len() == 8 {
-                    break;
-                }
+            if hits.len() == 8 {
+                break;
             }
         }
     }
-    if let Some(app) = scope {
-        hits.sort_by_key(|hit| !catalog(&hit.kind).is_ok_and(|kind| kind.app == app));
-    }
-    let used = focus.app.is_some() || focus.entity.is_some() || !focus.visible_cards.is_empty();
-    Ok((hits, used.then_some(focus)))
+    Ok(hits)
 }
 
 fn contains_whole_phrase(haystack_lower: &str, needle_lower: &str) -> bool {
@@ -2609,52 +2042,6 @@ fn contains_whole_phrase(haystack_lower: &str, needle_lower: &str) -> bool {
         start = s + 1;
     }
     false
-}
-
-fn stem_en(word: &str) -> &str {
-    if !word.is_ascii() || word.len() < 4 {
-        return word;
-    }
-    if let Some(base) = word.strip_suffix("ing")
-        && base.len() >= 3
-    {
-        let b = base.as_bytes();
-        if b.len() >= 4
-            && b[b.len() - 1] == b[b.len() - 2]
-            && matches!(
-                b[b.len() - 1],
-                b'b' | b'd' | b'g' | b'm' | b'n' | b'p' | b'r' | b't'
-            )
-        {
-            return &base[..base.len() - 1];
-        }
-        return base;
-    }
-    if let Some(base) = word.strip_suffix("ed")
-        && base.len() >= 3
-    {
-        return base;
-    }
-    if let Some(base) = word.strip_suffix("es")
-        && base.len() >= 3
-        && (base.ends_with('s')
-            || base.ends_with('x')
-            || base.ends_with("ch")
-            || base.ends_with("sh"))
-    {
-        return base;
-    }
-    if let Some(base) = word.strip_suffix('s')
-        && !base.ends_with('s')
-        && base.len() >= 3
-    {
-        return base;
-    }
-    word
-}
-
-fn stems_match(a: &str, b: &str) -> bool {
-    a == b || stem_en(a) == stem_en(b)
 }
 
 pub(super) fn grounded_cards(
@@ -3045,28 +2432,14 @@ mod tests {
         assert_eq!(count_res.working_set.total_count, 7);
 
         let state = SessionState::default();
-        for chat_ask in [
-            "Hi there",
-            "Tell me a short joke",
-            "Explain photosynthesis in detail",
-            "Translate good morning into Spanish",
-            "I spent 200 rupees on lunch today",
-        ] {
-            let (hits, _) = door.grounding(chat_ask, &state).unwrap();
-            assert!(
-                hits.is_empty(),
-                "expected zero distractors for {chat_ask:?}, got {hits:?}"
-            );
-        }
-
-        let (garden_hits, _) = door.grounding("Star Garden ideas", &state).unwrap();
+        let garden_hits = door.resolve_mention("Garden ideas", &["note"], &state);
         assert!(
             garden_hits
                 .iter()
                 .any(|h| h.title == "Garden ideas" && h.exact),
             "expected exact Garden ideas hit, got {garden_hits:?}"
         );
-        let (milk_hits, _) = door.grounding("Delete Buy milk", &state).unwrap();
+        let milk_hits = door.resolve_mention("Buy milk", &[], &state);
         assert!(
             milk_hits.iter().any(|h| h.title == "Buy milk" && h.exact),
             "expected exact Buy milk hit, got {milk_hits:?}"
@@ -3309,12 +2682,11 @@ mod tests {
             .unwrap();
 
         let door = handle.assist_door();
-        let (hits, _) = door
-            .grounding(
-                "Move my dentist appointment to Friday at 4 pm",
-                &centraid_assist::state::SessionState::default(),
-            )
-            .unwrap();
+        let hits = door.resolve_mention(
+            "Dentist",
+            &["event"],
+            &centraid_assist::state::SessionState::default(),
+        );
         assert!(!hits.is_empty());
         assert_eq!(hits[0].kind, "event", "hits={hits:?}");
         assert_eq!(hits[0].title, "Dentist", "hits={hits:?}");
@@ -3540,24 +2912,20 @@ mod tests {
         let door = handle.assist_door();
         let state = crate::assist::SessionState::default();
 
-        let (yoga_hits, _) = door
-            .grounding("move yoga to 8am on saturday", &state)
-            .unwrap();
+        let yoga_hits = door.resolve_mention("yoga", &["event"], &state);
         assert!(
             yoga_hits.iter().any(|h| h.title == "Yoga with Hana"),
             "expected Yoga with Hana to ground cleanly, got: {yoga_hits:?}"
         );
         assert!(
             !yoga_hits.iter().any(|h| h.title == "Trip plan"),
-            "function words to/on must not admit unrelated Trip plan: {yoga_hits:?}"
+            "cross-kind note must not be admitted for event mention: {yoga_hits:?}"
         );
 
-        let (pack_hits, _) = door
-            .grounding("what do i still need to pack for the trip", &state)
-            .unwrap();
+        let pack_hits = door.resolve_mention("Packing", &["note"], &state);
         assert!(
             pack_hits.iter().any(|h| h.title == "Packing list"),
-            "expected stemmed pack -> Packing list, got: {pack_hits:?}"
+            "expected Packing -> Packing list, got: {pack_hits:?}"
         );
 
         let morning_res = door
@@ -3845,7 +3213,7 @@ mod tests {
 
         let door = handle.assist_door();
         let state = centraid_assist::state::SessionState::default();
-        let (hits, _) = door.grounding("who is my landlord", &state).unwrap();
+        let hits = door.resolve_mention("landlord", &["person"], &state);
         assert!(
             hits.iter()
                 .any(|h| h.kind == "person" && h.title == "Ana Díaz"),

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use centraid_assist::exec::{ActCall, Handle, QueryCall, SlotValue};
-use centraid_assist::ground::{CeixHit, ScreenFocus};
+use centraid_assist::ground::CeixHit;
 use centraid_assist::lex::LexedTurn;
 use centraid_assist::model::{
     CancelFlag, GenerateOutput, GenerateRequest, KvCartridgeKey, LoraMode, Model, ModelError,
@@ -222,12 +222,32 @@ impl VaultDoor for StubDoor {
         })
     }
 
-    fn grounding(
+    fn resolve_mention(
         &self,
-        _text: &str,
+        surface: &str,
+        allowed_kinds: &[&str],
         _state: &SessionState,
-    ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
-        Ok((self.hits.lock().unwrap().clone(), None))
+    ) -> Vec<CeixHit> {
+        let needle = surface.trim().to_ascii_lowercase();
+        let hits = self.hits.lock().unwrap();
+        let mut out: Vec<CeixHit> = hits
+            .iter()
+            .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+            .filter(|h| {
+                needle.is_empty()
+                    || h.title.to_ascii_lowercase().contains(&needle)
+                    || needle.contains(&h.title.to_ascii_lowercase())
+            })
+            .cloned()
+            .collect();
+        if out.is_empty() {
+            out = hits
+                .iter()
+                .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+                .cloned()
+                .collect();
+        }
+        out
     }
 
     fn revalidate_entities(&self, entities: &mut [EntityHandle]) {

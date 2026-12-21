@@ -542,6 +542,24 @@ impl TemporalSpec {
     fn canonical_tag(&self) -> String {
         format!("{self:?}")
     }
+
+    #[must_use]
+    pub fn is_subday(&self) -> bool {
+        matches!(
+            self,
+            Self::Tonight
+                | Self::LastNight
+                | Self::TimeOnly(_)
+                | Self::PartOfDayOnly(_)
+                | Self::ExactDateWithTime(_, _)
+                | Self::DayNamedWithSuffix { .. }
+                | Self::Weekday { part: Some(_), .. }
+                | Self::Rolling {
+                    unit: RollingUnit::Minute | RollingUnit::Hour,
+                    ..
+                }
+        )
+    }
 }
 
 impl IntervalSpec {

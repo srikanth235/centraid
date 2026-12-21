@@ -2418,11 +2418,16 @@ fn shown_changes(raw: &str) -> String {
     raw.lines()
         .filter_map(|line| {
             let (name, moved) = line.split_once(": ")?;
-            let (from, to) = moved.split_once(" → ")?;
+            if INTERNAL_COLUMNS.contains(&name) {
+                return None;
+            }
+            let Some((from, to)) = moved.split_once(" → ") else {
+                return (!name.is_empty() && !moved.trim().is_empty()).then_some(line);
+            };
             let body_add = from == "empty"
                 && matches!(name, "body" | "description" | "notes")
                 && !to.trim().is_empty();
-            ((from != "empty" && !INTERNAL_COLUMNS.contains(&name)) || body_add).then_some(line)
+            (from != "empty" || body_add).then_some(line)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -2633,9 +2638,16 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
             format!("{} · {app_label}", step.when)
         };
         let one = step_words(step);
+        let note_item_step = step.kind == "note"
+            && (step.summary.starts_with("add \"")
+                || step.summary.starts_with("remove \"")
+                || step.summary.starts_with("toggle \""));
         let mut row = wire::RoomChatChangeStep {
             title: match &one {
                 _ if step.title.is_empty() => step.summary.clone(),
+                _ if total > 1 && change.state == ChangeState::Proposed && note_item_step => {
+                    capitalised(&step.summary)
+                }
                 None if !step.summary.is_empty() => step.summary.clone(),
                 Some(one) if total > 1 && change.state == ChangeState::Proposed => fill(
                     &words::change_step(EN),
@@ -3246,6 +3258,37 @@ mod tests {
     fn an_edit_keeps_the_values_that_moved_and_drops_bookkeeping() {
         let raw = "Call plumber\ndue: today → Fri 9 Oct\nposition: 1.0 → 2.0\npriority: empty → 2";
         assert_eq!(shown_changes(raw), "due: today → Fri 9 Oct");
+    }
+
+    #[test]
+    fn note_item_edits_keep_appended_text_and_distinct_step_titles() {
+        assert_eq!(
+            shown_changes("Adds to note: \"milk\""),
+            "Adds to note: \"milk\""
+        );
+        let step1 = wire::AssistPendingStep {
+            verb: "edit".into(),
+            kind: "note".into(),
+            title: "Groceries".into(),
+            summary: "add \"milk\" to \"Groceries\"".into(),
+            changes: "Adds to note: \"milk\"".into(),
+            ..Default::default()
+        };
+        let step2 = wire::AssistPendingStep {
+            verb: "edit".into(),
+            kind: "note".into(),
+            title: "Groceries".into(),
+            summary: "add \"eggs\" to \"Groceries\"".into(),
+            changes: "Adds to note: \"eggs\"".into(),
+            ..Default::default()
+        };
+        let mut pending = two_steps();
+        pending.steps = vec![step1, step2];
+        let card = change_card(&mut Sel::new(), 1, &proposed(pending));
+        assert_eq!(card.steps[0].title, "Add \"milk\" to \"Groceries\"");
+        assert_eq!(card.steps[0].changes, "Adds to note: \"milk\"");
+        assert_eq!(card.steps[1].title, "Add \"eggs\" to \"Groceries\"");
+        assert_eq!(card.steps[1].changes, "Adds to note: \"eggs\"");
     }
 
     #[test]

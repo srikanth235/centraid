@@ -33,6 +33,9 @@ pub(crate) fn calculation(text: &str) -> Option<EvalExpr> {
     if let Some(conv) = parse_direct_unit_conversion(question) {
         return Some(conv);
     }
+    if let Some(date_math) = parse_direct_date_math(question) {
+        return Some(date_math);
+    }
 
     let body = ["what is ", "what's ", "calculate "]
         .iter()
@@ -131,6 +134,97 @@ fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
         }),
         unit: to_unit,
     })
+}
+
+fn normalize_calc_temporal(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .trim()
+        .replace('\'', "")
+        .replace(" the ", " ")
+        .trim()
+        .to_owned();
+    let stripped = cleaned
+        .strip_prefix("the ")
+        .unwrap_or(&cleaned)
+        .trim()
+        .to_owned();
+    let normalized = match stripped.as_str() {
+        "new years day" | "new year day" | "new year" => "new year".to_owned(),
+        "new years eve" | "new year eve" => "new years eve".to_owned(),
+        "christmas day" => "christmas".to_owned(),
+        other => other.to_owned(),
+    };
+    let spec = TemporalSpec::parse(&normalized).ok()?;
+    match spec {
+        TemporalSpec::Yesterday
+        | TemporalSpec::Tomorrow
+        | TemporalSpec::DayBeforeYesterday
+        | TemporalSpec::DayAfterTomorrow
+        | TemporalSpec::Weekday { part: None, .. }
+        | TemporalSpec::ExactDate(_)
+        | TemporalSpec::MonthDay { .. }
+        | TemporalSpec::DayOfMonth(_)
+        | TemporalSpec::Holiday { .. } => Some(normalized),
+        TemporalSpec::Now
+        | TemporalSpec::Today
+        | TemporalSpec::Tonight
+        | TemporalSpec::LastNight
+        | TemporalSpec::Overdue
+        | TemporalSpec::Focus
+        | TemporalSpec::Period { .. }
+        | TemporalSpec::Rolling { .. }
+        | TemporalSpec::DayNamedWithSuffix { .. }
+        | TemporalSpec::Weekday { part: Some(_), .. }
+        | TemporalSpec::ExactDateWithTime(_, _)
+        | TemporalSpec::ExactMonth(_, _)
+        | TemporalSpec::MonthOnly { .. }
+        | TemporalSpec::ExactYear(_)
+        | TemporalSpec::TimeOnly(_)
+        | TemporalSpec::PartOfDayOnly(_) => None,
+    }
+}
+
+fn parse_direct_date_math(question: &str) -> Option<EvalExpr> {
+    let q = ["how many ", "calculate ", "what is ", "what's "]
+        .iter()
+        .find_map(|p| question.strip_prefix(p))
+        .unwrap_or(question)
+        .trim();
+
+    if let Some(rest) = ["days until ", "days till ", "days left until ", "days to "]
+        .iter()
+        .find_map(|p| q.strip_prefix(p))
+    {
+        let target = normalize_calc_temporal(rest)?;
+        return Some(EvalExpr::Binary {
+            op: ArithOp::Sub,
+            left: Box::new(EvalExpr::DateOf(target)),
+            right: Box::new(EvalExpr::Today),
+        });
+    }
+    if let Some(rest) = q.strip_prefix("days since ") {
+        let target = normalize_calc_temporal(rest)?;
+        return Some(EvalExpr::Binary {
+            op: ArithOp::Sub,
+            left: Box::new(EvalExpr::Today),
+            right: Box::new(EvalExpr::DateOf(target)),
+        });
+    }
+    if let Some(rest) = q.strip_prefix("days between ")
+        && let Some((lhs_raw, rhs_raw)) = rest.split_once(" and ")
+    {
+        let lhs = normalize_calc_temporal(lhs_raw)?;
+        let rhs = normalize_calc_temporal(rhs_raw)?;
+        if lhs == rhs {
+            return None;
+        }
+        return Some(EvalExpr::Binary {
+            op: ArithOp::Sub,
+            left: Box::new(EvalExpr::DateOf(lhs)),
+            right: Box::new(EvalExpr::DateOf(rhs)),
+        });
+    }
+    None
 }
 
 pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
@@ -248,7 +342,19 @@ fn validate_eval_expr(expr: &EvalExpr, max_reg: u8) -> Result<(), ParseError> {
             Ok(())
         }
         EvalExpr::Weekday(inner) | EvalExpr::Neg(inner) => validate_eval_expr(inner, max_reg),
-        EvalExpr::Binary { left, right, .. } => {
+        EvalExpr::Binary { op, left, right } => {
+            if *op == ArithOp::Sub
+                && left == right
+                && !matches!(
+                    left.as_ref(),
+                    EvalExpr::Number(_) | EvalExpr::Percent(_) | EvalExpr::WithUnit { .. }
+                )
+            {
+                return Err(ParseError::Schema(
+                    "subtracting identical date or register expressions always equals zero"
+                        .to_owned(),
+                ));
+            }
             validate_eval_expr(left, max_reg)?;
             validate_eval_expr(right, max_reg)
         }

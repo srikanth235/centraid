@@ -1146,17 +1146,11 @@ impl VaultDoor for CoreDoor {
         })
     }
 
-    fn grounding(
-        &self,
-        text: &str,
-        state: &SessionState,
-    ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
+    fn screen_focus(&self, state: &SessionState) -> Option<ScreenFocus> {
         self.with(|v| {
             v.read(|conn| {
-                Ok(super::query::ground(
+                Ok(super::query::screen_focus(
                     conn,
-                    v,
-                    text,
                     state,
                     &self.focused,
                     &self.visible,
@@ -1164,6 +1158,29 @@ impl VaultDoor for CoreDoor {
             })
             .map_err(|e| e.to_string())?
         })
+        .ok()
+        .flatten()
+    }
+
+    fn resolve_mention(
+        &self,
+        surface: &str,
+        allowed_kinds: &[&str],
+        state: &SessionState,
+    ) -> Vec<CeixHit> {
+        self.with(|v| {
+            v.read(|conn| {
+                Ok(super::query::resolve_mentions(
+                    conn,
+                    v,
+                    surface,
+                    allowed_kinds,
+                    state,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        })
+        .unwrap_or_default()
     }
 
     fn note_body(&self, id: &str) -> Option<String> {
@@ -2016,55 +2033,19 @@ fn split_qty_unit(raw: &str) -> Option<(f64, String)> {
 }
 
 fn add_minutes_iso(starts: &str, add_mins: i64) -> Option<String> {
-    if starts.len() < 16 || starts.as_bytes().get(10) != Some(&b'T') {
+    let mut wall = centraid_vault::time::zone::parse_wall_iso(starts)?;
+    if starts.len() < 16 {
         return None;
     }
-    let year: i32 = starts.get(0..4)?.parse().ok()?;
-    let month: u32 = starts.get(5..7)?.parse().ok()?;
-    let day: u32 = starts.get(8..10)?.parse().ok()?;
-    let hour: i64 = starts.get(11..13)?.parse().ok()?;
-    let min: i64 = starts.get(14..16)?.parse().ok()?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || !(0..24).contains(&hour)
-        || !(0..60).contains(&min)
-    {
-        return None;
-    }
-    let total_mins = hour * 60 + min + add_mins;
+    let total_mins = wall.hour * 60 + wall.minute + add_mins;
     let day_delta = total_mins.div_euclid(1440);
     let rem_mins = total_mins.rem_euclid(1440);
-    let (mut y, mut m, mut d) = (year, month, day);
-    let days_in_month = |yr: i32, mo: u32| -> u32 {
-        match mo {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 => {
-                if (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0 {
-                    29
-                } else {
-                    28
-                }
-            }
-            _ => 30,
-        }
-    };
-    for _ in 0..day_delta {
-        d += 1;
-        if d > days_in_month(y, m) {
-            d = 1;
-            m += 1;
-            if m > 12 {
-                m = 1;
-                y += 1;
-            }
-        }
+    if day_delta != 0 {
+        wall = centraid_vault::time::zone::add_wall_days(wall, day_delta);
     }
-    Some(format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}",
-        rem_mins / 60,
-        rem_mins % 60
-    ))
+    wall.hour = rem_mins / 60;
+    wall.minute = rem_mins % 60;
+    Some(centraid_domain::civil::civil_minute(wall))
 }
 
 fn is_iso_day(text: &str) -> bool {
@@ -2313,10 +2294,10 @@ mod tests {
                 "add-surname",
             )
             .expect("person added");
-        let (hits, _) = handle
-            .assist_door()
-            .grounding("find 王", &SessionState::default())
-            .expect("grounding");
+        let hits =
+            handle
+                .assist_door()
+                .resolve_mention("王", &["person"], &SessionState::default());
         assert!(hits.iter().any(|hit| hit.entity_id == id && hit.exact));
     }
 
