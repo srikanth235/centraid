@@ -335,7 +335,7 @@ private fun DrawerRefusal(sentence: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = 4.dp)
             .background(Surface.fill, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }

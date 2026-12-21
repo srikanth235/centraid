@@ -338,8 +338,8 @@ private struct ChatDrawerRefusal: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.top, 2)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat-drawer-refusal")
         .onAppear { UIAccessibility.post(notification: .announcement, argument: sentence) }
