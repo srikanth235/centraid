@@ -150,8 +150,9 @@ class ChatModelTest {
 
     @Test
     fun theMicIsDrawnWhenRustNamesIt() {
-        assertTrue(micShown(composer))
-        assertFalse(micShown(composer.copy(dictate_label = "")))
+        assertTrue(micShown(composer, canDictate = true))
+        assertFalse(micShown(composer, canDictate = false))
+        assertFalse(micShown(composer.copy(dictate_label = ""), canDictate = true))
     }
 
     @Test

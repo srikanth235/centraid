@@ -104,8 +104,8 @@ internal fun canSend(composer: RoomChatComposer, draft: String): Boolean =
 internal fun composerKey(composer: RoomChatComposer): ComposerKey =
     if (composer.streaming && composer.stop_selector_id.isNotEmpty()) ComposerKey.STOP else ComposerKey.SEND
 
-/** The mic is always drawn when Rust names it; it works only where the phone can listen. */
-internal fun micShown(composer: RoomChatComposer): Boolean = composer.dictate_label.isNotEmpty()
+/** The mic is drawn when Rust names it and the phone can listen on its own. */
+internal fun micShown(composer: RoomChatComposer, canDictate: Boolean): Boolean = canDictate && composer.dictate_label.isNotEmpty()
 
 /** What the `+` offers; one entry means the key does that one directly. */
 internal fun plusEntries(composer: RoomChatComposer, canVoice: Boolean): List<ChatPlus> = buildList {
