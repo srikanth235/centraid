@@ -201,7 +201,7 @@ struct ChatAnswerBody: View {
                     .accessibilityIdentifier(part.copyCode.selectorID)
                 }
                 ScrollView(.horizontal) {
-                    Text(verbatim: part.code).font(.system(.body, design: .monospaced))
+                    Text(verbatim: part.code).font(.system(.footnote, design: .monospaced)).lineSpacing(3)
                 }
             }
             .padding(.horizontal, 12)

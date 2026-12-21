@@ -46,6 +46,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +59,7 @@ import centraid.core.v1.Room
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomSearch
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.Surface
@@ -132,7 +135,9 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
                 DrawerSearch(search, onTap, onChange)
                 if (search.open_) RoomSearchHints(search)
             }
-            room.status_line?.let { RoomStatusLineSlot(it, onTap, Modifier.padding(top = 8.dp)) }
+            room.status_line?.let { line ->
+                if (line.refused && line.action_label.isEmpty()) DrawerRefusal(line.sentence) else RoomStatusLineSlot(line, onTap, Modifier.padding(top = 8.dp))
+            }
             DrawerList(room, onTap, onChange)
         }
     }
@@ -321,5 +326,24 @@ private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: 
                 onTap(search.close_selector_id)
             }
         }
+    }
+}
+
+/** A change to the chats that was refused (ChatsError): a strip under the search field, never a floating pill. */
+@Composable
+private fun DrawerRefusal(sentence: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+            .background(Surface.fill, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .testTag("chat-drawer-refusal"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CentraidIcon(iconKey = "AlertCircle", tint = StateColor.Red.text, size = 16.dp)
+        Text(sentence, color = Surface.ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
     }
 }

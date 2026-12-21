@@ -851,8 +851,8 @@ impl Enter {
                 fill(
                     &words::restore_records_value(locale),
                     &[
-                        ("done", &(done / 1_000_000).to_string()),
-                        ("total", &total.div_ceil(1_000_000).to_string()),
+                        ("done", &megabytes(done, total).0),
+                        ("total", &megabytes(done, total).1),
                     ],
                 ),
                 if total > 0 {
@@ -1269,9 +1269,30 @@ impl Screen for Enter {
     }
 }
 
+/// What is back and the whole, in megabytes: a small vault counts tenths, or its count would stand
+/// at 0 while the bar moves.
+fn megabytes(done: u64, total: u64) -> (String, String) {
+    if total < 10_000_000 {
+        let tenths = |n: u64| format!("{}.{}", n / 10, n % 10);
+        (tenths(done / 100_000), tenths(total.div_ceil(100_000)))
+    } else {
+        (
+            (done / 1_000_000).to_string(),
+            total.div_ceil(1_000_000).to_string(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_vault_counts_tenths_of_a_megabyte_as_it_comes_back() {
+        let said = |done, total| megabytes(done, total);
+        assert_eq!(said(700_000, 1_600_000), ("0.7".into(), "1.6".into()));
+        assert_eq!(said(38_000_000, 120_000_000), ("38".into(), "120".into()));
+    }
 
     fn yes() -> wire::RestoreConsent {
         wire::RestoreConsent {

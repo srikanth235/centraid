@@ -91,6 +91,8 @@ struct RoomChatThreadBlock: View {
         }
         .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
         .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }
+        // A refused question can come back before a frame drew the cleared draft: the same words, a later count.
+        .onChange(of: thread.composer.draft.rev) { _, _ in adoptDraft(thread.composer.draft.value) }
     }
 
     /// A new chat: the greeting centred in what the foot leaves free; during setup it stands in the upper
@@ -303,7 +305,7 @@ struct RoomChatThreadBlock: View {
                 dictation: dictation,
                 onSend: {
                     onTap(composer.sendSelectorID)
-                    edit(ChatDraft.afterSend(draft: draft, streaming: composer.streaming))
+                    draft = ChatDraft.afterSend(draft: draft, streaming: composer.streaming)
                 },
                 onStop: { if !composer.stopSelectorID.isEmpty { onTap(composer.stopSelectorID) } },
                 onPhoto: { onTap(composer.attachSelectorID) },

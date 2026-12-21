@@ -132,7 +132,7 @@ fn row(
     let (status, attention) = if all {
         (words::backup_class_backed_up(locale), false)
     } else if media && reading.discovery_pending > 0 {
-        (words::backup_discovery_status(locale), true)
+        (words::backup_discovery_status(locale), false)
     } else {
         (words::backup_class_waiting(locale), true)
     };

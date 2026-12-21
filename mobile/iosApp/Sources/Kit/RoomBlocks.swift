@@ -1570,7 +1570,7 @@ struct RoomFactsBlock: View {
                     onTap(fact.openSelectorID)
                 }
             } else {
-                Text(fact.value)
+                Text(fact.sealed && fact.value.isEmpty ? "••••••" : fact.value)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .monospacedDigit()

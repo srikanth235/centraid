@@ -307,7 +307,7 @@ private fun BackupPage(
                 ) {
                     Text(
                         line?.sentence.orEmpty(),
-                        style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
+                        style = centraidType("title").copy(fontSize = tokenSp(if (centred) R.dimen.centraid_text_section else R.dimen.centraid_text_sheetTitle)),
                         color = Surface.ink,
                         textAlign = if (centred) TextAlign.Center else TextAlign.Start,
                     )

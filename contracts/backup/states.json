@@ -1022,14 +1022,14 @@
           "detail": "1,240 previews",
           "note": "",
           "status": "Finding photos",
-          "attention": true
+          "attention": false
         },
         {
           "name": "Photos and files",
           "detail": "1,282 photos and files",
           "note": "",
           "status": "Finding photos",
-          "attention": true
+          "attention": false
         }
       ]
     },

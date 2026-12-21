@@ -4102,5 +4102,8 @@ fn discovery_keeps_partial_media_counts_visible() {
     let originals = rows.iter().find(|row| row.app_id == "originals").unwrap();
     assert!(originals.detail.contains("500"), "{originals:?}");
     assert!(originals.detail.contains("1,000"), "{originals:?}");
-    assert!(originals.attention);
+    assert!(
+        !originals.attention,
+        "finding photos asks nothing of the member"
+    );
 }

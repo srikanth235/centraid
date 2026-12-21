@@ -143,7 +143,7 @@ catalog! {
     plain change_editor = ("Edit", "Edit");
     plain change_step = ("{action} · {name}", "{action} · {name}");
     plain change_done = ("Done", "Done");
-    plain change_done_many = ("{count} changes applied", "{count} changes applied");
+    plain change_done_many = ("{count} changes", "{count} changes");
     plain change_not_done = ("Not saved", "Not saved");
     plain change_undone = ("Undone", "Undone");
     plain change_dismissed = ("No changes made", "No changes made");

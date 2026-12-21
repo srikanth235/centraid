@@ -442,7 +442,7 @@ struct BackupHomeView: View {
     @ViewBuilder
     private func headline(_ model: Centraid_Core_V1_BackupHomeData, centred: Bool) -> some View {
         Text(model.line.sentence)
-            .kitType(.section)
+            .kitType(centred ? .section : .sheetTitle)
             .foregroundStyle(Surface.ink)
             .multilineTextAlignment(centred ? .center : .leading)
             .fixedSize(horizontal: false, vertical: true)

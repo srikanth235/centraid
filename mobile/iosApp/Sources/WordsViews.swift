@@ -795,7 +795,7 @@ struct WordsHead: View {
                     .accessibilityIdentifier("words-title")
             }
             if !lead.isEmpty {
-                KitQuotedSentence(text: lead, centered: false)
+                KitQuotedSentence(text: lead, centered: centered && large)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
             }

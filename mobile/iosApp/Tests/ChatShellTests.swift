@@ -244,14 +244,6 @@ final class ChatShellTests: XCTestCase {
 
         XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", streaming: false), "")
         XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", streaming: true), "half a thought")
-
-        var afterClear = RoomTextSync()
-        let typed = afterClear.nextSeq()
-        _ = afterClear.nextSeq()
-        XCTAssertFalse(
-            afterClear.shouldAdopt(remoteValue: "half a thought", acceptedSeq: typed, localText: ""),
-            "an echo of the typed text that arrives after the send never refills the cleared field"
-        )
     }
 
     func testASetupCardDrawsAChoiceSideBySideAndLowStorageAsOneOutlinedKey() {
