@@ -3,6 +3,11 @@ package dev.centraid.android.session
 import android.content.ContentProvider
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
+import android.graphics.Bitmap
+import dev.centraid.android.kit.mediaThumbnail
+import java.io.File
+import org.junit.Assert.assertNull
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -123,11 +128,46 @@ class CameraRollMetadataTest {
         assertTrue(provider.limits.all { it == 3 })
     }
 
+    @Test
+    @Config(sdk = [29, 34])
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun libraryPreviewsReadBothMediaTypesWithoutOpeningOriginals() {
+        val context = RuntimeEnvironment.getApplication()
+        val provider = MetadataProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", provider)
+        val preview = File.createTempFile("preview", ".png", context.cacheDir)
+        try {
+            preview.outputStream().use {
+                Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            provider.preview = preview
+            for (kind in listOf("images", "video")) {
+                val path = "content://media/external/$kind/media/17"
+                val image = requireNotNull(mediaThumbnail(context.contentResolver, path, 128))
+                assertEquals(24, image.width)
+                assertEquals(16, image.height)
+            }
+            assertNull(mediaThumbnail(context.contentResolver, "content://media/external/file/17", 128))
+            assertEquals(2, provider.previewReads)
+            assertEquals(0, provider.fileOpens)
+        } finally {
+            preview.delete()
+        }
+    }
+
     private data class Row(val id: Long, val generation: Long)
 
     private class MetadataProvider : ContentProvider() {
         val rows = mutableListOf<Row>()
         val byVolume = mutableMapOf<String, MutableList<Row>>()
+        var preview: File? = null
+        var previewReads = 0
+        override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
+            previewReads++
+            val fd = ParcelFileDescriptor.open(requireNotNull(preview), ParcelFileDescriptor.MODE_READ_ONLY)
+            return AssetFileDescriptor(fd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+        }
         var fileOpens = 0
         var queries = 0
         val limits = mutableListOf<Int>()

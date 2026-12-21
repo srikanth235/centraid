@@ -668,7 +668,14 @@ private fun PhotoTileCell(
             androidx.compose.animation.AnimatedVisibility(
                 visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } },
                 enter = motionEnter(androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150))),
-            ) { ContentImage(imagePath, maxDimension = PHOTO_TILE_MAX_DIMENSION) }
+            ) {
+                val tag = if (tile.kind == RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO) {
+                    "photo-video-thumbnail"
+                } else {
+                    "photo-image-thumbnail"
+                }
+                ContentImage(imagePath, Modifier.testTag(tag), maxDimension = PHOTO_TILE_MAX_DIMENSION)
+            }
         } else {
             val icon = when (tile.kind) {
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO -> "Play"

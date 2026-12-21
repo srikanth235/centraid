@@ -28,6 +28,41 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoomClientPhotoContentTest {
     @Test
+    @Config(sdk = [29, 34])
+    fun gridResolvesPhonePicturesAndVideoPostersOnlyForMatchingEmbeddableAssets() = runTest {
+        fun item(id: String, type: String, ref: String, permitted: Boolean = true) = ContentUrl(
+            content_id = id,
+            source = ContentSource.CONTENT_SOURCE_OS_LIBRARY,
+            media_type = type,
+            embeddable = permitted,
+            os_ref = ref,
+        )
+        val urls = listOf(
+            item("photo", "image/jpeg", "image:11"),
+            item("clip", "video/mp4", "video:22"),
+            item("wrong", "image/jpeg", "video:99"),
+            item("missing", "image/png", "content://other/43"),
+            item("blocked", "image/jpeg", "image:44", false),
+            item("unrequested", "image/jpeg", "image:50"),
+        )
+        val client = RoomClient({
+            CoreOutcome.Answered(Envelope(response = Response(content_urls = ContentUrls(urls = urls))))
+        }, this)
+        val scope = "photos"
+        client.activatePhotoResolutionScope(scope)
+        val refs = urls.dropLast(1).map { it.content_id }
+        val paths = mapOf(
+            "photo" to "content://media/external/images/media/11",
+            "clip" to "content://media/external/video/media/22",
+        )
+        assertEquals(paths, client.resolvePhotoPaths(scope, refs, tile = true))
+        assertEquals(paths, client.resolvePhotoPaths(scope, refs))
+        assertEquals(mapOf("clip" to paths.getValue("clip")), client.resolvePhotoPaths(
+            scope, refs, accepts = { it.startsWith("video/") }, picture = false, library = true,
+        ))
+    }
+
+    @Test
     fun canvasKeepsSeededPhotoIdsOpaqueAndLeavesPathsAndUrisAlone() {
         assertTrue(shouldResolvePhotoReference("photo:seeded-front"))
         assertFalse(shouldResolvePhotoReference("/app/files/photo.png"))
