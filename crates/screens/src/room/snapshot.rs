@@ -275,6 +275,7 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
             &[
                 ("", q(&lead.label)),
                 ("sym", q(&lead.symbol())),
+                ("say", q(&lead.a11y_label)),
                 ("", sel(&lead.selector_id)),
             ],
         );

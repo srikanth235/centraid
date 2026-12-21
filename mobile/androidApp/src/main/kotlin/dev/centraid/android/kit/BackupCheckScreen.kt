@@ -1,7 +1,6 @@
 package dev.centraid.android.kit
 
 import androidx.compose.ui.Alignment
-import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +50,7 @@ public fun BackupCheckScreen(
         title = state.title,
         parentTitle = state.back_label,
         onBack = onBack,
-
+        status = state.status?.sentence.orEmpty(),
     ) {
         LazyColumn(Modifier.padding(horizontal = KitGeometry.GUTTER)) {
             item(key = "intro") {
@@ -86,17 +85,13 @@ public fun BackupCheckScreen(
                     }
                 }
             }
-            state.status?.sentence?.takeIf { it.isNotEmpty() }?.let { sentence ->
-                item(key = "status") {
-                    KitText(sentence, KitType.Meta, Surface.meta, modifier = Modifier.padding(top = 8.dp).testTag("room-status-line"))
-                }
-            }
             val backUpNowFirst = BackupCheckControls.BACK_UP_NOW in shown
             if (backUpNowFirst) {
                 item(key = "back-up-now") {
-                    TonalPill(
+                    KitTonalButton(
                         label = state.back_up_now_label,
-                        tag = BackupCheckControls.BACK_UP_NOW,
+                        testTag = BackupCheckControls.BACK_UP_NOW,
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                         onPress = { onEvent(BackupCheckEvent(back_up_now = BackupCheckEvent.BackUpNow())) },
                     )
                 }
@@ -114,9 +109,7 @@ public fun BackupCheckScreen(
                         )
                     }
                     val tag = BackupCheckControls.actionTag(state) ?: BackupCheckControls.START
-                    if (stop) {
-                        TonalPill(label = state.action_label, tag = tag, onPress = press)
-                    } else if (backUpNowFirst) {
+                    if (backUpNowFirst) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text(
                                 state.action_label,
@@ -131,41 +124,16 @@ public fun BackupCheckScreen(
                             )
                         }
                     } else {
-                        InkButton(
+                        KitTonalButton(
                             label = state.action_label,
-                            onPress = press,
-                            modifier = Modifier.padding(top = 14.dp),
                             testTag = tag,
+                            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                            onPress = press,
                         )
                     }
                 }
             }
         }
-    }
-}
-
-/** The board's soft pill: the app's wash under its text colour (BackupCheck's Back up now, BackupCheckRunning's Stop). */
-@Composable
-private fun TonalPill(label: String, tag: String, onPress: () -> Unit) {
-    val accent = appAccent()
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 14.dp)
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(accent.tint ?: accent.wash(centraidDark()))
-            .clickable(onClick = onPress)
-            .testTag(tag)
-            .semantics { role = Role.Button },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = kitTextStyle(KitType.Action),
-            color = accent.text,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-        )
     }
 }
 
@@ -209,7 +177,7 @@ private fun CheckRow(row: BackupCheckRow) {
                     when (tone) {
                         "bad" -> StateColor.Red.fill
                         "ok" -> StateColor.Green.fill
-                        else -> Surface.fill
+                        else -> Surface.meta
                     },
                 )
                 .clearAndSetSemantics { },
@@ -219,9 +187,9 @@ private fun CheckRow(row: BackupCheckRow) {
                 when (tone) {
                     "bad" -> "X"
                     "ok" -> "Check"
-                    else -> "Clock"
+                    else -> "Minus"
                 },
-                if (tone == "bad" || tone == "ok") Color.White else Surface.meta,
+                Color.White,
                 size = 16.dp,
             )
         }

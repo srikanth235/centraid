@@ -107,6 +107,9 @@ pub(crate) fn matches_disk_mark(path: &Path) -> bool {
     ) else {
         return false;
     };
+    if crate::file::protection::unlock_reader(&state, &DeviceState::path_for(path)).is_err() {
+        return false;
+    }
     if state.pragma_update(None, "wal_autocheckpoint", 0).is_err() {
         return false;
     }

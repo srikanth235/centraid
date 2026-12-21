@@ -1,7 +1,7 @@
 room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
   header title="Calendar"
     back "Calendar" #back
-    key menu sym="MoreHoriz" "Details" #key/menu
+    key menu sym="MoreHoriz" "More" #key/menu
       menu #event/menu
         section
           item "Edit" #menu/edit

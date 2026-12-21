@@ -76,21 +76,26 @@ pub fn week_days(anchor: &str, first_weekday: u32) -> Vec<String> {
         .collect()
 }
 
-/// Day and Week wear the month chip and the layout key instead of the title and the view pill.
+/// Day and Week wear the month line under the title and the layout key instead of the view pill.
 #[must_use]
 pub fn has_calendar_header(lens: &str) -> bool {
     matches!(lens, "day" | "week" | "list")
 }
 
-/// "‹ November": where the Day or Week is, and the way up to its month.
+/// "December 2026": the month Day, Week or List sit in, and the way up to it.
 #[must_use]
-pub fn month_chip(sel: &mut Sel, locale: Locale, anchor: &str) -> wire::RoomKey {
-    let month = civil::month_of(locale, anchor);
+pub fn month_line(sel: &mut Sel, locale: Locale, anchor: &str) -> wire::RoomKey {
+    let period = format!(
+        "{} {}",
+        civil::month_of(locale, anchor),
+        anchor.get(..4).unwrap_or_default()
+    );
     wire::RoomKey {
         selector_id: sel.on("header/month", Handler::Tag("view:month".to_owned())),
         role: wire::RoomKeyRole::Verb as i32,
-        icon: "ChevronLeft".to_owned(),
-        label: month.clone(),
+        icon: "ChevronDown".to_owned(),
+        a11y_label: fill(&words::show_month(locale), &[("period", &period)]),
+        label: period,
         enabled: true,
         menu: None,
     }

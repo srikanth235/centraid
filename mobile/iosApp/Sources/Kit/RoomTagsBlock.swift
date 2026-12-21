@@ -230,6 +230,7 @@ private struct RoomInlineTagField: View {
     let text: Centraid_Core_V1_RoomText
     let closeSelectorID: String
     let callbacks: RoomCallbacks
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
         RoomTextField(
@@ -246,7 +247,7 @@ private struct RoomInlineTagField: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
         .frame(width: 168)
-        .padding(.horizontal, 4)
+        .overlay(alignment: .bottom) { Rectangle().fill(accent.fill).frame(height: 1.5).accessibilityHidden(true) }
         .accessibilityIdentifier("tag-field-input")
         .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))
     }

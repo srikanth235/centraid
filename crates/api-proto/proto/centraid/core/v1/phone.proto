@@ -216,6 +216,9 @@ message DrainResponse {
   // thumbnails, originals.
   repeated ClassStatus classes = 9;
   bool restore_more = 10;
+  // Photos are still coming back and this pass did not go on with them (the backup device
+  // did not answer, or stopped answering): the shell tries again soon.
+  bool restore_waiting = 11;
 }
 
 // The three classes of what a gateway is owed (#1209, `contracts/backup/spec.md` §2): the
@@ -578,6 +581,8 @@ message RestoreResponse {
   // claims nothing and replaces nothing; `vaults` is empty. A second restore carrying the entry's
   // `consent` in `replace_unsent` goes ahead.
   repeated UnsentLocal unsent_local = 9;
+  // The backup device the restore reached, as its pairing code names it.
+  string device = 10;
 }
 
 // The newest backup this restore could read for a vault it cannot prove is the newest.

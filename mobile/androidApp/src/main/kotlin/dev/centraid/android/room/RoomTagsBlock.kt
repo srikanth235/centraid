@@ -13,6 +13,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -65,45 +79,78 @@ internal fun RoomTagsBlock(
     inset: Boolean = true,
     onCard: Boolean = false,
 ) {
+    val reveal = remember { BringIntoViewRequester() }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val openList = tags.input?.text?.suggest?.takeIf { suggestionListOpen(it) }
+    LaunchedEffect(openList != null, openList?.candidates?.size, imeBottom) {
+        if (openList != null) {
+            androidx.compose.runtime.withFrameNanos { }
+            reveal.bringIntoView()
+        }
+    }
     Column(
         modifier
+            .bringIntoViewRequester(reveal)
             .fillMaxWidth()
             .padding(horizontal = if (inset) KitGeometry.GUTTER else 0.dp, vertical = if (onCard) 0.dp else 4.dp)
             .semantics { contentDescription = tags.a11y_label }
             .testTag(tags.selector_id.ifEmpty { "block-tags" }),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TagChipRow(tags, onTap, onCard)
+        var listPressed by remember { mutableStateOf(false) }
+        TagChipRow(tags, onTap, onChange, onCard, listPressed)
         val input = tags.input
-        if (input != null) {
-            var hadFocus by remember { mutableStateOf(false) }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { state ->
-                        if (state.hasFocus) {
-                            hadFocus = true
-                        } else if (hadFocus && tags.close_selector_id.isNotEmpty()) {
-                            hadFocus = false
-                            onTap(tags.close_selector_id)
-                        }
+        val suggest = input?.text?.suggest
+        if (input != null && suggest != null && suggestionListOpen(suggest)) {
+            KitSuggestionList(
+                suggest = suggest,
+                tagPrefix = "${input.selector_id}-suggest",
+                onTap = onTap,
+                modifier = Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        listPressed = true
+                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        listPressed = false
                     }
-                    .testTag("tag-field-input"),
-            ) {
-                RoomFieldView(input, onTap, onChange)
-            }
+                },
+            )
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onCard: Boolean) {
+private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit, onCard: Boolean, listPressed: Boolean) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         tags.chips.forEach { chip -> TagChip(chip, onTap, onCard) }
+        val input = tags.input
+        if (input != null && input.text != null) {
+            var hadFocus by remember { mutableStateOf(false) }
+            val pressed by rememberUpdatedState(listPressed)
+            Box(
+                Modifier
+                    .width(168.dp)
+                    .onFocusChanged { state ->
+                        if (state.hasFocus) {
+                            hadFocus = true
+                        } else if (hadFocus && !pressed && tags.close_selector_id.isNotEmpty()) {
+                            hadFocus = false
+                            onTap(tags.close_selector_id)
+                        }
+                    }
+                    .padding(vertical = 8.dp)
+                    .testTag("tag-field-input"),
+            ) {
+                CompositionLocalProvider(LocalBareField provides true) {
+                    RoomFieldView(input, onTap, onChange)
+                }
+            }
+        }
         val add = tags.add
         if (add != null && add.label.isNotEmpty()) {
             val shape = RoundedCornerShape(percent = 50)

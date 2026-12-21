@@ -79,7 +79,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
     Column(
         modifier
             .clip(RoundedCornerShape(TILE_RADIUS))
-            .background(Surface.fill)
+            .background(Surface.card)
             .combinedClickable(
                 onClick = { onTap(card.selector_id) },
                 onLongClick = if (menu != null) ({ menuOpen = true }) else null,

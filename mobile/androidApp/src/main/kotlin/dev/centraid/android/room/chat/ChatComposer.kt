@@ -141,8 +141,8 @@ internal fun ChatComposerBar(
                     .semantics { contentDescription = composer.placeholder },
             )
         }
-        if (micShown(composer)) {
-            ChatGlyphKey("Mic", composer.dictate_label, "chat-dictate", Surface.ink, enabled = composer.enabled && canDictate, glyph = 24.dp, onClick = onDictate)
+        if (micShown(composer, canDictate)) {
+            ChatGlyphKey("Mic", composer.dictate_label, "chat-dictate", Surface.ink, enabled = composer.enabled, glyph = 24.dp, onClick = onDictate)
         }
         when (key) {
             ComposerKey.STOP -> ChatGlyphKey("Stop", composer.stop_label, "chat-stop", shell.onFill, fill = shell.fill, glyph = 18.dp) {

@@ -744,14 +744,11 @@ impl RoomScreen for SummaryRoom {
         } else {
             words::tab_summary(EN)
         };
-        let mut frame = room(wire::RoomKind::AppPlace, HEALTH)
+        let frame = room(wire::RoomKind::AppPlace, HEALTH)
             .title(&title)
             .subtitle(&subtitle)
             .band(health_band(b, HEALTH))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
-        if b.door.platform() == "android" {
-            frame = frame.plain_page();
-        }
         frame.ready(blocks_out).build()
     }
 
@@ -1529,7 +1526,6 @@ impl RoomScreen for MetricRoom {
             &mut b.sel,
         );
         let frame = room(wire::RoomKind::PushedPage, &self.key())
-            .plain_page()
             .title(&label_words)
             .back(&mut b.sel, &words::tab_summary(EN))
             .menu_key(
@@ -1659,7 +1655,7 @@ impl RoomScreen for MetricRoom {
         if bars.is_empty() {
             content.push(blocks::empty(
                 glyph(metric_icon(&metric), "app.health"),
-                &words::period_empty(EN),
+                &words::period_empty_title(EN),
                 &caption,
                 None,
             ));
@@ -2098,7 +2094,7 @@ impl RoomScreen for WorkoutsRoom {
                     "key/add",
                     wire::RoomKeyRole::Add,
                     "Plus",
-                    &words::workout_add(EN),
+                    &words::workout_new(EN),
                     Handler::Open(NEW_WORKOUT.to_owned()),
                 )
                 .band(health_band(b, WORKOUTS))
@@ -2142,7 +2138,7 @@ impl RoomScreen for WorkoutsRoom {
                     Some(blocks::action(
                         &mut b.sel,
                         "empty/log",
-                        &words::workout_add(EN),
+                        &words::workout_new(EN),
                         "Plus",
                         Handler::Open(NEW_WORKOUT.to_owned()),
                     )),
@@ -2304,7 +2300,7 @@ impl RoomScreen for WorkoutsRoom {
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
-                &words::workout_add(EN),
+                &words::workout_new(EN),
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
         };
@@ -3085,7 +3081,7 @@ impl RoomScreen for WorkoutForm {
         let title = if self.id.is_some() {
             words::workout_edit(EN)
         } else {
-            words::workout_add(EN)
+            words::workout_new(EN)
         };
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
@@ -3397,7 +3393,7 @@ impl RoomScreen for VitalsRoom {
         if shown.is_empty() && !page.rows.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::period_empty(EN),
+                &words::period_empty_title(EN),
                 &self.period.caption(&today),
                 None,
             ));

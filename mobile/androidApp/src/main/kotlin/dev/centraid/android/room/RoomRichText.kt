@@ -79,7 +79,7 @@ internal fun RoomRichText(lines: List<RoomRichLine>, onTap: (String) -> Unit, mo
                             ) {
                                 Box(
                                     Modifier.size(22.dp).clip(CircleShape)
-                                        .then(if (line.done) Modifier.background(accent.fill) else Modifier.border(1.6.dp, Surface.meta, CircleShape)),
+                                        .then(if (line.done) Modifier.background(accent.fill) else Modifier.border(1.6.dp, Surface.stroke, CircleShape)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (line.done) CentraidIcon("Check", tint = accent.onFill, size = 12.dp)
@@ -97,6 +97,13 @@ internal fun RoomRichText(lines: List<RoomRichLine>, onTap: (String) -> Unit, mo
     }
 }
 
+private val CHIP_KINDS = setOf(
+    RoomRichSpanKind.ROOM_RICH_SPAN_KIND_LINK,
+    RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION,
+    RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MISSING,
+    RoomRichSpanKind.ROOM_RICH_SPAN_KIND_TRASHED,
+)
+
 @Composable
 private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Modifier) {
     val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
@@ -107,12 +114,7 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
         val text = AnnotatedString.Builder()
         val inline = linkedMapOf<String, InlineTextContent>()
         line.spans.forEachIndexed { index, span ->
-            val chip = span.kind in setOf(
-                RoomRichSpanKind.ROOM_RICH_SPAN_KIND_LINK,
-                RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION,
-                RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MISSING,
-                RoomRichSpanKind.ROOM_RICH_SPAN_KIND_TRASHED,
-            )
+            val chip = span.kind in CHIP_KINDS
             if (chip) {
                 val accent = appAccent(span.hue_key)
                 val missing = span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MISSING
@@ -154,7 +156,10 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                     fontWeight = if (span.bold || heading) FontWeight.SemiBold else null,
                     fontStyle = if (span.italic) FontStyle.Italic else null,
                     textDecoration = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED || line.done) TextDecoration.LineThrough else null,
-                )) { append(span.text) }
+                )) {
+                    val afterChip = index > 0 && line.spans[index - 1].kind in CHIP_KINDS
+                    append(if (afterChip && span.text.trimStart().firstOrNull()?.let { it in ".,;:!?)" } == true) span.text.trimStart() else span.text)
+                }
             }
         }
         Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, modifier = Modifier.fillMaxWidth()

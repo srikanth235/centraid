@@ -392,6 +392,7 @@
           "boards": [
             {"name": "AndroidLocker", "title": "1 · Locker on Android"},
             {"name": "AndroidPeople", "title": "2 · People on Android"},
+            {"name": "AndroidCalendar", "title": "2 · Calendar day on Android"},
             {"name": "AndroidDocs", "title": "3 · Docs on Android"},
             {"name": "AndroidMoney", "title": "4 · Money on Android"},
             {"name": "AndroidNotes", "title": "5 · Notes on Android"},
@@ -441,6 +442,10 @@
             {"name": "DocsFolderPath", "title": "6 · A folder's path, ready and empty"},
             {"name": "TrashHealthEmpty", "title": "7 · Health trash, empty"},
             {"name": "RemindersInboxQuickAdd", "title": "Reminders inbox and quick add"},
+            {"name": "BackupKeyMissing", "title": "Vault locked"},
+            {"name": "BackupPartialDamage", "title": "Vault damaged"},
+            {"name": "BackupPartialUnavailable", "title": "Vault unavailable"},
+            {"name": "BackupStorageUnavailable", "title": "Vault unavailable"},
             {"name": "BackupVaultDamagedOpen", "title": "5 · Vault damaged at launch (#1191)"}
           ]
         },

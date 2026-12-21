@@ -10,7 +10,7 @@ room app_place key="photos"
     tab "Library" sym="Image" selected #tab/library
     tab "Collections" sym="Layers" #tab/collections
   ready
-    empty glyph="Image" "Photo access is off." body="Turn it on in Settings to connect your photos."
+    empty glyph="Image" "Photo access is off" body="Turn it on in Settings to connect your photos."
       action "Open Settings" #first/photos/settings
   search placeholder="Search photos" #search
   selection

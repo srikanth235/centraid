@@ -9,7 +9,7 @@
 
 use super::line;
 use super::reading::{Destination, Footing};
-use crate::strings::{Locale, backup_check, backup_home, custody, fill};
+use crate::strings::{Locale, backup as words, backup_check, backup_home, custody, fill};
 
 /// How a device stands, for its row: its worst state in a few words ("Full", "Up to date").
 #[must_use]
@@ -28,7 +28,7 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
         Footing::Paused => backup_home::row_paused(locale),
         Footing::TooOld => backup_home::row_too_old(locale),
         Footing::Moved => backup_home::row_moved(locale),
-        Footing::PairAgain => String::new(),
+        Footing::PairAgain => words::backup_dest_pair_again(locale),
         Footing::Behind => match destination.behind_files {
             0 if destination.records_behind => backup_home::row_records_waiting(locale),
             0 => backup_home::row_catching_up(locale),

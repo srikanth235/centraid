@@ -133,6 +133,14 @@ struct ChatDrawerPanel<Fallback: View>: View {
                     .accessibilityFocused($focused)
                 if room.search.open { RoomSearchHints(search: room.search) }
             }
+            if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
+                if room.statusLine.refused, room.statusLine.actionLabel.isEmpty {
+                    ChatDrawerRefusal(sentence: room.statusLine.sentence)
+                } else {
+                    RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
+                        .padding(.top, 8)
+                }
+            }
             if let blocks {
                 ChatDrawerBlocks(blocks: blocks, search: room.search.open ? room.search : nil, callbacks: callbacks)
             } else {
@@ -312,5 +320,28 @@ private struct ChatDrawerSearch: View {
         .onChange(of: focused) { _, active in
             if active && !search.open { callbacks.tap(search.selectorID) }
         }
+    }
+}
+
+/// A change to the chats that was refused (ChatsError): a strip under the search field, never a floating pill.
+private struct ChatDrawerRefusal: View {
+    let sentence: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            CentraidIconView(iconKey: "AlertCircle", tint: StateColor.red.text, size: 16).accessibilityHidden(true)
+            Text(sentence)
+                .kitScaledFont(14)
+                .foregroundStyle(Surface.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.top, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat-drawer-refusal")
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: sentence) }
     }
 }

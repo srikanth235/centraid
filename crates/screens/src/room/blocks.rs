@@ -878,7 +878,6 @@ pub fn inline_text_key_facts(
         copy_label: copy.to_owned(),
         reveal_label: reveal.to_owned(),
         hide_label: hide.to_owned(),
-        ..wire::RoomFacts::default()
     }))
 }
 
@@ -976,6 +975,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn placeholder_card(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        carded: true,
         ..Default::default()
     }))
 }

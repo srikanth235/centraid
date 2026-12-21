@@ -883,7 +883,7 @@ pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
         row(
             sel,
             "more/new-txn",
-            &words::add_txn(EN),
+            &words::new_txn_title(EN),
             &words::more_add_txn_meta(EN),
             "Plus",
             Handler::Open(NEW_TXN.to_owned()),
@@ -1218,15 +1218,14 @@ impl RoomScreen for ActivityRoom {
 
         let (filter_menu, filters) = super::frame::split_filters(filter_menu, usize::MAX);
         let mut frame = room(wire::RoomKind::AppPlace, MONEY)
-            .plain_page()
             .title(&words::title(EN))
-            .filter(&mut b.sel, filter_menu, filters, b.ui)
+            .filter_select(&mut b.sel, filter_menu, filters, b.ui)
             .key(
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
-                &words::add_txn(EN),
+                &words::new_txn_title(EN),
                 Handler::Open(NEW_TXN.to_owned()),
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
@@ -2393,46 +2392,52 @@ impl RoomScreen for TxnDetailRoom {
                 json!({ "flag": "starred", "ids": [self.id] }),
             )
         };
-        let mut pills = Vec::new();
+        let trash_act =
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back());
+        let star_label = if starred {
+            words::menu_unstar(EN)
+        } else {
+            words::menu_star(EN)
+        };
+        let set_category = words::set_category(EN);
+        let share_label = words::menu_share(EN);
+        let trash_label = shared::trash_move(EN);
+        let mut bar = vec![
+            (
+                "bar/share",
+                "Share",
+                share_label.as_str(),
+                false,
+                false,
+                Handler::Tag("share".to_owned()),
+            ),
+            (
+                "bar/star",
+                "Star",
+                star_label.as_str(),
+                false,
+                starred,
+                Handler::Act(star_act.clone()),
+            ),
+        ];
         if splits.len() <= 1 {
-            pills.push(blocks::action(
-                &mut b.sel,
-                "footer/category",
-                &words::set_category(EN),
-                "",
+            bar.push((
+                "bar/category",
+                "Tag",
+                set_category.as_str(),
+                false,
+                false,
                 Handler::Open(format!("money/txn/{}/category", self.id)),
             ));
         }
-        pills.extend([
-            blocks::action(
-                &mut b.sel,
-                "footer/rename",
-                &words::menu_rename(EN),
-                "",
-                Handler::Open(format!("money/txn/{}/rename", self.id)),
-            ),
-            blocks::action(
-                &mut b.sel,
-                "footer/with",
-                &words::set_with(EN),
-                "",
-                Handler::Open(format!("money/txn/{}/with", self.id)),
-            ),
-            blocks::action(
-                &mut b.sel,
-                "footer/share",
-                &words::menu_share(EN),
-                "",
-                Handler::Tag("share".to_owned()),
-            ),
-            blocks::destructive(
-                &mut b.sel,
-                "footer/trash",
-                &shared::trash_move(EN),
-                "",
-                Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-            ),
-        ]);
+        bar.push((
+            "bar/trash",
+            "Trash",
+            trash_label.as_str(),
+            true,
+            false,
+            trash_act.clone(),
+        ));
         let mut menu_items = vec![
             blocks::menu_item(
                 &mut b.sel,
@@ -2440,17 +2445,20 @@ impl RoomScreen for TxnDetailRoom {
                 &words::menu_edit(EN),
                 Handler::Open(format!("money/txn/{}/edit", self.id)),
             ),
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/star",
-                &if starred {
-                    words::menu_unstar(EN)
-                } else {
-                    words::menu_star(EN)
-                },
-                Handler::Act(star_act),
-            ),
+            blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
         ];
+        menu_items.push(blocks::menu_item(
+            &mut b.sel,
+            "menu/rename",
+            &words::menu_rename(EN),
+            Handler::Open(format!("money/txn/{}/rename", self.id)),
+        ));
+        menu_items.push(blocks::menu_item(
+            &mut b.sel,
+            "menu/with",
+            &words::set_with(EN),
+            Handler::Open(format!("money/txn/{}/with", self.id)),
+        ));
         if !transfers.is_empty() {
             menu_items.push(blocks::menu_item(
                 &mut b.sel,
@@ -2459,6 +2467,9 @@ impl RoomScreen for TxnDetailRoom {
                 Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": self.id }))),
             ));
         }
+        let mut trash_item = blocks::menu_item(&mut b.sel, "menu/trash", &trash_label, trash_act);
+        trash_item.destructive = true;
+        menu_items.push(trash_item);
         let page_menu = blocks::menu(
             "txn/menu",
             vec![blocks::menu_section("", menu_items)],
@@ -2749,12 +2760,12 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         blocks_out.extend(around);
-        blocks_out.push(blocks::action_stack(pills));
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&txn.title)
             .back(&mut b.sel, &words::title(EN))
-            .menu_key(&mut b.sel, "key/menu", &words::menu_more(EN), page_menu)
+            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), page_menu)
+            .action_bar(&mut b.sel, bar)
             .ready(blocks_out)
             .build()
     }
@@ -3438,6 +3449,9 @@ impl RoomScreen for TxnForm {
                 &display,
             )
             .required();
+        if self.editing_id.is_none() {
+            amount_field = amount_field.focused();
+        }
         if let Some(err) = &self.error {
             amount_field = amount_field.error(err);
         }
@@ -5742,7 +5756,7 @@ impl RoomScreen for AccountDetailRoom {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&acc.title)
             .back(&mut b.sel, &words::accounts_title(EN))
-            .menu_key(&mut b.sel, "key/menu", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
             .ready(blocks_out)
             .build()
     }

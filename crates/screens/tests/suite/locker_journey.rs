@@ -185,7 +185,7 @@ fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key(
             _ => None,
         })
         .expect("the first item card");
-    assert_eq!(empty.title, "Add your first item.");
+    assert_eq!(empty.title, "Add your first item");
     assert!(empty.body.is_empty());
     assert_eq!(
         empty.hint,

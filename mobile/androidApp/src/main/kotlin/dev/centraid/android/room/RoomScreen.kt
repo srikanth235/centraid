@@ -418,7 +418,7 @@ private fun RoomStandardLayout(
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
-                        appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && !photoLibrary }.orEmpty(),
+                        appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE }.orEmpty(),
                     )
                 }
                 header.filter?.chip?.let { chip -> RoomFilterChipBar(chip, onTap) }
@@ -886,7 +886,7 @@ internal fun RoomHeaderSlot(
                 end = 8.dp,
             )
             .heightIn(
-                min = if (header.subtitle.isEmpty() && !titleBeside && header.lockup == null) HEADER_ROW_COMPACT else KitGeometry.HEADER_ROW_MIN,
+                min = if (header.subtitle.isEmpty() && header.lead == null && !titleBeside && header.lockup == null) HEADER_ROW_COMPACT else KitGeometry.HEADER_ROW_MIN,
             )
             .testTag("room-header"),
         verticalAlignment = Alignment.CenterVertically,
@@ -924,11 +924,8 @@ internal fun RoomHeaderSlot(
             }
         }
         val lockup = header.lockup
-        val lead = header.lead
         if (lockup != null) {
             RoomLockupView(header.title, lockup, onTap, Modifier.weight(1f))
-        } else if (lead != null) {
-            Box(Modifier.weight(1f)) { RoomLeadChip(lead, onTap) }
         } else if (titleBeside && heroLed) {
             Spacer(Modifier.weight(1f))
         } else {
@@ -956,9 +953,27 @@ internal fun RoomHeaderSlot(
                 )
             }
             if (header.crumbs.isNotEmpty()) RoomCrumbs(header.crumbs, onTap)
-            val line = if (header.crumbs.isEmpty()) header.subtitle else header.crumbs_caption
+            val lead = header.lead
+            val line = when {
+                lead != null -> lead.label
+                header.crumbs.isEmpty() -> header.subtitle
+                else -> header.crumbs_caption
+            }
             if (line.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.then(
+                        if (lead == null) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .clickable(enabled = lead.enabled, role = Role.Button) { onTap(lead.selector_id) }
+                                .semantics(mergeDescendants = true) { contentDescription = lead.a11y_label.ifEmpty { lead.label } }
+                                .testTag(lead.selector_id.ifEmpty { "header-lead" })
+                        },
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     KitText(
                         line,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
@@ -966,6 +981,7 @@ internal fun RoomHeaderSlot(
                         maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (overMedia) 1 else 2,
                         onTextLayout = { lineWraps = it.lineCount > 1 },
                     )
+                    if (lead != null) CentraidIcon(lead.icon.ifEmpty { "ChevronDown" }, tint = if (pageLine) Surface.body else Surface.meta, size = 14.dp)
                     if (header.subtitle_clear_selector_id.isNotEmpty()) {
                         IconKey(
                             iconKey = "X",
@@ -995,7 +1011,7 @@ internal fun RoomHeaderSlot(
 
 private val HEADER_ROW_COMPACT = 64.dp
 
-private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "people", "reminders", "locker")
+private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "people", "photos", "reminders", "locker")
 
 @Composable
 private fun RoomFilterChipBar(chip: RoomChip, onTap: (String) -> Unit) {

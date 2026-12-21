@@ -97,6 +97,8 @@ After an intentional Gradle dependency change, resolve both configurations and r
 
 Start with a disposable debug installation. Run `mobile/scripts/demo-vault.sh android` or `mobile/scripts/demo-vault.sh ios`. The [seeder](../crates/demo/README.md) creates a real vault from synthetic data using public recovery words. Use the [Maestro guide](maestro/README.md) for the order of first-launch and demo flows on each platform.
 
+The script marks its sample directory and supplies a development seed at launch. The app encrypts the plain sample files when it is given that seed.
+
 - Compare changed screens with the [design boards](../design/mockups/README.md) in both themes. Check that actions reach the core, including after navigation and relaunch.
 - Verify Locker and recovery-word protections on physical devices. Check capture, app switching, sheets and relocking. Use synthetic secrets only.
 - For backup, [pair with a gateway](../deploy/gateway/README.md) and follow the [measurement protocol](maestro/backup-measurement.md). Check background transfers and recovery separately. Test notification actions after process restart and with the phone locked.

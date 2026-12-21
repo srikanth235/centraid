@@ -186,10 +186,10 @@ struct ChatBannerView: View {
                 Button { onTap(banner.action.selectorID) } label: {
                     Text(banner.action.label)
                         .kitScaledFont(14, weight: .semibold)
-                        .foregroundStyle(Surface.ink)
-                        .padding(.horizontal, 14)
+                        .foregroundStyle(banner.action.enabled ? AppAccent("").onFill : Surface.meta)
+                        .padding(.horizontal, 16)
                         .frame(minHeight: 44)
-                        .background(Capsule().stroke(Surface.border, lineWidth: 1))
+                        .background(Capsule().fill(banner.action.enabled ? AppAccent("").fill : Surface.border))
                 }
                 .buttonStyle(.plain)
                 .disabled(!banner.action.enabled)

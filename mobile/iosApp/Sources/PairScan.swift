@@ -179,35 +179,41 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        let close = UIButton(type: .close)
-        close.accessibilityIdentifier = "pair-scan-close"
-        close.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
-        close.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(close)
+        let finder = PairViewfinderView()
+        finder.translatesAutoresizingMaskIntoConstraints = false
+        finder.isUserInteractionEnabled = false
+        view.addSubview(finder)
         NSLayoutConstraint.activate([
-            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            finder.topAnchor.constraint(equalTo: view.topAnchor),
+            finder.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            finder.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            finder.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        let keys = UIStackView()
+        keys.axis = .vertical
+        keys.spacing = 10
+        keys.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(keys)
+        NSLayoutConstraint.activate([
+            keys.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            keys.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            keys.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
         // A SCREENSHOT OF THE SQUARE, from the camera screen: the picker is
         // presented over the camera, and backing out of it returns here.
         if !photoLabel.isEmpty {
-            var look = UIButton.Configuration.filled()
-            look.title = photoLabel
-            look.baseBackgroundColor = .white
-            look.baseForegroundColor = .black
-            look.cornerStyle = .capsule
-            look.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
-            let photo = UIButton(configuration: look)
-            photo.accessibilityIdentifier = "pair-scan-photo"
+            let photo = Self.key(
+                photoLabel,
+                background: UIColor(AppAccent.shell.tint ?? Surface.fill),
+                foreground: UIColor(AppAccent.shell.text),
+                identifier: "pair-scan-photo"
+            )
             photo.addAction(UIAction { [weak self] _ in self?.choosePhoto() }, for: .touchUpInside)
-            photo.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(photo)
-            NSLayoutConstraint.activate([
-                photo.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                photo.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
-                photo.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            ])
+            keys.addArrangedSubview(photo)
         }
+        let close = Self.key(KitWords.CANCEL, background: .white, foreground: .black, identifier: "pair-scan-close")
+        close.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
+        keys.addArrangedSubview(close)
         // THE GRANT IS ASKED FOR HERE, when the member tapped Scan — never at
         // launch. A refusal closes the camera; the paste field is still there.
         AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -216,6 +222,21 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
                 granted ? self.start() : self.cancel()
             }
         }
+    }
+
+    private static func key(_ title: String, background: UIColor, foreground: UIColor, identifier: String) -> UIButton {
+        var look = UIButton.Configuration.filled()
+        var attributed = AttributedString(title)
+        attributed.font = .systemFont(ofSize: 17, weight: .semibold)
+        look.attributedTitle = attributed
+        look.baseBackgroundColor = background
+        look.baseForegroundColor = foreground
+        look.cornerStyle = .capsule
+        look.contentInsets = NSDirectionalEdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
+        let button = UIButton(configuration: look)
+        button.accessibilityIdentifier = identifier
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        return button
     }
 
     override func viewDidLayoutSubviews() {
@@ -289,6 +310,39 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
         onCancel?()
     }
 }
+/// THE SQUARE TO AIM AT (PairDeviceScan): the camera dimmed outside a round-cornered square in the middle.
+private final class PairViewfinderView: UIView {
+    private let dim = CAShapeLayer()
+    private let frameLine = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        dim.fillRule = .evenOdd
+        dim.fillColor = UIColor.black.withAlphaComponent(0.6).cgColor
+        frameLine.fillColor = nil
+        frameLine.strokeColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        frameLine.lineWidth = 3
+        layer.addSublayer(dim)
+        layer.addSublayer(frameLine)
+        isAccessibilityElement = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side: CGFloat = 240
+        let square = CGRect(x: (bounds.width - side) / 2, y: bounds.height * 0.44 - side / 2, width: side, height: side)
+        let hole = UIBezierPath(roundedRect: square, cornerRadius: 24)
+        let path = UIBezierPath(rect: bounds)
+        path.append(hole)
+        dim.frame = bounds
+        dim.path = path.cgPath
+        frameLine.frame = bounds
+        frameLine.path = hole.cgPath
+    }
+}
+
 /// AVFoundation's session has no Sendable conformance. This narrow adapter
 /// owns it, serializes every configuration/start/stop with one lock, and only
 /// exposes the preview layer to UIKit. A separate checked lock records the

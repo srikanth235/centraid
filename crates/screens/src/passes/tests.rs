@@ -1102,3 +1102,43 @@ fn one_requested_restore_keeps_draining_eligible_batches() {
         [(true, true), (true, false), (true, false)]
     );
 }
+
+#[test]
+fn photos_that_stopped_coming_back_are_tried_again_when_the_timer_runs_out() {
+    use super::conductor::{RESTORE_RETRY_MS, RESTORE_TIMER};
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let mut round = 0;
+    sim.answer = Box::new(move |_| {
+        round += 1;
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Unreachable as i32,
+            restore_waiting: round < 3,
+            ..Default::default()
+        })
+    });
+    let retries = |sim: &Sim| {
+        sim.timers
+            .iter()
+            .filter(|(name, after)| {
+                name == RESTORE_TIMER && after.as_millis() == u128::from(RESTORE_RETRY_MS)
+            })
+            .count()
+    };
+    let first = sim.conductor.trigger(Reason::SessionOpened, 0);
+    sim.run(first);
+    assert_eq!((sim.seen.len(), retries(&sim)), (1, 1));
+    let second = sim.conductor.timer(RESTORE_TIMER);
+    sim.run(second);
+    assert_eq!(
+        (sim.seen.len(), retries(&sim)),
+        (2, 2),
+        "tried again, still waiting"
+    );
+    let third = sim.conductor.timer(RESTORE_TIMER);
+    sim.run(third);
+    assert_eq!(
+        (sim.seen.len(), retries(&sim)),
+        (3, 2),
+        "nothing waiting: no more timers"
+    );
+}

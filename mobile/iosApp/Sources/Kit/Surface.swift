@@ -3,7 +3,7 @@ import UIKit
 
 /// THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), read from the generated colour sets.
 ///
-/// Two page colours: `page` for a page of cards and `plainPage` for a plain list. In dark there
+/// Two page colours: `page` for every app and `plainPage` for Chat. In dark there
 /// is one page colour, so both resolve to it (the tokens say so, `surface.dark.plain_page`).
 /// Cards are white (`card`) and carry the card radius; only floating glass casts a shadow, so
 /// nothing here has one. A sheet sits one level up in dark (`sheet`, with `sheetCard` on it).
@@ -23,6 +23,8 @@ enum Surface {
     /// reads the environment for it and every screen built from the kit inherits it.
     static let line = contrasting(CentraidAsset.surfaceLine, increased: CentraidAsset.textMeta)
     static let border = contrasting(CentraidAsset.surfaceBorder, increased: CentraidAsset.textMeta)
+    /// The outline of an unticked circle or box.
+    static let stroke = Color(CentraidAsset.surfaceStroke)
     /// Ink under a white letter or glyph; it keeps its ink in dark.
     static let tile = Color(CentraidAsset.surfaceTile)
 
@@ -82,7 +84,7 @@ enum StateColor: CaseIterable {
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
 /// Each rung scales with Dynamic Type through the same path as every other role.
 enum KitType: String, CaseIterable {
-    case title, hero, section, sheetTitle, key, action, row, meta, group, badge, hour, ampm, cell
+    case title, hero, restoreTitle, section, sheetTitle, key, action, row, meta, group, badge, hour, ampm, cell
 
     /// The role name `Theme.style` resolves.
     var role: String { "kit\(rawValue.prefix(1).uppercased())\(rawValue.dropFirst())" }
@@ -91,6 +93,7 @@ enum KitType: String, CaseIterable {
         switch self {
         case .title: CentraidScale.titleSize
         case .hero: CentraidScale.heroSize
+        case .restoreTitle: CentraidScale.restoreTitleSize
         case .section: CentraidScale.sectionSize
         case .sheetTitle: CentraidScale.sheetTitleSize
         case .key: CentraidScale.keySize
@@ -109,6 +112,7 @@ enum KitType: String, CaseIterable {
         switch self {
         case .title: CentraidScale.titleWeight
         case .hero: CentraidScale.heroWeight
+        case .restoreTitle: CentraidScale.restoreTitleWeight
         case .section: CentraidScale.sectionWeight
         case .sheetTitle: CentraidScale.sheetTitleWeight
         case .key: CentraidScale.keyWeight
@@ -127,6 +131,7 @@ enum KitType: String, CaseIterable {
         switch self {
         case .title: CentraidScale.titleCaps
         case .hero: CentraidScale.heroCaps
+        case .restoreTitle: CentraidScale.restoreTitleCaps
         case .section: CentraidScale.sectionCaps
         case .sheetTitle: CentraidScale.sheetTitleCaps
         case .key: CentraidScale.keyCaps
@@ -142,7 +147,7 @@ enum KitType: String, CaseIterable {
     }
 
     /// The line box: a tight title, an open row.
-    var lineHeight: CGFloat { (size * (self == .title || self == .hero || self == .section ? 1.18 : 1.32)).rounded() }
+    var lineHeight: CGFloat { (size * (self == .title || self == .hero || self == .restoreTitle || self == .section ? 1.18 : 1.32)).rounded() }
 
     /// The style `Theme.style` hands back for this rung. Weight snaps to a face that exists.
     var style: CentraidTypeStyle {

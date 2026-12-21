@@ -2132,7 +2132,7 @@ impl DocDetail {
                     &shared::kit_done(EN),
                     Handler::Tag("done".to_owned()),
                 )
-                .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+                .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
                 .ready(vec![editor])
                 .build(),
         )
@@ -2286,7 +2286,7 @@ impl RoomScreen for DocDetail {
         let missing = doc.body_text.as_deref().unwrap_or_default().is_empty()
             && not_on_this_phone(b.door, &self.id, &doc.blob);
         if missing {
-            content.push(blocks::prose(&words::missing(EN)));
+            content.push(blocks::placeholder_card(&words::missing(EN)));
         } else if kind.drawn_whole() {
             let media_kind = if kind == super::doc_kind::Kind::Image {
                 wire::RoomMediaKind::Image
@@ -2559,7 +2559,7 @@ impl RoomScreen for DocDetail {
             .title(&file_name(&doc.title, &doc.media_type))
             .subtitle(&breadcrumb(path.iter().map(|(_, name)| name.as_str())))
             .back_from(b, &words::title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .action_bar(&mut b.sel, bar)
             .ready(content)
             .build()

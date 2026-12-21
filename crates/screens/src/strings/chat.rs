@@ -6,7 +6,9 @@ catalog! {
     plain select_text = ("Select text", "Select text");
     plain share = ("Share", "Share");
     plain stop_reading = ("Stop reading", "Stop reading");
-    plain copy_code = ("Copy code", "Copy code");
+    plain copy_code = ("Copy", "Copy");
+    plain reveal_secret = ("Reveal", "Reveal");
+    plain conceal_secret = ("Conceal", "Conceal");
     plain continue_answer = ("Continue", "Continue");
     plain shorter = ("Make it shorter", "Make it shorter");
     plain pin = ("Pin", "Pin");
@@ -141,7 +143,7 @@ catalog! {
     plain change_editor = ("Edit", "Edit");
     plain change_step = ("{action} · {name}", "{action} · {name}");
     plain change_done = ("Done", "Done");
-    plain change_done_many = ("{count} changes applied", "{count} changes applied");
+    plain change_done_many = ("{count} changes", "{count} changes");
     plain change_not_done = ("Not saved", "Not saved");
     plain change_undone = ("Undone", "Undone");
     plain change_dismissed = ("No changes made", "No changes made");

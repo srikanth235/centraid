@@ -290,6 +290,7 @@ fn run_controlled(
     }
     if !credentials.is_empty() {
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             credentials_to_store: credentials,
             ..Default::default()
         });
@@ -396,6 +397,7 @@ fn run_controlled(
     if !pending_credentials.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             credentials_to_store: pending_credentials,
             ..Default::default()
         });
@@ -403,6 +405,7 @@ fn run_controlled(
     if !offers.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             vaults: Vec::new(),
             gap_scanned,
             unclaimed: Vec::new(),
@@ -416,6 +419,7 @@ fn run_controlled(
     if !unproven.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             gap_scanned,
             unproven_newest: unproven,
             ..Default::default()
@@ -442,6 +446,7 @@ fn run_controlled(
     if !prepare.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             credentials_to_store: prepare,
             ..Default::default()
         });
@@ -486,6 +491,7 @@ fn run_controlled(
         return Err(error);
     }
     Ok(wire::RestoreResponse {
+        device: pair::label_of(&payload),
         vaults,
         gap_scanned,
         unclaimed,
@@ -1481,6 +1487,7 @@ impl Scan<'_> {
             u32::try_from(ledger.blob_status().map_err(plane_error)?.tiers[0].total)
                 .unwrap_or(u32::MAX);
         ledger.mark_restore_sources().map_err(plane_error)?;
+        let reencoded = centraid_vault::file::protection::protect_restored(&staged.file, kept)?;
         centraid_vault::backup::restore::discard_index_file(kept)
             .map_err(|error| restore_error(error, staged.index))?;
         let restored_index = staged.file.with_extension("index.db");
@@ -1503,8 +1510,10 @@ impl Scan<'_> {
         .and_then(|parent| parent.sync_all())
         .map_err(|error| plane_error(error.into()))?;
         super::swap::placed(kept)?;
-        if let Err(error) =
-            centraid_vault::backup::snapshot::record_restored_disk_mark(kept, &ledger)
+        // SQLCipher export changes the layout. Keep the mark invalid until a full range read.
+        if !reencoded
+            && let Err(error) =
+                centraid_vault::backup::snapshot::record_restored_disk_mark(kept, &ledger)
         {
             tracing::warn!(%error,"restored vault will verify its physical ranges again");
         }

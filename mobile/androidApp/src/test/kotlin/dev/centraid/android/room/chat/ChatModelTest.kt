@@ -150,8 +150,9 @@ class ChatModelTest {
 
     @Test
     fun theMicIsDrawnWhenRustNamesIt() {
-        assertTrue(micShown(composer))
-        assertFalse(micShown(composer.copy(dictate_label = "")))
+        assertTrue(micShown(composer, canDictate = true))
+        assertFalse(micShown(composer, canDictate = false))
+        assertFalse(micShown(composer.copy(dictate_label = ""), canDictate = true))
     }
 
     @Test
@@ -209,4 +210,10 @@ class ChatPartsTest {
     }
 
     private fun JSONArray.strings() = List(length()) { getString(it) }
+
+    @Test
+    fun aTableColumnTakesWidthByItsLongestCell() {
+        val rows = listOf(listOf("Week", "Spent", "Visits"), listOf("10 – 16 Nov", "211.40 USD", "7"))
+        assertEquals(listOf(13f, 12f, 8f), columnShares(rows))
+    }
 }

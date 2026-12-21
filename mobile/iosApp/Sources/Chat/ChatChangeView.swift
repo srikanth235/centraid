@@ -26,7 +26,10 @@ private struct ChatReceipts: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text(change.heading).kitScaledFont(13).foregroundStyle(Surface.meta)
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in line(step) }
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    if index > 0 { Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline) }
+                    line(step)
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

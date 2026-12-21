@@ -118,6 +118,7 @@ import centraid.core.v1.WordsSecondary
 import centraid.core.v1.WordsUseWords
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.InkButton
+import dev.centraid.android.kit.KitTonalButton
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidGeometry
@@ -171,7 +172,7 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
         onClose = { onEvent(WordsMakeEvent(secondary = WordsSecondary())) },
         footer = {
             if (state.save_label.isNotEmpty() && state.words.isNotEmpty()) {
-                WordsTonalButton(state.save_label, testTag = "words-save-copy", iconKey = "Share") {
+                KitTonalButton(state.save_label, modifier = Modifier.fillMaxWidth(), testTag = "words-save-copy", iconKey = "Share") {
                     onEvent(WordsMakeEvent(save_copy = WordsSaveCopy()))
                 }
             }
@@ -188,7 +189,7 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
                 if (state.primary_label.isEmpty()) {
                     InkButton(label = state.restore_label, testTag = "words-make-restore", onPress = restore)
                 } else {
-                    WordsTonalButton(state.restore_label, testTag = "words-make-restore", onPress = restore)
+                    KitTonalButton(state.restore_label, modifier = Modifier.fillMaxWidth(), testTag = "words-make-restore", onPress = restore)
                 }
             }
         },
@@ -375,6 +376,8 @@ internal fun WordsEntryScreen(
     WordsPage(
         testTag = "words-enter",
         description = state.accessibility_label,
+        // An error stands above the code field: show the field too, but never pull a member off the word they type.
+        scrollToEndWhen = if (focus == null) state.notice.ifEmpty { null } else null,
         closeLabel = state.secondary_label,
         closeTag = "words-enter-secondary",
         onClose = {
@@ -398,7 +401,7 @@ internal fun WordsEntryScreen(
                 }
             }
             if (state.scan_label.isNotEmpty() && held) {
-                WordsTonalButton(state.scan_label, testTag = "words-scan", iconKey = "Maximize", enabled = !working, onPress = scan)
+                KitTonalButton(state.scan_label, modifier = Modifier.fillMaxWidth(), testTag = "words-scan", iconKey = "Maximize", enabled = !working, onPress = scan)
             }
             // AN ANSWER TO WHAT THE RESTORE FOUND (RestoreOlder, RestoreAsk, RestoreNone, RestoreNewer,
             // RestoreUnfinished): the verb tonal, another backup device outlined under it, the way out
@@ -407,7 +410,7 @@ internal fun WordsEntryScreen(
                 // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301): Cancel
                 // is the easy key, tonal and first; Replace anyway is the outlined red one under it.
                 if (state.primary_destructive && state.secondary_label.isNotEmpty()) {
-                    WordsTonalButton(state.secondary_label, testTag = "words-enter-leave") {
+                    KitTonalButton(state.secondary_label, modifier = Modifier.fillMaxWidth(), testTag = "words-enter-leave") {
                         onEvent(WordsEnterEvent(secondary = WordsSecondary()))
                     }
                 }
@@ -422,7 +425,7 @@ internal fun WordsEntryScreen(
                             onEvent(WordsEnterEvent(primary = WordsPrimary()))
                         }
                     } else {
-                        WordsTonalButton(state.primary_label, testTag = "words-enter-primary", enabled = state.primary_enabled) {
+                        KitTonalButton(state.primary_label, modifier = Modifier.fillMaxWidth(), testTag = "words-enter-primary", enabled = state.primary_enabled) {
                             onEvent(WordsEnterEvent(primary = WordsPrimary()))
                         }
                     }
@@ -455,7 +458,7 @@ internal fun WordsEntryScreen(
                 CourtyardMarkView(mark, size = RESTORE_MARK, fillIn = true, description = state.accessibility_label)
             }
         }
-        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true)
+        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true, large = state.cells.isEmpty())
         if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
@@ -865,7 +868,7 @@ internal fun WordsPage(
 }
 
 @Composable
-internal fun WordsHead(title: String, lead: String, centered: Boolean = false, hero: Boolean = false) {
+internal fun WordsHead(title: String, lead: String, centered: Boolean = false, hero: Boolean = false, large: Boolean = false) {
     val align = if (centered) TextAlign.Center else TextAlign.Start
     Column(
         Modifier.fillMaxWidth(),
@@ -875,7 +878,7 @@ internal fun WordsHead(title: String, lead: String, centered: Boolean = false, h
         if (title.isNotEmpty()) {
             Text(
                 title,
-                style = kitTextStyle(if (hero) KitType.Hero else KitType.Title),
+                style = kitTextStyle(if (large) KitType.RestoreTitle else if (hero) KitType.Hero else KitType.Title),
                 color = Surface.ink,
                 textAlign = align,
                 modifier = Modifier.testTag("words-title").semantics { heading() },
@@ -902,7 +905,7 @@ internal fun WordsCallout(text: String, state: StateColor, testTag: String) {
         verticalAlignment = Alignment.Top,
     ) {
         CentraidIcon(iconKey = "AlertCircle", tint = state.text, size = 18.dp, modifier = Modifier.padding(top = 1.dp).clearAndSetSemantics { })
-        Text(text, style = kitTextStyle(KitType.Row), color = state.text)
+        Text(text, style = kitTextStyle(KitType.Row), color = if (state == StateColor.Red) Surface.ink else state.text)
     }
 }
 
@@ -944,40 +947,6 @@ internal fun WordsOutlineButton(
             .clip(CircleShape)
             .background(Surface.card)
             .border(1.dp, Surface.border, CircleShape)
-            .clickable(enabled = enabled, onClick = onPress)
-            .testTag(testTag)
-            .semantics {
-                role = Role.Button
-                if (!enabled) disabled()
-            },
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
-        Text(label, style = kitTextStyle(KitType.Key), color = ink)
-    }
-}
-
-/**
- * A SECOND VERB IN THE SHELL'S TINT: the shell's teal over its own pale ground, full width,
- * beside the one ink button ("Save a copy", "Scan QR code", "Try again").
- */
-@Composable
-internal fun WordsTonalButton(
-    label: String,
-    testTag: String,
-    iconKey: String = "",
-    enabled: Boolean = true,
-    onPress: () -> Unit,
-) {
-    val accent = appAccent()
-    val ink = if (enabled) accent.text else Surface.meta
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clip(CircleShape)
-            .background(accent.wash(centraidDark()))
             .clickable(enabled = enabled, onClick = onPress)
             .testTag(testTag)
             .semantics {

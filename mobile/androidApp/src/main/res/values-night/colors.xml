@@ -14,6 +14,7 @@
     <color name="centraid_surface_fill">#2A2826</color>
     <color name="centraid_surface_line">#2C2A27</color>
     <color name="centraid_surface_border">#3A3733</color>
+    <color name="centraid_surface_stroke">#5C5852</color>
     <color name="centraid_text_ink">#F2EFEA</color>
     <color name="centraid_text_body">#C9C4BA</color>
     <color name="centraid_text_meta">#A39E95</color>

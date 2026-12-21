@@ -57,6 +57,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -92,6 +94,19 @@ internal class ShellEffects(
     private val scope: CoroutineScope,
 ) {
     private val context: Context = context.applicationContext
+
+    enum class VaultIssue(val topic: String) {
+        Damaged("vault.damaged"),
+        MissingKey("vault.key-missing"),
+        Unavailable("vault.unavailable"),
+        PartialDamage("vault.partial-damage"),
+        PartialUnavailable("vault.partial-unavailable"),
+    }
+
+    data class VaultPrompt(val issue: VaultIssue, val proceed: () -> Unit)
+
+    private val pendingVault = MutableStateFlow<VaultPrompt?>(null)
+    val vaultPrompt = pendingVault.asStateFlow()
 
     @Volatile var ui: UiHost? = null
     private val watchChanges = Mutex()
@@ -656,7 +671,15 @@ internal class ShellEffects(
                 }
                 start(Intent.createChooser(send, share.subject.ifEmpty { null }))
             }
-            effect.announce != null -> done
+            effect.announce != null -> {
+                val issue = VaultIssue.entries.firstOrNull { it.topic == effect.announce!!.topic } ?: return done
+                lateinit var prompt: VaultPrompt
+                prompt = VaultPrompt(issue) {
+                    if (pendingVault.compareAndSet(prompt, null)) answer(done)
+                }
+                pendingVault.value = prompt
+                null
+            }
             effect.select_tab != null -> done
             else -> performUiEffect(ui, request, answer)
         }

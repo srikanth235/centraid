@@ -270,7 +270,7 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "more/import",
             &words::more_import(EN),
-            "",
+            &words::more_import_meta(EN),
             "Download",
             Handler::Tag("more:import".to_owned()),
         ),
@@ -278,7 +278,7 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "more/export",
             &words::more_export(EN),
-            "",
+            &words::more_export_meta(EN),
             "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
@@ -1172,7 +1172,6 @@ fn import_page(b: &mut Build<'_>, key: &str, pending: &PendingPeopleImport) -> w
     actions.push(again);
     content.push(blocks::action_stack(actions));
     room(wire::RoomKind::PushedPage, &format!("{key}/import"))
-        .plain_page()
         .title(&words::import_review_title(EN))
         .back_to(
             &mut b.sel,
@@ -1868,7 +1867,7 @@ impl RoomScreen for PersonDetail {
             )],
             &mut b.sel,
         );
-        overflow.title = words::menu_more(EN);
+        overflow.title = shared::menu_more(EN);
         overflow.sheet = true;
 
         let noun = if is_self {
@@ -2445,7 +2444,7 @@ impl RoomScreen for PersonDetail {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&person.title)
             .back_from(b, &words::title(EN))
-            .menu_key(&mut b.sel, "key/more", &words::menu_more(EN), overflow)
+            .menu_key(&mut b.sel, "key/more", &shared::menu_more(EN), overflow)
             .key(
                 &mut b.sel,
                 "key/edit",
@@ -4445,7 +4444,7 @@ impl RoomScreen for ListDetail {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
             .back(&mut b.sel, &words::lists_title(EN))
-            .menu_key(&mut b.sel, "key/more", &words::menu_more(EN), overflow)
+            .menu_key(&mut b.sel, "key/more", &shared::menu_more(EN), overflow)
             .ready(blocks_out)
             .build()
     }

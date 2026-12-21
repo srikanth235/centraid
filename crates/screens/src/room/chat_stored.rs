@@ -427,6 +427,7 @@ pub(super) fn message(
                     (eid.to_owned(), field.id.clone(), field.kind == "otp"),
                 );
                 item.secret = Some(fact);
+                set_secret_labels(&mut item);
             }
         }
         items.push(item);
@@ -457,4 +458,10 @@ pub(super) fn message(
         },
         ..wire::RoomChatMessage::default()
     }
+}
+
+fn set_secret_labels(item: &mut wire::RoomChatItem) {
+    item.reveal_label = words::reveal_secret(EN);
+    item.hide_label = words::conceal_secret(EN);
+    item.copy_label = words::copy_code(EN);
 }

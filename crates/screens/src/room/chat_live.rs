@@ -659,6 +659,9 @@ impl AssistChatState {
         fields: &Fields,
         door: &dyn Door,
     ) -> (Option<wire::RoomChatGreeting>, Vec<wire::RoomChatStarter>) {
+        if self.too_long {
+            return (None, Vec::new());
+        }
         let phase = self.phase(door);
         let inert = phase.is_some();
         let greeting = if phase.is_some_and(|phase| phase != wire::RoomChatPhase::Loading) {
@@ -2917,6 +2920,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_refused_question_waiting_in_the_field_leaves_no_greeting() {
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: Default::default(),
+        };
+        let mut fields = Fields::default();
+        let mut state = AssistChatState::default();
+        state.live_turns.push(a_turn("A very long question"));
+        let too_long = wire::AssistRefusal {
+            reason: wire::AssistRefusalReason::TooLong as i32,
+            ..Default::default()
+        };
+        let _ = state.failed(&mut fields, 1, &too_long);
+        let (greeting, starters) = state.opening(&mut Sel::default(), &fields, &door);
+        assert!(greeting.is_none() && starters.is_empty());
+    }
+
     fn incomplete_pending() -> wire::AssistPending {
         wire::AssistPending {
             pending_id: "p1".to_owned(),
@@ -3053,7 +3075,7 @@ mod tests {
         assert!(bulk.steps[0].title.starts_with("Move event"));
         change.state = ChangeState::Done;
         let result = change_card(&mut Sel::new(), 1, &change);
-        assert_eq!(result.heading, "4 changes applied");
+        assert_eq!(result.heading, "4 changes");
         assert!(result.actions.is_empty());
     }
 
@@ -3101,7 +3123,7 @@ mod tests {
         change.undone = vec![false, false];
         change.lost = vec![false, true];
         let done = change_card(&mut Sel::new(), 1, &change);
-        assert_eq!(done.heading, "2 changes applied");
+        assert_eq!(done.heading, "2 changes");
         assert!(done.note.is_empty() && done.actions.is_empty());
         assert_eq!(done.steps[0].receipt, "Reminder added");
         assert!(done.steps[0].undo.is_some() && done.steps[0].note.is_empty());

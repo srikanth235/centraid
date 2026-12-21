@@ -185,32 +185,30 @@ struct ChatAnswerBody: View {
     @ViewBuilder
     private func partView(_ part: Centraid_Core_V1_RoomChatPart) -> some View {
         if part.hasCopyCode {
-            VStack(alignment: .leading, spacing: 4) {
-                ScrollView(.horizontal) {
-                    Text(verbatim: part.code).font(.system(.body, design: .monospaced))
-                }
-                Button(part.copyCode.label) { onTap(part.copyCode.selectorID) }
-                    .frame(minHeight: 44)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button { onTap(part.copyCode.selectorID) } label: {
+                        HStack(spacing: 6) {
+                            if !part.copyCode.icon.isEmpty {
+                                CentraidIconView(iconKey: part.copyCode.icon, tint: Surface.meta, size: 14)
+                            }
+                            Text(part.copyCode.label).kitScaledFont(14).foregroundStyle(Surface.meta)
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier(part.copyCode.selectorID)
+                }
+                ScrollView(.horizontal) {
+                    Text(verbatim: part.code).font(.system(.footnote, design: .monospaced)).lineSpacing(3)
+                }
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
             .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         } else if !part.rows.isEmpty {
-            ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(Array(part.rows.enumerated()), id: \.offset) { index, row in
-                        GridRow {
-                            ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
-                                Text(verbatim: cell)
-                                    .kitScaledFont(15, weight: index == 0 ? .semibold : .regular)
-                                    .frame(maxWidth: 200, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-            }
-            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            ChatTable(part: part)
         } else {
             KitRichText(lines: part.prose, onTap: onTap)
         }
@@ -452,6 +450,46 @@ struct ChatMessageMenu: View {
             Label { Text(label) } icon: { Image(uiImage: image) }
         } else {
             Text(label)
+        }
+    }
+}
+
+private struct ChatTable: View {
+    let part: Centraid_Core_V1_RoomChatPart
+
+    private var wide: Bool { (part.rows.first?.cells.count ?? 0) > 3 }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Group {
+            if wide {
+                ScrollView(.horizontal) { grid }
+            } else {
+                grid
+            }
+        }
+        .background(Surface.card, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            ForEach(Array(part.rows.enumerated()), id: \.offset) { index, row in
+                if index > 0 {
+                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
+                }
+                GridRow {
+                    ForEach(Array(row.cells.enumerated()), id: \.offset) { column, cell in
+                        Text(verbatim: cell)
+                            .kitScaledFont(15, weight: index == 0 ? .semibold : .regular)
+                            .multilineTextAlignment(part.rightColumns.contains(UInt32(column)) ? .trailing : .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(minWidth: wide ? 120 : nil, maxWidth: wide ? 200 : .infinity, alignment: part.rightColumns.contains(UInt32(column)) ? .trailing : .leading)
+                    }
+                }
+            }
         }
     }
 }

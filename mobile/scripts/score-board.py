@@ -19,7 +19,7 @@ from pathlib import Path
 BOTTOM_BAR = 0.13
 
 
-def load(png, width):
+def load(png: str, width: int) -> tuple[int, int, list[list[tuple[int, int, int]]]]:
     with tempfile.TemporaryDirectory() as d:
         bmp = Path(d) / "x.bmp"
         subprocess.run(["sips", "--resampleWidth", str(width), "-s", "format", "bmp", str(png), "--out", str(bmp)],
@@ -38,7 +38,7 @@ def load(png, width):
     return w, h, rows
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("board")
     ap.add_argument("app")

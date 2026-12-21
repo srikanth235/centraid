@@ -218,7 +218,7 @@ fn reminders_band(b: &mut Build<'_>) -> wire::RoomBand {
             sel,
             "more/export",
             &words::more_export(EN),
-            "",
+            &words::more_export_meta(EN),
             "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
@@ -821,7 +821,7 @@ impl RoomScreen for RemindersRoot {
                 blocks::row(
                     &mut b.sel,
                     "lists/add",
-                    &words::add_list_row(EN),
+                    &words::add_list(EN),
                     Handler::Open(NEW_LIST.to_owned()),
                 )
                 .mark(blocks::round_glyph_mark("Plus", "app.reminders"))
@@ -1909,7 +1909,7 @@ impl RoomScreen for TaskListDetail {
         page = if self.capturing {
             capture_key(page, &mut b.sel, true)
         } else {
-            page.menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), menu)
+            page.menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
         };
         page.selection(&mut b.sel, b.ui, &selected_count, selection)
             .ready(content)
@@ -2371,11 +2371,7 @@ impl RoomScreen for ListStyleForm {
             wire::RoomChoiceStyle::Glyphs,
             icons,
         );
-        let save_label = if self.editing.is_some() {
-            shared::kit_save(EN)
-        } else {
-            words::list_create(EN)
-        };
+        let save_label = shared::kit_save(EN);
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3172,7 +3168,7 @@ impl RoomScreen for TaskDetailRoom {
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::section_details(EN))
             .back(&mut b.sel, "")
-            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
+            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), page_menu)
             .key(
                 &mut b.sel,
                 "key/done",

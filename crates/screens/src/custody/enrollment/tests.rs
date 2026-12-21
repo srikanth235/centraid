@@ -754,7 +754,7 @@ fn a_job_and_what_it_holds_never_print_a_word() {
         !format!(
             "{:?}",
             Restored::Done {
-                answer,
+                answer: Box::new(answer),
                 added: 1,
                 missing: vec![]
             }
@@ -842,6 +842,7 @@ fn unsent_ask() -> RestoreAnswer {
             index: 0,
             items: Some(3),
             taken_at_ms: 1_000,
+            device: String::new(),
         }],
         ..RestoreAnswer::default()
     }

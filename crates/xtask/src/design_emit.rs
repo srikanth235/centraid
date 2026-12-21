@@ -933,6 +933,7 @@ fn color_assets(tokens: &Tokens) -> Vec<ColorAsset> {
         ("fill", &ls.fill, &ds.fill),
         ("line", &ls.line, &ds.line),
         ("border", &ls.border, &ds.border),
+        ("stroke", &ls.stroke, &ds.stroke),
         ("tile", &ls.tile, &ds.tile),
     ] {
         out.push(ColorAsset {

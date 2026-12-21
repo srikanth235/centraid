@@ -49,16 +49,18 @@ private fun Context.inScheme(dark: Boolean): Context {
  * - [tile] is the bright colour on a tile or an icon where the accent is not that (Notes'
  *   yellow). It does not change in dark.
  *
- * - [tint] is the pale ground of the app's own chip (`TONE_ACCENT`) under [text]; the shell has none
- *   and wears [wash].
+ * - [tint] is the pale ground of the app's own chip (`TONE_ACCENT`) under [text]; the shell's is
+ *   the lichen `accentTint`, which [wash] returns for it as on iPhone.
  *
  * Stars use [text], never amber: amber only means a state.
  */
 @Immutable
 public data class AppAccent(val appId: String, val fill: Color, val text: Color, val tile: Color, val tint: Color? = null, val onFill: Color = Color.White) {
     /** The tint behind an app's glyph: the fill at the icon chip's own strength. */
-    public fun wash(dark: Boolean): Color =
-        fill.copy(alpha = (if (dark) CentraidGeometry.ICON_CHIP_TINT_DARK else CentraidGeometry.ICON_CHIP_TINT_LIGHT).toFloat())
+    public fun wash(dark: Boolean): Color {
+        if (appId.isEmpty() && tint != null) return tint
+        return fill.copy(alpha = (if (dark) CentraidGeometry.ICON_CHIP_TINT_DARK else CentraidGeometry.ICON_CHIP_TINT_LIGHT).toFloat())
+    }
 }
 
 @Composable
@@ -66,7 +68,7 @@ public fun appAccent(appId: String): AppAccent {
     val ids = accentResources(appId)
     if (ids.isEmpty()) {
         val ink = centraidColor("accent")
-        return AppAccent(appId, ink, ink, ink, onFill = centraidColor("onAccent"))
+        return AppAccent(appId, ink, ink, ink, tint = centraidColor("accentTint"), onFill = centraidColor("onAccent"))
     }
     return AppAccent(
         appId = appId,

@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 92] = [
+const CONSTANTS: [(&str, &str); 99] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -152,6 +152,22 @@ const CONSTANTS: [(&str, &str); 92] = [
     ),
     // THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191): no core is open, so no Rust screen can carry
     // these words. They are the Backup screen's own sentences, said once.
+    ("VAULT_KEY_MISSING_TITLE", "backup::key_missing_title"),
+    ("VAULT_KEY_MISSING_LINE", "backup::key_missing_line"),
+    ("VAULT_PARTIAL_DAMAGE", "backup::partial_damage_line"),
+    (
+        "VAULT_PARTIAL_UNAVAILABLE",
+        "backup::partial_unavailable_line",
+    ),
+    ("VAULT_CONTINUE", "backup::continue_to_vault"),
+    (
+        "VAULT_STORAGE_UNAVAILABLE_TITLE",
+        "backup::storage_unavailable_title",
+    ),
+    (
+        "VAULT_STORAGE_UNAVAILABLE_LINE",
+        "backup::storage_unavailable_line",
+    ),
     ("VAULT_DAMAGED_TITLE", "backup::backup_status_damaged"),
     ("VAULT_DAMAGED_LINE", "backup::backup_line_damaged"),
     ("VAULT_DAMAGED_SAFE", "backup::backup_detail_damaged"),
@@ -811,7 +827,7 @@ mod tests {
         }
         shared.push_str("    plain back_to = (\"Back\", \"Back\");\n");
         shared.push_str("    plain search_corrected = (\"{corrected}\", \"{corrected}\");\n}\n");
-        shared = shared.replace("}\n", "    plain share_in_failed_many = (\"{n} shared items\", \"{n} shared items\");\n    plain remove_chip = (\"Remove {label}\", \"Remove {label}\");\n    plain delete_item = (\"Delete {label}\", \"Delete {label}\");\n    plain reveal = (\"Reveal {label}\", \"Reveal {label}\");\n    plain hide = (\"Hide {label}\", \"Hide {label}\");\n    plain copy = (\"Copy {label}\", \"Copy {label}\");\n    plain set_moment = (\"Set {label}\", \"Set {label}\");\n    plain toggle_mark = (\"Toggle {label}\", \"Toggle {label}\");\n}\n");
+        shared = shared.replace("}\n", "    plain page_of = (\"Page {n} of {m}\", \"Page {n} of {m}\");\n    plain share_in_failed_many = (\"{n} shared items\", \"{n} shared items\");\n    plain remove_chip = (\"Remove {label}\", \"Remove {label}\");\n    plain delete_item = (\"Delete {label}\", \"Delete {label}\");\n    plain reveal = (\"Reveal {label}\", \"Reveal {label}\");\n    plain hide = (\"Hide {label}\", \"Hide {label}\");\n    plain copy = (\"Copy {label}\", \"Copy {label}\");\n    plain set_moment = (\"Set {label}\", \"Set {label}\");\n    plain toggle_mark = (\"Toggle {label}\", \"Toggle {label}\");\n}\n");
         let home = include_str!("../../screens/src/strings/home.rs");
         let error = resolve(&shared, &others(home)).expect_err("no {parent}");
         assert!(error.to_string().contains("{parent}"), "{error}");
