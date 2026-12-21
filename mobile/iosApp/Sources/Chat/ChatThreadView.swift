@@ -303,7 +303,7 @@ struct RoomChatThreadBlock: View {
                 dictation: dictation,
                 onSend: {
                     onTap(composer.sendSelectorID)
-                    draft = ChatDraft.afterSend(draft: draft, streaming: composer.streaming)
+                    edit(ChatDraft.afterSend(draft: draft, streaming: composer.streaming))
                 },
                 onStop: { if !composer.stopSelectorID.isEmpty { onTap(composer.stopSelectorID) } },
                 onPhoto: { onTap(composer.attachSelectorID) },

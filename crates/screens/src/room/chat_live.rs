@@ -659,6 +659,9 @@ impl AssistChatState {
         fields: &Fields,
         door: &dyn Door,
     ) -> (Option<wire::RoomChatGreeting>, Vec<wire::RoomChatStarter>) {
+        if self.too_long {
+            return (None, Vec::new());
+        }
         let phase = self.phase(door);
         let inert = phase.is_some();
         let greeting = if phase.is_some_and(|phase| phase != wire::RoomChatPhase::Loading) {
@@ -2915,6 +2918,25 @@ mod tests {
             fields.value(DRAFT).unwrap_or_default(),
             "Something I typed meanwhile"
         );
+    }
+
+    #[test]
+    fn a_refused_question_waiting_in_the_field_leaves_no_greeting() {
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: Default::default(),
+        };
+        let mut fields = Fields::default();
+        let mut state = AssistChatState::default();
+        state.live_turns.push(a_turn("A very long question"));
+        let too_long = wire::AssistRefusal {
+            reason: wire::AssistRefusalReason::TooLong as i32,
+            ..Default::default()
+        };
+        let _ = state.failed(&mut fields, 1, &too_long);
+        let (greeting, starters) = state.opening(&mut Sel::default(), &fields, &door);
+        assert!(greeting.is_none() && starters.is_empty());
     }
 
     fn incomplete_pending() -> wire::AssistPending {
