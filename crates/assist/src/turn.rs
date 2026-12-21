@@ -5,8 +5,8 @@ use centraid_domain::chat::KINDS;
 use jiff::Zoned;
 
 use crate::ast::{
-    AggFunc, BoolExpr, DoStep, DoValue, EvalExpr, EvalProgram, PredValue, RefTarget, SelectItem,
-    SelectStmt, SortDir, Statement, TableSelect,
+    AggFunc, BoolExpr, CmpOp, DoStep, DoValue, EvalExpr, EvalProgram, PredValue, RefTarget,
+    SelectItem, SelectStmt, SortDir, Statement, TableSelect,
 };
 use crate::escape;
 use crate::exec::{
@@ -15,7 +15,7 @@ use crate::exec::{
 };
 use crate::gbnf::compile_gbnf;
 use crate::ground::{AmbiguousGroup, CeixHit, ScreenFocus};
-use crate::lex::LexedTurn;
+use crate::lex::{LexedTurn, detect_explicit_currency};
 use crate::manifest::{CatalogManifest, FieldType};
 use crate::math::{DimUnit, Quantity};
 use crate::model::{
@@ -210,6 +210,10 @@ pub trait VaultDoor: Send + Sync {
         _tz: &str,
     ) -> Result<Option<(Quantity, String)>, String> {
         Ok(None)
+    }
+
+    fn account_currencies(&self) -> Vec<(String, String, bool)> {
+        Vec::new()
     }
 }
 
@@ -677,28 +681,52 @@ impl TurnEngine {
                     && p < LOW_MARGIN_READ_PROB
                 {
                     guard_status = Some("low_margin_read".to_owned());
-                    if let Some(Statement::Select(SelectStmt::Table(alt_sel))) = alternate_stmt
+                    let chips = if let Some(Statement::Select(SelectStmt::Table(alt_sel))) =
+                        alternate_stmt
                         && alt_sel.table == table_sel.table
-                    {
-                        self.run_table_select(
-                            &table_sel,
-                            user_text,
-                            &now,
-                            door,
-                            state,
-                            tz,
-                            Some(&alt_sel),
-                            &mut executed_query,
-                            on_event,
+                        && let Some(table) = self.schema.table(&table_sel.table)
+                        && let CompiledSelect::Single(q1, h1) =
+                            compile_table_select(&table_sel, table, user_text, &now, door, state)
+                        && let CompiledSelect::Single(q2, h2) =
+                            compile_table_select(&alt_sel, table, user_text, &now, door, state)
+                        && q1 != q2
+                        && let (Some(l1), Some(l2)) = (
+                            alt_read_chip_label(&q2, &q1, &h2, &h1),
+                            alt_read_chip_label(&q1, &q2, &h1, &h2),
                         )
+                        && l1 != l2
+                        && let (Ok(p1), Ok(p2)) =
+                            (serde_json::to_string(&q1), serde_json::to_string(&q2))
+                    {
+                        vec![
+                            Chip {
+                                id: "low_margin_primary".to_owned(),
+                                label: l1,
+                                kind: ChipKind::ResolveSlot,
+                                payload: format!("run_query={p1}"),
+                            },
+                            Chip {
+                                id: "low_margin_alt".to_owned(),
+                                label: l2,
+                                kind: ChipKind::ResolveSlot,
+                                payload: format!("run_query={p2}"),
+                            },
+                        ]
                     } else {
-                        TurnOutcome::Answered {
-                            text: "I'm not sure whether you're asking about your vault records or something general. Could you clarify?".to_owned(),
-                            cards: Vec::new(),
-                            chips: Vec::new(),
-                            guide: None,
-                            pending: None,
-                        }
+                        Vec::new()
+                    };
+                    let text = if chips.is_empty() {
+                        "I'm not sure whether you're asking about your vault records or something general. Could you clarify?".to_owned()
+                    } else {
+                        "I'm not completely sure which lookup you meant. Pick one or rephrase:"
+                            .to_owned()
+                    };
+                    TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips,
+                        guide: None,
+                        pending: None,
                     }
                 } else {
                     self.run_table_select(
@@ -2353,9 +2381,16 @@ fn compile_table_select(
             let mut compare_calls = Vec::new();
             for (label, branch) in branches {
                 let mut f = base_filters.clone();
-                if let Err(e) =
-                    apply_bool_expr(&branch, table, now, door, state, &mut f, &mut Vec::new())
-                {
+                if let Err(e) = apply_bool_expr(
+                    &branch,
+                    user_text,
+                    table,
+                    now,
+                    door,
+                    state,
+                    &mut f,
+                    &mut Vec::new(),
+                ) {
                     return CompiledSelect::Error(e);
                 }
                 compare_calls.push((
@@ -2378,6 +2413,7 @@ fn compile_table_select(
         }
         if let Err(e) = apply_bool_expr(
             filter,
+            user_text,
             table,
             now,
             door,
@@ -2473,6 +2509,7 @@ fn try_split_compare_or(expr: &BoolExpr) -> Option<Vec<(String, BoolExpr)>> {
 #[allow(clippy::too_many_arguments)]
 fn apply_bool_expr(
     expr: &BoolExpr,
+    user_text: &str,
     table: &TableDef,
     now: &Zoned,
     door: &dyn VaultDoor,
@@ -2513,8 +2550,8 @@ fn apply_bool_expr(
     };
     match expr {
         BoolExpr::And(l, r) => {
-            apply_bool_expr(l, table, now, door, state, filters, header_parts)?;
-            apply_bool_expr(r, table, now, door, state, filters, header_parts)?;
+            apply_bool_expr(l, user_text, table, now, door, state, filters, header_parts)?;
+            apply_bool_expr(r, user_text, table, now, door, state, filters, header_parts)?;
         }
         BoolExpr::Or(l, r) => {
             if let (BoolExpr::During(t1), BoolExpr::During(t2)) = (l.as_ref(), r.as_ref()) {
@@ -2525,7 +2562,7 @@ fn apply_bool_expr(
                 header_parts.push(format!("{} & {}", d1.1, d2.1));
                 filters.insert(date_key.to_owned(), SlotValue::Text(combined));
             } else {
-                apply_bool_expr(l, table, now, door, state, filters, header_parts)?;
+                apply_bool_expr(l, user_text, table, now, door, state, filters, header_parts)?;
             }
         }
         BoolExpr::During(t) => {
@@ -2636,8 +2673,7 @@ fn apply_bool_expr(
                 }
                 return Ok(());
             }
-            let _ = op;
-            let key = match (table.kind_id.as_str(), column.as_str()) {
+            let base_key = match (table.kind_id.as_str(), column.as_str()) {
                 (_, "flow") => "flow",
                 ("person", "reconnect") => "due_reconnect",
                 ("transaction", "posted_on") => "posted",
@@ -2645,6 +2681,18 @@ fn apply_bool_expr(
                 ("task", "due") => "due",
                 (_, other) => other,
             };
+            let filter_key = match op {
+                CmpOp::Eq => base_key.to_owned(),
+                CmpOp::Ne => format!("{base_key}_not"),
+                CmpOp::Lt => format!("{base_key}_before"),
+                CmpOp::Le => format!("{base_key}_through"),
+                CmpOp::Gt => format!("{base_key}_after"),
+                CmpOp::Ge => format!("{base_key}_from"),
+            };
+            let is_money_col = matches!(
+                (table.kind_id.as_str(), column.as_str()),
+                ("transaction", "amount") | ("budget", "limit")
+            );
             let slot_val = match value {
                 PredValue::Str(s) => {
                     let mapped = if column == "flow" {
@@ -2660,11 +2708,19 @@ fn apply_bool_expr(
                         c.name == *column && matches!(c.ty, crate::schema::ColType::Enum(_))
                     }) {
                         SlotValue::Enum(mapped.to_owned())
+                    } else if is_money_col {
+                        SlotValue::Text(normalize_money_filter(mapped, user_text))
                     } else {
                         SlotValue::Text(mapped.to_owned())
                     }
                 }
-                PredValue::Number(n) => SlotValue::Text(n.clone()),
+                PredValue::Number(n) => {
+                    if is_money_col {
+                        SlotValue::Text(normalize_money_filter(n, user_text))
+                    } else {
+                        SlotValue::Text(n.clone())
+                    }
+                }
                 PredValue::Bool(b) => SlotValue::Bool(*b),
                 PredValue::At(t) => {
                     let (val, _) = eval_temporal_filter(t, now)?;
@@ -2680,10 +2736,48 @@ fn apply_bool_expr(
                 }
                 PredValue::Ref(RefTarget::Step(_)) => SlotValue::Text(String::new()),
             };
-            filters.insert(key.to_owned(), slot_val);
+            filters.insert(filter_key, slot_val);
         }
     }
     Ok(())
+}
+
+fn clean_money_number(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let neg = trimmed.starts_with('-');
+    let mut num = String::new();
+    let mut seen_dot = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_digit() {
+            num.push(ch);
+        } else if ch == '.' && !seen_dot && !num.is_empty() {
+            num.push('.');
+            seen_dot = true;
+        } else if ch == ',' && !num.is_empty() && !seen_dot {
+            continue;
+        } else if !num.is_empty() {
+            break;
+        }
+    }
+    if neg && !num.is_empty() {
+        format!("-{num}")
+    } else {
+        num
+    }
+}
+
+fn normalize_money_filter(raw: &str, user_text: &str) -> String {
+    let num = clean_money_number(raw);
+    if num.is_empty() {
+        return raw.trim().to_owned();
+    }
+    if let Some(code) =
+        detect_explicit_currency(raw).or_else(|| detect_explicit_currency(user_text))
+    {
+        format!("{num} {code}")
+    } else {
+        num
+    }
 }
 
 fn extract_aggregate(cols: &[SelectItem]) -> (Option<String>, Option<String>) {
@@ -2814,6 +2908,12 @@ fn relax_empty_query(
     }
     let n = res.working_set.total_count;
     let label = kind_label(&query.kind, n);
+    if query.aggregate.as_deref() == Some("count") {
+        let range_label = kind_label(&query.kind, 0);
+        return Some(format!(
+            "0 {range_label} in that date range ({n} matching {label} across your vault overall)."
+        ));
+    }
     Some(format!(
         "None in that date range, though I found {n} matching {label} across your vault overall."
     ))
@@ -3148,6 +3248,34 @@ fn lower_do_step(
         "transaction.add" | "transaction.edit" | "budget.set"
     ) && let Some(SlotValue::Text(raw_amt)) = slots.remove("amount")
     {
+        let explicit_code =
+            detect_explicit_currency(&raw_amt).or_else(|| detect_explicit_currency(user_text));
+        if let Some(code) = explicit_code {
+            let accts = door.account_currencies();
+            if !accts.is_empty() {
+                if let Some((acct_id, _, _)) = accts
+                    .iter()
+                    .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
+                    .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
+                {
+                    if step.op == "transaction.add" && !slots.contains_key("account_id") {
+                        slots.insert(
+                            "account_id".to_owned(),
+                            SlotValue::Handle(Handle::Entity(acct_id.clone())),
+                        );
+                    }
+                } else {
+                    let mut existing: Vec<String> =
+                        accts.iter().map(|(_, c, _)| c.clone()).collect();
+                    existing.sort();
+                    existing.dedup();
+                    let have = existing.join("/");
+                    return Err(format!(
+                        "Your Money accounts use {have}, so I can't log an amount in {code}. Convert it to {have} or add a {code} account in Money first."
+                    ));
+                }
+            }
+        }
         let Some(mut minor) = parse_human_amount_to_minor(&raw_amt) else {
             return Err(format!("I couldn't parse the amount \"{raw_amt}\"."));
         };
@@ -3271,13 +3399,39 @@ fn resolve_ref_slot(
                 }
             }
 
-            let matching_title: Vec<EntityHandle> = cands
+            let matches_whole_words = |haystack: &str| {
+                let h_words: Vec<String> = haystack
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_lowercase)
+                    .collect();
+                let n_words: Vec<String> = surface
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_lowercase)
+                    .collect();
+                !n_words.is_empty()
+                    && h_words.len() >= n_words.len()
+                    && h_words
+                        .windows(n_words.len())
+                        .any(|w| w == n_words.as_slice())
+            };
+            let word_title: Vec<EntityHandle> = cands
                 .iter()
-                .filter(|c| c.exact || c.title.to_ascii_lowercase().contains(&surface_lower))
+                .filter(|c| c.exact || matches_whole_words(&c.title))
                 .cloned()
                 .collect();
-            if !matching_title.is_empty() {
-                cands = matching_title;
+            if !word_title.is_empty() {
+                cands = word_title;
+            } else {
+                let matching_title: Vec<EntityHandle> = cands
+                    .iter()
+                    .filter(|c| c.exact || c.title.to_ascii_lowercase().contains(&surface_lower))
+                    .cloned()
+                    .collect();
+                if !matching_title.is_empty() {
+                    cands = matching_title;
+                }
             }
 
             if matches!(op.split('.').next(), Some("flag" | "tag"))

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::lex::LexedTurn;
 use crate::manifest::{ActionCard, FieldType};
 use crate::schema::{AssistSchema, ColType, canonicalize_action_fields, supports_bulk_subquery};
-use crate::temporal::gbnf_temporal_rules;
+use crate::temporal::gbnf_temporal_rules_with_nums;
 
 #[must_use]
 pub fn compile_gbnf(
@@ -64,7 +64,7 @@ pub fn compile_gbnf(
         rules.push(format!("email-lit ::= {}", e_alts.join(" | ")));
     }
 
-    rules.push(gbnf_temporal_rules());
+    rules.push(gbnf_temporal_rules_with_nums(&lexed.numbers));
     rules.push(r#"sql-str ::= "'" [^'\n\r\\{}]+ "'""#.to_owned());
     rules.push(r#"str-list ::= "[" sql-str (", " sql-str)* "]""#.to_owned());
     if has_focus {
@@ -72,7 +72,7 @@ pub fn compile_gbnf(
     } else {
         rules.push(r#"ref-expr ::= "ref(" sql-str ")""#.to_owned());
     }
-    rules.push(r#"at-expr ::= "at(" temporal-lit ")""#.to_owned());
+    rules.push(r#"at-expr ::= "at(" at-temporal-lit ")""#.to_owned());
     rules.push(r#"bool-lit ::= "true" | "false""#.to_owned());
     rules.push(r#"cmp-eq ::= " = " | " != ""#.to_owned());
     rules.push(r#"cmp-ord ::= " = " | " != " | " < " | " <= " | " > " | " >= ""#.to_owned());

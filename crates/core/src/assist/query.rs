@@ -299,6 +299,65 @@ fn apply_reconnect_filter(
     Ok(())
 }
 
+fn default_money_currency(conn: &Connection) -> Option<String> {
+    let accounts = centraid_domain::read::door::run_on(
+        conn,
+        &centraid_domain::apps::money::ACCOUNTS,
+        &centraid_domain::read::Args::new(),
+    )
+    .ok()?
+    .rows;
+    accounts
+        .iter()
+        .find(|a| {
+            !a.account_type.eq_ignore_ascii_case("cash")
+                && !a.title.to_ascii_lowercase().contains("cash")
+        })
+        .or_else(|| accounts.first())
+        .map(|a| a.currency.clone())
+}
+
+fn apply_default_money_currency(conn: &Connection, kind: &ChatKind, pred: &mut Predicate) {
+    let has_money_missing_code = pred.fields.iter().any(|f| {
+        let base = f
+            .name
+            .strip_suffix("_before")
+            .or_else(|| f.name.strip_suffix("_through"))
+            .or_else(|| f.name.strip_suffix("_after"))
+            .or_else(|| f.name.strip_suffix("_from"))
+            .or_else(|| f.name.strip_suffix("_not"))
+            .unwrap_or(&f.name);
+        kind.fields
+            .iter()
+            .any(|cf| cf.name == base && cf.kind == "money")
+            && !f.value.trim().contains(' ')
+    });
+    if !has_money_missing_code {
+        return;
+    }
+    let Some(code) = default_money_currency(conn) else {
+        return;
+    };
+    for f in &mut pred.fields {
+        let base = f
+            .name
+            .strip_suffix("_before")
+            .or_else(|| f.name.strip_suffix("_through"))
+            .or_else(|| f.name.strip_suffix("_after"))
+            .or_else(|| f.name.strip_suffix("_from"))
+            .or_else(|| f.name.strip_suffix("_not"))
+            .unwrap_or(&f.name);
+        if kind
+            .fields
+            .iter()
+            .any(|cf| cf.name == base && cf.kind == "money")
+            && !f.value.trim().contains(' ')
+        {
+            f.value = format!("{} {code}", f.value.trim());
+        }
+    }
+}
+
 fn parse_sort(q: &ReadPlan) -> Option<compile::Sort> {
     q.sort.as_deref().and_then(|s| match s {
         "newest" => Some(compile::Sort::NewestFirst),
@@ -384,6 +443,7 @@ fn eval_binding_tx(
     let (mut pred, _base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
+    apply_default_money_currency(conn, kind, &mut pred);
     let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
     let metric_unit = metric_unit_for(&pred);
     let is_outflow = is_outflow_pred(kind, &pred);
@@ -1020,6 +1080,7 @@ fn query_rows(
     let (mut pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
+    apply_default_money_currency(conn, kind, &mut pred);
     if kind.id == "event"
         && q.sort.as_deref() == Some("upcoming")
         && !pred.fields.iter().any(|f| f.name == "upcoming")
@@ -1137,6 +1198,50 @@ fn query_rows(
             }
             let summary = if lines.is_empty() {
                 "No matching amounts.".to_owned()
+            } else {
+                lines.join("\n")
+            };
+            let mut current = base.cloned().unwrap_or(set);
+            current.total_count = total;
+            return Ok(QueryResult {
+                working_set: current,
+                cards: Vec::new(),
+                has_more: false,
+                next_page_count: None,
+                summary: Some(summary),
+            });
+        }
+        if let Some(group_col) = q.group_by.as_deref()
+            && group_col == "day"
+            && kind.id == "event"
+            && op == "count"
+        {
+            let ascending = matches!(
+                q.sort.as_deref(),
+                Some("count_asc" | "value_asc" | "oldest")
+            );
+            let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
+            let compiled = matched
+                .grouped_event_count(ascending, lim)
+                .map_err(|e| e.0)?;
+            let mut stmt = conn
+                .prepare_cached(&compiled.sql)
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(values(&compiled.binds)), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let said = super::said::Said::new(tz, twelve, now_ms);
+            let mut lines = Vec::new();
+            for row in rows {
+                let (day, cnt) = row.map_err(|e| e.to_string())?;
+                let day_display = said.as_ref().and_then(|s| s.day_label(&day)).unwrap_or(day);
+                let unit = if cnt == 1 { "event" } else { "events" };
+                lines.push(format!("{day_display}: {cnt} {unit}"));
+            }
+            let summary = if lines.is_empty() {
+                "No events found.".to_owned()
             } else {
                 lines.join("\n")
             };

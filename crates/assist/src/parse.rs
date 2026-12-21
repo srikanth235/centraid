@@ -83,6 +83,30 @@ pub(crate) fn calculation(text: &str) -> Option<EvalExpr> {
             right: Box::new(EvalExpr::Number(w)),
         });
     }
+    if let Some((part_raw, whole_raw)) = ["what percent is ", "what percentage is ", "what % is "]
+        .iter()
+        .find_map(|p| question.strip_prefix(p))
+        .and_then(|rest| rest.split_once(" of "))
+        .or_else(|| {
+            question
+                .split_once(" is what percent of ")
+                .or_else(|| question.split_once(" is what percentage of "))
+                .or_else(|| question.split_once(" is what % of "))
+        })
+    {
+        let part = parse_clean_calc_number(part_raw)?;
+        let whole = parse_clean_calc_number(whole_raw)?;
+        if whole.parse::<f64>().ok().is_some_and(|w| w != 0.0) {
+            return Some(EvalExpr::InUnit {
+                expr: Box::new(EvalExpr::Binary {
+                    op: ArithOp::Div,
+                    left: Box::new(EvalExpr::Number(part)),
+                    right: Box::new(EvalExpr::Number(whole)),
+                }),
+                unit: DimUnit::Percent,
+            });
+        }
+    }
     if !body.contains(['÷', '−'])
         && !expression.contains(['+', '*'])
         && !expression.contains(" - ")
@@ -177,21 +201,8 @@ fn parse_direct_split(question: &str) -> Option<EvalExpr> {
     None
 }
 
-fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
-    let body = ["convert ", "what is ", "what's ", "how much is "]
-        .iter()
-        .find_map(|prefix| question.strip_prefix(prefix))
-        .unwrap_or(question)
-        .trim();
-    let (lhs, rhs_raw) = body
-        .split_once(" to ")
-        .or_else(|| body.split_once(" into "))
-        .or_else(|| body.split_once(" in "))?;
-    let to_unit = DimUnit::parse(rhs_raw.trim())?;
-    if to_unit == DimUnit::Percent {
-        return None;
-    }
-    let lhs = lhs.trim();
+fn parse_unit_quantity(raw: &str) -> Option<(String, DimUnit)> {
+    let lhs = raw.trim();
     let mut num_end = 0usize;
     for (idx, ch) in lhs.char_indices() {
         if ch.is_ascii_digit() || ch == '.' || (idx == 0 && ch == '-') {
@@ -215,9 +226,45 @@ fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
     if from_unit == DimUnit::Percent {
         return None;
     }
+    Some((num_str.to_owned(), from_unit))
+}
+
+fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
+    if let Some(rest) = question.strip_prefix("how many ")
+        && let Some((to_raw, rhs_raw)) = rest
+            .split_once(" are there in ")
+            .or_else(|| rest.split_once(" are in "))
+            .or_else(|| rest.split_once(" is in "))
+            .or_else(|| rest.split_once(" in "))
+        && let Some(to_unit) = DimUnit::parse(to_raw.trim())
+        && to_unit != DimUnit::Percent
+        && let Some((num_str, from_unit)) = parse_unit_quantity(rhs_raw)
+    {
+        return Some(EvalExpr::InUnit {
+            expr: Box::new(EvalExpr::WithUnit {
+                value: num_str,
+                unit: from_unit,
+            }),
+            unit: to_unit,
+        });
+    }
+    let body = ["convert ", "what is ", "what's ", "how much is "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .unwrap_or(question)
+        .trim();
+    let (lhs, rhs_raw) = body
+        .split_once(" to ")
+        .or_else(|| body.split_once(" into "))
+        .or_else(|| body.split_once(" in "))?;
+    let to_unit = DimUnit::parse(rhs_raw.trim())?;
+    if to_unit == DimUnit::Percent {
+        return None;
+    }
+    let (num_str, from_unit) = parse_unit_quantity(lhs)?;
     Some(EvalExpr::InUnit {
         expr: Box::new(EvalExpr::WithUnit {
-            value: num_str.to_owned(),
+            value: num_str,
             unit: from_unit,
         }),
         unit: to_unit,

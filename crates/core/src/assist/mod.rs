@@ -2171,4 +2171,185 @@ mod tests {
             other => panic!("unexpected: {other:?}"),
         }
     }
+
+    #[test]
+    fn grouped_event_counts_and_money_currency_queries_run_end_to_end() {
+        use centraid_assist::model::{
+            CancelFlag, GenerateOutput, GenerateRequest, Model, ModelError,
+        };
+
+        struct ScriptedIr(String);
+        impl Model for ScriptedIr {
+            fn has_vision(&self) -> bool {
+                false
+            }
+            fn has_adapter(&self) -> bool {
+                true
+            }
+            fn generate(
+                &self,
+                _req: &GenerateRequest,
+                _: &mut dyn FnMut(&str),
+            ) -> std::result::Result<GenerateOutput, ModelError> {
+                Ok(GenerateOutput {
+                    text: self.0.clone(),
+                    decision_prob: Some(1.0),
+                    tokens_generated: 4,
+                })
+            }
+        }
+
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        for (title, starts, ends) in [
+            ("Event A", "2024-05-10T09:00", "2024-05-10T10:00"),
+            ("Event B", "2024-05-10T11:00", "2024-05-10T12:00"),
+            ("Event C", "2024-05-11T09:00", "2024-05-11T10:00"),
+        ] {
+            let calls = vec![ActCall {
+                op: "event.propose".to_owned(),
+                slots: BTreeMap::from([
+                    ("title".to_owned(), SlotValue::Text(title.to_owned())),
+                    ("starts".to_owned(), SlotValue::Text(starts.to_owned())),
+                    ("ends".to_owned(), SlotValue::Text(ends.to_owned())),
+                ]),
+            }];
+            let p = door.dry_run_savepoint(&calls, "UTC").unwrap();
+            door.commit_pending(&p.proposal, "UTC").unwrap();
+        }
+        let hdfc = handle
+            .command(
+                "account.add",
+                &serde_json::json!({ "title": "HDFC", "type": "checking", "currency": "INR" }),
+                "seed-hdfc",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": hdfc,
+                    "amount_minor": -50000,
+                    "posted_on": "2026-12-18",
+                    "title": "Coffee House"
+                }),
+                "seed-coffee-txn",
+            )
+            .unwrap();
+
+        let engine = TurnEngine::compiled();
+
+        let grouped_out = engine
+            .run_turn(
+                &ScriptedIr(format!(
+                    "{} GROUP BY day",
+                    centraid_domain::chat_dialect::select_cols("day, count(*)", "events")
+                )),
+                &door,
+                &mut SessionState::default(),
+                "which day has the most events",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        match grouped_out {
+            TurnOutcome::Answered { text, .. } => {
+                let event_lines: Vec<&str> = text.lines().filter(|l| l.contains(": ")).collect();
+                assert_eq!(event_lines.len(), 2, "{text}");
+                assert!(
+                    event_lines[0].contains("Fri 10 May 2024: 2 events"),
+                    "{text}"
+                );
+                assert!(
+                    event_lines[1].contains("Sat 11 May 2024: 1 event"),
+                    "{text}"
+                );
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let bare_over_out = engine
+            .run_turn(
+                &ScriptedIr(centraid_domain::chat_dialect::select_where(
+                    "*",
+                    "transactions",
+                    "amount > 200",
+                )),
+                &door,
+                &mut SessionState::default(),
+                "show transactions over 200",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        match bare_over_out {
+            TurnOutcome::Answered { text, cards, .. } => {
+                assert_eq!(cards.len(), 1, "{text}");
+                assert_eq!(cards[0].title, "Coffee House");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let usd_over_out = engine
+            .run_turn(
+                &ScriptedIr(centraid_domain::chat_dialect::select_where(
+                    "*",
+                    "transactions",
+                    "amount > '200 USD'",
+                )),
+                &door,
+                &mut SessionState::default(),
+                "show transactions over 200 dollars",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        match usd_over_out {
+            TurnOutcome::Answered { text, cards, .. } => {
+                assert!(cards.is_empty(), "{cards:?}");
+                assert!(
+                    text.contains("Nothing in your vault answers that."),
+                    "{text}"
+                );
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let usd_write_out = engine
+            .run_turn(
+                &ScriptedIr(
+                    "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))"
+                        .to_owned(),
+                ),
+                &door,
+                &mut SessionState::default(),
+                "log 18 dollars for lunch today",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        match usd_write_out {
+            TurnOutcome::Answered { text, pending, .. } => {
+                assert!(pending.is_none(), "must refuse USD write on INR-only vault");
+                assert!(text.contains("INR") && text.contains("USD"), "{text}");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
 }

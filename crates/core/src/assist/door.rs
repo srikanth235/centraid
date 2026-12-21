@@ -1217,6 +1217,31 @@ impl VaultDoor for CoreDoor {
         .flatten()
     }
 
+    fn account_currencies(&self) -> Vec<(String, String, bool)> {
+        self.with(|v| {
+            v.read(|conn| {
+                Ok(centraid_domain::read::door::run_on(
+                    conn,
+                    &centraid_domain::apps::money::ACCOUNTS,
+                    &centraid_domain::read::Args::new(),
+                )
+                .map(|page| {
+                    page.rows
+                        .into_iter()
+                        .map(|a| {
+                            let is_cash = a.account_type.eq_ignore_ascii_case("cash")
+                                || a.title.to_ascii_lowercase().contains("cash");
+                            (a.id, a.currency, is_cash)
+                        })
+                        .collect()
+                })
+                .map_err(|e| e.to_string()))
+            })
+            .map_err(|e| e.to_string())?
+        })
+        .unwrap_or_default()
+    }
+
     fn trashed_match(&self, kind: &str, query: &str) -> Option<String> {
         self.with(|v| {
             v.read(|conn| Ok(super::query::trashed_match(conn, kind, query)))

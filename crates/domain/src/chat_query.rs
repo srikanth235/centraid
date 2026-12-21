@@ -685,6 +685,10 @@ fn predicate_sql(
             (stem, Some('L'))
         } else if let Some(stem) = name.strip_suffix("_after") {
             (stem, Some('>'))
+        } else if let Some(stem) = name.strip_suffix("_from") {
+            (stem, Some('G'))
+        } else if let Some(stem) = name.strip_suffix("_not") {
+            (stem, Some('!'))
         } else {
             (name.as_str(), None)
         };
@@ -714,6 +718,8 @@ fn predicate_sql(
                     Some('<') => clauses.push(format!("({expr}<{lo_b})")),
                     Some('L') => clauses.push(format!("({expr}<{hi_b})")),
                     Some('>') => clauses.push(format!("({expr}>={hi_b})")),
+                    Some('G') => clauses.push(format!("({expr}>={lo_b})")),
+                    Some('!') => clauses.push(format!("({expr}<{lo_b} OR {expr}>={hi_b})")),
                     _ => clauses.push(format!("({expr}>={lo_b} AND {expr}<{hi_b})")),
                 }
             } else if f.ty == "temporal" {
@@ -747,6 +753,15 @@ fn predicate_sql(
                                 let lo_env = bind(
                                     values,
                                     Bind::Text(format_wall_day(add_wall_days(hi_wall, -1))),
+                                );
+                                clauses.push(format!("(t.starts>={lo_env})"));
+                            }
+                        }
+                        Some('G') => {
+                            if let Some(lo_wall) = parse_wall_iso(&lo_day) {
+                                let lo_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(lo_wall, -1))),
                                 );
                                 clauses.push(format!("(t.starts>={lo_env})"));
                             }
@@ -802,6 +817,8 @@ fn predicate_sql(
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<{s_b}))")),
                             Some('L') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<={e_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>{e_b}))")),
+                            Some('G') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>={s_b}))")),
+                            Some('!') => clauses.push(format!("(({timing}='zoned' AND (unixepoch({expr},'subsec')*1000<{lo_b} OR unixepoch({expr},'subsec')*1000>={hi_b})) OR ({timing}!='zoned' AND (substr({expr},1,10)<{s_b} OR substr({expr},1,10)>{e_b})))")),
                             _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>={s_b} AND substr({expr},1,10)<={e_b}))")),
                         }
                     }
@@ -812,6 +829,8 @@ fn predicate_sql(
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<{m_b}))")),
                             Some('L') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<={m_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})>{m_b}))")),
+                            Some('G') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})>={m_b}))")),
+                            Some('!') => clauses.push(format!("(({timing}='zoned' AND (unixepoch({expr},'subsec')*1000<{lo_b} OR unixepoch({expr},'subsec')*1000>={hi_b})) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})!={m_b}))")),
                             _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})={m_b}))")),
                         }
                     }
@@ -843,6 +862,8 @@ fn predicate_sql(
                             Some('<') => clauses.push(format!("({expr}<{lo_s})")),
                             Some('L') => clauses.push(format!("({expr}<{hi_s})")),
                             Some('>') => clauses.push(format!("({expr}>={hi_s})")),
+                            Some('G') => clauses.push(format!("({expr}>={lo_s})")),
+                            Some('!') => clauses.push(format!("({expr}<{lo_s} OR {expr}>={hi_s})")),
                             _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
                         }
                     }
@@ -853,6 +874,8 @@ fn predicate_sql(
                             Some('<') => clauses.push(format!("({expr}<{lo_s})")),
                             Some('L') => clauses.push(format!("({expr}<{hi_s})")),
                             Some('>') => clauses.push(format!("({expr}>={hi_s})")),
+                            Some('G') => clauses.push(format!("({expr}>={lo_s})")),
+                            Some('!') => clauses.push(format!("({expr}<{lo_s} OR {expr}>={hi_s})")),
                             _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
                         }
                     }
@@ -865,6 +888,8 @@ fn predicate_sql(
                             Some('<') => "<",
                             Some('L') => "<=",
                             Some('>') => ">",
+                            Some('G') => ">=",
+                            Some('!') => "!=",
                             _ => "=",
                         };
                         if kind.id == "budget" && text_prefix_len == 7 {
@@ -926,12 +951,22 @@ fn predicate_sql(
         let p = bind(values, arg);
         let op = match cmp {
             Some('<') => "<",
+            Some('L') => "<=",
             Some('>') => ">",
+            Some('G') => ">=",
+            Some('!') => "!=",
             _ => "=",
         };
         let cond = match f.ty {
-            "text" => format!("instr(lower({expr}),lower({p}))>0"),
+            "text" => {
+                if op == "!=" {
+                    format!("instr(lower({expr}),lower({p}))=0")
+                } else {
+                    format!("instr(lower({expr}),lower({p}))>0")
+                }
+            }
             "date" if mapped.len() == 10 => format!("substr({expr},1,10){op}{p}"),
+            "money" if !mapped.trim_start().starts_with('-') => format!("abs({expr}){op}{p}"),
             _ => format!("({expr}){op}{p}"),
         };
         clauses.push(cond);
@@ -1154,6 +1189,21 @@ impl Matched {
         Ok(Compiled {
             sql: format!(
                 "SELECT {key_expr} AS grp, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY grp, cur ORDER BY total {dir}, grp ASC LIMIT {lim}",
+                self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
+    pub fn grouped_event_count(&self, ascending: bool, limit: usize) -> Result<Compiled> {
+        if self.kind.id != "event" {
+            return Err("Daily event counts are only supported for events.".into());
+        }
+        let lim = limit.clamp(1, 50);
+        let dir = if ascending { "ASC" } else { "DESC" };
+        Ok(Compiled {
+            sql: format!(
+                "SELECT substr(t.starts, 1, 10) AS grp, COUNT(*) AS cnt {} GROUP BY grp ORDER BY cnt {dir}, grp ASC LIMIT {lim}",
                 self.from
             ),
             binds: self.binds.clone(),
@@ -1534,5 +1584,44 @@ mod tests {
         let up_page = upcoming.page(None, Sort::OldestFirst, 6).unwrap();
         assert!(up_page.sql.contains("t.status!='cancelled'"));
         assert!(up_page.sql.contains("ORDER BY t.starts ASC"));
+    }
+
+    #[test]
+    fn money_magnitude_and_grouped_event_count_compile_cleanly() {
+        let txn = matched(&Predicate {
+            kind: "transaction".into(),
+            fields: vec![Filter {
+                name: "amount_after".into(),
+                value: "200 USD".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let txn_page = txn.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(
+            txn_page.sql.contains("abs(t.amount_minor)>"),
+            "{}",
+            txn_page.sql
+        );
+        assert!(txn_page.binds.contains(&Bind::Text("USD".into())));
+        assert!(txn_page.binds.contains(&Bind::Int(20000)));
+
+        let events = matched(&Predicate {
+            kind: "event".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let grouped = events.grouped_event_count(false, 10).unwrap();
+        assert!(
+            grouped.sql.contains("substr(t.starts, 1, 10) AS grp"),
+            "{}",
+            grouped.sql
+        );
+        assert!(
+            grouped.sql.contains("GROUP BY grp ORDER BY cnt DESC"),
+            "{}",
+            grouped.sql
+        );
     }
 }

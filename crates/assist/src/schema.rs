@@ -230,6 +230,9 @@ fn table_from_kind(kind: &ChatKind) -> TableDef {
         col
     });
 
+    if kind.id == "event" {
+        push_col("day".to_owned(), ColType::Text, None);
+    }
     if kind.id == "transaction" {
         push_col("flow".to_owned(), ColType::Enum(FLOW_VALUES), None);
         push_col("month".to_owned(), ColType::Text, None);

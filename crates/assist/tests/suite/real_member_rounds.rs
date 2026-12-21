@@ -2474,3 +2474,482 @@ fn round10_regressions() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
+    let schema = AssistSchema::compiled();
+    assert!(
+        schema
+            .table("events")
+            .unwrap()
+            .columns
+            .iter()
+            .any(|c| c.name == "day"),
+        "events schema should expose virtual `day` column for per-day grouping"
+    );
+
+    let gbnf_jan = compile_gbnf(
+        schema,
+        &LexedTurn::extract("how many calendar events do I have in January", &[], None),
+        &[],
+        false,
+    );
+    assert!(!gbnf_jan.contains("[1-9] [0-9]? [0-9]?"), "{gbnf_jan}");
+    assert!(
+        !gbnf_jan.contains("temporal-rolling"),
+        "no 1..999 number means temporal-rolling must be omitted"
+    );
+
+    let gbnf_2018 = compile_gbnf(
+        schema,
+        &LexedTurn::extract("who won the world cup in 2018", &[], None),
+        &[],
+        false,
+    );
+    assert!(!gbnf_2018.contains("temporal-rolling"), "{gbnf_2018}");
+    assert!(!gbnf_2018.contains("\"201\""), "{gbnf_2018}");
+
+    let gbnf_3days = compile_gbnf(
+        schema,
+        &LexedTurn::extract("push dentist out by 3 days", &[], None),
+        &[],
+        false,
+    );
+    assert!(
+        gbnf_3days.contains("temporal-num ::= \"3\""),
+        "{gbnf_3days}"
+    );
+    assert!(!gbnf_3days.contains("[1-9] [0-9]? [0-9]?"), "{gbnf_3days}");
+
+    let lexed_dollars = LexedTurn::extract("show transactions over 200 dollars", &[], None);
+    assert!(
+        lexed_dollars.money.contains(&"200 USD".to_owned()),
+        "{lexed_dollars:?}"
+    );
+    let gbnf_dollars = compile_gbnf(schema, &lexed_dollars, &[], false);
+    assert!(gbnf_dollars.contains("'200 USD'"), "{gbnf_dollars}");
+
+    let engine = TurnEngine::compiled();
+    let door = Round5Door::new();
+
+    for (prompt, expected) in [
+        ("how many hours in 3 weeks", "504 hr"),
+        ("what percent is 45 of 180", "25%"),
+        ("how many days between Jan 1 and Feb 14", "44 days"),
+    ] {
+        let mut st = SessionState::default();
+        let out = engine
+            .run_turn(
+                &ScriptedModel::stmt("CHAT()"),
+                &door,
+                &mut st,
+                prompt,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        match out {
+            TurnOutcome::Answered { text, .. } => {
+                assert!(text.contains(expected), "{prompt}: {text}")
+            }
+            other => panic!("{prompt}: {other:?}"),
+        }
+        assert_eq!(
+            st.last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("calculation"),
+            "{prompt}"
+        );
+    }
+
+    let mut st_low = SessionState::default();
+    let out_low = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                select_where("*", "events", "during('today')"),
+                0.41,
+                Some(select_where("*", "events", "during('tomorrow')")),
+            ),
+            &door,
+            &mut st_low,
+            "who won the world cup in 2018",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_low {
+        TurnOutcome::Answered {
+            text, chips, cards, ..
+        } => {
+            assert!(cards.is_empty(), "{cards:?}");
+            assert!(!text.contains("Found "), "{text}");
+            assert_eq!(chips.len(), 2, "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(door.queries.lock().unwrap().is_empty());
+
+    struct RelaxCountDoor;
+    impl VaultDoor for RelaxCountDoor {
+        fn dry_run_savepoint(
+            &self,
+            _calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            unreachable!()
+        }
+        fn commit_pending(&self, _p: &ProposalLike, _tz: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+            let total_count = if query.filters.contains_key("due") {
+                0
+            } else {
+                2
+            };
+            Ok(QueryResult {
+                working_set: WorkingSet {
+                    handle: String::new(),
+                    kind: query.kind.clone(),
+                    predicate: String::new(),
+                    sort: String::new(),
+                    total_count,
+                    cursor: None,
+                    entity_ids: Vec::new(),
+                },
+                cards: Vec::new(),
+                has_more: false,
+                next_page_count: None,
+                summary: Some(format!("{total_count} tasks")),
+            })
+        }
+        fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-21T10:00:00Z".to_owned())
+        }
+    }
+    let mut st_cnt = SessionState::default();
+    let out_cnt = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("count(*)", "tasks", "during('this week')")),
+            &RelaxCountDoor,
+            &mut st_cnt,
+            "how many tasks did I finish this week",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_cnt {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(
+                text.contains(
+                    "0 tasks in that date range (2 matching tasks across your vault overall)."
+                ),
+                "{text}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_cap = SessionState::default();
+    let out_cap = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &door,
+            &mut st_cap,
+            "what can you do",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_cap {
+        TurnOutcome::Answered { text, .. } => {
+            for app in ["Calendar", "Reminders", "Notes", "Money", "Health"] {
+                assert!(text.contains(app), "missing {app} in {text}");
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+
+    struct ChatBulletModel;
+    impl Model for ChatBulletModel {
+        fn has_vision(&self) -> bool {
+            false
+        }
+        fn has_adapter(&self) -> bool {
+            true
+        }
+        fn generate(
+            &self,
+            req: &GenerateRequest,
+            on_token: &mut dyn FnMut(&str),
+        ) -> Result<GenerateOutput, ModelError> {
+            let text = if req.lora_mode == LoraMode::On {
+                "CHAT()".to_owned()
+            } else {
+                "Compound interest grows on interest.\n-\n*\n1.\nSecond point.".to_owned()
+            };
+            on_token(&text);
+            Ok(GenerateOutput {
+                text,
+                tokens_generated: 4,
+                decision_prob: Some(1.0),
+            })
+        }
+    }
+    let mut st_bullet = SessionState::default();
+    let out_bullet = engine
+        .run_turn(
+            &ChatBulletModel,
+            &door,
+            &mut st_bullet,
+            "explain compound interest simply",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_bullet {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(
+                !text.lines().any(|l| matches!(l.trim(), "-" | "*" | "1.")),
+                "{text}"
+            );
+            assert!(text.contains("Second point."), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    struct CurrencyWriteDoor {
+        accounts: Vec<(String, String, bool)>,
+        hits: Vec<CeixHit>,
+    }
+    impl VaultDoor for CurrencyWriteDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Ok(SavepointPreview {
+                proposal: ProposalLike {
+                    id: "p_write".to_owned(),
+                    op: calls[0].op.clone(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["Ready".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["Ready".to_owned()],
+            })
+        }
+        fn commit_pending(&self, _p: &ProposalLike, _tz: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+            Ok(QueryResult {
+                working_set: WorkingSet {
+                    handle: String::new(),
+                    kind: query.kind.clone(),
+                    predicate: String::new(),
+                    sort: String::new(),
+                    total_count: 0,
+                    cursor: None,
+                    entity_ids: Vec::new(),
+                },
+                cards: Vec::new(),
+                has_more: false,
+                next_page_count: None,
+                summary: None,
+            })
+        }
+        fn resolve_mention(
+            &self,
+            _surface: &str,
+            allowed_kinds: &[&str],
+            _state: &SessionState,
+        ) -> Vec<CeixHit> {
+            self.hits
+                .iter()
+                .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+                .cloned()
+                .collect()
+        }
+        fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-21T10:00:00Z".to_owned())
+        }
+        fn account_currencies(&self) -> Vec<(String, String, bool)> {
+            self.accounts.clone()
+        }
+    }
+
+    let inr_only = CurrencyWriteDoor {
+        accounts: vec![("acc_inr".to_owned(), "INR".to_owned(), false)],
+        hits: vec![
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t_adapter".to_owned(),
+                title: "Adapter".to_owned(),
+                exact: false,
+            },
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t_ada".to_owned(),
+                title: "Buy a birthday card for Ada".to_owned(),
+                exact: false,
+            },
+        ],
+    };
+    let mut st_usd = SessionState::default();
+    let out_usd = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))",
+            ),
+            &inr_only,
+            &mut st_usd,
+            "log 18 dollars for lunch today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_usd {
+        TurnOutcome::Answered { text, pending, .. } => {
+            assert!(pending.is_none(), "must refuse missing USD account");
+            assert!(text.contains("INR") && text.contains("USD"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let with_usd = CurrencyWriteDoor {
+        accounts: vec![
+            ("acc_inr".to_owned(), "INR".to_owned(), false),
+            ("acc_usd".to_owned(), "USD".to_owned(), false),
+        ],
+        hits: Vec::new(),
+    };
+    let mut st_usd_ok = SessionState::default();
+    let out_usd_ok = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))",
+            ),
+            &with_usd,
+            &mut st_usd_ok,
+            "log 18 dollars for lunch today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_usd_ok {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("account_id"),
+                Some(&SlotValue::Handle(centraid_assist::exec::Handle::Entity(
+                    "acc_usd".to_owned()
+                )))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_word = SessionState::default();
+    let out_word = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(task.complete(id=ref('Ada')))"),
+            &inr_only,
+            &mut st_word,
+            "mark buy gift for ada as done",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_word {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert!(
+                p.ready,
+                "whole-word Ada match should bypass Adapter substring"
+            );
+            assert_eq!(
+                p.calls[0].slots.get("id"),
+                Some(&SlotValue::Handle(centraid_assist::exec::Handle::Entity(
+                    "t_ada".to_owned()
+                )))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let amb_door = CurrencyWriteDoor {
+        accounts: Vec::new(),
+        hits: vec![
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t1".to_owned(),
+                title: "Call Ada".to_owned(),
+                exact: false,
+            },
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t2".to_owned(),
+                title: "Email Ada".to_owned(),
+                exact: false,
+            },
+        ],
+    };
+    let mut st_amb = SessionState::default();
+    let out_amb = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(task.complete(id=ref('Ada')))"),
+            &amb_door,
+            &mut st_amb,
+            "mark ada task as done",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_amb {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(
+                text.contains("Which reminder matching \"Ada\" did you mean?"),
+                "{text}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}

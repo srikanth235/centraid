@@ -308,7 +308,19 @@ fn ambiguous_prompt_and_options(
                 }
             })
             .collect();
-        (format!("Which {} did you mean?", group.surface), opts)
+        let uniform_kind = cands
+            .first()
+            .map(|c| c.kind.as_str())
+            .filter(|k| !k.is_empty() && cands.iter().all(|o| o.kind == *k));
+        let question = match uniform_kind {
+            Some(k) => format!(
+                "Which {} matching \"{}\" did you mean?",
+                human_kind_label(k).to_ascii_lowercase(),
+                group.surface
+            ),
+            None => format!("Which {} did you mean?", group.surface),
+        };
+        (question, opts)
     } else {
         (slot_prompt(kind, field_name).to_owned(), Vec::new())
     }

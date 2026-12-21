@@ -50,7 +50,9 @@ fn extract_from_text(
     phones: &mut BTreeSet<String>,
     emails: &mut BTreeSet<String>,
 ) {
-    for raw_tok in text.split_whitespace() {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let mut prev_num: Option<String> = None;
+    for raw_tok in tokens {
         let tok = raw_tok.trim_matches(|c: char| {
             matches!(
                 c,
@@ -58,6 +60,7 @@ fn extract_from_text(
             )
         });
         if tok.is_empty() {
+            prev_num = None;
             continue;
         }
         if let Some((sym, code)) = leading_currency(tok) {
@@ -66,8 +69,25 @@ fn extract_from_text(
                 nums.insert(num_part.clone());
                 money.insert(format!("{sym}{num_part}"));
                 money.insert(format!("{num_part} {code}"));
+                prev_num = Some(num_part);
+                continue;
             }
+            prev_num = None;
             continue;
+        }
+        if let Some(ref num) = prev_num
+            && let Some((sym, code)) = currency_word(tok)
+        {
+            money.insert(format!("{sym}{num}"));
+            money.insert(format!("{num} {code}"));
+            prev_num = None;
+            continue;
+        }
+        let plain_candidate = tok.replace(',', "");
+        if is_plain_number(&plain_candidate) {
+            prev_num = Some(plain_candidate);
+        } else {
+            prev_num = None;
         }
         if let Some(at_pos) = tok.find('@')
             && at_pos > 0
@@ -110,6 +130,51 @@ fn extract_from_text(
             nums.insert(n.to_owned());
             money.insert(n.to_owned());
         }
+    }
+}
+
+pub(crate) fn detect_explicit_currency(text: &str) -> Option<&'static str> {
+    let tokens: Vec<&str> = text
+        .split_whitespace()
+        .map(|t| {
+            t.trim_matches(|c: char| {
+                matches!(
+                    c,
+                    ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']' | '\'' | '"'
+                )
+            })
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+    for (idx, tok) in tokens.iter().enumerate() {
+        if let Some((sym, code)) = leading_currency(tok)
+            && is_plain_number(&tok[sym.len()..].replace(',', ""))
+        {
+            return Some(code);
+        }
+        if let Some((_, code)) = currency_word(tok) {
+            let prev_is_num = idx
+                .checked_sub(1)
+                .is_some_and(|p| is_plain_number(&tokens[p].replace(',', "")));
+            let next_is_num = tokens
+                .get(idx + 1)
+                .is_some_and(|n| is_plain_number(&n.replace(',', "")));
+            if prev_is_num || next_is_num {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+fn currency_word(tok: &str) -> Option<(&'static str, &'static str)> {
+    match tok.to_ascii_lowercase().as_str() {
+        "dollar" | "dollars" | "usd" => Some(("$", "USD")),
+        "rupee" | "rupees" | "inr" | "rs" => Some(("₹", "INR")),
+        "euro" | "euros" | "eur" => Some(("€", "EUR")),
+        "pound" | "pounds" | "gbp" => Some(("£", "GBP")),
+        "yen" | "jpy" => Some(("¥", "JPY")),
+        _ => None,
     }
 }
 

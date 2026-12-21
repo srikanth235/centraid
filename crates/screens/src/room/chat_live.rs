@@ -1244,6 +1244,18 @@ impl AssistChatState {
                 if !is_newest && chip.kind() != wire::AssistChipKind::OpenRoute {
                     continue;
                 }
+                if chip.kind() == wire::AssistChipKind::ResolveSlot
+                    && turn.change.as_ref().is_some_and(|ch| {
+                        ch.state == ChangeState::Proposed
+                            && ch.pending.fields.iter().any(|f| {
+                                f.options
+                                    .iter()
+                                    .any(|o| o.value == chip.payload || o.label == chip.label)
+                            })
+                    })
+                {
+                    continue;
+                }
                 let handler = match chip.kind() {
                     wire::AssistChipKind::OpenRoute => assist_route_to_room_key(&chip.payload)
                         .map_or_else(
@@ -3555,5 +3567,71 @@ mod tests {
             state.live_turns[1].change.as_ref().unwrap().state,
             ChangeState::Proposed
         );
+    }
+
+    #[test]
+    fn proposed_choice_card_does_not_duplicate_resolve_slot_chips() {
+        let mut pending = incomplete_pending();
+        pending.fields = vec![wire::AssistProposalField {
+            name: "id".into(),
+            label: "Item".into(),
+            ambiguous: true,
+            question: "Which reminder matching \"Ada\" did you mean?".into(),
+            options: vec![
+                wire::AssistProposalOption {
+                    id: "opt1".into(),
+                    label: "Call Ada".into(),
+                    value: "0:id=entity:t1".into(),
+                },
+                wire::AssistProposalOption {
+                    id: "opt2".into(),
+                    label: "Email Ada".into(),
+                    value: "0:id=entity:t2".into(),
+                },
+            ],
+            ..Default::default()
+        }];
+        let turn = LiveTurn {
+            turn_id: 7,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "mark ada done".into(),
+            attachments: Vec::new(),
+            text: "Which reminder matching \"Ada\" did you mean?".into(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Answered,
+            answer: Some(wire::AssistAnswer {
+                chips: vec![
+                    wire::AssistChip {
+                        id: "opt1".into(),
+                        label: "Call Ada".into(),
+                        kind: wire::AssistChipKind::ResolveSlot as i32,
+                        payload: "0:id=entity:t1".into(),
+                    },
+                    wire::AssistChip {
+                        id: "opt2".into(),
+                        label: "Email Ada".into(),
+                        kind: wire::AssistChipKind::ResolveSlot as i32,
+                        payload: "0:id=entity:t2".into(),
+                    },
+                ],
+                ..Default::default()
+            }),
+            cards: Vec::new(),
+            change: Some(proposed(pending)),
+        };
+        let state = AssistChatState {
+            session_id: Some(1),
+            live_turns: vec![turn],
+            ..AssistChatState::default()
+        };
+        let mut sel = Sel::new();
+        let msg = state.answer_message(&mut sel, &state.live_turns[0], &[], true);
+        assert!(msg.reply_chips.is_empty(), "{:?}", msg.reply_chips);
+        assert_eq!(msg.change.unwrap().fields[0].choices.len(), 2);
     }
 }

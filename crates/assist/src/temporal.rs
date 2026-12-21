@@ -649,16 +649,51 @@ pub fn apply_interval_shift(
 /// Emits GBNF rules defining `temporal-lit` and `interval-lit` matching [`TemporalSpec`] and [`IntervalSpec`].
 #[must_use]
 pub fn gbnf_temporal_rules() -> String {
-    [
+    gbnf_temporal_rules_with_nums(&[])
+}
+
+#[must_use]
+pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
+    let mut grounded: Vec<String> = nums
+        .iter()
+        .filter(|n| !n.contains('.') && n.parse::<u32>().is_ok_and(|v| (1..=999).contains(&v)))
+        .map(|n| format!("\"{n}\""))
+        .collect();
+    let has_grounded = !grounded.is_empty();
+    if !has_grounded {
+        grounded.push("\"1\"".to_owned());
+    }
+    let temporal_num_rule = format!("temporal-num ::= {}", grounded.join(" | "));
+    let temporal_body = if has_grounded {
+        r#"temporal-body ::= "now" | "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | "tonight" | "last night" | "overdue" | "focus" | temporal-period | temporal-rolling | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#
+    } else {
+        r#"temporal-body ::= "now" | "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | "tonight" | "last night" | "overdue" | "focus" | temporal-period | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#
+    };
+    let at_temporal_lit = if has_grounded {
+        r#"at-temporal-lit ::= "'" (temporal-body | temporal-in-future) "'""#
+    } else {
+        r#"at-temporal-lit ::= "'" temporal-body "'""#
+    };
+    let mut lines = vec![
         r#"temporal-lit ::= "'" temporal-body "'""#,
+        at_temporal_lit,
         r#"temporal-point-lit ::= "'" temporal-point-body "'""#,
-        r#"interval-lit ::= "interval '" "-"? [1-9] [0-9]? [0-9]? " " interval-unit "'""#,
+        r#"interval-lit ::= "interval '" "-"? temporal-num " " interval-unit "'""#,
         r#"interval-unit ::= "minute" | "minutes" | "hour" | "hours" | "day" | "days" | "week" | "weeks""#,
-        r#"temporal-body ::= "now" | "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | "tonight" | "last night" | "overdue" | "focus" | temporal-period | temporal-rolling | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#,
+        temporal_body,
         r#"temporal-point-body ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#,
         r#"temporal-period ::= ("this" | "last" | "next") " " ("week" | "weekend" | "month" | "year")"#,
-        r#"temporal-rolling ::= ("past" | "next") " " temporal-num " " ("days" | "weeks" | "months") | "in " temporal-num " " ("minute" | "minutes" | "hour" | "hours" | "day" | "days") | temporal-num " " ("day" | "days" | "week" | "weeks") " ago""#,
-        r#"temporal-num ::= [1-9] [0-9]? [0-9]?"#,
+    ];
+    if has_grounded {
+        lines.push(
+            r#"temporal-rolling ::= ("past" | "next") " " temporal-num " " ("days" | "weeks" | "months") | temporal-num " " ("day" | "days" | "week" | "weeks") " ago""#,
+        );
+        lines.push(
+            r#"temporal-in-future ::= "in " temporal-num " " ("minute" | "minutes" | "hour" | "hours" | "day" | "days")"#,
+        );
+    }
+    lines.push(&temporal_num_rule);
+    lines.extend([
         r#"temporal-wd-name ::= "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday""#,
         r#"temporal-weekday ::= (("last" | "this" | "next") " ")? temporal-wd-name (" " (temporal-pod | temporal-hhmm))?"#,
         r#"temporal-day-base ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow""#,
@@ -672,8 +707,8 @@ pub fn gbnf_temporal_rules() -> String {
         r#"temporal-day-int ::= [1-9] | [12] [0-9] | "3" [01]"#,
         r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
         r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve") (" " temporal-year)?"#,
-    ]
-    .join("\n")
+    ]);
+    lines.join("\n")
 }
 
 fn eval_date_with_optional_suffix(
@@ -1081,18 +1116,18 @@ fn parse_year(s: &str) -> Option<i16> {
 
 fn parse_month_name(s: &str) -> Option<i8> {
     match s {
-        "january" => Some(1),
-        "february" => Some(2),
-        "march" => Some(3),
-        "april" => Some(4),
+        "january" | "jan" => Some(1),
+        "february" | "feb" => Some(2),
+        "march" | "mar" => Some(3),
+        "april" | "apr" => Some(4),
         "may" => Some(5),
-        "june" => Some(6),
-        "july" => Some(7),
-        "august" => Some(8),
-        "september" => Some(9),
-        "october" => Some(10),
-        "november" => Some(11),
-        "december" => Some(12),
+        "june" | "jun" => Some(6),
+        "july" | "jul" => Some(7),
+        "august" | "aug" => Some(8),
+        "september" | "sep" | "sept" => Some(9),
+        "october" | "oct" => Some(10),
+        "november" | "nov" => Some(11),
+        "december" | "dec" => Some(12),
         _ => None,
     }
 }

@@ -8,22 +8,31 @@ pub(crate) fn strip_markdown_noise(text: &str) -> String {
         .replace("\\[", "")
         .replace("\\]", "")
         .replace("$$", "");
-    let lines: Vec<String> = cleaned
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            let no_heading = if trimmed.starts_with('#') {
-                trimmed.trim_start_matches('#').trim_start()
-            } else {
-                line
-            };
-            if no_heading.matches("**").count() % 2 == 1 {
-                no_heading.replace("**", "")
-            } else {
-                no_heading.to_owned()
-            }
-        })
-        .collect();
+    let mut lines: Vec<String> = Vec::new();
+    for line in cleaned.lines() {
+        let trimmed = line.trim_start();
+        let no_heading = if trimmed.starts_with('#') {
+            trimmed.trim_start_matches('#').trim_start()
+        } else {
+            line
+        };
+        let t = no_heading.trim();
+        let is_empty_bullet = matches!(t, "-" | "*" | "•")
+            || t.strip_suffix('.')
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+        if is_empty_bullet {
+            continue;
+        }
+        let fixed = if no_heading.matches("**").count() % 2 == 1 {
+            no_heading.replace("**", "")
+        } else {
+            no_heading.to_owned()
+        };
+        if fixed.trim().is_empty() && lines.last().is_some_and(|l| l.trim().is_empty()) {
+            continue;
+        }
+        lines.push(fixed);
+    }
     lines.join("\n").trim().to_owned()
 }
 
@@ -412,16 +421,48 @@ pub(crate) fn is_capability_question(user_text: &str) -> bool {
 }
 
 pub(crate) fn capability_summary(catalog: &CatalogManifest) -> String {
+    let human_app = |app: &str| match app {
+        "calendar" => "Calendar".to_owned(),
+        "tasks" | "reminders" => "Reminders".to_owned(),
+        "notes" => "Notes".to_owned(),
+        "docs" | "documents" => "Documents".to_owned(),
+        "people" => "People".to_owned(),
+        "photos" => "Photos".to_owned(),
+        "money" => "Money".to_owned(),
+        "health" => "Health".to_owned(),
+        "settings" => "Settings".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        }
+    };
     let mut apps = Vec::new();
+    for k in centraid_domain::chat::KINDS {
+        if !k.app.is_empty() && k.app != "locker" {
+            let name = human_app(k.app);
+            if !name.is_empty() && !apps.contains(&name) {
+                apps.push(name);
+            }
+        }
+    }
     for g in &catalog.guides {
-        if !g.app.is_empty() && g.app != "locker" && !apps.contains(&g.app) {
-            apps.push(g.app.clone());
+        if !g.app.is_empty() && g.app != "locker" {
+            let name = human_app(&g.app);
+            if !name.is_empty() && !apps.contains(&name) {
+                apps.push(name);
+            }
         }
     }
     let list = if apps.is_empty() {
         "Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health".to_owned()
+    } else if apps.len() == 1 {
+        apps[0].clone()
     } else {
-        apps.join(", ")
+        let last = apps.pop().unwrap_or_default();
+        format!("{}, and {last}", apps.join(", "))
     };
     format!(
         "I work on-device with your vault apps ({list}). I work offline, so I can't send external messages, upload files, or search the live web."
