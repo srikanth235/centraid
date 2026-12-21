@@ -56,7 +56,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import dev.centraid.android.kit.OutlineButton
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import dev.centraid.android.kit.KitTonalButton
+import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.kitTextStyle
 
 /**
  * THE SQUARE, READ BY THE CAMERA (#1047 E6) — the Android twin of iOS
@@ -87,30 +109,57 @@ internal fun PairScanner(
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("pair-scanner")) {
             CameraPreview(onRead)
-            OutlineButton(
-                label = KitWords.CANCEL,
-                testTag = "pair-scan-close",
-                ink = "onAccent",
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
+            Viewfinder()
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
                     .safeDrawingPadding()
-                    .padding(16.dp),
-                onPress = onCancel,
-            )
-            // A SCREENSHOT OF THE SQUARE, from the camera screen.
-            if (photoLabel.isNotEmpty()) {
-                OutlineButton(
-                    label = photoLabel,
-                    testTag = "pair-scan-photo",
-                    ink = "onAccent",
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .safeDrawingPadding()
-                        .padding(24.dp),
-                    onPress = onPhoto,
-                )
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // A SCREENSHOT OF THE SQUARE, from the camera screen.
+                if (photoLabel.isNotEmpty()) {
+                    KitTonalButton(
+                        label = photoLabel,
+                        testTag = "pair-scan-photo",
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        onPress = onPhoto,
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable(onClick = onCancel)
+                        .testTag("pair-scan-close")
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(KitWords.CANCEL, style = kitTextStyle(KitType.Key), color = Color.Black)
+                }
             }
         }
+    }
+}
+
+/** THE SQUARE TO AIM AT (PairDeviceScan): the camera dimmed outside a round-cornered square, drawn once in the middle. */
+@Composable
+private fun Viewfinder() {
+    Canvas(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .clearAndSetSemantics { },
+    ) {
+        val side = 240.dp.toPx()
+        val corner = CornerRadius(24.dp.toPx())
+        val topLeft = Offset((size.width - side) / 2f, size.height * 0.44f - side / 2f)
+        val frame = Size(side, side)
+        drawRect(Color.Black.copy(alpha = 0.6f))
+        drawRoundRect(Color.Black, topLeft, frame, corner, blendMode = BlendMode.Clear)
+        drawRoundRect(Color.White.copy(alpha = 0.9f), topLeft, frame, corner, style = Stroke(3.dp.toPx()))
     }
 }
 
