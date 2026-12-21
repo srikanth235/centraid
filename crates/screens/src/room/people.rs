@@ -24,12 +24,38 @@ fn people_first_card(b: &mut Build<'_>) -> wire::RoomBlock {
 }
 
 fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
-    let refused = first::refused(b.door, "people").then(|| {
-        (
-            home_words::refused_contacts_title(EN),
-            home_words::refused_contacts_body(EN),
-        )
-    });
+    let status = super::follow::status(b.door, "contacts");
+    if status
+        .as_ref()
+        .is_some_and(|s| s.enrolled && !super::follow::uncertain(s))
+    {
+        let details = blocks::action(
+            &mut b.sel,
+            "first/people/connection",
+            &words::connection_details(EN),
+            "",
+            Handler::Open(super::follow::store_route("contacts")),
+        );
+        let mut empty = blocks::empty(
+            glyph("User", "people"),
+            &words::connected_title(EN),
+            &words::connected_empty(EN),
+            Some(details),
+        );
+        if let Some(wire::room_block::Kind::Empty(card)) = empty.kind.as_mut() {
+            card.hint = home_words::first_open_or_add(EN);
+        }
+        return empty;
+    }
+    let refused = status
+        .as_ref()
+        .is_some_and(first::permission_refused)
+        .then(|| {
+            (
+                home_words::refused_contacts_title(EN),
+                home_words::refused_contacts_body(EN),
+            )
+        });
     first::first_open(
         b,
         first::FirstOpen {

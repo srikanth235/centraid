@@ -1894,8 +1894,8 @@ impl RoomScreen for CalendarRoot {
         }
 
         let mut content = Vec::new();
-        let holds = first::holds(b, "event");
-        if holds {
+        let show_first = lens == "day" && self.anchor_day.is_none() && !first::holds(b, "event");
+        if !show_first {
             if !list_view {
                 content.push(blocks::calendar_grid(grid));
             } else if day_sections.is_empty() {
@@ -1948,7 +1948,7 @@ impl RoomScreen for CalendarRoot {
         } else {
             words::app_title(EN)
         });
-        if chrome::has_calendar_header(&lens) || !holds {
+        if chrome::has_calendar_header(&lens) {
             let lead = chrome::month_line(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");
             frame = frame.lead(lead).menu_key_icon(
@@ -1958,7 +1958,7 @@ impl RoomScreen for CalendarRoot {
                 &words::view_label(EN),
                 layout,
             );
-        } else if holds && !year_view {
+        } else if !year_view {
             frame = frame.subtitle(&period.scope);
         }
         if !year_view {

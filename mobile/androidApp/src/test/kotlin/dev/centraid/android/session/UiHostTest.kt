@@ -5,6 +5,10 @@ import centraid.core.v1.EffectRequest
 import centraid.core.v1.EffectResult
 import centraid.core.v1.FollowGrant
 import centraid.core.v1.OwnerChecked
+import centraid.core.v1.Room
+import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomReady
+import centraid.core.v1.RoomWall
 import centraid.core.v1.ShellOwnerCheck
 import dev.centraid.android.kit.EffectReason
 import dev.centraid.android.kit.ownerCheckRequest
@@ -21,6 +25,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UiHostTest {
+    @Test
+    fun onlyTheLockedWallCanHandOffToTheSystemPasscodeScreen() {
+        val wall = Room(secure = true, ready = RoomReady(blocks = listOf(RoomBlock(wall = RoomWall()))))
+        assertTrue(AppSession.credentialHandoff(wall, confirming = true))
+        assertEquals(false, AppSession.credentialHandoff(wall, confirming = false))
+        assertEquals(false, AppSession.credentialHandoff(wall.copy(ready = RoomReady()), confirming = true))
+        assertEquals(false, AppSession.credentialHandoff(wall.copy(secure = false), confirming = true))
+        assertEquals(false, AppSession.credentialHandoff(null, confirming = true))
+    }
+
     @Test
     fun healthLimitedAccessStillReadsGrantedTypes() {
         assertTrue(grantAllowsSnapshot("health", FollowGrant.FOLLOW_GRANT_LIMITED))

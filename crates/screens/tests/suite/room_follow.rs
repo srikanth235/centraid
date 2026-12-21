@@ -1226,3 +1226,27 @@ fn a_followed_contact_says_it_could_not_check_only_while_the_store_is_blocked_an
         "a person nothing follows shows no phone notice: {page}"
     );
 }
+
+#[test]
+fn empty_contact_read_replaces_connect_with_connection_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("people");
+    shell.tap_id("first/people/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(
+        &ask,
+        wire::FollowGrant::Granted,
+        json!({
+            "origin": {"ref":"phone", "label":"Phone"}, "records":[], "complete":true
+        }),
+    );
+    shell.pump();
+    shell.open("people");
+    let shown = shell.rendered();
+    assert!(shown.contains("Contacts connected"), "{shown}");
+    assert!(!shown.contains("Connect your contacts"));
+    shell.tap_id("first/people/connection");
+    assert!(shell.pump().is_empty());
+}

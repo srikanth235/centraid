@@ -11,6 +11,7 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.withResumed
 import centraid.core.v1.Biometry
 import centraid.core.v1.EffectDone
 import centraid.core.v1.EffectResult
@@ -122,21 +123,39 @@ internal object OwnerPrompt {
             val current = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
             prompt = current
             pending = current
+            credentialActivity = activity.takeIf {
+                Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && biometry == Biometry.BIOMETRY_PASSCODE
+            }
             current.authenticate(info)
         }
         if (raised.isFailure) outcome.complete(OwnerChecked.Outcome.OUTCOME_UNAVAILABLE)
         try {
-            return answer(outcome.await())
+            val result = outcome.await()
+            if (result == OwnerChecked.Outcome.OUTCOME_SUCCEEDED && credentialActivity === activity) {
+                return activity.lifecycle.withResumed {
+                    answer(if (pending === prompt) result else OwnerChecked.Outcome.OUTCOME_CANCELLED)
+                }
+            }
+            return answer(result)
         } finally {
-            if (pending === prompt) pending = null
+            if (pending === prompt) clearPending()
         }
     }
 
     /** The prompt that is up, so a `cancel` can take it down. Main thread only. */
     private var pending: BiometricPrompt? = null
 
+    private var credentialActivity: FragmentActivity? = null
+
+    fun confirmingPasscode(owner: androidx.lifecycle.LifecycleOwner): Boolean = credentialActivity === owner
+
     private fun cancelPending() {
         pending?.cancelAuthentication()
+        clearPending()
+    }
+
+    private fun clearPending() {
+        credentialActivity = null
         pending = null
     }
 

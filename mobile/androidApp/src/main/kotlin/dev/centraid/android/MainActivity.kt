@@ -95,10 +95,7 @@ public class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        AppSession.current.value?.let {
-            it.rooms.coverSecureRoomsImmediately()
-            it.foreground(false)
-        }
+        AppSession.current.value?.leaving(this)
     }
 
     override fun onResume() {

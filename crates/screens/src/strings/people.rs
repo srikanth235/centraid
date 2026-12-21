@@ -1,4 +1,7 @@
 catalog! {
+    plain connected_title = ("Contacts connected", "Contacts connected");
+    plain connected_empty = ("No contacts to show yet.", "No contacts to show yet.");
+    plain connection_details = ("Connection details", "Connection details");
     plain title = ("People", "People");
     plain lists_title = ("Lists", "Lists");
     plain tab_people = ("People", "People");

@@ -434,8 +434,7 @@ internal class RustRoot {
                 when (event) {
                     Lifecycle.Event.ON_START -> open.foreground(true)
                     Lifecycle.Event.ON_STOP -> if (shouldBackgroundOnStop(lifecycleOwner)) {
-                        open.rooms.coverSecureRoomsImmediately()
-                        open.foreground(false)
+                        open.leaving(lifecycleOwner)
                     }
                     else -> Unit
                 }

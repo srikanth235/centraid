@@ -568,6 +568,7 @@
             {"name": "FirstOpenNotes", "title": "2 · Notes, first open"},
             {"name": "FirstOpenDocs", "title": "3 · Docs, first open"},
             {"name": "FirstOpenPeople", "title": "4 · People, first open"},
+            {"name": "PeopleConnectedEmpty", "title": "People, contacts connected"},
             {"name": "FirstOpenMoney", "title": "5 · Money, first open"},
             {"name": "FirstOpenHealth", "title": "6 · Health, first open"},
             {"name": "LockerFirstCheck", "title": "7 · Locker, step 1: the owner check"},
