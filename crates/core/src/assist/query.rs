@@ -1414,25 +1414,7 @@ fn bounded_text(text: &str, cap: usize) -> String {
     }
 }
 
-fn strip_wiki_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find("[[") {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 2..];
-        if let Some(close) = after.find("]]") {
-            let inner = &after[..close];
-            let shown = inner.split_once('|').map_or(inner, |(_, label)| label);
-            out.push_str(shown);
-            rest = &after[close + 2..];
-        } else {
-            out.push_str("[[");
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
+use centraid_assist::turn::strip_wiki_links;
 
 pub(super) fn read_scalar_time(
     conn: &Connection,

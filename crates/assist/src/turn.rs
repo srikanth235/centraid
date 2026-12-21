@@ -3446,7 +3446,8 @@ fn parse_human_amount_to_minor(raw: &str) -> Option<i64> {
     int_part.parse::<i64>().ok()
 }
 
-fn strip_wiki_links(text: &str) -> String {
+#[must_use]
+pub fn strip_wiki_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find("[[") {
