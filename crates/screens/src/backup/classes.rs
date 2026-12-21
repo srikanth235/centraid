@@ -81,14 +81,7 @@ fn row(
     } else if aggregate.total == 0 {
         String::new()
     } else if all || aggregate.held == aggregate.total {
-        let what = counted(locale, class, aggregate.total);
-        match class {
-            Class::Originals if reading.total_bytes > 0 => fill(
-                &words::backup_class_detail(locale),
-                &[("what", &what), ("size", &bytes(reading.total_bytes))],
-            ),
-            _ => what,
-        }
+        counted(locale, class, aggregate.total)
     } else {
         // NO DEVICE HOLDS IT WHOLE: the most any holds.
         let best = fed
@@ -111,7 +104,8 @@ fn row(
             ],
         )
     };
-    let mut notes = if media && !all {
+    let card_says_so = reading.discovery_pending > 0 && reading.pending_writes == 0;
+    let mut notes = if media && !all && !card_says_so {
         waiting_notes(locale, &aggregate, fed)
     } else {
         Vec::new()
@@ -135,10 +129,7 @@ fn row(
     if class == Class::Records && reading.pending_writes > 0 {
         notes.push(words::backup_pending_edits_note(locale));
     }
-    if media && reading.discovery_pending > 0 {
-        notes.push(words::backup_discovery_pending(locale));
-    }
-    let (status, waiting) = if all {
+    let (status, attention) = if all {
         (words::backup_class_backed_up(locale), false)
     } else if media && reading.discovery_pending > 0 {
         (words::backup_discovery_status(locale), true)
@@ -157,7 +148,7 @@ fn row(
         detail,
         note,
         status,
-        waiting,
+        attention,
         accessibility_label,
         icon_key: icon_key.to_owned(),
     }

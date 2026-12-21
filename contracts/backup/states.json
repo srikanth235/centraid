@@ -20,7 +20,7 @@
         "last_ack_ms": 1794560000000,
         "pair_again": true
       },
-      "standing": "",
+      "standing": "Pair it again",
       "warns": true,
       "notes": [],
       "undo": false
@@ -537,21 +537,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files · 5.0 GB",
+          "detail": "1,282 photos and files",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         }
       ]
     },
@@ -616,21 +616,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photos and files",
           "detail": "1,162 of 1,282 backed up",
           "note": "120 waiting for Wi-Fi",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         }
       ]
     },
@@ -701,21 +701,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,056 of 1,240 photos",
           "note": "184 waiting for Mac mini",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         },
         {
           "name": "Photos and files",
           "detail": "1,070 of 1,282 backed up",
           "note": "212 waiting for Mac mini",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         }
       ]
     },
@@ -786,21 +786,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,056 of 1,240 photos",
           "note": "184 waiting for Home computer",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         },
         {
           "name": "Photos and files",
           "detail": "1,098 of 1,282 backed up",
           "note": "184 waiting for Home computer",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         }
       ]
     },
@@ -863,21 +863,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files · 2.1 MB",
+          "detail": "1,282 photos and files",
           "note": "1 video, 100 KB, left out",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         }
       ]
     },
@@ -939,21 +939,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "New edits waiting",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         },
         {
           "name": "Photo previews",
           "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files · 5.0 GB",
+          "detail": "1,282 photos and files",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         }
       ]
     },
@@ -1015,21 +1015,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,240 previews",
-          "note": "Photos are still being found.",
+          "note": "",
           "status": "Finding photos",
-          "waiting": true
+          "attention": true
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files · 5.0 GB",
-          "note": "Photos are still being found.",
+          "detail": "1,282 photos and files",
+          "note": "",
           "status": "Finding photos",
-          "waiting": true
+          "attention": true
         }
       ]
     },
@@ -1102,21 +1102,21 @@
           "detail": "Last backup 2 minutes ago",
           "note": "",
           "status": "Backed up",
-          "waiting": false
+          "attention": false
         },
         {
           "name": "Photo previews",
           "detail": "1,056 of 1,240 photos",
           "note": "184 waiting for Office Mac",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         },
         {
           "name": "Photos and files",
           "detail": "1,098 of 1,282 backed up",
           "note": "184 waiting for Office Mac",
           "status": "Waiting",
-          "waiting": true
+          "attention": true
         }
       ]
     }
@@ -1186,7 +1186,7 @@
       "sentence": "Backed up 2 minutes ago.",
       "status": "Backed up 2 min ago. 120 photos waiting for Wi-Fi.",
       "waiting": [
-        "120 photos waiting for Wi-Fi"
+        "120 photos waiting for Wi-Fi."
       ]
     },
     {

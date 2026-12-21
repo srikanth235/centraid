@@ -367,7 +367,7 @@ fn records_acknowledged_with_items_waiting_say_records_and_say_how_many() {
         false,
     );
     assert_eq!(line.sentence, "Backed up 2 minutes ago.");
-    assert_eq!(line.detail, "1,203 of 1,240 photos and files");
+    assert_eq!(line.detail, "");
     assert_eq!(
         line.waiting
             .iter()
@@ -383,11 +383,14 @@ fn records_acknowledged_with_items_waiting_say_records_and_say_how_many() {
             .iter()
             .map(|row| row.sentence.as_str())
             .collect::<Vec<_>>(),
-        vec!["30 photos waiting for Wi-Fi", "7 photos waiting in iCloud"]
+        vec![
+            "30 photos waiting for Wi-Fi.",
+            "7 photos waiting in iCloud."
+        ]
     );
     assert_eq!(
         line.accessibility_label,
-        "Backed up 2 minutes ago. 1,203 of 1,240 photos and files. 30 photos waiting for Wi-Fi. 7 photos waiting in iCloud"
+        "Backed up 2 minutes ago. 30 photos waiting for Wi-Fi. 7 photos waiting in iCloud"
     );
 }
 
@@ -489,13 +492,11 @@ fn a_paired_gateway_with_no_stored_token_offers_the_pairing_action() {
     page.send(E::Appeared(wire::Appeared {}));
     page.serve();
     let data = page.data();
-    assert_eq!(
-        data.add_destination_label,
-        words::backup_dest_pair_again(EN)
-    );
-    assert_eq!(data.add_destination, Some(routes::add_destination()));
+    assert_eq!(data.add_destination_label, "");
+    assert_eq!(data.add_destination, None);
+    assert_eq!(data.pair_again, Some(routes::add_destination()));
     assert_eq!(data.back_up_now_label, "");
-    assert_eq!(data.ink, wire::BackupInk::AddDestination as i32);
+    assert_eq!(data.ink, wire::BackupInk::None as i32);
 }
 
 /// THE CARD'S "Back up now" is for a backup that needs the member (BackupBehind): a healthy card
@@ -552,11 +553,10 @@ fn the_status_card_offers_pair_again_when_a_device_does_not_know_the_phone() {
     assert_eq!(data.pair_again_label, words::backup_card_pair_again(EN));
     assert_eq!(data.pair_again_label, "Pair again");
     assert_eq!(data.pair_again, Some(routes::add_destination()));
-    assert_eq!(data.pair_again, data.add_destination);
+    assert_eq!(data.add_destination, None);
     assert_eq!(
-        data.destinations[0].detail.matches("Pair it again").count(),
-        1,
-        "the row stays: {:?}",
+        data.destinations[0].standing, "Pair it again",
+        "the row says it: {:?}",
         data.destinations[0].detail
     );
 }
@@ -901,11 +901,9 @@ fn a_gateway_that_refused_this_phones_token_says_to_pair_it_again_where_it_says_
     let data = page.data();
     assert_eq!(
         data.destinations[0].detail,
-        format!(
-            "192.168.1.20:7443 · Reached 2 minutes ago · {}",
-            words::backup_dest_pair_again(EN)
-        )
+        "192.168.1.20:7443 · Reached 2 minutes ago"
     );
+    assert_eq!(data.destinations[0].standing, "Pair it again");
     assert_eq!(
         data.line.as_ref().expect("line").sentence,
         "Home laptop doesn’t know this phone"
@@ -1557,13 +1555,13 @@ fn the_page_has_one_ink_button_and_the_screen_names_it() {
         })),
         I::None as i32
     );
-    // A MOVED VAULT WITH A GATEWAY still draws Back up now, disabled, as the act.
+    // A MOVED VAULT WITH A GATEWAY offers no Back up now either: it cannot send.
     assert_eq!(
         ink(&Page::open(wire::BackupStatusResponse {
             frozen: true,
             ..paired()
         })),
-        I::BackUpNow as i32
+        I::None as i32
     );
 }
 
@@ -1929,7 +1927,7 @@ fn records_not_yet_held_never_read_all_backed_up() {
     assert_eq!(line.status, "Records backed up 2 min ago");
     assert_eq!(line.tone, Tone::Attention as i32);
     assert_eq!(
-        (data.apps[0].status.as_str(), data.apps[0].waiting),
+        (data.apps[0].status.as_str(), data.apps[0].attention),
         ("Waiting", true)
     );
 
@@ -2010,11 +2008,7 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
         [
             ("Records", "Last backup 2 minutes ago", "Backed up"),
             ("Photo previews", "1,240 previews", "Backed up"),
-            (
-                "Photos and files",
-                "1,282 photos and files \u{b7} 5.0 GB",
-                "Backed up"
-            ),
+            ("Photos and files", "1,282 photos and files", "Backed up"),
         ]
     );
     assert_eq!(
@@ -2031,7 +2025,7 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
     assert!(
         data.apps
             .iter()
-            .all(|row| !row.waiting && row.note.is_empty())
+            .all(|row| !row.attention && row.note.is_empty())
     );
     assert_eq!(
         data.apps[1].accessibility_label,
@@ -2059,7 +2053,7 @@ fn a_class_row_says_what_waits_and_never_more_than_was_acknowledged() {
     assert_eq!(originals.detail, "1,162 of 1,282 backed up");
     assert_eq!(originals.note, "120 waiting for Wi-Fi");
     assert_eq!(
-        (originals.status.as_str(), originals.waiting),
+        (originals.status.as_str(), originals.attention),
         ("Waiting", true)
     );
     assert_eq!(
@@ -2106,7 +2100,7 @@ fn the_paired_device_reports_its_missing_files_and_their_reasons() {
     assert_eq!(previews.detail, "1,056 of 1,240 photos");
     assert_eq!(previews.note, "184 waiting for Office Mac");
     assert_eq!(
-        (previews.status.as_str(), previews.waiting),
+        (previews.status.as_str(), previews.attention),
         ("Waiting", true)
     );
     assert_eq!(data.apps[2].note, "282 waiting for Office Mac");
@@ -2125,7 +2119,7 @@ fn videos_left_out_are_the_originals_rows_note() {
     assert_eq!(originals.status, "Backed up");
     assert_eq!(
         originals.accessibility_label,
-        "Photos and files. 1,282 photos and files \u{b7} 5.0 GB. 37 videos, 8.4 GB, left out. Backed up"
+        "Photos and files. 1,282 photos and files. 37 videos, 8.4 GB, left out. Backed up"
     );
     // WITHOUT BYTES ATTRIBUTED, only the count is said.
     let counted = Page::open(wire::BackupStatusResponse {
@@ -2321,7 +2315,7 @@ fn wi_fi_and_cellular_lists_the_three_rules_inline_with_one_picked() {
     let mut page = Page::open(paired());
     let data = page.data();
     assert_eq!(data.travel_heading, "Wi-Fi and cellular");
-    assert_eq!(data.recovery_heading, "Recovery key");
+    assert_eq!(data.recovery_heading, "Recovery");
     assert_eq!(data.rule_choices.len(), 3);
     assert!(data.rule_choices[0].picked, "Wi-Fi only is the default");
     // The three short words are the rule's, one for each sentence a member can pick.
@@ -3262,7 +3256,8 @@ mod what_a_member_reads {
         });
         let data = Page::open(waiting_a_little).data();
         assert_eq!(data.condition(), C::CatchingUp);
-        assert_eq!(data.line.unwrap().tone(), Tone::Quiet);
+        assert_eq!(data.mark_tone(), wire::BackupMarkTone::Quiet);
+        assert_eq!(data.line.unwrap().tone(), Tone::Attention);
     }
 
     #[test]
@@ -3274,7 +3269,8 @@ mod what_a_member_reads {
         // ON THE THRESHOLD IS NOT PAST IT; one millisecond after is.
         waiting_long.oldest_waiting_ms = Some(NOW - STALE_MS);
         let quiet = line::line(EN, Some(&waiting_long), false, false, NOW);
-        assert_eq!(quiet.tone(), Tone::Quiet);
+        assert!(!line::backlog_old(&waiting_long, NOW, false));
+        assert_eq!(quiet.sentence, "Backed up 2 minutes ago.");
         waiting_long.oldest_waiting_ms = Some(NOW - STALE_MS - 1);
         let warned = line::line(EN, Some(&waiting_long), false, false, NOW);
         assert_eq!(warned.tone(), Tone::Attention);
@@ -3282,9 +3278,9 @@ mod what_a_member_reads {
             warned.sentence,
             "3 photos not backed up. The oldest was added 3 days ago."
         );
-        assert_eq!(warned.waiting[0].sentence, "3 photos waiting for Wi-Fi");
+        assert_eq!(warned.waiting[0].sentence, "3 photos waiting for Wi-Fi.");
         // THE CARD'S SECOND LINE SAYS WHEN THE RECORDS WERE BACKED UP, not a byte count (BackupBacklog).
-        assert_eq!(warned.detail, "Records backed up 2 minutes ago");
+        assert_eq!(warned.detail, "Records backed up 2 minutes ago.");
         // Nothing waiting is never a backlog, whatever the age says.
         waiting_long.content_confirmed = 10;
         assert!(!line::backlog_old(&waiting_long, NOW, false));
@@ -3619,7 +3615,7 @@ mod what_a_member_reads {
             .find(|r| r.app_id == "originals")
             .expect("originals row");
         assert_eq!(originals.status, "Backed up");
-        assert!(!originals.waiting);
+        assert!(!originals.attention);
         assert_eq!(originals.note, "");
     }
 
@@ -3813,10 +3809,7 @@ mod one_state_one_sentence {
             "{}",
             row_line(&data.destinations[0])
         );
-        assert_eq!(
-            data.destinations[0].detail.matches("Pair it again").count(),
-            1
-        );
+        assert_eq!(data.destinations[0].standing, "Pair it again");
     }
 
     #[test]
@@ -4104,5 +4097,5 @@ fn discovery_keeps_partial_media_counts_visible() {
     let originals = rows.iter().find(|row| row.app_id == "originals").unwrap();
     assert!(originals.detail.contains("500"), "{originals:?}");
     assert!(originals.detail.contains("1,000"), "{originals:?}");
-    assert!(originals.waiting);
+    assert!(originals.attention);
 }

@@ -267,7 +267,11 @@ fn in_this_backup_draws_three_classes_from_each_reading() {
             assert_eq!(row.detail, text(want, "detail"), "{name}/{which}: detail");
             assert_eq!(row.note, text(want, "note"), "{name}/{which}: what waits");
             assert_eq!(row.status, text(want, "status"), "{name}/{which}: state");
-            assert_eq!(row.waiting, flag(want, "waiting"), "{name}/{which}: amber");
+            assert_eq!(
+                row.attention,
+                flag(want, "attention"),
+                "{name}/{which}: amber"
+            );
         }
     }
 }

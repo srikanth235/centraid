@@ -178,10 +178,11 @@ message BackupAppRow {
   string detail = 3;
   // What was left out of it, or empty: "37 videos, 8.4 GB, left out".
   string note = 4;
-  // "Backed up", "37 waiting", "3 edits waiting", "Not backed up".
+  // "Backed up", "37 waiting", "New edits waiting", "Not backed up".
   string status = 5;
-  // Something of it is not backed up: `status` is drawn as a wait.
-  bool waiting = 6;
+  // `status` is drawn in the attention tone: something of the class waits and the card above
+  // carries no callout of its own.
+  bool attention = 6;
   string accessibility_label = 7;
   // The icon key of the class's mark in the kit catalogue: `FileText`, `Grid`, `Image`.
   string icon_key = 8;
@@ -369,6 +370,26 @@ message BackupHomeData {
   // and not yet answered. Continue sends `UsePhoneConfirmed` and opens the ordinary restore;
   // Cancel or a swipe away `UsePhoneCancelled`.
   optional Confirm use_phone = 62;
+  // THE STATUS CIRCLE'S TONE, decided in Rust: grey while the phone is simply waiting its turn,
+  // amber for a backlog or anything the member has to act on.
+  BackupMarkTone mark_tone = 63;
+  // WHAT WAITS, beside the run's bar: "37 waiting for Wi-Fi". Empty while nothing waits or no run
+  // is going.
+  string progress_waiting = 64;
+}
+
+enum BackupMarkTone {
+  BACKUP_MARK_TONE_UNSPECIFIED = 0;
+  // Everything is backed up.
+  BACKUP_MARK_TONE_GOOD = 1;
+  // The phone is only waiting its turn.
+  BACKUP_MARK_TONE_QUIET = 2;
+  // Something needs the member, or a backlog has stood.
+  BACKUP_MARK_TONE_ATTENTION = 3;
+  // Nothing is backed up at all, or the vault is damaged.
+  BACKUP_MARK_TONE_URGENT = 4;
+  // A run is going.
+  BACKUP_MARK_TONE_WORKING = 5;
 }
 
 // "Not backed up yet", what it means, and how to pair.
