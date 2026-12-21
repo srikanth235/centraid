@@ -903,7 +903,7 @@ internal fun WordsCallout(text: String, state: StateColor, testTag: String) {
         verticalAlignment = Alignment.Top,
     ) {
         CentraidIcon(iconKey = "AlertCircle", tint = state.text, size = 18.dp, modifier = Modifier.padding(top = 1.dp).clearAndSetSemantics { })
-        Text(text, style = kitTextStyle(KitType.Row), color = state.text)
+        Text(text, style = kitTextStyle(KitType.Row), color = if (state == StateColor.Red) Surface.ink else state.text)
     }
 }
 

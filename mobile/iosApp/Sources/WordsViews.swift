@@ -832,9 +832,12 @@ struct WordsCallout: View {
 struct WordsNotice: View {
     let notice: String
 
+    @Environment(\.wordsReveal) private var reveal
+
     var body: some View {
         if !notice.isEmpty {
             WordsCallout(text: notice, state: .red, identifier: "words-notice")
+                .onAppear { reveal() }
         }
     }
 }
