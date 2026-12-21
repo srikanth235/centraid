@@ -993,12 +993,34 @@ private struct RoomReadyContent: View {
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .id(anchor)
+            } else if isLooseRow(at: index) {
+                let first = !isLooseRow(at: index - 1)
+                let last = !isLooseRow(at: index + 1)
+                let shape = UnevenRoundedRectangle(
+                    topLeadingRadius: first ? CentraidScale.cardRadius : 0,
+                    bottomLeadingRadius: last ? CentraidScale.cardRadius : 0,
+                    bottomTrailingRadius: last ? CentraidScale.cardRadius : 0,
+                    topTrailingRadius: first ? CentraidScale.cardRadius : 0,
+                    style: .continuous
+                )
+                RoomBlockView(block: block, callbacks: callbacks)
+                    .environment(\.rowInCard, last ? .last : .middle)
+                    .background(Surface.card, in: shape)
+                    .clipShape(shape)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.bottom, last ? 8 : 0)
+                    .id(anchor)
             } else {
                 RoomBlockView(block: block, callbacks: callbacks)
                     .id(anchor)
             }
         }
         askRow
+    }
+
+    private func isLooseRow(at index: Int) -> Bool {
+        guard blocks.indices.contains(index), case .row(let row)? = blocks[index].kind else { return false }
+        return row.boxHue.isEmpty
     }
 
     private func isCardedHead(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
