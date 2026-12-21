@@ -272,6 +272,7 @@ internal fun ChatActions(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
 private fun ChatTable(part: RoomChatPart) {
     val right = part.right_columns.toSet()
     val wide = (part.rows.firstOrNull()?.cells?.size ?: 0) > 3
+    val shares = columnShares(part.rows.map { it.cells })
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier
@@ -290,7 +291,7 @@ private fun ChatTable(part: RoomChatPart) {
                         color = Surface.ink,
                         fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
                         textAlign = if (column in right) TextAlign.End else TextAlign.Start,
-                        modifier = (if (wide) Modifier.width(148.dp) else Modifier.weight(if (column == 0) 2f else 1f))
+                        modifier = (if (wide) Modifier.width(148.dp) else Modifier.weight(shares[column]))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }

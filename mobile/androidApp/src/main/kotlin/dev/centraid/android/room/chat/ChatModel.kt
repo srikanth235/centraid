@@ -112,3 +112,7 @@ internal fun plusEntries(composer: RoomChatComposer, canVoice: Boolean): List<Ch
     if (composer.attach_selector_id.isNotEmpty() || composer.attach_label.isNotEmpty()) add(ChatPlus.PHOTO)
     if (canVoice && composer.voice_label.isNotEmpty()) add(ChatPlus.VOICE)
 }
+
+/** Each column's share of a table's width, by its longest cell: an amount and its currency stay on one line. */
+internal fun columnShares(rows: List<List<String>>): List<Float> =
+    List(rows.maxOfOrNull { it.size } ?: 0) { column -> rows.maxOf { it.getOrNull(column).orEmpty().length } + 2f }

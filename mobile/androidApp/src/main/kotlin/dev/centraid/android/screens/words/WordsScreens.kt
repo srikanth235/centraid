@@ -376,6 +376,8 @@ internal fun WordsEntryScreen(
     WordsPage(
         testTag = "words-enter",
         description = state.accessibility_label,
+        // An error stands above the code field: show the field too, but never pull a member off the word they type.
+        scrollToEndWhen = if (focus == null) state.notice.ifEmpty { null } else null,
         closeLabel = state.secondary_label,
         closeTag = "words-enter-secondary",
         onClose = {
