@@ -62,6 +62,72 @@ public fun ContentImage(path: String, modifier: Modifier = Modifier, fit: Boolea
     }
 }
 
+internal class LibraryThumbnails {
+    private val scope = "library-${nextId.incrementAndGet()}"
+    private var active = true
+    private val locations = LinkedHashMap<String, String>(64, 0.75f, true)
+
+    private fun key(ref: String, path: String, edge: Int) = "$scope\u0000$edge\u0000$ref\u0000$path"
+
+    @Synchronized
+    fun peek(ref: String, edge: Int, path: String? = null): ImageBitmap? {
+        val known = locations[ref] ?: return null
+        if (path != null && path != known) return null
+        return contentImageCache[key(ref, known, edge)]
+    }
+
+    @Synchronized
+    fun reconcile(ref: String, path: String?) {
+        if (locations[ref] != path) locations.remove(ref)
+    }
+
+    suspend fun load(ref: String, path: String, edge: Int, decode: () -> ImageBitmap?): ImageBitmap? {
+        peek(ref, edge, path)?.let { return it }
+        val image = withContext(mediaReads) { decode() } ?: return null
+        synchronized(this) {
+            if (!active) return null
+            locations[ref] = path
+            while (locations.size > 128) locations.remove(locations.keys.first())
+            contentImageCache[key(ref, path, edge)] = image
+        }
+        return image
+    }
+
+    @Synchronized
+    fun close() {
+        active = false
+        locations.clear()
+        contentImageCache.clearScope(scope)
+    }
+
+    private companion object {
+        val nextId = java.util.concurrent.atomic.AtomicLong()
+    }
+}
+
+@Composable
+internal fun LibraryTile(cache: LibraryThumbnails, ref: String, path: String?, edge: Int, modifier: Modifier) {
+    val resolver = LocalContext.current.contentResolver
+    val image = key(cache, ref, path, edge) {
+        produceState(initialValue = cache.peek(ref, edge, path)) {
+            if (value == null && path != null) {
+                value = cache.load(ref, path, edge) {
+                    val bitmap = mediaThumbnail(resolver, path, edge) ?: return@load null
+                    val longest = maxOf(bitmap.width, bitmap.height)
+                    if (longest <= edge) bitmap.asImageBitmap() else {
+                        val width = (bitmap.width * edge / longest).coerceAtLeast(1)
+                        val height = (bitmap.height * edge / longest).coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(bitmap, width, height, true).asImageBitmap()
+                    }
+                }
+            }
+        }
+    }
+    image.value?.let {
+        Image(bitmap = it, contentDescription = null, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+}
+
 private val mediaReads = Dispatchers.IO.limitedParallelism(3)
 private val mediaPath = Regex("content://media/[A-Za-z0-9_-]+/(images|video)/media/([0-9]+)")
 

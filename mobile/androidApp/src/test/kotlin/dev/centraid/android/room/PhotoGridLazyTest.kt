@@ -1,6 +1,9 @@
 package dev.centraid.android.room
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.centraid.android.kit.LibraryThumbnails
+import kotlinx.coroutines.runBlocking
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,6 +134,48 @@ class PhotoGridLazyTest {
         rule.onNodeWithContentDescription("Top photo").assertIsDisplayed()
         rule.onNodeWithContentDescription("Second photo").assertIsDisplayed()
         rule.runOnIdle { assertEquals(listOf(listOf("one", "two")), requests) }
+    }
+
+    @Test
+    fun returningToPhotosShowsBothCachedTilesBeforeTheResolverAnswers() {
+        val cache = LibraryThumbnails()
+        val tiles = listOf("image", "video").map { kind ->
+            val type = if (kind == "video") {
+                RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO
+            } else {
+                RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_PHOTO
+            }
+            RoomPhotoTile(selector_id = "tile/$kind", thumb = RoomThumb(ref = kind), kind = type)
+        }
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).asImageBitmap()
+        runBlocking {
+            tiles.forEach { tile ->
+                val ref = requireNotNull(tile.thumb).ref
+                cache.load(ref, "content://media/external/$ref/media/1", 288) { bitmap }
+            }
+        }
+        val resolver = RoomPhotoContentResolver("photos", thumbnails = cache) { kotlinx.coroutines.awaitCancellation() }
+        var open by mutableStateOf(true)
+        rule.setContent {
+            if (open) {
+                CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
+                    CentraidTheme(dark = false) {
+                        PhotoGridCanvas(
+                            grid = RoomPhotoGrid(library = true, sections = listOf(RoomPhotoSection(tiles = tiles))),
+                            onTap = {}, onChange = {}, onCanvas = {},
+                        )
+                    }
+                }
+            }
+        }
+        repeat(2) {
+            rule.onNodeWithTag("photo-image-thumbnail", useUnmergedTree = true).assertIsDisplayed()
+            rule.onNodeWithTag("photo-video-thumbnail", useUnmergedTree = true).assertIsDisplayed()
+            rule.runOnIdle { open = false }
+            rule.waitForIdle()
+            rule.runOnIdle { open = true }
+        }
+        cache.close()
     }
 
     @Test

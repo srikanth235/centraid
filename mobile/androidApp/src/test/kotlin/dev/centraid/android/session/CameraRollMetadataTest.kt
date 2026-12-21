@@ -5,7 +5,10 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.centraid.android.kit.LibraryThumbnails
 import dev.centraid.android.kit.mediaThumbnail
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import org.junit.Assert.assertNull
 import android.content.pm.ProviderInfo
@@ -142,12 +145,20 @@ class CameraRollMetadataTest {
                 Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
             }
             provider.preview = preview
-            for (kind in listOf("images", "video")) {
-                val path = "content://media/external/$kind/media/17"
-                val image = requireNotNull(mediaThumbnail(context.contentResolver, path, 128))
-                assertEquals(24, image.width)
-                assertEquals(16, image.height)
+            val cache = LibraryThumbnails()
+            runBlocking {
+                repeat(3) {
+                    for (kind in listOf("images", "video")) {
+                        val path = "content://media/external/$kind/media/17"
+                        val image = requireNotNull(cache.load(kind, path, 128) {
+                            mediaThumbnail(context.contentResolver, path, 128)?.asImageBitmap()
+                        })
+                        assertEquals(24, image.width)
+                        assertEquals(16, image.height)
+                    }
+                }
             }
+            cache.close()
             assertNull(mediaThumbnail(context.contentResolver, "content://media/external/file/17", 128))
             assertEquals(2, provider.previewReads)
             assertEquals(0, provider.fileOpens)

@@ -166,6 +166,7 @@ internal object AppSession {
         private suspend fun transitionForeground(on: Boolean) {
             if (foregroundState == on) return
             if (on) {
+                effects.resetThumbnails(true)
                 effects.shareReturned()
                 rooms.foreground()
                 AppSession.environment(context, screens)
@@ -413,7 +414,10 @@ internal object AppSession {
             rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
         }
         rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
-        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
+        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion {
+            effects.resetThumbnails(false)
+            chatFacts.stop()
+        }
         val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
         effects.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -427,7 +431,10 @@ internal object AppSession {
                 }
                 when (event.change?.table) {
                     "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
-                    "shelf" -> open.refreshWidgets(refreshNotifications = true)
+                    "shelf" -> {
+                        effects.resetThumbnails()
+                        open.refreshWidgets(refreshNotifications = true)
+                    }
                 }
             }
         }

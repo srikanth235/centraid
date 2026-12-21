@@ -326,9 +326,11 @@ internal class RustRoot {
                 photoGridOwners.register(photoScopeKey, shown.tab, shown.instance, shown.depth)
             }
         }
-        val photoResolver = remember(roomClient, photoScopeKey) {
+        val thumbnails = session?.effects?.photoThumbnails?.collectAsStateWithLifecycle()?.value
+        val photoResolver = remember(roomClient, photoScopeKey, thumbnails, room.secure) {
             RoomPhotoContentResolver(
                 scopeKey = photoScopeKey,
+                thumbnails = thumbnails.takeUnless { room.secure },
                 resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
                 documentFile = roomClient::documentFile,
                 coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },

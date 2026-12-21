@@ -64,6 +64,33 @@ class ContentImageTest {
     }
 
     @Test
+    fun aLibraryReopenReusesTheBitmapUntilTheSourceOrSessionChanges() = runBlocking {
+        val cache = LibraryThumbnails()
+        val ref = "photo"
+        val path = "content://media/external/images/media/42"
+        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImageBitmap()
+        var reads = 0
+        repeat(3) {
+            assertSame(bitmap, cache.load(ref, path, 288) {
+                reads++
+                bitmap
+            })
+        }
+        assertEquals(1, reads)
+        assertSame(bitmap, cache.peek(ref, 288))
+        assertNull(cache.peek(ref, 512))
+        assertNull(cache.peek(ref, 288, path + "0"))
+        assertNull(LibraryThumbnails().peek(ref, 288))
+        cache.reconcile(ref, null)
+        assertNull(cache.peek(ref, 288))
+        assertSame(bitmap, cache.load(ref, path, 288) { bitmap })
+        cache.close()
+        assertNull(cache.peek(ref, 288))
+        assertNull(cache.load(ref, path, 288) { bitmap })
+        assertNull(cache.peek(ref, 288))
+    }
+
+    @Test
     fun largeImagesAreSampledWithinTheBoundedDimension() {
         assertEquals(2, contentImageSampleSize(4000, 3000))
         assertEquals(8, contentImageSampleSize(9000, 6000))
