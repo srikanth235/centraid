@@ -2164,9 +2164,10 @@ fn round10_regressions() {
     let bad_eval = parse_statement("EVAL 1444").expect("parses");
     assert!(validate_statement(&bad_eval, schema).is_err());
 
-    let monthly = parse_statement(
-        "SELECT month, sum(amount) FROM transactions WHERE flow = 'spending' GROUP BY month ORDER BY amount ASC LIMIT 1",
-    )
+    let monthly = parse_statement(&format!(
+        "{} GROUP BY month ORDER BY amount ASC LIMIT 1",
+        select_where("month, sum(amount)", "transactions", "flow = 'spending'")
+    ))
     .expect("parses monthly");
     validate_statement(&monthly, schema).expect("valid monthly");
 
@@ -2181,7 +2182,7 @@ fn round10_regressions() {
     let mut state = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt("SELECT * FROM people WHERE ref('Ana Diaz')"),
+            &ScriptedModel::stmt(select_where("*", "people", "ref('Ana Diaz')")),
             &door,
             &mut state,
             "tell me about ana diaz",
@@ -2200,7 +2201,7 @@ fn round10_regressions() {
 
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt("SELECT * FROM photos WHERE during('christmas')"),
+            &ScriptedModel::stmt(select_where("*", "photos", "during('christmas')")),
             &door,
             &mut SessionState::default(),
             "did i take any photos on christmas",
@@ -2358,7 +2359,7 @@ fn round10_regressions() {
     );
     let out_digest = engine
         .run_turn(
-            &ScriptedModel::stmt("SELECT * FROM vault WHERE during('this week')"),
+            &ScriptedModel::stmt(select_where("*", "vault", "during('this week')")),
             &digest_door,
             &mut SessionState::default(),
             "summarize my week",
@@ -2398,9 +2399,14 @@ fn round10_regressions() {
     );
     let out_bound_eval = engine
         .run_turn(
-            &ScriptedModel::stmt(
-                "$1 = SELECT sum(amount) FROM transactions WHERE flow = 'spending' AND during('this month'); EVAL $1 / 3",
-            ),
+            &ScriptedModel::stmt(eval_with(
+                &[&select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'spending' AND during('this month')",
+                )],
+                "$1 / 3",
+            )),
             &digest_door,
             &mut SessionState::default(),
             "average spend split 3 ways",
@@ -2449,7 +2455,7 @@ fn round10_regressions() {
     );
     let out_person = engine
         .run_turn(
-            &ScriptedModel::stmt("SELECT * FROM people WHERE ref('Rohan')"),
+            &ScriptedModel::stmt(select_where("*", "people", "ref('Rohan')")),
             &person_door,
             &mut SessionState::default(),
             "what is rohan's email",
