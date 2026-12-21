@@ -1328,6 +1328,8 @@ message RoomProse {
   string lead = 9;
   // The line in the row's semibold ink (the editor's summary of what changed).
   bool strong = 10;
+  // The line centred in a white card where a preview would be (a document not on this phone yet).
+  bool carded = 11;
 }
 
 enum RoomRichLineKind {

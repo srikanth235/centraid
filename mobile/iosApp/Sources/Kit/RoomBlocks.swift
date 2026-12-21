@@ -2265,6 +2265,17 @@ struct RoomProseBlock: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.vertical, 8)
+        } else if prose.carded {
+            Text(prose.text)
+                .kitType(.row)
+                .foregroundStyle(Surface.meta)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+                .padding(.horizontal, 16)
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 4)
         } else if prose.centred {
             Text(prose.text)
                 .kitType(.meta)

@@ -1865,6 +1865,20 @@ internal fun RoomProseBlock(
         KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag))
         return
     }
+    if (prose.carded) {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = gutter, vertical = 4.dp)
+                .background(Surface.card, RoundedCornerShape(12.dp))
+                .padding(vertical = 40.dp, horizontal = 16.dp)
+                .testTag(tag),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(prose.text, style = kitTextStyle(KitType.Row), color = Surface.meta, textAlign = TextAlign.Center)
+        }
+        return
+    }
     if (prose.centred) {
         Text(
             prose.text,
