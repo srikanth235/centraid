@@ -75,6 +75,8 @@ pub struct Answer {
     pub waiting_bytes_parts: u32,
     pub need_bytes: Vec<wire::NeedBytes>,
     pub restore_more: bool,
+    /// Photos are still coming back and this pass did not go on with them.
+    pub restore_waiting: bool,
     /// When the gateway says the vault moved; set only with [`Stopped::Moved`].
     pub moved_at_ms: Option<i64>,
 }
@@ -161,6 +163,7 @@ impl Drained {
                         .cloned()
                         .collect(),
                     restore_more: response.restore_more,
+                    restore_waiting: response.restore_waiting,
                     moved_at_ms: None,
                 })
             }
@@ -172,6 +175,7 @@ impl Drained {
                 waiting_bytes_parts: 0,
                 need_bytes: Vec::new(),
                 restore_more: false,
+                restore_waiting: false,
                 moved_at_ms: Some(*at_ms),
             }),
             Self::Unavailable => Pass::Unavailable,
@@ -735,6 +739,10 @@ impl Conductor {
                 drop(inner);
                 self.trigger(Reason::Connectivity, FOREGROUND_DEADLINE_MS)
             }
+            RESTORE_TIMER => {
+                drop(inner);
+                self.trigger(Reason::Connectivity, FOREGROUND_DEADLINE_MS)
+            }
             _ => Vec::new(),
         }
     }
@@ -806,6 +814,9 @@ impl Conductor {
 
 pub(crate) const COMMIT_TIMER: &str = "commit";
 pub(crate) const LINK_TIMER: &str = "link";
+pub(crate) const RESTORE_TIMER: &str = "restore-retry";
+/// How long photos that stopped coming back wait before the next pass tries them again.
+pub(crate) const RESTORE_RETRY_MS: u64 = 60_000;
 pub(crate) const MAX_STALENESS_TIMER: &str = "records-max-age";
 
 impl Inner {
@@ -1060,6 +1071,12 @@ impl Inner {
         // from, and a `MOVED` vault is frozen by the shelf.
         if matches!(&pass, Pass::Ran(answer) if answer.stopped == Stopped::Moved) {
             self.moved.insert(cur.vault.clone());
+        }
+        if matches!(&pass, Pass::Ran(answer) if answer.restore_waiting) {
+            out.push(Action::Timer {
+                name: RESTORE_TIMER.to_owned(),
+                after: Duration::from_millis(RESTORE_RETRY_MS),
+            });
         }
         self.last.insert(cur.vault.clone(), pass);
         out.push(Action::Changed);

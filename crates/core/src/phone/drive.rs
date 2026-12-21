@@ -966,6 +966,15 @@ pub(crate) fn run_cancellable(
     } else {
         false
     };
+    let restore_waiting = !restore_more
+        && !state
+            .eligible_restore_blobs(
+                conditions.policy().allows(Class::Originals, false),
+                conditions.policy().allows(Class::Originals, true),
+                1,
+            )
+            .map_err(plane_error)?
+            .is_empty();
     state
         .retry_discovery_candidates(now_ms, retry_cloud)
         .map_err(plane_error)?;
@@ -990,6 +999,7 @@ pub(crate) fn run_cancellable(
         need_bytes: need,
         classes: status.classes,
         restore_more,
+        restore_waiting,
     })
 }
 
