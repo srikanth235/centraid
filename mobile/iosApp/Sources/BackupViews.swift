@@ -266,6 +266,7 @@ struct BackupHomeView: View {
                     KitHeader(title: model.title)
                         .padding(.horizontal, -CentraidGeometry.pageMargin)
                     statusCard(model)
+                    asks(model)
                     if !model.apps.isEmpty {
                         group(model.appsHeading) { appRows(model.apps) }
                     }
@@ -274,7 +275,6 @@ struct BackupHomeView: View {
                     } else if !model.addDestinationLabel.isEmpty {
                         group("") { addDevice(model) }
                     }
-                    recovery(model)
                     if !model.ruleChoices.isEmpty {
                         group(model.travelHeading) { travel(model) }
                     }
@@ -309,10 +309,7 @@ struct BackupHomeView: View {
                         .disabled(!model.backUpNowEnabled)
                         .padding(.top, 16)
                     }
-                    recoveryKey(model)
-                    if !model.restoreLabel.isEmpty {
-                        group("") { restoreRow(model) }
-                    }
+                    recovery(model)
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.top, 4)
@@ -340,20 +337,20 @@ struct BackupHomeView: View {
     // MARK: the status card
 
     private func ground(_ model: Centraid_Core_V1_BackupHomeData) -> Color {
-        switch model.condition {
-        case .upToDate: return StateColor.green.tint
-        case .running, .catchingUp: return Surface.fill
-        case .notReached, .attention: return StateColor.amber.tint
-        default: return model.line.tone == .urgent ? StateColor.red.tint : StateColor.amber.tint
+        switch model.markTone {
+        case .good: return StateColor.green.tint
+        case .quiet: return Surface.fill
+        case .urgent: return StateColor.red.tint
+        default: return StateColor.amber.tint
         }
     }
 
     private func tint(_ model: Centraid_Core_V1_BackupHomeData) -> Color {
-        switch model.condition {
-        case .upToDate: return StateColor.green.text
-        case .running, .catchingUp: return Surface.meta
-        case .notReached, .attention: return StateColor.amber.text
-        default: return model.line.tone == .urgent ? StateColor.red.text : StateColor.amber.text
+        switch model.markTone {
+        case .good: return StateColor.green.text
+        case .quiet: return Surface.meta
+        case .urgent: return StateColor.red.text
+        default: return StateColor.amber.text
         }
     }
 
@@ -400,7 +397,6 @@ struct BackupHomeView: View {
                     sentence(reason).multilineTextAlignment(.center)
                 }
             }
-            asks(model)
             if !model.notice.isEmpty {
                 sentence(model.notice, id: "backup-notice")
                     .multilineTextAlignment(inRow ? .leading : .center)
@@ -461,7 +457,6 @@ struct BackupHomeView: View {
     /// on its left and what waits on its right.
     @ViewBuilder
     private func progress(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        let waiting = model.line.waiting.map(\.sentence).filter { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 8) {
             if model.progressKnown {
                 KitProgressBar(fraction: Double(model.progressFraction), height: 6, fill: Surface.ink)
@@ -472,12 +467,12 @@ struct BackupHomeView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(model.progress).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
                     Spacer(minLength: 8)
-                    ForEach(waiting, id: \.self) { sentence($0) }
+                    if !model.progressWaiting.isEmpty { sentence(model.progressWaiting) }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.progress).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    ForEach(waiting, id: \.self) { sentence($0) }
+                    if !model.progressWaiting.isEmpty { sentence(model.progressWaiting) }
                 }
             }
         }
@@ -486,26 +481,30 @@ struct BackupHomeView: View {
         .accessibilityIdentifier("backup-progress")
     }
 
-    /// THE SENTENCE when backup alerts cannot arrive, with Settings when Settings mends it. The
-    /// recovery key prompt and the notifications ask are sheets over the page (`askSheets`).
+    /// THE SENTENCE when backup alerts cannot arrive, in the attention tone on a card of its own under
+    /// the status card, with Settings when Settings mends it (BackupNotifyOff). The recovery key
+    /// prompt and the notifications ask are sheets over the page (`askSheets`).
     @ViewBuilder
     private func asks(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         if !model.notifyOff.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                sentence(model.notifyOff, id: "backup-notify-off")
+                Text(Self.unitsJoined(model.notifyOff))
+                    .kitType(.meta)
+                    .foregroundStyle(StateColor.amber.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("backup-notify-off")
                 if !model.notifySettingsLabel.isEmpty {
-                    Button {
+                    KitOutlineButton(label: model.notifySettingsLabel) {
                         send(event { $0.notifyOpenSettings = .init() })
-                    } label: {
-                        Text(model.notifySettingsLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-settings")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .kitCard()
+            .padding(.top, 8)
         }
     }
 
@@ -543,7 +542,10 @@ struct BackupHomeView: View {
         } else if rung == .row {
             Text(text).kitType(rung).foregroundStyle(ink)
         } else {
-            sentence(text)
+            Text(Self.unitsJoined(text))
+                .kitType(.meta)
+                .foregroundStyle(ink)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -591,7 +593,7 @@ struct BackupHomeView: View {
             let mark = KitTile(iconKey: row.iconKey, size: 32)
             let status = Text(row.status)
                 .kitType(.meta)
-                .foregroundStyle(row.waiting ? StateColor.amber.text : Surface.meta)
+                .foregroundStyle(row.attention ? StateColor.amber.text : Surface.meta)
             let stacked = VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
                     if dynamicTypeSize < Theme.reflowSize { mark }
@@ -631,9 +633,8 @@ struct BackupHomeView: View {
 
     @ViewBuilder
     private func devices(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        let addRow = !model.addDestinationLabel.isEmpty
         ForEach(Array(model.destinations.enumerated()), id: \.element.gatewayID) { index, row in
-          let last = index == model.destinations.count - 1 && !addRow
+          let last = index == model.destinations.count - 1
           if row.hasOpen {
             deviceKey(row, last: last)
           } else {
@@ -681,7 +682,6 @@ struct BackupHomeView: View {
             if !last { hairline() }
           }
         }
-        if addRow { addDevice(model) }
     }
 
     /// A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it
@@ -859,6 +859,7 @@ struct BackupHomeView: View {
     /// ONE ROW: a tile, a name, an optional second line, and a chevron when it opens something.
     private func linkRow(
         tile: String,
+        tileFill: Color? = nil,
         title: String,
         detail: String = "",
         detailWarns: Bool = false,
@@ -866,7 +867,7 @@ struct BackupHomeView: View {
         detailID: String? = nil
     ) -> some View {
         HStack(spacing: 12) {
-            if dynamicTypeSize < Theme.reflowSize { KitTile(iconKey: tile, size: 32) }
+            if dynamicTypeSize < Theme.reflowSize { KitTile(iconKey: tile, size: 32, fill: tileFill) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).kitType(.row).foregroundStyle(Surface.ink)
                 if !detail.isEmpty {
@@ -886,15 +887,16 @@ struct BackupHomeView: View {
         .contentShape(Rectangle())
     }
 
-    /// "RECOVERY" under the devices (BackupChecked): where the key is, and "Check my backup" with
-    /// what it last found; the rate it reads at is the card's foot.
+    /// "RECOVERY" at the page's end, one group as on Android: where the key is, its sentence and the
+    /// keychain link, "Check my backup" with what it last found, and the way to restore.
     @ViewBuilder
     private func recovery(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        if !model.recoveryHeading.isEmpty, !model.keyHeading.isEmpty || !model.checkLabel.isEmpty {
+        if !model.keyHeading.isEmpty || !model.checkLabel.isEmpty || !model.restoreLabel.isEmpty {
             group(model.recoveryHeading) {
                 if !model.keyHeading.isEmpty {
                     let row = linkRow(
                         tile: "Key",
+                        tileFill: StateColor.amber.fill,
                         title: model.keyHeading,
                         detail: model.keySummary,
                         detailWarns: model.keyWarning,
@@ -903,10 +905,32 @@ struct BackupHomeView: View {
                     if !model.keyShowLabel.isEmpty {
                         Button { open(model.keyShow) } label: { row }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("\(model.keyHeading). \(model.keySummary)")
-                            .accessibilityIdentifier("backup-key-summary")
+                            .accessibilityLabel("\(model.keyShowLabel). \(model.keySummary)")
+                            .accessibilityIdentifier("backup-show-key")
                     } else {
                         row
+                    }
+                    Text(Self.unitsJoined(model.keyLine))
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("backup-key-line")
+                    if !model.keySyncLabel.isEmpty {
+                        Button {
+                            send(event { $0.setKeySync = .with { $0.on = !model.keySynced } })
+                        } label: {
+                            Text(model.keySyncLabel)
+                                .kitType(.row)
+                                .foregroundStyle(AppAccent.shell.text)
+                                .padding(.horizontal, 16)
+                                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("backup-key-sync")
                     }
                 }
                 if !model.checkLabel.isEmpty {
@@ -922,60 +946,15 @@ struct BackupHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-check")
-                }
-            }
-            if !model.checkRate.isEmpty {
-                sentence(model.checkRate, id: "backup-check-rate")
-                    .padding(.top, 8)
-                    .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    /// "RECOVERY KEY" at the page's end (BackupSettingsEnd): the key's sentence, "Show recovery
-    /// key", and the keychain link.
-    @ViewBuilder
-    private func recoveryKey(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        if !model.keyHeading.isEmpty {
-            group(model.keyHeading) {
-                Text(Self.unitsJoined(model.keyLine))
-                    .kitType(.row)
-                    .foregroundStyle(model.keyWarning ? StateColor.amber.text : Surface.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("backup-key-line")
-                if !model.keyShowLabel.isEmpty {
-                    hairline()
-                    Button { open(model.keyShow) } label: {
-                        linkRow(tile: "Key", title: model.keyShowLabel)
+                    if !model.checkRate.isEmpty {
+                        sentence(model.checkRate, id: "backup-check-rate")
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("backup-show-key")
                 }
-                if !model.keySyncLabel.isEmpty {
-                    hairline()
-                    Button {
-                        send(event { $0.setKeySync = .with { $0.on = !model.keySynced } })
-                    } label: {
-                        HStack(spacing: 12) {
-                            CentraidIconView(iconKey: "Cloud", tint: StateColor.green.text, size: 16)
-                                .frame(width: 32, height: 32)
-                                .background(
-                                    StateColor.green.text.opacity(0.14),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                                .accessibilityHidden(true)
-                            Text(model.keySyncLabel).kitType(.row).foregroundStyle(Surface.ink)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("backup-key-sync")
+                if !model.restoreLabel.isEmpty {
+                    if !model.keyHeading.isEmpty || !model.checkLabel.isEmpty { hairline() }
+                    restoreRow(model)
                 }
             }
         }
