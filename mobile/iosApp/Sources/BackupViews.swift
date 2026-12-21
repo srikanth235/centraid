@@ -340,6 +340,7 @@ struct BackupHomeView: View {
         switch model.markTone {
         case .good: return StateColor.green.tint
         case .quiet: return Surface.fill
+        case .working: return AppAccent.shell.tint ?? Surface.fill
         case .urgent: return StateColor.red.tint
         default: return StateColor.amber.tint
         }
@@ -349,6 +350,7 @@ struct BackupHomeView: View {
         switch model.markTone {
         case .good: return StateColor.green.text
         case .quiet: return Surface.meta
+        case .working: return AppAccent.shell.text
         case .urgent: return StateColor.red.text
         default: return StateColor.amber.text
         }

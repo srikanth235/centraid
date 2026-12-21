@@ -599,6 +599,7 @@ internal val LocalUnderSheet = androidx.compose.runtime.compositionLocalOf { fal
 private fun markGround(tone: BackupMarkTone) = when (tone) {
     BackupMarkTone.BACKUP_MARK_TONE_GOOD -> StateColor.Green.tint
     BackupMarkTone.BACKUP_MARK_TONE_QUIET -> Surface.fill
+    BackupMarkTone.BACKUP_MARK_TONE_WORKING -> appAccent("").wash(centraidDark())
     BackupMarkTone.BACKUP_MARK_TONE_URGENT -> StateColor.Red.tint
     else -> StateColor.Amber.tint
 }
@@ -607,6 +608,7 @@ private fun markGround(tone: BackupMarkTone) = when (tone) {
 private fun markInk(tone: BackupMarkTone) = when (tone) {
     BackupMarkTone.BACKUP_MARK_TONE_GOOD -> StateColor.Green.text
     BackupMarkTone.BACKUP_MARK_TONE_QUIET -> Surface.meta
+    BackupMarkTone.BACKUP_MARK_TONE_WORKING -> appAccent("").text
     BackupMarkTone.BACKUP_MARK_TONE_URGENT -> StateColor.Red.text
     else -> StateColor.Amber.text
 }

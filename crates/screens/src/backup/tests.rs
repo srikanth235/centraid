@@ -1119,16 +1119,21 @@ fn a_run_with_a_byte_total_draws_a_bar_of_what_a_gateway_has_acknowledged() {
         total_bytes: 5_000_000_000,
         confirmed_bytes: 4_600_000_000,
         pending_bytes: 412_000_000,
+        content_confirmed: 7,
+        waiting: waiting(&[(wire::WaitReason::Wifi, 37)]),
         ..paired()
     });
     // NOT RUNNING: no bar, whatever the bytes say.
     let idle = running.data();
     assert!(!idle.progress_known && idle.progress_fraction == 0.0);
+    assert_eq!(idle.progress_waiting, "");
     running.say(tap.clone());
     let data = running.data();
     assert_eq!(data.progress, "Backing up — 412 MB to go");
     assert!(data.progress_known);
     assert!((data.progress_fraction - 0.92).abs() < 1e-6);
+    assert_eq!(data.progress_waiting, "37 waiting for Wi-Fi");
+    assert_eq!(data.mark_tone(), wire::BackupMarkTone::Working);
 
     // MORE ACKNOWLEDGED THAN COUNTED never overshoots the bar.
     let mut over = Page::open(wire::BackupStatusResponse {
