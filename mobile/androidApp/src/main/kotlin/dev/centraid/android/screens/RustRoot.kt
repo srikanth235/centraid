@@ -236,7 +236,7 @@ internal class RustRoot {
     }
 
     @Composable
-    fun Content(phoneDark: Boolean) {
+    fun Content(phoneDark: Boolean, prompt: dev.centraid.android.session.ShellEffects.VaultPrompt? = null) {
         val runtime = screens
         val roomClient = rooms
         if (runtime == null) {
@@ -244,6 +244,12 @@ internal class RustRoot {
             return
         }
         Globals()
+        if (prompt != null) {
+            Box(Modifier.navigationFootPadding()) {
+                dev.centraid.android.screens.words.VaultDamagedScreen(prompt.issue, prompt.proceed)
+            }
+            return
+        }
         val navigation by runtime.navigation.collectAsStateWithLifecycle()
         val views by runtime.views.collectAsStateWithLifecycle()
         val stack = screenStack(runtime)

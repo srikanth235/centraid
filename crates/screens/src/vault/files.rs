@@ -213,7 +213,7 @@ pub fn write_foreground(dir: &Path, vault_id: Option<&str>) {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

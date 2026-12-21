@@ -463,7 +463,7 @@ impl Core {
             expected_digest,
             seed,
             export_ceiling,
-            shelf: shelf_config,
+            shelf: mut shelf_config,
             without_vault,
             pkarr_relays,
             fast_test,
@@ -504,11 +504,18 @@ impl Core {
             // implied.
             _ => None,
         };
+        if let Some(shelf) = shelf_config.as_mut() {
+            shelf.restoring = without_vault;
+        }
         if !without_vault && let Some(shelf) = shelf_config.as_ref() {
             recover_shelf(&shelf.dir);
         }
         Self::recover_replacement(&path)?;
-        if !without_vault && let Some(shelf) = shelf_config.as_ref() {
+        if !without_vault
+            && let Some(shelf) = shelf_config.as_ref()
+            && !cfg!(any(target_os = "ios", target_os = "android"))
+            && centraid_vault::file::protection::Protection::can_initialize(&shelf.dir)
+        {
             refuse_a_damaged_shelf(&shelf.dir)?;
         }
         let founded = path.exists();
@@ -2190,8 +2197,12 @@ impl HandleState {
                         &mut |_| {},
                     )?
                 } else {
+                    let recovery = self
+                        .vaults()
+                        .and_then(|v| v.recovery_directory())
+                        .map(|dir| dir.join(crate::config::FRONT_FILE));
                     crate::phone::restore::run_cancellable(
-                        &self.path,
+                        recovery.as_deref().unwrap_or(&self.path),
                         request,
                         &runtime,
                         cancellation,

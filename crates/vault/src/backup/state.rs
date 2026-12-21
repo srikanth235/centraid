@@ -271,7 +271,9 @@ impl DeviceState {
 
     pub(crate) fn open_with_ladder(path: impl AsRef<Path>, ladder: &[Migration]) -> Result<Self> {
         let head = state_head_version(ladder);
+        let key = crate::file::protection::key_for(path.as_ref())?;
         let connection = Connection::open(path.as_ref())?;
+        crate::file::apply_db_key_sqlite(&connection, key.as_ref().map(|k| &k.0))?;
         let (app_id, version): (i64, i64) = connection.query_row(
             "SELECT application_id, user_version FROM pragma_application_id, pragma_user_version",
             [],

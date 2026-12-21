@@ -191,6 +191,7 @@ public class MainActivity : FragmentActivity() {
                         AppSession.release()
                     }
                 }
+                val prompt = session?.effects?.vaultPrompt?.collectAsStateWithLifecycle()?.value
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
@@ -226,7 +227,7 @@ public class MainActivity : FragmentActivity() {
                         ),
                 ) {
                     if (session != null) {
-                        rust.Content(phoneDark = phoneDark)
+                        rust.Content(phoneDark = phoneDark, prompt = prompt)
                     } else if (damaged) {
                         Box(Modifier.navigationFootPadding()) { VaultDamagedScreen(onRestore = AppSession::reopenForRestore) }
                     }
@@ -239,7 +240,7 @@ public class MainActivity : FragmentActivity() {
                         late = true
                     }
                 }
-                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || damaged)
+                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || damaged || prompt != null)
                 }
                 }
             }

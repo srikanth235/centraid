@@ -1080,3 +1080,30 @@ fn notebook_title_fragments_cannot_fill_the_notes_candidate_budget() {
             .any(|row| row.id == id)
     );
 }
+
+#[test]
+fn background_worker_reads_a_protected_vault_and_its_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("vault #1%");
+    std::fs::create_dir(&home).unwrap();
+    let _guard = centraid_vault::file::protection::Protection::mount(dir.path(), [3; 32]).unwrap();
+    let vault = Vault::create(home.join("vault.db")).unwrap();
+    vault.found("Search", "Owner").unwrap();
+    let fixture = Fixture { _dir: dir, vault };
+    let id = fixture.note("Cabin", "Lakeside");
+    let runner = Arc::new(Runner::default());
+    let job = Job {
+        channel: 1,
+        request: SearchRequest::new("note", "lakeside", 10),
+        home: false,
+    };
+    let (send, receive) = std::sync::mpsc::channel();
+    runner.submit(fixture.vault.path(), &job, move |channel| {
+        send.send(channel).unwrap()
+    });
+    assert_eq!(receive.recv().unwrap(), job.channel);
+    let Status::Ready(result) = runner.submit(fixture.vault.path(), &job, |_| {}) else {
+        panic!("worker did not return its batch")
+    };
+    assert!(result.unwrap().page.rows.iter().any(|t| t.id == id));
+}

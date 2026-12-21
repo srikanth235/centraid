@@ -397,17 +397,7 @@ fn read_file(path: &Path, job: &Job, control: QueryControl) -> Result<Batch, Str
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
         )
         .map_err(|e| SearchError::Sqlite(e.to_string()))?;
-        let index = centraid_vault::index::index_file_for(path);
-        let index = index
-            .to_string_lossy()
-            .replace('%', "%25")
-            .replace('?', "%3F")
-            .replace('#', "%23");
-        connection
-            .execute(
-                "ATTACH DATABASE ?1 AS ix",
-                [format!("file:{index}?mode=ro")],
-            )
+        centraid_vault::file::protection::unlock_search(&connection, path)
             .map_err(|e| SearchError::Sqlite(e.to_string()))?;
         connection
             .pragma_update(None, "query_only", true)

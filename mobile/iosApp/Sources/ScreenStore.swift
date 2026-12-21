@@ -61,6 +61,24 @@ final class ScreenStore: ObservableObject {
     var closedInstances: Set<UInt64> { closed }
     /// Instances opened by this shell, to avoid claiming an entry twice.
     private var claimed: Set<UInt64> = []
+
+    enum VaultIssue: String {
+        case damaged = "vault.damaged"
+        case missingKey = "vault.key-missing"
+        case unavailable = "vault.unavailable"
+        case partialDamage = "vault.partial-damage"
+        case partialUnavailable = "vault.partial-unavailable"
+    }
+
+    @Published private(set) var vaultIssue: VaultIssue?
+    private var pendingVault: Centraid_Core_V1_EffectRequest?
+
+    func continueVaultLaunch() {
+        guard let request = pendingVault else { return }
+        pendingVault = nil
+        vaultIssue = nil
+        answer(request, .done(.init()))
+    }
     /// Receives routes opened by the core.
     var onOpenRoute: ((Centraid_Core_V1_Route) -> Void)?
     /// Called once Home is on the navigation stack.
@@ -583,8 +601,13 @@ final class ScreenStore: ObservableObject {
             answer(request, .passNoted(Centraid_Core_V1_PassNoted()))
         case .ownerCheck(let check)?:
             answer(request, await OwnerCheckPerformer.run(check))
-        case .announce?:
-            answer(request, done)
+        case .announce(let note)?:
+            if let issue = VaultIssue(rawValue: note.topic) {
+                pendingVault = request
+                vaultIssue = issue
+            } else {
+                answer(request, done)
+            }
         #if os(iOS)
         case .saveFile(let save)?:
             FilePerformer.save(save) { [weak self] outcome in self?.answer(request, outcome) }

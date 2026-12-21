@@ -6,6 +6,16 @@ The [backup skill](../../.agents/skills/backup/SKILL.md) holds the enduring prod
 
 Gateway protocol 3 retains the public runtime incarnation and adds an authenticated per-vault catalog proof. The durable catalog identity, write sequence and hash history survive ordinary restarts. The phone validates its prior proof before writing and retains confirmations only when that history agrees. Catalog rollback, rebuild, recreation, observed damage or uncertain history withdraws proof. Runtime incarnations still fence in-flight acknowledgements. The catalog response proves the phone's previously saved identity, sequence and chain hash against at most 65 retained versions. An unknown or older history withdraws confirmation. Committed object stores and lifts, head changes, delete/undo and writer changes advance that chain inside their SQLite transaction. Duplicate bundles do not advance it. A lost reply is retried idempotently; proof is refreshed after acknowledgement before receipts are committed. The phone rejects an observation if another connection changed its saved proof during the request. Rebuild and observed damage rotate the affected identity, including when rebuilding an existing catalog. A recreated catalog starts from a newly minted database origin. Protocol 3 requires both peers to be updated; pre-v0 founding schemas carry these fields and have no released upgrade compatibility promise.
 
+## Mobile database protection
+
+Android and iOS keep a random 32-byte local storage secret in the device-only secret store under `sqlcipher-root-v1`. The mobile shelf derives separate SQLCipher keys for each vault directory and its backup state. The attached search index shares its vault key. This secret is independent of the recovery seed and stays on the device.
+
+Vaults are created encrypted. A plain SQLite vault from an earlier build is not converted: it does not open, stays on disk as it was, and the app offers restore from the backup. When another vault can open, the app explains that a vault is unavailable or damaged before showing the healthy vaults. A debug launch with a development seed encrypts the sample vaults the scripts place.
+
+When no vault can open, the app offers recovery for damage or a missing or mismatched key. If the original key is lost, recovery uses a separate directory and a new device-only secret under `sqlcipher-recovery-v1`, preserving the original files. A temporary failure to read device storage offers retry.
+
+Gateway records still use the backup key. Recovery reconstructs SQLite pages in a temporary staging file and encrypts the restored database and index with the destination device's key before adoption. The next snapshot checks all ranges because the export changes page layout. The local database setting does not encrypt external media files.
+
 ## Owner rulings (2026-12-03)
 
 1. **R1 — One vault, one gateway in v0 (`1 vault ↔ 1 gateway`).**
