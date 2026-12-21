@@ -456,7 +456,7 @@ internal fun WordsEntryScreen(
                 CourtyardMarkView(mark, size = RESTORE_MARK, fillIn = true, description = state.accessibility_label)
             }
         }
-        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true)
+        WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true, large = state.cells.isEmpty())
         if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
@@ -866,7 +866,7 @@ internal fun WordsPage(
 }
 
 @Composable
-internal fun WordsHead(title: String, lead: String, centered: Boolean = false, hero: Boolean = false) {
+internal fun WordsHead(title: String, lead: String, centered: Boolean = false, hero: Boolean = false, large: Boolean = false) {
     val align = if (centered) TextAlign.Center else TextAlign.Start
     Column(
         Modifier.fillMaxWidth(),
@@ -876,7 +876,7 @@ internal fun WordsHead(title: String, lead: String, centered: Boolean = false, h
         if (title.isNotEmpty()) {
             Text(
                 title,
-                style = kitTextStyle(if (hero) KitType.Hero else KitType.Title),
+                style = kitTextStyle(if (large) KitType.RestoreTitle else if (hero) KitType.Hero else KitType.Title),
                 color = Surface.ink,
                 textAlign = align,
                 modifier = Modifier.testTag("words-title").semantics { heading() },

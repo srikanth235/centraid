@@ -152,7 +152,7 @@ struct WordsEntryView: View {
                         .padding(.top, 24)
                         .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, hero: true)
+                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, hero: true, large: state.cells.isEmpty)
 
                 if !state.steps.isEmpty {
                     WordsRestoreSteps(steps: state.steps)
@@ -778,6 +778,7 @@ struct WordsHead: View {
     var centered = false
     /// The hero rung, flush left: a page whose title is long and whose field must stay above the keys.
     var hero = false
+    var large = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -785,7 +786,7 @@ struct WordsHead: View {
                 // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairDevicePaired): under its badge the
                 // page title's size broke "Pair with your backup device" into three lines.
                 Text(title)
-                    .kitType(centered || hero ? .hero : .title)
+                    .kitType(large ? .restoreTitle : centered || hero ? .hero : .title)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(centered ? .center : .leading)

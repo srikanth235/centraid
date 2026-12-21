@@ -130,6 +130,7 @@ public enum class KitType(
     Subtitle(CentraidScale.subtitleSize, CentraidScale.subtitleWeight, CentraidScale.subtitleCaps),
     AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight, CentraidScale.appTitleCaps),
     Hero(CentraidScale.heroSize, CentraidScale.heroWeight, CentraidScale.heroCaps),
+    RestoreTitle(CentraidScale.restoreTitleSize, CentraidScale.restoreTitleWeight, CentraidScale.restoreTitleCaps),
     Section(CentraidScale.sectionSize, CentraidScale.sectionWeight, CentraidScale.sectionCaps),
     SheetTitle(CentraidScale.sheetTitleSize, CentraidScale.sheetTitleWeight, CentraidScale.sheetTitleCaps),
     Key(CentraidScale.keySize, CentraidScale.keyWeight, CentraidScale.keyCaps),
@@ -152,7 +153,7 @@ public fun kitTextStyle(rung: KitType): TextStyle {
     val base = centraidType(if (rung.weight >= 600) "control" else "body")
     val lineFactor = when (rung) {
         KitType.AppTitle -> 36f / 28f
-        KitType.Title, KitType.Hero, KitType.Section -> 1.18f
+        KitType.Title, KitType.Hero, KitType.RestoreTitle, KitType.Section -> 1.18f
         else -> 1.32f
     }
     return base.copy(

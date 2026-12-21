@@ -82,7 +82,7 @@ enum StateColor: CaseIterable {
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
 /// Each rung scales with Dynamic Type through the same path as every other role.
 enum KitType: String, CaseIterable {
-    case title, hero, section, sheetTitle, key, action, row, meta, group, badge, hour, ampm, cell
+    case title, hero, restoreTitle, section, sheetTitle, key, action, row, meta, group, badge, hour, ampm, cell
 
     /// The role name `Theme.style` resolves.
     var role: String { "kit\(rawValue.prefix(1).uppercased())\(rawValue.dropFirst())" }
@@ -91,6 +91,7 @@ enum KitType: String, CaseIterable {
         switch self {
         case .title: CentraidScale.titleSize
         case .hero: CentraidScale.heroSize
+        case .restoreTitle: CentraidScale.restoreTitleSize
         case .section: CentraidScale.sectionSize
         case .sheetTitle: CentraidScale.sheetTitleSize
         case .key: CentraidScale.keySize
@@ -109,6 +110,7 @@ enum KitType: String, CaseIterable {
         switch self {
         case .title: CentraidScale.titleWeight
         case .hero: CentraidScale.heroWeight
+        case .restoreTitle: CentraidScale.restoreTitleWeight
         case .section: CentraidScale.sectionWeight
         case .sheetTitle: CentraidScale.sheetTitleWeight
         case .key: CentraidScale.keyWeight
@@ -127,6 +129,7 @@ enum KitType: String, CaseIterable {
         switch self {
         case .title: CentraidScale.titleCaps
         case .hero: CentraidScale.heroCaps
+        case .restoreTitle: CentraidScale.restoreTitleCaps
         case .section: CentraidScale.sectionCaps
         case .sheetTitle: CentraidScale.sheetTitleCaps
         case .key: CentraidScale.keyCaps
@@ -142,7 +145,7 @@ enum KitType: String, CaseIterable {
     }
 
     /// The line box: a tight title, an open row.
-    var lineHeight: CGFloat { (size * (self == .title || self == .hero || self == .section ? 1.18 : 1.32)).rounded() }
+    var lineHeight: CGFloat { (size * (self == .title || self == .hero || self == .restoreTitle || self == .section ? 1.18 : 1.32)).rounded() }
 
     /// The style `Theme.style` hands back for this rung. Weight snaps to a face that exists.
     var style: CentraidTypeStyle {

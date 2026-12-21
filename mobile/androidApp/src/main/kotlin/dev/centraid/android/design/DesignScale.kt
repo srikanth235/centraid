@@ -36,6 +36,9 @@ public object CentraidScale {
     public const val metaSize: Float = 13f
     public const val metaWeight: Int = 400
     public const val metaCaps: Boolean = false
+    public const val restoreTitleSize: Float = 28f
+    public const val restoreTitleWeight: Int = 600
+    public const val restoreTitleCaps: Boolean = false
     public const val rowSize: Float = 16f
     public const val rowWeight: Int = 400
     public const val rowCaps: Boolean = false

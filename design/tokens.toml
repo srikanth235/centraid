@@ -258,6 +258,11 @@ weight = 600
 size = 20
 weight = 600
 
+# The restore sheets' title ("Restore this backup?", "Restoring your vault"): a hero a step larger.
+[type.restoreTitle]
+size = 28
+weight = 600
+
 # A sheet, form or compact-header title ("New event", "Your courtyard").
 [type.sheetTitle]
 size = 17

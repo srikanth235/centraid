@@ -37,6 +37,9 @@ public enum CentraidScale {
     public static let metaSize: CGFloat = 13
     public static let metaWeight = 400
     public static let metaCaps = false
+    public static let restoreTitleSize: CGFloat = 28
+    public static let restoreTitleWeight = 600
+    public static let restoreTitleCaps = false
     public static let rowSize: CGFloat = 16
     public static let rowWeight = 400
     public static let rowCaps = false

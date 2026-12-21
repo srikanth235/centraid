@@ -15,6 +15,7 @@
     <dimen name="centraid_text_hour">11sp</dimen>
     <dimen name="centraid_text_key">16sp</dimen>
     <dimen name="centraid_text_meta">13sp</dimen>
+    <dimen name="centraid_text_restoreTitle">28sp</dimen>
     <dimen name="centraid_text_row">16sp</dimen>
     <dimen name="centraid_text_section">20sp</dimen>
     <dimen name="centraid_text_sheetTitle">17sp</dimen>
@@ -31,6 +32,7 @@
     <integer name="centraid_weight_hour">500</integer>
     <integer name="centraid_weight_key">600</integer>
     <integer name="centraid_weight_meta">400</integer>
+    <integer name="centraid_weight_restoreTitle">600</integer>
     <integer name="centraid_weight_row">400</integer>
     <integer name="centraid_weight_section">600</integer>
     <integer name="centraid_weight_sheetTitle">600</integer>
