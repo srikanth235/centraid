@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.size
@@ -232,6 +234,42 @@ public fun KitTile(iconKey: String, modifier: Modifier = Modifier, size: Dp = 32
         contentAlignment = Alignment.Center,
     ) {
         CentraidIcon(iconKey = iconKey, tint = if (fill == null) appAccent().onFill else Color.White, size = (size.value * 0.5f).dp)
+    }
+}
+
+/**
+ * A SECOND VERB ON THE SHELL'S PALE GROUND: the lichen tint under the accent's words, beside or
+ * instead of the one ink button ("Back up now", "Pair again", "Save a copy", "Choose a photo"). It
+ * hugs its label; a caller that wants the page's width passes `Modifier.fillMaxWidth()`.
+ */
+@Composable
+public fun KitTonalButton(
+    label: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    iconKey: String = "",
+    enabled: Boolean = true,
+    onPress: () -> Unit,
+) {
+    val accent = appAccent("")
+    val ink = if (enabled) accent.text else Surface.meta
+    Row(
+        modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(CircleShape)
+            .background(accent.wash(centraidDark()))
+            .clickable(enabled = enabled, onClick = onPress)
+            .padding(horizontal = 18.dp)
+            .testTag(testTag)
+            .semantics {
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink)
     }
 }
 

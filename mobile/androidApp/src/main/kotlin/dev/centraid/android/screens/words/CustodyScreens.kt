@@ -38,6 +38,7 @@ import centraid.core.v1.WordsShowEvent
 import centraid.core.v1.WordsShowState
 import dev.centraid.android.kit.ChoiceStack
 import dev.centraid.android.kit.InkButton
+import dev.centraid.android.kit.KitTonalButton
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitSpinner
 import dev.centraid.android.kit.NoAutofill
@@ -86,7 +87,7 @@ internal fun WordsShowScreen(
         onClose = { onEvent(WordsShowEvent(secondary = WordsSecondary())) },
         footer = {
             if (state.save_label.isNotEmpty() && state.words.isNotEmpty()) {
-                WordsTonalButton(state.save_label, testTag = "words-save-copy", iconKey = "Share") {
+                KitTonalButton(state.save_label, modifier = Modifier.fillMaxWidth(), testTag = "words-save-copy", iconKey = "Share") {
                     onEvent(WordsShowEvent(save_copy = WordsSaveCopy()))
                 }
             }

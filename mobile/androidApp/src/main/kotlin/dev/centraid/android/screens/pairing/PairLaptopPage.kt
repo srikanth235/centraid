@@ -70,7 +70,7 @@ import dev.centraid.android.kit.KitSpinner
 import dev.centraid.android.kit.NoAutofill
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.TypedText
-import dev.centraid.android.screens.words.WordsTonalButton
+import dev.centraid.android.kit.KitTonalButton
 import dev.centraid.android.screens.words.WordsLink
 import dev.centraid.android.screens.words.WordsHead
 import dev.centraid.android.screens.words.WordsNotice
@@ -124,7 +124,7 @@ internal fun PairLaptopPage(
                 }
             }
             if (state.words_label.isNotEmpty()) {
-                WordsTonalButton(state.words_label, testTag = "pair-words") {
+                KitTonalButton(state.words_label, modifier = Modifier.fillMaxWidth(), testTag = "pair-words") {
                     onEvent(PairLaptopEvent(words = PairLaptopEvent.WordsTapped()))
                 }
             }
