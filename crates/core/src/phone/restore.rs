@@ -290,6 +290,7 @@ fn run_controlled(
     }
     if !credentials.is_empty() {
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             credentials_to_store: credentials,
             ..Default::default()
         });
@@ -396,6 +397,7 @@ fn run_controlled(
     if !pending_credentials.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             credentials_to_store: pending_credentials,
             ..Default::default()
         });
@@ -403,6 +405,7 @@ fn run_controlled(
     if !offers.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             vaults: Vec::new(),
             gap_scanned,
             unclaimed: Vec::new(),
@@ -416,6 +419,7 @@ fn run_controlled(
     if !unproven.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             gap_scanned,
             unproven_newest: unproven,
             ..Default::default()
@@ -442,6 +446,7 @@ fn run_controlled(
     if !prepare.is_empty() {
         staged.iter().for_each(Staged::forget);
         return Ok(wire::RestoreResponse {
+            device: pair::label_of(&payload),
             credentials_to_store: prepare,
             ..Default::default()
         });
@@ -486,6 +491,7 @@ fn run_controlled(
         return Err(error);
     }
     Ok(wire::RestoreResponse {
+        device: pair::label_of(&payload),
         vaults,
         gap_scanned,
         unclaimed,

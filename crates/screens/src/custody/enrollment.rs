@@ -105,7 +105,7 @@ pub enum Restored {
     Unsent(Vec<door::UnsentAt>),
     /// A vault's claim landed (the old phone is stopped) but keeping it on this phone failed:
     /// nothing was kept, and restoring again finishes it.
-    Unfinished,
+    Unfinished(String),
     /// No backup the device holds opens in this version. Nothing stored.
     CantOpen,
     /// A newer Centraid made the backup: update, then restore. Nothing stored.
@@ -122,7 +122,7 @@ impl fmt::Debug for Restored {
             Self::Unreachable => f.write_str("Unreachable"),
             Self::NothingHeld => f.write_str("NothingHeld"),
             Self::NotTaken => f.write_str("NotTaken"),
-            Self::Unfinished => f.write_str("Unfinished"),
+            Self::Unfinished(_) => f.write_str("Unfinished"),
             Self::DidNotCheck => f.write_str("DidNotCheck"),
             Self::Offer(offers) => write!(f, "Offer({})", offers.len()),
             Self::Unproven(newest) => write!(f, "Unproven({})", newest.len()),
@@ -969,7 +969,7 @@ impl RestoreJob {
                     if answer.vaults.is_empty()
                         && answer.unclaimed.iter().any(|vault| vault.claimed)
                     {
-                        return done(Restored::Unfinished);
+                        return done(Restored::Unfinished(answer.device));
                     }
                     if answer.vaults.is_empty() {
                         return done(Restored::NothingHeld);
@@ -1180,7 +1180,7 @@ impl Held {
                             });
                         }
                         Ok(answer) if answer.unclaimed.iter().any(|vault| vault.claimed) => {
-                            self.refuse_target(Restored::Unfinished);
+                            self.refuse_target(Restored::Unfinished(answer.device));
                         }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {

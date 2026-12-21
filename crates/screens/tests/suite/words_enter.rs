@@ -202,6 +202,7 @@ fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire:
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
             credentials_to_store: Vec::new(),
+            device: String::new(),
             vaults: vaults
                 .iter()
                 .map(|(path, index, rows, safety)| wire::RestoredVault {
@@ -243,6 +244,7 @@ fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
             credentials_to_store: Vec::new(),
+            device: String::new(),
             vaults: Vec::new(),
             gap_scanned: 0,
             unclaimed: Vec::new(),
@@ -306,6 +308,10 @@ fn restore_unproven(taken_ms: i64) -> wire::OffThreadDone {
 /// A restore whose claim LANDED but whose vault could not be kept on this phone: nothing was
 /// restored, the old phone is already stopped.
 fn restore_claimed_unfinished() -> wire::OffThreadDone {
+    restore_claimed_unfinished_on("")
+}
+
+fn restore_claimed_unfinished_on(device: &str) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
             unclaimed: vec![wire::UnclaimedVault {
@@ -314,6 +320,7 @@ fn restore_claimed_unfinished() -> wire::OffThreadDone {
                 reason: "logs only".to_owned(),
                 claimed: true,
             }],
+            device: device.to_owned(),
             ..wire::RestoreResponse::default()
         })),
     };
@@ -1152,6 +1159,28 @@ fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
             assert!(state.offer_rows.is_empty());
             assert_eq!(state.cells[0].typed, "abandon", "the words stay");
         }
+    }
+}
+
+/// A typed short code names nothing until the backup device answers: the answer's name is the
+/// one source, and with none the card says "Your backup device".
+#[test]
+fn a_stopped_restore_after_a_typed_code_names_the_device_the_answer_named() {
+    for (done, title) in [
+        (restore_claimed_unfinished_on("Sara’s Mac mini"), "Sara’s Mac mini"),
+        (restore_claimed_unfinished(), "Your backup device"),
+        (
+            restore_refused(wire::ErrorCode::BackupUnreadable),
+            "Your backup device",
+        ),
+    ] {
+        let mut phone = filled(routes::restore(), Some("7F3K-Q9MD"));
+        primary(&mut phone);
+        deliver(&mut phone, done);
+        let state = phone.enter();
+        assert_eq!(state.phase, Phase::Stopped as i32);
+        assert_eq!(state.offer_rows.len(), 1);
+        assert_eq!(state.offer_rows[0].title, title);
     }
 }
 

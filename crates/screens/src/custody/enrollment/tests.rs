@@ -842,6 +842,7 @@ fn unsent_ask() -> RestoreAnswer {
             index: 0,
             items: Some(3),
             taken_at_ms: 1_000,
+            device: String::new(),
         }],
         ..RestoreAnswer::default()
     }

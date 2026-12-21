@@ -142,6 +142,9 @@ pub struct Enter {
     loading: bool,
     cells: Vec<String>,
     endpoint: String,
+    /// The backup device by the name the last answer gave it; the pairing code names it when
+    /// it holds the name itself.
+    device: Option<String>,
     /// Whether the shell can scan with a camera.
     camera: bool,
     verdict: Option<Verdict>,
@@ -224,6 +227,7 @@ impl Enter {
             loading: false,
             cells: blank_cells(),
             endpoint: String::new(),
+            device: None,
             camera: false,
             verdict: None,
             notice: Notice::None,
@@ -533,6 +537,7 @@ impl Enter {
                 self.close();
             }
             Restored::Offer(offers) => {
+                self.device = offers.first().map(|offer| offer.device.clone());
                 self.offers = offers;
                 self.unproven.clear();
                 self.unsent.clear();
@@ -540,6 +545,7 @@ impl Enter {
                 self.notice = Notice::None;
             }
             Restored::Unproven(newest) => {
+                self.device = newest.first().map(|offer| offer.label.clone());
                 self.unproven = newest;
                 self.offers.clear();
                 self.unsent.clear();
@@ -547,6 +553,7 @@ impl Enter {
                 self.notice = Notice::None;
             }
             Restored::Unsent(local) => {
+                self.device = local.first().map(|ask| ask.device.clone());
                 self.unsent = local;
                 self.offers.clear();
                 self.unproven.clear();
@@ -556,7 +563,10 @@ impl Enter {
             Restored::Unreachable => self.back(Notice::Unreachable),
             Restored::NothingHeld => self.back(Notice::NothingHeld),
             Restored::NotTaken => self.back(Notice::NotTaken),
-            Restored::Unfinished => self.stop(Stopped::Unfinished),
+            Restored::Unfinished(device) => {
+                self.device = Some(device);
+                self.stop(Stopped::Unfinished);
+            }
             Restored::DidNotCheck => self.back(Notice::DidNotCheck),
             Restored::CantOpen => self.stop(Stopped::None),
             Restored::NewerBuild => self.stop(Stopped::Newer),
@@ -606,6 +616,7 @@ impl Enter {
         self.origin = origin;
         self.cells = blank_cells();
         self.endpoint.clear();
+        self.device = None;
         self.camera = false;
         self.verdict = None;
         self.notice = Notice::None;
@@ -662,6 +673,7 @@ impl Enter {
                 self.unproven.clear();
                 self.unsent.clear();
                 self.endpoint.clear();
+                self.device = None;
                 self.back(Notice::None);
                 Vec::new()
             }
@@ -772,12 +784,20 @@ impl Enter {
         }
     }
 
+    fn device_name(&self) -> String {
+        self.device
+            .clone()
+            .filter(|name| !name.is_empty())
+            .or_else(|| device_of(&self.endpoint))
+            .unwrap_or_else(|| words::unsent_device(self.locale))
+    }
+
     fn unsent_rows(&self) -> Vec<wire::WordsOfferRow> {
         let Some(local) = self.unsent.first() else {
             return Vec::new();
         };
         vec![wire::WordsOfferRow {
-            title: device_of(&self.endpoint).unwrap_or_else(|| words::unsent_device(self.locale)),
+            title: self.device_name(),
             detail: fill(
                 &words::unsent_row(self.locale),
                 &[("date", &self.when(local.taken_at_ms))],
@@ -907,11 +927,8 @@ impl Enter {
     /// The backup device a stopped restore names, and what it came to.
     fn stopped_rows(&self, why: Stopped) -> Vec<wire::WordsOfferRow> {
         let locale = self.locale;
-        let Some(device) = device_of(&self.endpoint) else {
-            return Vec::new();
-        };
         vec![wire::WordsOfferRow {
-            title: device,
+            title: self.device_name(),
             detail: match why {
                 Stopped::None => words::stopped_none_detail(locale),
                 Stopped::Newer => words::stopped_newer_detail(locale),
@@ -1303,6 +1320,7 @@ mod tests {
                     index: 0,
                     items: Some(3),
                     taken_at_ms: 1_000,
+                    device: String::new(),
                 }]));
                 let second = enter.go_ahead().answers();
                 assert_eq!(second, (older, !older, vec![yes()], vec![replace]));

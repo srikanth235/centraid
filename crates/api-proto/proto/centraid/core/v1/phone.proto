@@ -578,6 +578,8 @@ message RestoreResponse {
   // claims nothing and replaces nothing; `vaults` is empty. A second restore carrying the entry's
   // `consent` in `replace_unsent` goes ahead.
   repeated UnsentLocal unsent_local = 9;
+  // The backup device the restore reached, as its pairing code names it.
+  string device = 10;
 }
 
 // The newest backup this restore could read for a vault it cannot prove is the newest.
