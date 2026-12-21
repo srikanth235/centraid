@@ -50,6 +50,29 @@ fn restoring_the_records_counts_bytes_up_to_the_whole_file() {
 }
 
 #[test]
+fn restoring_the_records_counts_each_range_as_it_arrives() {
+    let rig = Rig::new("records-progress-each");
+    rig.grow(40, "progress");
+    let store = MemoryStore::new("desk");
+    rig.pair(&store);
+    let taken = rig.snapshot(T0);
+    let out = tempfile::tempdir().expect("directory");
+    let restore = Restore::open(&rig.keys, &[&store], &taken.root.name).expect("opens");
+    let mut seen = Vec::new();
+    let report = restore
+        .records_with(&out.path().join("restored.db"), &mut |done, _| {
+            seen.push(done);
+        })
+        .expect("restores");
+    assert!(report.ranges > 1 && report.ranges <= 64, "one batch");
+    assert_eq!(
+        seen.len() as u64,
+        report.ranges + 1,
+        "the start, then one count per range"
+    );
+}
+
+#[test]
 fn first_snapshot_streams_every_range_without_a_disk_spool() {
     let rig = Rig::new("first-v7");
     rig.grow(40, "first");
