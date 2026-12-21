@@ -4,7 +4,7 @@
 //! sleep data, and this month's spending when there is any. An app with nothing is skipped, and the
 //! gaps are filled from the general questions, with the app's name for the line under them.
 
-use centraid_assist::exec::{QueryCall, SlotValue};
+use centraid_assist::exec::{ReadPlan, SlotValue};
 use centraid_assist::state::WORKING_SET_ID_CAP;
 use centraid_assist::turn::StarterRead;
 use centraid_domain::apps::{calendar, entity, health, money};
@@ -34,7 +34,7 @@ pub struct Starter {
 }
 
 fn read<const N: usize>(kind: &str, fields: [(&str, String); N]) -> StarterRead {
-    StarterRead::Query(QueryCall {
+    StarterRead::Query(ReadPlan {
         kind: kind.to_owned(),
         filters: fields
             .into_iter()
@@ -44,6 +44,7 @@ fn read<const N: usize>(kind: &str, fields: [(&str, String); N]) -> StarterRead 
         exclude: Vec::new(),
         aggregate: None,
         page: None,
+        ..Default::default()
     })
 }
 

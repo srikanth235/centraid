@@ -4,7 +4,7 @@ use centraid_assist::state::EntityHandle;
 use centraid_vault::rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, BTreeSet};
 
-use centraid_assist::exec::{Handle, QueryCall, SlotValue};
+use centraid_assist::exec::{Handle, ReadPlan, SlotValue};
 use centraid_assist::math::{Decimal, DimUnit, Quantity};
 use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{SessionState, WORKING_SET_ID_CAP, WorkingSet};
@@ -141,7 +141,7 @@ fn literal(value: &SlotValue) -> Result<String, String> {
 }
 
 fn prepare<'s>(
-    query: &QueryCall,
+    query: &ReadPlan,
     state: &'s SessionState,
     tz: &str,
 ) -> Result<(Predicate, Option<&'s WorkingSet>), String> {
@@ -168,9 +168,6 @@ fn prepare<'s>(
     }
     if !matches!(query.kind.as_str(), "page" | "aggregate") {
         for (name, v) in &query.filters {
-            if matches!(name.as_str(), "sort" | "limit" | "field" | "group_by") {
-                continue;
-            }
             if name == "id" {
                 let ids = match v {
                     SlotValue::HandleList(list) => list
@@ -224,7 +221,7 @@ struct Hit {
 
 pub(super) fn run(
     conn: &Connection,
-    q: &QueryCall,
+    q: &ReadPlan,
     state: &SessionState,
     tz: &str,
     twelve: bool,
@@ -241,7 +238,7 @@ pub(super) fn run(
 
 pub(super) fn eval_binding(
     conn: &Connection,
-    q: &QueryCall,
+    q: &ReadPlan,
     select_col: Option<&str>,
     state: &SessionState,
     tz: &str,
@@ -302,25 +299,22 @@ fn apply_reconnect_filter(
     Ok(())
 }
 
-fn parse_sort(q: &QueryCall) -> Option<compile::Sort> {
-    q.filters
-        .get("sort")
-        .and_then(|v| literal(v).ok())
-        .and_then(|s| match s.as_str() {
-            "newest" => Some(compile::Sort::NewestFirst),
-            "oldest" => Some(compile::Sort::OldestFirst),
-            "amount_desc" => Some(compile::Sort::AmountDesc),
-            "amount_asc" => Some(compile::Sort::AmountAsc),
-            "value_desc" => Some(compile::Sort::ValueDesc),
-            "value_asc" => Some(compile::Sort::ValueAsc),
-            "moving_desc" => Some(compile::Sort::MovingDesc),
-            "moving_asc" => Some(compile::Sort::MovingAsc),
-            "distance_desc" => Some(compile::Sort::DistanceDesc),
-            "distance_asc" => Some(compile::Sort::DistanceAsc),
-            "due_asc" => Some(compile::Sort::DueAsc),
-            "due_desc" => Some(compile::Sort::DueDesc),
-            _ => None,
-        })
+fn parse_sort(q: &ReadPlan) -> Option<compile::Sort> {
+    q.sort.as_deref().and_then(|s| match s {
+        "newest" => Some(compile::Sort::NewestFirst),
+        "oldest" => Some(compile::Sort::OldestFirst),
+        "amount_desc" => Some(compile::Sort::AmountDesc),
+        "amount_asc" => Some(compile::Sort::AmountAsc),
+        "value_desc" => Some(compile::Sort::ValueDesc),
+        "value_asc" => Some(compile::Sort::ValueAsc),
+        "moving_desc" => Some(compile::Sort::MovingDesc),
+        "moving_asc" => Some(compile::Sort::MovingAsc),
+        "distance_desc" => Some(compile::Sort::DistanceDesc),
+        "distance_asc" => Some(compile::Sort::DistanceAsc),
+        "due_asc" => Some(compile::Sort::DueAsc),
+        "due_desc" => Some(compile::Sort::DueDesc),
+        _ => None,
+    })
 }
 
 fn value_to_minor(v: &Value) -> Option<i64> {
@@ -381,7 +375,7 @@ fn collect_per_row_totals(
 
 fn eval_binding_tx(
     conn: &Connection,
-    q: &QueryCall,
+    q: &ReadPlan,
     select_col: Option<&str>,
     state: &SessionState,
     tz: &str,
@@ -410,8 +404,8 @@ fn eval_binding_tx(
             };
             return Ok(Some((qty.clone(), qty.format_human())));
         }
-        let field_name = match q.filters.get("field").map(literal).transpose()? {
-            Some(f) => f,
+        let field_name = match &q.agg_field {
+            Some(f) => f.clone(),
             None => match select_col {
                 Some(col) => col.to_owned(),
                 None => return Err("Name a numeric field for this aggregate.".into()),
@@ -1001,7 +995,7 @@ fn window(tz: &str, now_ms: i64) -> compile::Window {
 
 fn query_rows(
     conn: &Connection,
-    q: &QueryCall,
+    q: &ReadPlan,
     state: &SessionState,
     tz: &str,
     twelve: bool,
@@ -1011,11 +1005,7 @@ fn query_rows(
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     if kind.id == "event"
-        && q.filters
-            .get("sort")
-            .and_then(|v| literal(v).ok())
-            .as_deref()
-            == Some("upcoming")
+        && q.sort.as_deref() == Some("upcoming")
         && !pred.fields.iter().any(|f| f.name == "upcoming")
     {
         let zone =
@@ -1096,8 +1086,7 @@ fn query_rows(
                 summary: Some(summary),
             });
         }
-        let group_by = q.filters.get("group_by").and_then(|v| literal(v).ok());
-        if let Some(group_col) = group_by.as_deref()
+        if let Some(group_col) = q.group_by.as_deref()
             && matches!(group_col, "category" | "account" | "title")
             && kind.id == "transaction"
             && op == "sum"
@@ -1141,7 +1130,7 @@ fn query_rows(
                 summary: Some(summary),
             });
         }
-        let field_name = q.filters.get("field").map(literal).transpose()?;
+        let field_name = q.agg_field.clone();
         let metric_unit = metric_unit_for(&pred);
         let is_outflow = is_outflow_pred(kind, &pred);
         let said = super::said::Said::new(tz, twelve, now_ms);
@@ -1202,12 +1191,7 @@ fn query_rows(
         return Err("Unknown page direction.".into());
     }
     let back = paging && direction == "prev";
-    let explicit_limit = q
-        .filters
-        .get("limit")
-        .and_then(|v| literal(v).ok())
-        .and_then(|s| s.parse::<f64>().ok())
-        .map(|n| (n.round() as usize).clamp(1, 20));
+    let explicit_limit = q.limit.map(|n| (n as usize).clamp(1, 20));
     let sort_override = parse_sort(q);
     let limit = if let Some(lim) = explicit_limit {
         lim
@@ -2055,13 +2039,14 @@ pub(super) fn grounded_cards(
     match context {
         Handle::Set(h) => {
             let source = selected(state, context)?;
-            let q = QueryCall {
+            let q = ReadPlan {
                 kind: source.kind.clone(),
                 within: Some(Handle::Set(h.clone())),
                 exclude: vec![],
                 filters: BTreeMap::new(),
                 page: None,
                 aggregate: None,
+                ..Default::default()
             };
             Ok(run(conn, &q, state, tz, twelve, now_ms)?.cards)
         }
@@ -2081,7 +2066,7 @@ pub(super) fn grounded_cards(
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::exec::{ActCall, QueryCall, SlotValue};
+    use centraid_assist::exec::{ActCall, ReadPlan, SlotValue};
     use centraid_assist::turn::{CommitOutcome, VaultDoor as _};
     use std::collections::BTreeMap;
 
@@ -2165,7 +2150,7 @@ mod tests {
 
         let q_cat_sg = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "transaction".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2175,13 +2160,14 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: Some(0),
+                    ..Default::default()
                 },
                 "UTC",
             )
             .unwrap();
         let q_cat_pl = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "transaction".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2191,6 +2177,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: Some(0),
+                    ..Default::default()
                 },
                 "UTC",
             )
@@ -2200,7 +2187,7 @@ mod tests {
 
         let q1 = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "note".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2210,13 +2197,14 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: Some(0),
+                    ..Default::default()
                 },
                 "UTC",
             )
             .unwrap();
         let q2 = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "note".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2226,6 +2214,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: Some(0),
+                    ..Default::default()
                 },
                 "UTC",
             )
@@ -2260,13 +2249,14 @@ mod tests {
         let wanted = vec![add("Buy milk"), add("Buy eggs")];
         add("Pay rent");
         let read = |ids: Vec<Handle>| {
-            let query = QueryCall {
+            let query = ReadPlan {
                 kind: "task".to_owned(),
                 within: None,
                 exclude: Vec::new(),
                 filters: BTreeMap::from([("id".to_owned(), SlotValue::HandleList(ids))]),
                 aggregate: None,
                 page: None,
+                ..Default::default()
             };
             let mut titles: Vec<String> = door
                 .execute_query(&query, "UTC")
@@ -2316,7 +2306,7 @@ mod tests {
             door.commit_pending(&preview.proposal, "UTC").unwrap();
         }
         let ask =
-            |query: QueryCall, state: &SessionState| {
+            |query: ReadPlan, state: &SessionState| {
                 handle
                     .with_vault(|vault| {
                         Ok(vault
@@ -2327,7 +2317,7 @@ mod tests {
             };
         let mut state = SessionState::default();
         let first = ask(
-            QueryCall {
+            ReadPlan {
                 kind: "task".to_owned(),
                 within: None,
                 exclude: Vec::new(),
@@ -2340,6 +2330,7 @@ mod tests {
                 ]),
                 aggregate: None,
                 page: None,
+                ..Default::default()
             },
             &state,
         );
@@ -2349,13 +2340,14 @@ mod tests {
         let total = first.working_set.total_count;
         let set = state.register_working_set(first.working_set);
         let second = ask(
-            QueryCall {
+            ReadPlan {
                 kind: "page".to_owned(),
                 within: Some(Handle::Set(set)),
                 exclude: Vec::new(),
                 filters: BTreeMap::new(),
                 aggregate: None,
                 page: None,
+                ..Default::default()
             },
             &state,
         );
@@ -2412,7 +2404,7 @@ mod tests {
         let door = handle.assist_door();
         let count_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "task".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2422,6 +2414,7 @@ mod tests {
                     )]),
                     aggregate: Some("count".to_owned()),
                     page: None,
+                    ..Default::default()
                 },
                 "UTC",
             )
@@ -2565,7 +2558,7 @@ mod tests {
 
         let ev_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "event".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2575,6 +2568,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 "Asia/Kolkata",
             )
@@ -2586,13 +2580,14 @@ mod tests {
 
         let w_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "workout".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 "Asia/Kolkata",
             )
@@ -2601,13 +2596,14 @@ mod tests {
 
         let doc_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "document".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 "Asia/Kolkata",
             )
@@ -2616,13 +2612,14 @@ mod tests {
 
         let df_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "daily_figure".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 "Asia/Kolkata",
             )
@@ -2634,7 +2631,7 @@ mod tests {
 
         let ph_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "photo".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2644,6 +2641,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 "Asia/Kolkata",
             )
@@ -2824,17 +2822,18 @@ mod tests {
         assert_eq!(home_outflow_minor, 429_000);
 
         let door = handle.assist_door();
-        let sum_query = QueryCall {
+        let sum_query = ReadPlan {
             kind: "transaction".to_owned(),
             within: None,
             exclude: Vec::new(),
             filters: BTreeMap::from([
                 ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
                 ("posted".to_owned(), SlotValue::Text("2026-12".to_owned())),
-                ("field".to_owned(), SlotValue::Text("amount".to_owned())),
             ]),
             aggregate: Some("sum".to_owned()),
+            agg_field: Some("amount".to_owned()),
             page: None,
+            ..Default::default()
         };
         let sum_res = door.execute_query(&sum_query, "Asia/Kolkata").unwrap();
         let sum_text = sum_res.summary.as_deref().unwrap_or("");
@@ -2843,7 +2842,7 @@ mod tests {
             "chat spending sum must equal Home CASHFLOW_WINDOW (429,000 minor), got: {sum_text}"
         );
 
-        let max_query = QueryCall {
+        let max_query = ReadPlan {
             aggregate: Some("max".to_owned()),
             ..sum_query
         };
@@ -2930,7 +2929,7 @@ mod tests {
 
         let morning_res = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "event".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -2940,6 +2939,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 "Asia/Kolkata",
             )
@@ -3028,7 +3028,7 @@ mod tests {
         // #7: category="Swiggy" isn't a real category -> retries as merchant query="Swiggy".
         let swiggy_set_res = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "transaction".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -3038,6 +3038,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3052,7 +3053,7 @@ mod tests {
         // #7: completely unknown category shows "categories" (never "categorys").
         let empty_cat = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "transaction".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -3062,6 +3063,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3074,7 +3076,7 @@ mod tests {
         // #33: savings account balance computed from opening_minor + posted txns.
         let acc_res = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "account".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -3084,6 +3086,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3092,16 +3095,15 @@ mod tests {
         let ws_h = state.register_working_set(acc_res.working_set);
         let bal_res = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "aggregate".to_owned(),
                     within: Some(centraid_assist::exec::Handle::Set(ws_h)),
                     exclude: Vec::new(),
-                    filters: BTreeMap::from([(
-                        "field".to_owned(),
-                        SlotValue::Enum("amount".to_owned()),
-                    )]),
+                    filters: BTreeMap::new(),
                     aggregate: Some("sum".to_owned()),
+                    agg_field: Some("amount".to_owned()),
                     page: None,
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3125,7 +3127,7 @@ mod tests {
         // #43: wiki links stripped from note cards and full_record_text.
         let notes_res = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "note".to_owned(),
                     within: None,
                     exclude: Vec::new(),
@@ -3135,6 +3137,7 @@ mod tests {
                     )]),
                     aggregate: None,
                     page: None,
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3222,16 +3225,11 @@ mod tests {
 
         let wk_res = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "workout".to_owned(),
-                    within: None,
-                    exclude: Vec::new(),
-                    filters: BTreeMap::from([
-                        ("sort".to_owned(), SlotValue::Enum("moving_desc".to_owned())),
-                        ("limit".to_owned(), SlotValue::Text("1".to_owned())),
-                    ]),
-                    aggregate: None,
-                    page: None,
+                    sort: Some("moving_desc".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3242,16 +3240,15 @@ mod tests {
 
         let df_res = door
             .execute_scoped_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "daily_figure".to_owned(),
-                    within: None,
-                    exclude: Vec::new(),
-                    filters: BTreeMap::from([
-                        ("metric".to_owned(), SlotValue::Enum("steps".to_owned())),
-                        ("field".to_owned(), SlotValue::Enum("value".to_owned())),
-                    ]),
+                    filters: BTreeMap::from([(
+                        "metric".to_owned(),
+                        SlotValue::Enum("steps".to_owned()),
+                    )]),
                     aggregate: Some("min".to_owned()),
-                    page: None,
+                    agg_field: Some("value".to_owned()),
+                    ..Default::default()
                 },
                 &state,
                 "Asia/Kolkata",
@@ -3263,16 +3260,11 @@ mod tests {
 
         let (wk_qty, wk_receipt) = door
             .eval_binding(
-                &QueryCall {
+                &ReadPlan {
                     kind: "workout".to_owned(),
-                    within: None,
-                    exclude: Vec::new(),
-                    filters: BTreeMap::from([
-                        ("sort".to_owned(), SlotValue::Enum("moving_desc".to_owned())),
-                        ("limit".to_owned(), SlotValue::Text("1".to_owned())),
-                    ]),
-                    aggregate: None,
-                    page: None,
+                    sort: Some("moving_desc".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
                 },
                 Some("distance"),
                 &state,
@@ -3286,16 +3278,18 @@ mod tests {
 
         let (steps_qty, _) = door
             .eval_binding(
-                &QueryCall {
+                &ReadPlan {
                     kind: "daily_figure".to_owned(),
                     within: None,
                     exclude: Vec::new(),
-                    filters: BTreeMap::from([
-                        ("metric".to_owned(), SlotValue::Enum("steps".to_owned())),
-                        ("field".to_owned(), SlotValue::Enum("value".to_owned())),
-                    ]),
+                    filters: BTreeMap::from([(
+                        "metric".to_owned(),
+                        SlotValue::Enum("steps".to_owned()),
+                    )]),
                     aggregate: Some("min".to_owned()),
+                    agg_field: Some("value".to_owned()),
                     page: None,
+                    ..Default::default()
                 },
                 None,
                 &state,

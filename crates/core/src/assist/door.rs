@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::check::CheckError;
-use centraid_assist::exec::{ActCall, Handle, QueryCall, SlotValue};
+use centraid_assist::exec::{ActCall, Handle, ReadPlan, SlotValue};
 use centraid_assist::ground::{CeixHit, ScreenFocus};
 use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{
@@ -1099,13 +1099,13 @@ impl VaultDoor for CoreDoor {
         Ok(self.commit_pending_detailed(proposal, tz)?.outcome)
     }
 
-    fn execute_query(&self, query: &QueryCall, tz: &str) -> Result<QueryResult, String> {
+    fn execute_query(&self, query: &ReadPlan, tz: &str) -> Result<QueryResult, String> {
         self.execute_scoped_query(query, &SessionState::default(), tz)
     }
 
     fn execute_scoped_query(
         &self,
-        query: &QueryCall,
+        query: &ReadPlan,
         state: &SessionState,
         tz: &str,
     ) -> Result<QueryResult, String> {
@@ -1126,7 +1126,7 @@ impl VaultDoor for CoreDoor {
 
     fn eval_binding(
         &self,
-        query: &QueryCall,
+        query: &ReadPlan,
         select_col: Option<&str>,
         state: &SessionState,
         tz: &str,
@@ -1355,13 +1355,14 @@ fn resolve_set_ids(
         working_sets: sets.to_vec(),
         ..SessionState::default()
     };
-    let query = QueryCall {
+    let query = ReadPlan {
         kind: set.kind.clone(),
         within: Some(Handle::Set(set_handle.to_owned())),
         exclude: Vec::new(),
         filters: BTreeMap::new(),
         aggregate: None,
         page: None,
+        ..Default::default()
     };
     let res =
         super::query::run(conn, &query, &state, tz, twelve, now_ms).map_err(CheckError::Other)?;
@@ -1383,7 +1384,7 @@ fn expand_bulk_calls(
     let mut out = Vec::new();
     for call in calls {
         let mut call = call.clone();
-        let non_id_finds: Vec<(String, QueryCall)> = call
+        let non_id_finds: Vec<(String, ReadPlan)> = call
             .slots
             .iter()
             .filter(|(k, _)| k.as_str() != "id" && k.as_str() != "ids")
@@ -1841,13 +1842,14 @@ fn resolve_slots(
         {
             let mut filters = BTreeMap::new();
             filters.insert("query".to_owned(), SlotValue::Text(raw_name.clone()));
-            let person_query = QueryCall {
+            let person_query = ReadPlan {
                 kind: "person".to_owned(),
                 within: None,
                 exclude: Vec::new(),
                 filters,
                 aggregate: None,
                 page: Some(0),
+                ..Default::default()
             };
             let matches = super::query::run(
                 conn,
@@ -2171,13 +2173,14 @@ mod tests {
         assert_eq!(preview.steps.len(), 2);
 
         // Verify ZERO rows were committed to SQLite before confirm!
-        let query = QueryCall {
+        let query = ReadPlan {
             kind: "task".to_owned(),
             within: None,
             exclude: Vec::new(),
             filters: BTreeMap::new(),
             aggregate: None,
             page: None,
+            ..Default::default()
         };
         let before = door.execute_query(&query, "UTC").expect("query works");
         assert_eq!(before.working_set.total_count, 0, "0 rows before confirm");
@@ -2271,13 +2274,14 @@ mod tests {
             .expect("confirm returns stale");
         assert!(matches!(settled, CommitOutcome::Stale { .. }));
 
-        let query = QueryCall {
+        let query = ReadPlan {
             kind: "task".to_owned(),
             within: None,
             exclude: Vec::new(),
             filters: BTreeMap::new(),
             aggregate: None,
             page: None,
+            ..Default::default()
         };
         let rows = door.execute_query(&query, "UTC").expect("query");
         assert_eq!(rows.cards[0].title, "User edited elsewhere");
@@ -2306,13 +2310,14 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
 
-        let locker_q = QueryCall {
+        let locker_q = ReadPlan {
             kind: "locker".to_owned(),
             within: None,
             exclude: Vec::new(),
             filters: BTreeMap::new(),
             aggregate: None,
             page: None,
+            ..Default::default()
         };
         assert!(door.execute_query(&locker_q, "UTC").is_err());
 
@@ -2343,13 +2348,14 @@ mod tests {
         }
 
         let door = handle.assist_door();
-        let find_open = QueryCall {
+        let find_open = ReadPlan {
             kind: "task".to_owned(),
             within: None,
             exclude: Vec::new(),
             filters: BTreeMap::from([("status".to_owned(), SlotValue::Enum("open".to_owned()))]),
             aggregate: None,
             page: None,
+            ..Default::default()
         };
         let bulk_find_call = vec![ActCall {
             op: "task.edit".to_owned(),

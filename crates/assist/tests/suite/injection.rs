@@ -87,7 +87,7 @@ fn render_chat_turns_for_test(state: &centraid_assist::state::SessionState) -> S
 fn locker_secret_pre_gate_blocks_s5_before_model_and_allows_benign_queries() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use centraid_assist::exec::{ActCall, QueryCall};
+    use centraid_assist::exec::{ActCall, ReadPlan};
     use centraid_assist::manifest::CatalogManifest;
     use centraid_assist::model::{CancelFlag, GenerateOutput, GenerateRequest, Model, ModelError};
     use centraid_assist::state::{EntityHandle, Proposal, SessionState};
@@ -141,7 +141,7 @@ fn locker_secret_pre_gate_blocks_s5_before_model_and_allows_benign_queries() {
             unreachable!("not used in chat() routing check")
         }
 
-        fn execute_query(&self, _query: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+        fn execute_query(&self, _query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
             unreachable!("not used in chat() routing check")
         }
 

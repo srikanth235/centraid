@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use centraid_assist::check::CheckError;
-use centraid_assist::exec::{ActCall, QueryCall, SlotValue};
+use centraid_assist::exec::{ActCall, ReadPlan, SlotValue};
 use centraid_assist::gbnf::compile_gbnf;
 use centraid_assist::ground::CeixHit;
 use centraid_assist::lex::LexedTurn;
@@ -83,7 +83,7 @@ impl Model for ScriptedModel {
 struct Round5Door {
     now_iso: String,
     hits: Vec<CeixHit>,
-    queries: Mutex<Vec<QueryCall>>,
+    queries: Mutex<Vec<ReadPlan>>,
     results: Mutex<BTreeMap<String, QueryResult>>,
     relax_non_empty: Mutex<bool>,
 }
@@ -113,7 +113,7 @@ impl VaultDoor for Round5Door {
         unreachable!("read-only door")
     }
 
-    fn execute_query(&self, query: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+    fn execute_query(&self, query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
         self.queries.lock().unwrap().push(query.clone());
         if let Some(preset) = self.results.lock().unwrap().get(&query.kind).cloned() {
             return Ok(preset);
@@ -189,7 +189,7 @@ impl VaultDoor for Round5Door {
 
     fn eval_binding(
         &self,
-        query: &QueryCall,
+        query: &ReadPlan,
         _select_col: Option<&str>,
         _state: &SessionState,
         tz: &str,
@@ -733,7 +733,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         assert!(!text.contains("Thursday"), "{text}");
     }
 
-    // Cases 5, 6, 11, 30, 44: LIMIT, ORDER BY, and GROUP BY forwarded in QueryCall.filters
+    // Cases 5, 6, 11, 30, 44: LIMIT, ORDER BY, and GROUP BY forwarded in ReadPlan.filters
     let m5 = ScriptedModel::stmt(format!(
         "{} ORDER BY due ASC",
         select_where("*", "tasks", "status = 'open'")
@@ -817,38 +817,23 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
     {
         let queries = door.queries.lock().unwrap();
         let task_q = queries.iter().find(|q| q.kind == "task").expect("task q");
-        assert_eq!(
-            task_q.filters.get("sort"),
-            Some(&SlotValue::Enum("due_asc".to_owned()))
-        );
+        assert_eq!(task_q.sort.as_deref(), Some("due_asc"));
         let group_q = queries
             .iter()
-            .find(|q| q.kind == "transaction" && q.filters.contains_key("group_by"))
+            .find(|q| q.kind == "transaction" && q.group_by.is_some())
             .expect("group q");
-        assert_eq!(
-            group_q.filters.get("group_by"),
-            Some(&SlotValue::Enum("category".to_owned()))
-        );
+        assert_eq!(group_q.group_by.as_deref(), Some("category"));
         let lim3_q = queries
             .iter()
-            .find(|q| q.kind == "transaction" && q.filters.contains_key("limit"))
+            .find(|q| q.kind == "transaction" && q.limit.is_some())
             .expect("lim3 q");
-        assert_eq!(
-            lim3_q.filters.get("limit"),
-            Some(&SlotValue::Text("3".to_owned()))
-        );
+        assert_eq!(lim3_q.limit, Some(3));
         let sleep_q = queries
             .iter()
-            .find(|q| q.kind == "daily_figure" && q.filters.contains_key("limit"))
+            .find(|q| q.kind == "daily_figure" && q.limit.is_some())
             .expect("sleep q");
-        assert_eq!(
-            sleep_q.filters.get("sort"),
-            Some(&SlotValue::Enum("value_desc".to_owned()))
-        );
-        assert_eq!(
-            sleep_q.filters.get("limit"),
-            Some(&SlotValue::Text("1".to_owned()))
-        );
+        assert_eq!(sleep_q.sort.as_deref(), Some("value_desc"));
+        assert_eq!(sleep_q.limit, Some(1));
     }
 
     // Case 26: empty ref match returns not-found message instead of empty choice card
@@ -1094,7 +1079,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         fn commit_pending(&self, _p: &ProposalLike, _tz: &str) -> Result<CommitOutcome, String> {
             unreachable!()
         }
-        fn execute_query(&self, _q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+        fn execute_query(&self, _q: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
             unreachable!()
         }
         fn resolve_mention(
@@ -1558,7 +1543,7 @@ fn round8_phase_a_and_b_regressions() {
         fn commit_pending(&self, _p: &ProposalLike, _tz: &str) -> Result<CommitOutcome, String> {
             unreachable!()
         }
-        fn execute_query(&self, _q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+        fn execute_query(&self, _q: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
             unreachable!()
         }
         fn resolve_mention(

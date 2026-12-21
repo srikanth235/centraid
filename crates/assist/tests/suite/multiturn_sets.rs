@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use centraid_assist::exec::{ActCall, Handle, QueryCall, SlotValue};
+use centraid_assist::exec::{ActCall, Handle, ReadPlan, SlotValue};
 use centraid_assist::ground::CeixHit;
 use centraid_assist::lex::LexedTurn;
 use centraid_assist::model::{
@@ -103,7 +103,7 @@ struct StubDoor {
     deleted_ids: Mutex<Vec<String>>,
     hits: Mutex<Vec<CeixHit>>,
     committed_ops: Mutex<Vec<Vec<ActCall>>>,
-    executed_queries: Mutex<Vec<QueryCall>>,
+    executed_queries: Mutex<Vec<ReadPlan>>,
     preview_summaries: Mutex<Vec<String>>,
 }
 
@@ -175,7 +175,7 @@ impl VaultDoor for StubDoor {
         })
     }
 
-    fn execute_query(&self, query: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+    fn execute_query(&self, query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
         self.executed_queries.lock().unwrap().push(query.clone());
         if query.kind == "page" {
             let cards = vec![Card::new("reminders", "task", "task-7", "Page two item")];

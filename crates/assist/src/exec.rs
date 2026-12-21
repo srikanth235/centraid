@@ -43,7 +43,7 @@ impl Handle {
 pub enum SlotValue {
     Handle(Handle),
     HandleList(Vec<Handle>),
-    Find(Box<QueryCall>),
+    Find(Box<ReadPlan>),
     Enum(String),
     Bool(bool),
     Text(String),
@@ -56,13 +56,17 @@ pub struct ActCall {
     pub slots: BTreeMap<String, SlotValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QueryCall {
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadPlan {
     pub kind: String,
     pub within: Option<Handle>,
     pub exclude: Vec<Handle>,
     pub filters: BTreeMap<String, SlotValue>,
+    pub sort: Option<String>,
+    pub limit: Option<u32>,
+    pub group_by: Option<String>,
     pub aggregate: Option<String>,
+    pub agg_field: Option<String>,
     pub page: Option<u32>,
 }
 

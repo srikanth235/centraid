@@ -11,7 +11,7 @@ use crate::ast::{
 };
 use crate::escape;
 use crate::exec::{
-    ActCall, Handle, QueryCall, SlotValue, build_proposal_fields, editor_route_for_op,
+    ActCall, Handle, ReadPlan, SlotValue, build_proposal_fields, editor_route_for_op,
     reference_accepts,
 };
 use crate::gbnf::compile_gbnf;
@@ -103,7 +103,7 @@ pub enum TurnSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StarterRead {
-    Query(QueryCall),
+    Query(ReadPlan),
     Summary { app: String, text: String },
 }
 
@@ -116,11 +116,11 @@ pub trait VaultDoor: Send + Sync {
 
     fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String>;
 
-    fn execute_query(&self, query: &QueryCall, tz: &str) -> Result<QueryResult, String>;
+    fn execute_query(&self, query: &ReadPlan, tz: &str) -> Result<QueryResult, String>;
 
     fn execute_scoped_query(
         &self,
-        query: &QueryCall,
+        query: &ReadPlan,
         _state: &SessionState,
         tz: &str,
     ) -> Result<QueryResult, String> {
@@ -189,7 +189,7 @@ pub trait VaultDoor: Send + Sync {
 
     fn eval_binding(
         &self,
-        _query: &QueryCall,
+        _query: &ReadPlan,
         _select_col: Option<&str>,
         _state: &SessionState,
         _tz: &str,
@@ -567,13 +567,14 @@ impl TurnEngine {
                     let set_handle = set.handle.clone();
                     let mut filters = BTreeMap::new();
                     filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
-                    let query = QueryCall {
+                    let query = ReadPlan {
                         kind: "page".to_owned(),
                         within: Some(Handle::Set(set_handle.clone())),
                         exclude: Vec::new(),
                         filters,
                         aggregate: None,
                         page: Some(CARD_CAP as u32),
+                        ..Default::default()
                     };
                     executed_query = Some(format!("MORE({set_handle})"));
                     self.run_query(&query, door, state, tz, None, on_event)
@@ -843,7 +844,7 @@ impl TurnEngine {
                     };
                 };
                 if lhs == "run_query"
-                    && let Ok(query) = serde_json::from_str::<QueryCall>(raw_val)
+                    && let Ok(query) = serde_json::from_str::<ReadPlan>(raw_val)
                 {
                     state.proposal_choices.clear();
                     state.pending_proposal = None;
@@ -1196,13 +1197,14 @@ impl TurnEngine {
                 };
                 let mut filters = BTreeMap::new();
                 filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
-                let query = QueryCall {
+                let query = ReadPlan {
                     kind: "event".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters,
                     aggregate: None,
                     page: Some(CARD_CAP as u32),
+                    ..Default::default()
                 };
                 *executed_query = Some(format!("free_at({filter_val})"));
                 match door.execute_scoped_query(&query, state, tz) {
@@ -1582,7 +1584,7 @@ impl TurnEngine {
 
     fn run_query(
         &self,
-        query: &QueryCall,
+        query: &ReadPlan,
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
@@ -2070,13 +2072,14 @@ impl TurnEngine {
         };
         let mut filters = BTreeMap::new();
         filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
-        let query = QueryCall {
+        let query = ReadPlan {
             kind: "page".to_owned(),
             within: Some(Handle::Set(ws.handle)),
             exclude: Vec::new(),
             filters,
             aggregate: None,
             page: Some(CARD_CAP as u32),
+            ..Default::default()
         };
         let outcome = self.run_query(&query, door, state, tz, None, on_event);
         if let TurnOutcome::Answered { ref text, .. } = outcome {
@@ -2087,8 +2090,8 @@ impl TurnEngine {
 }
 
 enum CompiledSelect {
-    Single(QueryCall, String),
-    Compare(Vec<(String, QueryCall)>, String),
+    Single(ReadPlan, String),
+    Compare(Vec<(String, ReadPlan)>, String),
     Error(String),
 }
 
@@ -2102,6 +2105,7 @@ fn compile_table_select(
 ) -> CompiledSelect {
     let mut base_filters = BTreeMap::new();
     let mut header_parts = vec![kind_label(&table.kind_id, 2).to_owned()];
+    let mut sort_val_opt = None;
 
     if let Some(order) = &sel.order_by {
         let sort_val = match (&order.column[..], order.dir) {
@@ -2120,20 +2124,12 @@ fn compile_table_select(
             (_, SortDir::Desc) => "newest",
             (_, SortDir::Asc) => "oldest",
         };
-        base_filters.insert("sort".to_owned(), SlotValue::Enum(sort_val.to_owned()));
+        sort_val_opt = Some(sort_val.to_owned());
     }
 
-    if let Some(lim) = sel.limit {
-        base_filters.insert("limit".to_owned(), SlotValue::Text(lim.to_string()));
-    }
-    if let Some(group_col) = &sel.group_by {
-        base_filters.insert("group_by".to_owned(), SlotValue::Enum(group_col.clone()));
-    }
-
+    let limit = sel.limit;
+    let group_by = sel.group_by.clone();
     let (agg, agg_field) = extract_aggregate(&sel.columns);
-    if let Some(f) = &agg_field {
-        base_filters.insert("field".to_owned(), SlotValue::Enum(f.clone()));
-    }
 
     if let Some(filter) = &sel.filter {
         if let Some(branches) = try_split_compare_or(filter) {
@@ -2147,13 +2143,17 @@ fn compile_table_select(
                 }
                 compare_calls.push((
                     label,
-                    QueryCall {
+                    ReadPlan {
                         kind: table.kind_id.clone(),
                         within: None,
                         exclude: Vec::new(),
                         filters: f,
+                        sort: sort_val_opt.clone(),
+                        limit,
+                        group_by: group_by.clone(),
                         aggregate: agg.clone(),
-                        page: Some(sel.limit.unwrap_or(CARD_CAP as u32)),
+                        agg_field: agg_field.clone(),
+                        page: Some(limit.unwrap_or(CARD_CAP as u32)),
                     },
                 ));
             }
@@ -2185,13 +2185,17 @@ fn compile_table_select(
     }
 
     CompiledSelect::Single(
-        QueryCall {
+        ReadPlan {
             kind: table.kind_id.clone(),
             within: None,
             exclude: Vec::new(),
             filters: base_filters,
+            sort: sort_val_opt,
+            limit,
+            group_by,
             aggregate: agg,
-            page: Some(sel.limit.unwrap_or(CARD_CAP as u32)),
+            agg_field,
+            page: Some(limit.unwrap_or(CARD_CAP as u32)),
         },
         header_parts.join(" · "),
     )
@@ -2490,7 +2494,7 @@ fn extract_vault_filters(expr: &BoolExpr, about: &mut String, kind: &mut Option<
 }
 
 fn relax_empty_query(
-    query: &QueryCall,
+    query: &ReadPlan,
     door: &dyn VaultDoor,
     state: &SessionState,
     tz: &str,
@@ -3229,7 +3233,7 @@ fn eval_eval_expr(
     }
 }
 
-fn zero_quantity_like(first: &Quantity, query: &QueryCall) -> Quantity {
+fn zero_quantity_like(first: &Quantity, query: &ReadPlan) -> Quantity {
     match first {
         Quantity::Money { currency, .. } if query.kind == "transaction" => Quantity::Money {
             amount: Decimal::ZERO,
@@ -3266,10 +3270,10 @@ fn resolve_now(now_iso: Option<&str>, tz: &str) -> Zoned {
     Timestamp::now().to_zoned(zone)
 }
 
-fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card]) -> String {
+fn format_query_summary(query: &ReadPlan, kind: &str, total: u64, cards: &[Card]) -> String {
     if let Some(agg) = &query.aggregate {
         let label = kind_label(kind, total);
-        if let Some(SlotValue::Enum(field) | SlotValue::Text(field)) = query.filters.get("field") {
+        if let Some(field) = &query.agg_field {
             return format!("Computed {agg} of {field} across {total} {label}.");
         }
         return format!("Computed {agg} across {total} {label}.");
@@ -3290,10 +3294,7 @@ fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card
         return format!("Found 1 note: {}\n\n{body}", cards[0].title);
     }
     let preview: Vec<String> = cards.iter().take(3).map(summarize_card).collect();
-    let limit = query.filters.get("limit").and_then(|v| match v {
-        SlotValue::Text(s) | SlotValue::Enum(s) => s.parse::<usize>().ok(),
-        _ => None,
-    });
+    let limit = query.limit.map(|n| n as usize);
     if limit == Some(1) && cards.len() == 1 {
         return format!("{}.", preview[0]);
     }

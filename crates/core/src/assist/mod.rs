@@ -1491,7 +1491,7 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::exec::{ActCall, QueryCall};
+    use centraid_assist::exec::{ActCall, ReadPlan};
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
     use std::time::Duration;
@@ -1697,13 +1697,14 @@ mod tests {
 
         let page0 = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "task".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
                     aggregate: None,
                     page: Some(0),
+                    ..Default::default()
                 },
                 "UTC",
             )
@@ -1885,13 +1886,14 @@ mod tests {
         }
         let tasks = door
             .execute_query(
-                &QueryCall {
+                &ReadPlan {
                     kind: "task".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
                     aggregate: None,
                     page: Some(0),
+                    ..Default::default()
                 },
                 "UTC",
             )
