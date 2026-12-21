@@ -127,7 +127,10 @@ mod tests {
         assert_eq!(blocks[1].rows[1].cells, ["1", "25"]);
         assert_eq!(blocks[1].right_columns, [1]);
         assert_eq!(snippets, ["  **raw**"]);
-        assert_eq!(blocks[2].copy_code.as_ref().map(|copy| copy.icon.as_str()), Some("Copy"));
+        assert_eq!(
+            blocks[2].copy_code.as_ref().map(|copy| copy.icon.as_str()),
+            Some("Copy")
+        );
         assert_eq!(blocks[3].prose[0].spans[0].text, "Next");
     }
 }

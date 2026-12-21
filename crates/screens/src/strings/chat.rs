@@ -7,6 +7,8 @@ catalog! {
     plain share = ("Share", "Share");
     plain stop_reading = ("Stop reading", "Stop reading");
     plain copy_code = ("Copy", "Copy");
+    plain reveal_secret = ("Reveal", "Reveal");
+    plain conceal_secret = ("Conceal", "Conceal");
     plain continue_answer = ("Continue", "Continue");
     plain shorter = ("Make it shorter", "Make it shorter");
     plain pin = ("Pin", "Pin");

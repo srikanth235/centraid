@@ -1129,8 +1129,16 @@ fn photos_that_stopped_coming_back_are_tried_again_when_the_timer_runs_out() {
     assert_eq!((sim.seen.len(), retries(&sim)), (1, 1));
     let second = sim.conductor.timer(RESTORE_TIMER);
     sim.run(second);
-    assert_eq!((sim.seen.len(), retries(&sim)), (2, 2), "tried again, still waiting");
+    assert_eq!(
+        (sim.seen.len(), retries(&sim)),
+        (2, 2),
+        "tried again, still waiting"
+    );
     let third = sim.conductor.timer(RESTORE_TIMER);
     sim.run(third);
-    assert_eq!((sim.seen.len(), retries(&sim)), (3, 2), "nothing waiting: no more timers");
+    assert_eq!(
+        (sim.seen.len(), retries(&sim)),
+        (3, 2),
+        "nothing waiting: no more timers"
+    );
 }

@@ -619,6 +619,10 @@ message RoomChatItem {
   bool gone = 6;
   // A Locker answer's sealed value, revealed behind the owner check.
   RoomFact secret = 7;
+  // The secret's controls are text keys with these labels.
+  string reveal_label = 8;
+  string hide_label = 9;
+  string copy_label = 10;
 }
 
 message RoomChatComposer {

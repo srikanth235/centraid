@@ -1167,7 +1167,10 @@ fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
 #[test]
 fn a_stopped_restore_after_a_typed_code_names_the_device_the_answer_named() {
     for (done, title) in [
-        (restore_claimed_unfinished_on("Sara’s Mac mini"), "Sara’s Mac mini"),
+        (
+            restore_claimed_unfinished_on("Sara’s Mac mini"),
+            "Sara’s Mac mini",
+        ),
         (restore_claimed_unfinished(), "Your backup device"),
         (
             restore_refused(wire::ErrorCode::BackupUnreadable),

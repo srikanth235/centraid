@@ -213,7 +213,7 @@ private fun ChatSourceRow(item: RoomChatItem, onTap: (String) -> Unit) {
             }
             if (item.selector_id.isNotEmpty()) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }
-        item.secret?.let { Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) { RoomFactsBlock(RoomFacts(facts = listOf(it)), onTap) } }
+        item.secret?.let { Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) { RoomFactsBlock(RoomFacts(facts = listOf(it), reveal_label = item.reveal_label, hide_label = item.hide_label, copy_label = item.copy_label), onTap) } }
     }
 }
 
