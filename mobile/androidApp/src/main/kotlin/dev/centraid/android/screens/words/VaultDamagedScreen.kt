@@ -31,16 +31,15 @@ import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.centraidResource
 import dev.centraid.android.kit.tokenSp
 import dev.centraid.design.KitWords
+import dev.centraid.android.session.ShellEffects.VaultIssue
 
-/**
- * THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191, row B16). `centraid_open` answered
- * `VAULT_DAMAGED`, so there is no core and no Rust screen to draw this: the words are the Backup
- * screen's own sentences, carried in [KitWords] (generated from the Rust catalogue by
- * `cargo xtask design`), and nothing here words or decides anything. The board is
- * `design/mockups/BackupVaultDamagedOpen.dc.html`.
- */
 @Composable
-internal fun VaultDamagedScreen(onRestore: () -> Unit) {
+internal fun VaultDamagedScreen(issue: VaultIssue = VaultIssue.Damaged, onRestore: () -> Unit) {
+    val (title, line) = when (issue) {
+        VaultIssue.Damaged -> KitWords.VAULT_DAMAGED_TITLE to KitWords.VAULT_DAMAGED_LINE
+        VaultIssue.MissingKey -> KitWords.VAULT_KEY_MISSING_TITLE to KitWords.VAULT_KEY_MISSING_LINE
+        VaultIssue.Unavailable -> KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE to KitWords.VAULT_STORAGE_UNAVAILABLE_LINE
+    }
     Column(
         Modifier.fillMaxSize().background(Surface.page).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
         verticalArrangement = Arrangement.Center,
@@ -51,7 +50,7 @@ internal fun VaultDamagedScreen(onRestore: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) { CentraidIcon("AlertCircle", StateColor.Amber.text, size = 32.dp) }
         Text(
-            KitWords.VAULT_DAMAGED_TITLE,
+            title,
             modifier = Modifier.padding(top = 16.dp).semantics { heading() }.testTag("vault-damaged-title"),
             color = centraidResource(R.color.centraid_text_ink),
             fontSize = TITLE_SP.sp,
@@ -59,7 +58,7 @@ internal fun VaultDamagedScreen(onRestore: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Text(
-            KitWords.VAULT_DAMAGED_LINE,
+            line,
             modifier = Modifier.padding(top = 8.dp).testTag("vault-damaged-line"),
             color = centraidResource(R.color.centraid_text_meta),
             fontSize = tokenSp(R.dimen.centraid_text_row),
@@ -68,7 +67,7 @@ internal fun VaultDamagedScreen(onRestore: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         WordsCallout(KitWords.VAULT_DAMAGED_SAFE, StateColor.Amber, testTag = "vault-damaged-safe")
         KitPillButton(
-            label = KitWords.VAULT_DAMAGED_RESTORE,
+            label = if (issue == VaultIssue.Unavailable) KitWords.RETRY else KitWords.VAULT_DAMAGED_RESTORE,
             onPress = onRestore,
             modifier = Modifier.padding(top = 24.dp),
             testTag = "vault-damaged-restore",

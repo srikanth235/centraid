@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 92] = [
+const CONSTANTS: [(&str, &str); 96] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -152,6 +152,16 @@ const CONSTANTS: [(&str, &str); 92] = [
     ),
     // THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191): no core is open, so no Rust screen can carry
     // these words. They are the Backup screen's own sentences, said once.
+    ("VAULT_KEY_MISSING_TITLE", "backup::key_missing_title"),
+    ("VAULT_KEY_MISSING_LINE", "backup::key_missing_line"),
+    (
+        "VAULT_STORAGE_UNAVAILABLE_TITLE",
+        "backup::storage_unavailable_title",
+    ),
+    (
+        "VAULT_STORAGE_UNAVAILABLE_LINE",
+        "backup::storage_unavailable_line",
+    ),
     ("VAULT_DAMAGED_TITLE", "backup::backup_status_damaged"),
     ("VAULT_DAMAGED_LINE", "backup::backup_line_damaged"),
     ("VAULT_DAMAGED_SAFE", "backup::backup_detail_damaged"),

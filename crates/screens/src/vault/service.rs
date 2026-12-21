@@ -23,6 +23,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_vault::file::protection::Protection;
 use wire::screen_event::Kind as E;
 
 use super::shelf::Shelf;
@@ -51,6 +52,7 @@ pub fn registry(shelf: &Arc<Shelf>, secrets: &VaultSecrets) -> Registry {
             shelf: Arc::clone(&shelf),
             secrets: secrets.clone(),
             launch: Launch::Idle,
+            prompt: None,
             in_flight: None,
             waiting: VecDeque::new(),
         }) as Box<dyn Screen>)
@@ -73,7 +75,7 @@ enum Launch {
 enum Then {
     /// The cache is read: the demo seed, then the survey.
     AfterRead,
-    Protect,
+    Protect(Storage),
     /// The demo seed is stored: survey.
     Survey,
     /// The survey writes are complete.
@@ -82,12 +84,34 @@ enum Then {
     Nothing,
 }
 
-const STORAGE_KEY: &str = "sqlcipher-root-v1";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Storage {
+    Original,
+    Recovered,
+    NewRestore,
+}
+
+impl Storage {
+    fn slot(self) -> &'static str {
+        match self {
+            Self::Original => "sqlcipher-root-v1",
+            Self::Recovered | Self::NewRestore => "sqlcipher-recovery-v1",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Issue {
+    Damaged,
+    Key,
+    Unavailable,
+}
 
 struct Service {
     shelf: Arc<Shelf>,
     secrets: VaultSecrets,
     launch: Launch,
+    prompt: Option<(Issue, Option<u64>)>,
     /// The batch the shell is performing, and what its answer sets going.
     in_flight: Option<(Vec<wire::SecretOp>, Then)>,
     /// Batches that wait for it.
@@ -108,61 +132,115 @@ impl Service {
         vec![secrets::effect(ops)]
     }
 
+    fn report(&mut self, issue: Issue) -> Vec<wire::Effect> {
+        self.prompt = Some((issue, None));
+        let topic = match issue {
+            Issue::Damaged => "vault.damaged",
+            Issue::Key => "vault.key-missing",
+            Issue::Unavailable => "vault.unavailable",
+        };
+        vec![wire::Effect {
+            kind: Some(wire::effect::Kind::Announce(wire::Announce {
+                topic: topic.into(),
+            })),
+        }]
+    }
+
+    fn prepare(&mut self, storage: Storage, ctx: &Ctx) -> Vec<wire::Effect> {
+        let dir = match storage {
+            Storage::Original => self.shelf.dir().map(std::path::Path::to_path_buf),
+            Storage::Recovered | Storage::NewRestore => self.shelf.recovery_dir(),
+        };
+        let next = Then::Protect(storage);
+        let slot = storage.slot();
+        let restore = storage == Storage::NewRestore;
+        let Some(dir) = dir else {
+            return self.report(Issue::Unavailable);
+        };
+        if restore && dir.is_dir() {
+            let suffix = super::files::hex(&rand::random::<[u8; 16]>());
+            let preserved = dir.with_file_name(format!(".locked-{suffix}"));
+            if std::fs::rename(&dir, preserved).is_err() {
+                return self.report(Issue::Unavailable);
+            }
+        }
+        if let Some(existing) = self.secrets.device_value(slot)
+            && (!restore || existing.len() == 64 && existing.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return self.proceed(next, ctx);
+        }
+        if !Protection::can_initialize(&dir) {
+            return self.report(Issue::Key);
+        }
+        use rand::RngCore;
+        let mut bytes = zeroize::Zeroizing::new([0; 32]);
+        rand::rng().fill_bytes(bytes.as_mut());
+        let value = zeroize::Zeroizing::new(super::files::hex(bytes.as_ref()));
+        self.send(vec![VaultSecrets::device_set(slot, &value)], next, ctx)
+    }
+
+    fn enter_restore(&mut self) -> Vec<wire::Effect> {
+        self.shelf.open_all();
+        self.launch = Launch::Ready;
+        vec![wire::Effect {
+            kind: Some(wire::effect::Kind::OpenRoute(wire::OpenRoute {
+                route: Some(crate::custody::routes::restore()),
+            })),
+        }]
+    }
+
+    fn resume(&mut self, issue: Issue, ctx: &Ctx) -> Vec<wire::Effect> {
+        match issue {
+            Issue::Damaged => self.enter_restore(),
+            Issue::Key => self.prepare(Storage::NewRestore, ctx),
+            Issue::Unavailable => self.send(VaultSecrets::load_ops(), Then::AfterRead, ctx),
+        }
+    }
+
     /// The next step of the launch.
     fn proceed(&mut self, then: Then, ctx: &Ctx) -> Vec<wire::Effect> {
         match then {
             Then::AfterRead => {
                 if !self.secrets.device_loaded() {
-                    self.launch = Launch::Idle;
-                    return Vec::new();
+                    return self.report(Issue::Unavailable);
                 }
-                if cfg!(any(target_os = "android", target_os = "ios"))
-                    && self.secrets.device_value(STORAGE_KEY).is_none()
-                {
-                    use rand::RngCore;
-                    if !self
+                let recovery = self
+                    .shelf
+                    .recovery_dir()
+                    .is_some_and(|d| !super::files::vault_files(&d).is_empty());
+                if recovery {
+                    return self.prepare(Storage::Recovered, ctx);
+                }
+                if cfg!(any(target_os = "ios", target_os = "android"))
+                    || self
                         .shelf
                         .dir()
-                        .is_some_and(centraid_vault::file::protection::Protection::can_initialize)
-                    {
-                        self.launch = Launch::Idle;
-                        return Vec::new();
-                    }
-                    let mut bytes = zeroize::Zeroizing::new([0; 32]);
-                    rand::rng().fill_bytes(bytes.as_mut());
-                    let value = zeroize::Zeroizing::new(super::files::hex(bytes.as_ref()));
-                    return self.send(
-                        vec![VaultSecrets::device_set(STORAGE_KEY, &value)],
-                        Then::Protect,
-                        ctx,
-                    );
+                        .is_some_and(|d| !Protection::can_initialize(d))
+                {
+                    return self.prepare(Storage::Original, ctx);
                 }
-                self.proceed(Then::Protect, ctx)
+                self.after_protection(ctx)
             }
-            Then::Protect => {
-                if cfg!(any(target_os = "android", target_os = "ios"))
-                    && self
-                        .secrets
-                        .device_value(STORAGE_KEY)
-                        .and_then(|v| self.shelf.protect(&zeroize::Zeroizing::new(v)))
-                        .is_none()
-                {
-                    self.launch = Launch::Idle;
-                    return Vec::new();
+            Then::Protect(storage) => {
+                let Some(value) = self.secrets.device_value(storage.slot()) else {
+                    return self.report(Issue::Unavailable);
+                };
+                if let Err(issue) = self.shelf.protect(
+                    &zeroize::Zeroizing::new(value),
+                    storage != Storage::Original,
+                ) {
+                    return self.report(issue);
                 }
-                if self.secrets.loaded()
-                    && let Some(seed) = self.shelf.dev_seed()
-                {
-                    let seed = seed.trim().to_ascii_lowercase();
-                    if secrets::is_seed(&seed) && self.secrets.seed().is_none() {
-                        let ops = VaultSecrets::remember_seed(&seed, false).first();
-                        return self.send(ops, Then::Survey, ctx);
-                    }
+                if storage == Storage::NewRestore {
+                    return self.enter_restore();
                 }
-                self.proceed(Then::Survey, ctx)
+                self.after_protection(ctx)
             }
             Then::Survey => {
                 let owed = self.shelf.survey();
+                if self.shelf.needs_restore() && !self.shelf.restoring() {
+                    return self.report(Issue::Damaged);
+                }
                 self.send(owed, Then::Open, ctx)
             }
             Then::Open => {
@@ -178,6 +256,22 @@ impl Service {
             }
             Then::Nothing => Vec::new(),
         }
+    }
+
+    fn after_protection(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        if self.secrets.loaded()
+            && let Some(seed) = self.shelf.dev_seed()
+        {
+            let seed = seed.trim().to_ascii_lowercase();
+            if secrets::is_seed(&seed) && self.secrets.seed().is_none() {
+                return self.send(
+                    VaultSecrets::remember_seed(&seed, false).first(),
+                    Then::Survey,
+                    ctx,
+                );
+            }
+        }
+        self.proceed(Then::Survey, ctx)
     }
 
     fn begin(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -207,9 +301,28 @@ impl Service {
 }
 
 impl Screen for Service {
+    fn effects_numbered(&mut self, ids: &[Option<u64>]) {
+        if let Some((_, id @ None)) = &mut self.prompt {
+            *id = ids.first().copied().flatten();
+        }
+    }
     fn update(&mut self, event: wire::ScreenEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         match event.kind {
             Some(E::Appeared(_)) => self.begin(ctx),
+            Some(E::EffectResult(result))
+                if self
+                    .prompt
+                    .is_some_and(|(_, id)| id == Some(result.effect_id)) =>
+            {
+                let Some((issue, _)) = self.prompt.take() else {
+                    return Vec::new();
+                };
+                if matches!(result.outcome, Some(wire::effect_result::Outcome::Done(_))) {
+                    self.resume(issue, ctx)
+                } else {
+                    self.report(issue)
+                }
+            }
             Some(E::EffectResult(result)) => match result.outcome {
                 Some(wire::effect_result::Outcome::Secrets(batched)) => {
                     self.answered(&batched, ctx)

@@ -865,7 +865,9 @@ fn interrupted_migration_only_resumes_with_the_original_secret() {
     Vault::create(&path).unwrap().close().unwrap();
     let obstacle = path.with_extension("state.db");
     std::fs::write(&obstacle, b"short").unwrap();
-    assert!(Protection::mount(dir.path(), [1; 32]).is_err());
+    let partial = Protection::mount(dir.path(), [1; 32]).unwrap();
+    assert!(partial.skipped(&home));
+    drop(partial);
     assert!(!Protection::can_initialize(dir.path()));
     assert!(Vault::open(&path).is_err());
     std::fs::remove_file(obstacle).unwrap();

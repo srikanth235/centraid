@@ -22,9 +22,9 @@
 //! `tests/log_plane.rs` asserts both halves, and the receipt carries the grep
 //! that shows no other public function returns a `Connection`.
 
-use std::cell::{Cell, Ref, RefCell};
 pub mod protection;
 
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -167,6 +167,20 @@ fn format_raw_hex_key(key: &[u8; 32]) -> String {
     out.push_str(&hex::encode(key));
     out.push('\'');
     out
+}
+
+fn attach_index(
+    connection: &Connection,
+    index: &str,
+    key: Option<&[u8; 32]>,
+) -> rusqlite::Result<()> {
+    if let Some(key) = key {
+        let hex = zeroize::Zeroizing::new(format_raw_hex_key(key));
+        connection.execute("ATTACH DATABASE ?1 AS ix KEY ?2", [index, hex.as_str()])?;
+    } else {
+        connection.execute("ATTACH DATABASE ?1 AS ix", [index])?;
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_db_key_sqlite(
@@ -882,20 +896,7 @@ impl Vault {
                 });
             }
         }
-        if let Some(key) = self.db_key() {
-            let mut hex_key = format_raw_hex_key(key);
-            let result = self.connection().execute(
-                "ATTACH DATABASE ?1 AS ix KEY ?2",
-                [index.to_string_lossy().as_ref(), hex_key.as_str()],
-            );
-            hex_key.zeroize();
-            result?;
-        } else {
-            self.connection().execute(
-                "ATTACH DATABASE ?1 AS ix",
-                [index.to_string_lossy().as_ref()],
-            )?;
-        }
+        attach_index(&self.connection(), &index.to_string_lossy(), self.db_key())?;
         Ok(())
     }
 

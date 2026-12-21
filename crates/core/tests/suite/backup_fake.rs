@@ -412,3 +412,34 @@ fn protected_phone_restores_under_a_different_device_key() {
         .unwrap();
     assert_eq!(titles, ["Orchids", "Tides"]);
 }
+
+#[test]
+fn restore_replaces_damaged_encrypted_database_and_reopens_under_the_device_secret() {
+    use centraid_vault::file::protection::Protection;
+    let _guard = backup_memory_lock();
+    let runtime = runtime();
+    let data = tempfile::tempdir().unwrap();
+    backed_up(&runtime, data.path(), 1);
+    let gateway = fake(&runtime, data.path(), Condition::Healthy);
+    let target = tempfile::tempdir().unwrap();
+    let guard = Protection::mount(target.path(), [7; 32]).unwrap();
+    let home = target.path().join(keys().home_name());
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join("vault.db");
+    let broken = centraid_vault::Vault::create(&file).unwrap();
+    broken.found("Original", "Owner").unwrap();
+    broken.finish().unwrap();
+    let mut data = std::fs::read(&file).unwrap();
+    data[..4096].fill(0xa5);
+    std::fs::write(&file, data).unwrap();
+    let result = restore_from(target.path(), &gateway);
+    assert_eq!(Path::new(&result.vaults[0].path), file);
+    drop(guard);
+    assert!(centraid_vault::Vault::open(&file).is_err());
+    let _mounted = Protection::mount(target.path(), [7; 32]).unwrap();
+    let restored = centraid_vault::Vault::open(file).unwrap();
+    let titles = restored
+        .read(|c| Ok(centraid_vault::testdoor::note_titles(c)))
+        .unwrap();
+    assert_eq!(titles, ["Tides 0"]);
+}

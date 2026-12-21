@@ -3,7 +3,7 @@ use super::{
     sync_directory, sync_file,
 };
 use rusqlite::{Connection, OpenFlags};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ static ROOTS: Mutex<BTreeMap<PathBuf, Weak<DbKey>>> = Mutex::new(BTreeMap::new()
 pub struct Protection {
     root: PathBuf,
     key: Arc<DbKey>,
+    failed: BTreeSet<PathBuf>,
 }
 
 impl Drop for Protection {
@@ -42,6 +43,26 @@ impl Protection {
             .all(|name| matches!(root.join(name).try_exists(), Ok(false)))
     }
 
+    #[must_use]
+    pub fn skipped(&self, home: &Path) -> bool {
+        home.file_name()
+            .is_some_and(|name| self.failed.contains(Path::new(name)))
+    }
+
+    pub fn matches_secret(root: &Path, secret: &[u8; 32]) -> Result<bool> {
+        let marker = root.join(".sqlcipher");
+        let pending = root.join(".sqlcipher.pending");
+        let path = if marker.try_exists()? {
+            marker
+        } else if pending.try_exists()? {
+            pending
+        } else {
+            return Ok(true);
+        };
+        Ok(fs::read(path)?
+            == blake3::keyed_hash(secret, b"centraid/local/sqlcipher/check/v1").as_bytes())
+    }
+
     pub fn mount(root: &Path, secret: [u8; 32]) -> Result<Self> {
         fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
@@ -54,19 +75,14 @@ impl Protection {
             None => Arc::new(DbKey(secret)),
         };
         let marker = root.join(".sqlcipher");
-        let check = blake3::keyed_hash(&key.0, b"centraid/local/sqlcipher/check/v1");
-        if marker.try_exists()? {
-            if fs::read(&marker)? != check.as_bytes() {
-                return Err(refused());
-            }
-        } else {
-            // A killed export can leave a mixture of old and new files. Only the original key may resume it.
+        let mut failed = BTreeSet::new();
+        if !Self::matches_secret(&root, &key.0)? {
+            return Err(refused());
+        }
+        if !marker.try_exists()? {
             let pending = root.join(".sqlcipher.pending");
-            if pending.try_exists()? {
-                if fs::read(&pending)? != check.as_bytes() {
-                    return Err(refused());
-                }
-            } else {
+            if !pending.try_exists()? {
+                let check = blake3::keyed_hash(&key.0, b"centraid/local/sqlcipher/check/v1");
                 let tmp = root.join(".sqlcipher.new");
                 fs::write(&tmp, check.as_bytes())?;
                 sync_file(&tmp)?;
@@ -79,25 +95,33 @@ impl Protection {
                     continue;
                 }
                 let home = entry.path();
-                let database = derive(&key, &home, false)?;
-                convert(&home.join("vault.db"), &database, super::APPLICATION_ID)?;
-                convert(
-                    &home.join("vault.index.db"),
-                    &database,
-                    super::INDEX_APPLICATION_ID,
-                )?;
-                convert(
-                    &home.join("vault.state.db"),
-                    &derive(&key, &home, true)?,
-                    crate::backup::state::STATE_APPLICATION_ID,
-                )?;
+                if convert_home(&home, &key).is_err() {
+                    failed.insert(entry.file_name().into());
+                }
             }
-            fs::rename(pending, &marker)?;
-            sync_directory(&marker)?;
+            if failed.is_empty() {
+                fs::rename(pending, &marker)?;
+                sync_directory(&marker)?;
+            }
         }
         roots.insert(root.clone(), Arc::downgrade(&key));
-        Ok(Self { root, key })
+        Ok(Self { root, key, failed })
     }
+}
+
+fn convert_home(home: &Path, key: &DbKey) -> Result<()> {
+    let database = derive(key, home, false)?;
+    convert(&home.join("vault.db"), &database, super::APPLICATION_ID)?;
+    convert(
+        &home.join("vault.index.db"),
+        &database,
+        super::INDEX_APPLICATION_ID,
+    )?;
+    convert(
+        &home.join("vault.state.db"),
+        &derive(key, home, true)?,
+        crate::backup::state::STATE_APPLICATION_ID,
+    )
 }
 
 pub(crate) fn key_for(path: &Path) -> Result<Option<DbKey>> {
@@ -142,6 +166,18 @@ fn derive(key: &DbKey, home: &Path, state: bool) -> Result<DbKey> {
 pub fn unlock_reader(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     let key = key_for(path).map_err(|_| rusqlite::Error::InvalidQuery)?;
     apply_db_key_sqlite(db, key.as_ref().map(|k| &k.0))
+}
+
+pub fn unlock_search(db: &Connection, path: &Path) -> rusqlite::Result<()> {
+    let key = key_for(path).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let raw = key.as_ref().map(|k| &k.0);
+    apply_db_key_sqlite(db, raw)?;
+    let index = super::index_file_path(path)
+        .to_string_lossy()
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23");
+    super::attach_index(db, &format!("file:{index}?mode=ro"), raw)
 }
 
 pub fn protect_restored(staged: &Path, destination: &Path) -> Result<bool> {

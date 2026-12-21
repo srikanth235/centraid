@@ -441,6 +441,8 @@
             {"name": "DocsFolderPath", "title": "6 · A folder's path, ready and empty"},
             {"name": "TrashHealthEmpty", "title": "7 · Health trash, empty"},
             {"name": "RemindersInboxQuickAdd", "title": "Reminders inbox and quick add"},
+            {"name": "BackupKeyMissing", "title": "Vault locked"},
+            {"name": "BackupStorageUnavailable", "title": "Vault unavailable"},
             {"name": "BackupVaultDamagedOpen", "title": "5 · Vault damaged at launch (#1191)"}
           ]
         },

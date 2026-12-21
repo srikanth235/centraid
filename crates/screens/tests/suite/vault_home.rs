@@ -137,3 +137,159 @@ fn a_fresh_install_draws_welcome_once_the_launch_found_no_vault() {
     let (loading, welcome, _) = home_state(&phone);
     assert!(!loading && welcome);
 }
+
+fn answer_launch_prompt(phone: &mut Phone, topic: &str) {
+    let request = phone
+        .driver
+        .effects
+        .iter()
+        .find(|req| {
+            matches!(
+                req.effect.as_ref().and_then(|e| e.kind.as_ref()),
+                Some(wire::effect::Kind::Announce(note)) if note.topic == topic
+            )
+        })
+        .expect("launch prompt")
+        .clone();
+    phone.driver.send(
+        request.instance,
+        wire::screen_event::Kind::EffectResult(wire::EffectResult {
+            effect_id: request.effect_id,
+            outcome: Some(wire::effect_result::Outcome::Done(wire::EffectDone {})),
+        }),
+    );
+    phone.driver.serve(&mut phone.shell);
+}
+
+fn restore_is_open(phone: &Phone) -> bool {
+    phone.driver.effects.iter().any(|r| {
+        matches!(
+            r.effect.as_ref().and_then(|e| e.kind.as_ref()),
+            Some(wire::effect::Kind::OpenRoute(open))
+                if open.route == Some(centraid_screens::custody::routes::restore())
+        )
+    })
+}
+
+fn protect(dir: &std::path::Path) {
+    centraid_vault::file::protection::Protection::mount(dir, [7; 32]).unwrap();
+}
+
+#[test]
+fn damaged_encrypted_vault_offers_restore_without_reopening_the_file() {
+    let dir = scratch();
+    lay_down(&dir, "bad", "Damaged");
+    protect(&dir);
+    let file = dir.join("bad/vault.db");
+    let bad = vec![0xa5; 16384];
+    std::fs::write(&file, &bad).unwrap();
+    let mut phone = Phone::standard(&dir);
+    phone
+        .shell
+        .device
+        .insert("sqlcipher-root-v1".into(), "07".repeat(32));
+    phone.launch();
+    assert!(!phone.shelf.loaded());
+    answer_launch_prompt(&mut phone, "vault.damaged");
+    assert!(restore_is_open(&phone));
+    assert!(phone.shelf.loaded());
+    assert_eq!(std::fs::read(file).unwrap(), bad);
+}
+
+#[test]
+fn failed_conversion_leaves_the_healthy_vault_usable_and_the_original_intact() {
+    let dir = scratch();
+    let good = lay_down(&dir, "good", "Healthy");
+    lay_down(&dir, "bad", "Damaged");
+    let bad = dir.join("bad/vault.db");
+    std::fs::write(&bad, b"short").unwrap();
+    protect(&dir);
+    for _ in 0..2 {
+        let mut phone = Phone::on(&dir, None);
+        phone
+            .shell
+            .device
+            .insert("sqlcipher-root-v1".into(), "07".repeat(32));
+        phone.launch();
+        assert_eq!(phone.ids().as_slice(), std::slice::from_ref(&good));
+        assert_eq!(std::fs::read(&bad).unwrap(), b"short");
+    }
+}
+
+#[test]
+fn missing_or_wrong_secret_restores_separately_and_reopens_the_recovered_vault() {
+    for wrong in [None, Some("08".repeat(32))] {
+        let dir = scratch();
+        lay_down(&dir, "old", "Original");
+        protect(&dir);
+        let original = dir.join("old/vault.db");
+        let before = std::fs::read(&original).unwrap();
+        let mut phone = Phone::on(&dir, None);
+        if let Some(secret) = wrong.as_ref() {
+            phone
+                .shell
+                .device
+                .insert("sqlcipher-root-v1".into(), secret.clone());
+        }
+        phone.launch();
+        assert!(!phone.shelf.loaded());
+        assert!(!phone.shell.device.contains_key("sqlcipher-recovery-v1"));
+        answer_launch_prompt(&mut phone, "vault.key-missing");
+        assert!(restore_is_open(&phone));
+        assert_eq!(phone.shell.device.get("sqlcipher-root-v1"), wrong.as_ref());
+        let destination = phone
+            .driver
+            .handle
+            .vaults()
+            .unwrap()
+            .recovery_directory()
+            .unwrap();
+        assert_ne!(destination, dir.as_ref());
+        let id = lay_down(destination, "old", "Recovered");
+        let shell = phone.shell.clone();
+        drop(phone);
+        let mut again = Phone::on(&dir, None);
+        again.shell = shell;
+        again.launch();
+        assert_eq!(again.ids(), [id]);
+        assert_eq!(std::fs::read(original).unwrap(), before);
+    }
+}
+
+#[test]
+fn failed_device_read_can_retry_without_replacing_the_key() {
+    let dir = scratch();
+    let id = lay_down(&dir, "home", "Orchids");
+    protect(&dir);
+    let mut phone = Phone::on(&dir, None);
+    phone
+        .shell
+        .device
+        .insert("sqlcipher-root-v1".into(), "07".repeat(32));
+    phone.shell.refuse_listing = Some(wire::SecretStore::Device);
+    phone.launch();
+    assert!(!phone.shelf.loaded());
+    phone.shell.refuse_listing = None;
+    answer_launch_prompt(&mut phone, "vault.unavailable");
+    assert_eq!(phone.ids(), [id]);
+}
+
+#[test]
+fn lost_recovery_key_does_not_block_another_restore_or_discard_the_previous_copy() {
+    let dir = scratch();
+    protect(&dir);
+    let prior = dir.join(".recovered");
+    lay_down(&prior, "old", "Recovered");
+    protect(&prior);
+    let path = prior.join("old/vault.db");
+    let before = std::fs::read(&path).unwrap();
+    let mut phone = Phone::on(&dir, None);
+    phone.launch();
+    assert!(path.exists());
+    answer_launch_prompt(&mut phone, "vault.key-missing");
+    assert!(restore_is_open(&phone));
+    assert!(std::fs::read_dir(&dir).unwrap().any(|entry| {
+        let dir = entry.unwrap().path();
+        dir != prior && std::fs::read(dir.join("old/vault.db")).is_ok_and(|bytes| bytes == before)
+    }));
+}

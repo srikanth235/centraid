@@ -1,13 +1,19 @@
 import SwiftUI
 
-/// THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191, row B16). `centraid_open` answered
-/// `CENTRAID_VAULT_DAMAGED`, so there is no core and no Rust screen to draw this: the words are the
-/// Backup screen's own sentences, carried in `KitWords` (generated from the Rust catalogue by
-/// `cargo xtask design`), and nothing here words or decides anything. The board is
-/// `design/mockups/BackupVaultDamagedOpen.dc.html`.
 struct VaultDamagedView: View {
     @ScaledMetric(relativeTo: .title) private var titleSize = 24
     @ScaledMetric(relativeTo: .body) private var bodySize = CentraidScale.rowSize
+
+    var issue: ScreenStore.VaultIssue = .damaged
+    var proceed: () -> Void = { ShellModel.shared.reopenForRestore() }
+
+    private var words: (title: String, line: String) {
+        switch issue {
+        case .damaged: (KitWords.VAULT_DAMAGED_TITLE, KitWords.VAULT_DAMAGED_LINE)
+        case .missingKey: (KitWords.VAULT_KEY_MISSING_TITLE, KitWords.VAULT_KEY_MISSING_LINE)
+        case .unavailable: (KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE, KitWords.VAULT_STORAGE_UNAVAILABLE_LINE)
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -17,13 +23,13 @@ struct VaultDamagedView: View {
                         .frame(width: 64, height: 64)
                         .background(StateColor.amber.tint, in: Circle())
                         .accessibilityHidden(true)
-                    Text(KitWords.VAULT_DAMAGED_TITLE)
+                    Text(words.title)
                         .font(.system(size: titleSize, weight: .semibold))
                         .foregroundStyle(Color(CentraidAsset.textInk))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("vault-damaged-title")
                         .padding(.top, 16)
-                    Text(KitWords.VAULT_DAMAGED_LINE)
+                    Text(words.line)
                         .font(.system(size: bodySize))
                         .foregroundStyle(Color(CentraidAsset.textMeta))
                         .accessibilityIdentifier("vault-damaged-line")
@@ -31,7 +37,7 @@ struct VaultDamagedView: View {
                     WordsCallout(text: KitWords.VAULT_DAMAGED_SAFE, state: .amber, identifier: "vault-damaged-safe")
                         .multilineTextAlignment(.leading)
                         .padding(.top, 16)
-                    KitPillButton(label: KitWords.VAULT_DAMAGED_RESTORE) { ShellModel.shared.reopenForRestore() }
+                    KitPillButton(label: issue == .unavailable ? KitWords.RETRY : KitWords.VAULT_DAMAGED_RESTORE) { proceed() }
                         .accessibilityIdentifier("vault-damaged-restore")
                         .padding(.top, 24)
                 }

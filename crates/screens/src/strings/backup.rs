@@ -81,6 +81,10 @@ catalog! {
     plain backup_line_never = ("Not backed up yet.", "Not backed up yet.");
     plain backup_line_damaged = ("This phone’s vault is damaged. No new backup is made.", "This phone’s vault is damaged. No new backup is made.");
     plain backup_detail_damaged = ("The backups already on your backup devices are untouched.", "The backups already on your backup devices are untouched.");
+    plain key_missing_title = ("Vault locked", "Vault locked");
+    plain key_missing_line = ("This phone can’t find the key for your vault. Restore a separate copy from your backup.", "This phone can’t find the key for your vault. Restore a separate copy from your backup.");
+    plain storage_unavailable_title = ("Vault unavailable", "Vault unavailable");
+    plain storage_unavailable_line = ("Couldn’t open your vault. Unlock your phone and check its storage, then try again.", "Couldn’t open your vault. Unlock your phone and check its storage, then try again.");
     plain backup_status_damaged = ("Vault damaged", "Vault damaged");
     plain backup_line_pair_again = ("Your backup device doesn’t know this phone. Pair it again.", "Your backup device doesn’t know this phone. Pair it again.");
     plain backup_line_records = ("Records backed up {when}.", "Records backed up {when}.");
