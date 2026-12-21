@@ -1250,3 +1250,27 @@ fn empty_contact_read_replaces_connect_with_connection_details() {
     shell.tap_id("first/people/connection");
     assert!(shell.pump().is_empty());
 }
+
+#[test]
+fn connected_empty_phone_calendar_offers_details_and_month_navigation() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    assert_eq!(read_of(&ask).system, "calendar");
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    shell.pump();
+    let status = shell
+        .verb(wire::FollowVerb::Status, "calendar")
+        .status
+        .unwrap();
+    assert!(status.enrolled && status.read, "{status:?}");
+    shell.open("calendar");
+    let shown = shell.rendered();
+    assert!(shown.contains("Calendar connected"), "{shown}");
+    assert!(!shown.contains("Connect your calendar"));
+    shell.tap_id("header/month");
+    assert!(shell.rendered().contains("cal/next"));
+}

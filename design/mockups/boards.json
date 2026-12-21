@@ -565,6 +565,7 @@
           "title": "First run: every app, Locker, refused access and the backup nudge",
           "boards": [
             {"name": "FirstOpenCalendar", "title": "1 · Calendar, first open"},
+            {"name": "CalendarConnectedEmpty", "title": "Calendar, connected without events"},
             {"name": "FirstOpenNotes", "title": "2 · Notes, first open"},
             {"name": "FirstOpenDocs", "title": "3 · Docs, first open"},
             {"name": "FirstOpenPeople", "title": "4 · People, first open"},

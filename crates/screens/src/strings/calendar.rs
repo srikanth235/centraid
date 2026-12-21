@@ -1,4 +1,6 @@
 catalog! {
+    plain connected_title = ("Calendar connected", "Calendar connected");
+    plain connected_empty = ("No events to show yet.", "No events to show yet.");
     plain create_event_on_day = ("Create event on {day}", "Create event on {day}");
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");

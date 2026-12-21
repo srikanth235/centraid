@@ -1919,27 +1919,45 @@ impl RoomScreen for CalendarRoot {
                 content.push(section.into_block());
             }
         } else {
-            let refused = first::refused(b.door, "calendar").then(|| {
-                (
-                    home_words::refused_calendar_title(EN),
-                    home_words::refused_calendar_body(EN),
-                )
-            });
-            content.push(first::first_open(
-                b,
-                first::FirstOpen {
-                    app: "calendar",
-                    icon: "Calendar",
-                    hue: "",
-                    sentence: home_words::first_open_calendar(EN),
-                    action: Some((
-                        first::import("calendar"),
-                        home_words::first_open_import_calendar(EN),
-                    )),
-                    tail: first::Tail::OrWrite,
-                    refused,
-                },
-            ));
+            let status = super::follow::status(b.door, "calendar");
+            if status
+                .as_ref()
+                .is_some_and(|s| s.enrolled && !super::follow::uncertain(s))
+            {
+                content.push(first::connected_empty(
+                    b,
+                    "calendar",
+                    blocks::glyph("Calendar", ""),
+                    &words::connected_title(EN),
+                    &words::connected_empty(EN),
+                    home_words::first_open_or_write(EN),
+                ));
+            } else {
+                let refused = status
+                    .as_ref()
+                    .is_some_and(first::permission_refused)
+                    .then(|| {
+                        (
+                            home_words::refused_calendar_title(EN),
+                            home_words::refused_calendar_body(EN),
+                        )
+                    });
+                content.push(first::first_open(
+                    b,
+                    first::FirstOpen {
+                        app: "calendar",
+                        icon: "Calendar",
+                        hue: "",
+                        sentence: home_words::first_open_calendar(EN),
+                        action: Some((
+                            first::import("calendar"),
+                            home_words::first_open_import_calendar(EN),
+                        )),
+                        tail: first::Tail::OrWrite,
+                        refused,
+                    },
+                ));
+            }
         }
 
         let year_view = lens == "year";
