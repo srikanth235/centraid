@@ -12,6 +12,16 @@ struct VaultDamagedView: View {
         case .damaged: (KitWords.VAULT_DAMAGED_TITLE, KitWords.VAULT_DAMAGED_LINE)
         case .missingKey: (KitWords.VAULT_KEY_MISSING_TITLE, KitWords.VAULT_KEY_MISSING_LINE)
         case .unavailable: (KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE, KitWords.VAULT_STORAGE_UNAVAILABLE_LINE)
+        case .partialDamage: (KitWords.VAULT_DAMAGED_TITLE, KitWords.VAULT_PARTIAL_DAMAGE)
+        case .partialUnavailable: (KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE, KitWords.VAULT_PARTIAL_UNAVAILABLE)
+        }
+    }
+
+    private var action: String {
+        switch issue {
+        case .damaged, .missingKey: KitWords.VAULT_DAMAGED_RESTORE
+        case .unavailable: KitWords.RETRY
+        case .partialDamage, .partialUnavailable: KitWords.VAULT_CONTINUE
         }
     }
 
@@ -37,7 +47,7 @@ struct VaultDamagedView: View {
                     WordsCallout(text: KitWords.VAULT_DAMAGED_SAFE, state: .amber, identifier: "vault-damaged-safe")
                         .multilineTextAlignment(.leading)
                         .padding(.top, 16)
-                    KitPillButton(label: issue == .unavailable ? KitWords.RETRY : KitWords.VAULT_DAMAGED_RESTORE) { proceed() }
+                    KitPillButton(label: action) { proceed() }
                         .accessibilityIdentifier("vault-damaged-restore")
                         .padding(.top, 24)
                 }

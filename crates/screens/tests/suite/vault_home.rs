@@ -175,6 +175,77 @@ fn protect(dir: &std::path::Path) {
     centraid_vault::file::protection::Protection::mount(dir, [7; 32]).unwrap();
 }
 
+fn launch_protected(dir: &std::path::Path, seed: Option<&str>) -> Phone {
+    let mut phone = Phone::on(dir, seed);
+    phone
+        .shell
+        .device
+        .insert("sqlcipher-root-v1".into(), "07".repeat(32));
+    phone.launch();
+    phone
+}
+
+#[test]
+fn a_blocked_plaintext_export_offers_retry_and_reopens_in_place() {
+    let dir = scratch();
+    let id = lay_down(&dir, "mine", "Mine");
+    let obstacle = dir.join("mine/vault.db.encrypting");
+    std::fs::create_dir(&obstacle).unwrap();
+    let before = std::fs::read(dir.join("mine/vault.db")).unwrap();
+    protect(&dir);
+    let mut phone = launch_protected(&dir, None);
+    assert!(!phone.shelf.loaded());
+    assert!(!restore_is_open(&phone));
+    assert!(std::fs::read(dir.join("mine/vault.db")).unwrap() == before);
+    std::fs::remove_dir(obstacle).unwrap();
+    answer_launch_prompt(&mut phone, "vault.unavailable");
+    assert!(phone.shelf.loaded());
+    assert!(!restore_is_open(&phone));
+    assert_eq!(phone.ids(), [id]);
+    assert!(dir.join(".sqlcipher").is_file());
+}
+
+#[test]
+fn a_missing_foreground_reports_damage_and_keeps_the_healthy_sibling_open() {
+    let dir = scratch();
+    let main = lay_down(&dir, "mine", "Mine");
+    let other = lay_down(&dir, "other", "Other");
+    protect(&dir);
+    std::fs::write(dir.join("shelf.foreground"), main).unwrap();
+    let file = dir.join("mine/vault.db");
+    std::fs::write(&file, [0xa5; 16384]).unwrap();
+    let mut phone = launch_protected(&dir, None);
+    assert!(phone.shelf.loaded());
+    answer_launch_prompt(&mut phone, "vault.partial-damage");
+    assert_eq!(phone.ids(), [other]);
+    assert!(!restore_is_open(&phone));
+    assert_eq!(std::fs::metadata(file).unwrap().len(), 16384);
+}
+
+#[test]
+fn marked_demo_files_added_after_encryption_open_and_stay_encrypted() {
+    let dir = scratch();
+    protect(&dir);
+    let temp = scratch();
+    let demo = lay_down(&temp, "demo-vault", "Sample");
+    let home = dir.join("demo-vault");
+    std::fs::rename(temp.join("demo-vault"), &home).unwrap();
+    std::fs::write(
+        home.join(".centraid-demo-vault"),
+        "centraid-demo-vault-v1\n",
+    )
+    .unwrap();
+    for seed in [Some(SEED), None] {
+        let phone = launch_protected(&dir, seed);
+        assert_eq!(phone.ids().as_slice(), std::slice::from_ref(&demo));
+        assert!(
+            !std::fs::read(home.join("vault.db"))
+                .unwrap()
+                .starts_with(b"SQLite format 3")
+        );
+    }
+}
+
 #[test]
 fn damaged_encrypted_vault_offers_restore_without_reopening_the_file() {
     let dir = scratch();
@@ -205,12 +276,8 @@ fn failed_conversion_leaves_the_healthy_vault_usable_and_the_original_intact() {
     std::fs::write(&bad, b"short").unwrap();
     protect(&dir);
     for _ in 0..2 {
-        let mut phone = Phone::on(&dir, None);
-        phone
-            .shell
-            .device
-            .insert("sqlcipher-root-v1".into(), "07".repeat(32));
-        phone.launch();
+        let mut phone = launch_protected(&dir, None);
+        answer_launch_prompt(&mut phone, "vault.partial-unavailable");
         assert_eq!(phone.ids().as_slice(), std::slice::from_ref(&good));
         assert_eq!(std::fs::read(&bad).unwrap(), b"short");
     }

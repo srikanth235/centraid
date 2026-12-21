@@ -96,7 +96,11 @@ internal class ShellEffects(
     private val context: Context = context.applicationContext
 
     enum class VaultIssue(val topic: String) {
-        Damaged("vault.damaged"), MissingKey("vault.key-missing"), Unavailable("vault.unavailable")
+        Damaged("vault.damaged"),
+        MissingKey("vault.key-missing"),
+        Unavailable("vault.unavailable"),
+        PartialDamage("vault.partial-damage"),
+        PartialUnavailable("vault.partial-unavailable"),
     }
 
     data class VaultPrompt(val issue: VaultIssue, val proceed: () -> Unit)

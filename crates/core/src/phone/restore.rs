@@ -576,6 +576,16 @@ enum Checked {
     },
 }
 
+fn require_converted(held: &Path) -> Result<()> {
+    if centraid_vault::file::protection::conversion_pending(held)? {
+        return Err(CoreError::Unavailable {
+            reason: "the local vault has not finished encryption; check free space and retry"
+                .into(),
+        });
+    }
+    Ok(())
+}
+
 fn held_is_newer(
     held: &Path,
     keys: &sealed::BackupKeys,
@@ -584,7 +594,7 @@ fn held_is_newer(
 ) -> bool {
     let vault = match Vault::open(held) {
         Ok(vault) => vault,
-        Err(centraid_vault::VaultError::Damaged { .. }) => return false,
+        Err(centraid_vault::VaultError::Damaged { .. }) => return require_converted(held).is_err(),
         Err(_) => return true,
     };
     let writes = vault
@@ -880,6 +890,7 @@ impl Scan<'_> {
             }
         }
         let dir = vault_dir(root, &keyring);
+        require_converted(&dir.join(HELD))?;
         let made = (!dir.exists()).then(|| dir.clone());
         std::fs::create_dir_all(&dir).map_err(|error| CoreError::Invariant {
             context: format!("making {}: {error}", dir.display()),
@@ -1165,7 +1176,7 @@ impl Scan<'_> {
             self.checkpoint().map_err(ClaimFailure::Claim)?;
             before_claim(staged.index);
             self.checkpoint().map_err(ClaimFailure::Claim)?;
-            match self.standing(staged) {
+            match self.standing(staged).map_err(ClaimFailure::Claim)? {
                 Standing::Whole | Standing::Permitted => {}
                 Standing::Unsent(Some(ask)) => return Err(ClaimFailure::Ask(ask)),
                 Standing::Unsent(None) => {
@@ -1341,8 +1352,9 @@ impl Scan<'_> {
         }
     }
 
-    fn standing(&self, staged: &Staged) -> Standing {
+    fn standing(&self, staged: &Staged) -> Result<Standing> {
         let held = staged.file.with_file_name(HELD);
+        require_converted(&held)?;
         if self.only.is_some()
             || !held.exists()
             || !held_is_newer(
@@ -1352,7 +1364,7 @@ impl Scan<'_> {
                 &staged.restored.manifest,
             )
         {
-            return Standing::Whole;
+            return Ok(Standing::Whole);
         }
         let facts = unsent_of(
             &held,
@@ -1366,19 +1378,19 @@ impl Scan<'_> {
                 && consent.incoming_root.as_slice() == staged.restored.manifest_name.as_bytes()
         });
         if permitted {
-            return Standing::Permitted;
+            return Ok(Standing::Permitted);
         }
-        Standing::Unsent(ask_of(
+        Ok(Standing::Unsent(ask_of(
             &facts,
             staged.index,
             staged.keyring.vault_hex(),
             &staged.restored.manifest_name,
             staged.restored.manifest.taken_at_ms,
-        ))
+        )))
     }
 
     fn preserve_local(&self, staged: &Staged) -> Result<()> {
-        match self.standing(staged) {
+        match self.standing(staged)? {
             Standing::Whole | Standing::Permitted => Ok(()),
             Standing::Unsent(_) => Err(CoreError::BackupUnreadable {
                 detail: "this phone has changes outside this backup".to_owned(),

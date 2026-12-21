@@ -39,6 +39,8 @@ internal fun VaultDamagedScreen(issue: VaultIssue = VaultIssue.Damaged, onRestor
         VaultIssue.Damaged -> KitWords.VAULT_DAMAGED_TITLE to KitWords.VAULT_DAMAGED_LINE
         VaultIssue.MissingKey -> KitWords.VAULT_KEY_MISSING_TITLE to KitWords.VAULT_KEY_MISSING_LINE
         VaultIssue.Unavailable -> KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE to KitWords.VAULT_STORAGE_UNAVAILABLE_LINE
+        VaultIssue.PartialDamage -> KitWords.VAULT_DAMAGED_TITLE to KitWords.VAULT_PARTIAL_DAMAGE
+        VaultIssue.PartialUnavailable -> KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE to KitWords.VAULT_PARTIAL_UNAVAILABLE
     }
     Column(
         Modifier.fillMaxSize().background(Surface.page).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
@@ -67,7 +69,11 @@ internal fun VaultDamagedScreen(issue: VaultIssue = VaultIssue.Damaged, onRestor
         Spacer(Modifier.height(16.dp))
         WordsCallout(KitWords.VAULT_DAMAGED_SAFE, StateColor.Amber, testTag = "vault-damaged-safe")
         KitPillButton(
-            label = if (issue == VaultIssue.Unavailable) KitWords.RETRY else KitWords.VAULT_DAMAGED_RESTORE,
+            label = when (issue) {
+                VaultIssue.Unavailable -> KitWords.RETRY
+                VaultIssue.PartialDamage, VaultIssue.PartialUnavailable -> KitWords.VAULT_CONTINUE
+                VaultIssue.Damaged, VaultIssue.MissingKey -> KitWords.VAULT_DAMAGED_RESTORE
+            },
             onPress = onRestore,
             modifier = Modifier.padding(top = 24.dp),
             testTag = "vault-damaged-restore",

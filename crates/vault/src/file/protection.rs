@@ -49,6 +49,18 @@ impl Protection {
             .is_some_and(|name| self.failed.contains(Path::new(name)))
     }
 
+    pub fn import_demo(&mut self) {
+        let home = self.root.join("demo-vault");
+        if !self.skipped(&home)
+            && home.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && fs::read(home.join(".centraid-demo-vault"))
+                .is_ok_and(|v| v == b"centraid-demo-vault-v1\n")
+            && convert_home(&home, &self.key).is_err()
+        {
+            self.failed.insert("demo-vault".into());
+        }
+    }
+
     pub fn matches_secret(root: &Path, secret: &[u8; 32]) -> Result<bool> {
         let marker = root.join(".sqlcipher");
         let pending = root.join(".sqlcipher.pending");
@@ -168,6 +180,28 @@ pub fn unlock_reader(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     apply_db_key_sqlite(db, key.as_ref().map(|k| &k.0))
 }
 
+pub fn conversion_pending(path: &Path) -> Result<bool> {
+    if key_for(path)?.is_none() {
+        return Ok(false);
+    }
+    for file in [
+        path.to_owned(),
+        super::index_file_path(path),
+        path.with_extension("state.db"),
+    ] {
+        if file.try_exists()? && file.metadata()?.len() >= 16 && plaintext(&file)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn plaintext(path: &Path) -> Result<bool> {
+    let mut header = [0; 16];
+    File::open(path)?.read_exact(&mut header)?;
+    Ok(&header == b"SQLite format 3\0")
+}
+
 pub fn unlock_search(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     let key = key_for(path).map_err(|_| rusqlite::Error::InvalidQuery)?;
     let raw = key.as_ref().map(|k| &k.0);
@@ -197,9 +231,7 @@ fn convert(path: &Path, key: &DbKey, app_id: i64) -> Result<()> {
     if !path.try_exists()? || fs::metadata(path)?.len() == 0 {
         return Ok(());
     }
-    let mut header = [0; 16];
-    File::open(path)?.read_exact(&mut header)?;
-    if &header != b"SQLite format 3\0" {
+    if !plaintext(path)? {
         return Ok(());
     }
     let tmp = path.with_added_extension("encrypting");
@@ -210,12 +242,12 @@ fn convert(path: &Path, key: &DbKey, app_id: i64) -> Result<()> {
         return Err(refused());
     }
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    super::remove_founding_leftovers(&tmp);
+    File::create_new(&tmp)?;
     let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
     if mode != "delete" {
         return Err(refused());
     }
-    super::remove_founding_leftovers(&tmp);
-    File::create_new(&tmp)?;
     let hex = Zeroizing::new(format_raw_hex_key(&key.0));
     db.execute(
         "ATTACH DATABASE ?1 AS sealed KEY ?2",

@@ -79,7 +79,7 @@ enum Then {
     /// The demo seed is stored: survey.
     Survey,
     /// The survey writes are complete.
-    Open,
+    Open(Option<Issue>),
     /// Nothing follows: a settle's or a command's writes.
     Nothing,
 }
@@ -105,6 +105,8 @@ pub(super) enum Issue {
     Damaged,
     Key,
     Unavailable,
+    PartialDamage,
+    PartialUnavailable,
 }
 
 struct Service {
@@ -138,6 +140,8 @@ impl Service {
             Issue::Damaged => "vault.damaged",
             Issue::Key => "vault.key-missing",
             Issue::Unavailable => "vault.unavailable",
+            Issue::PartialDamage => "vault.partial-damage",
+            Issue::PartialUnavailable => "vault.partial-unavailable",
         };
         vec![wire::Effect {
             kind: Some(wire::effect::Kind::Announce(wire::Announce {
@@ -194,6 +198,7 @@ impl Service {
             Issue::Damaged => self.enter_restore(),
             Issue::Key => self.prepare(Storage::NewRestore, ctx),
             Issue::Unavailable => self.send(VaultSecrets::load_ops(), Then::AfterRead, ctx),
+            Issue::PartialDamage | Issue::PartialUnavailable => Vec::new(),
         }
     }
 
@@ -238,12 +243,13 @@ impl Service {
             }
             Then::Survey => {
                 let owed = self.shelf.survey();
-                if self.shelf.needs_restore() && !self.shelf.restoring() {
-                    return self.report(Issue::Damaged);
+                let issue = self.shelf.launch_issue();
+                if let Some(problem @ (Issue::Damaged | Issue::Unavailable)) = issue {
+                    return self.report(problem);
                 }
-                self.send(owed, Then::Open, ctx)
+                self.send(owed, Then::Open(issue), ctx)
             }
-            Then::Open => {
+            Then::Open(issue) => {
                 self.shelf.open_all();
                 self.launch = Launch::Ready;
                 // THE SESSION IS OPEN: the first pass of a launch. The vaults a
@@ -252,7 +258,7 @@ impl Service {
                 self.secrets
                     .conductor()
                     .ask(ctx, wire::pass_asked::Ask::SessionOpened);
-                Vec::new()
+                issue.map_or_else(Vec::new, |problem| self.report(problem))
             }
             Then::Nothing => Vec::new(),
         }

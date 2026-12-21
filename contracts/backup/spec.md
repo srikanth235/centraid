@@ -10,7 +10,9 @@ Gateway protocol 3 retains the public runtime incarnation and adds an authentica
 
 Android and iOS keep a random 32-byte local storage secret in the device-only secret store under `sqlcipher-root-v1`. The mobile shelf derives separate SQLCipher keys for each vault directory and its backup state. The attached search index shares its vault key. This secret is independent of the recovery seed and stays on the device.
 
-First launch with existing plaintext databases converts each file through a checked SQLCipher export and atomic replacement. A pending marker binds an interrupted conversion to its original secret. A failed vault remains on disk for retry or restore while healthy vaults stay available. Conversion needs free space for the largest replacement file.
+First launch with existing plaintext databases converts each file through a checked SQLCipher export and atomic replacement. A pending marker binds an interrupted conversion to its original secret. Conversion needs free space for the largest replacement file. If conversion fails, the app keeps the local files and offers a retry. When another vault can open, the app explains that a vault is unavailable or damaged before showing the healthy vaults.
+
+Restore checks for unconverted local files before staging, before claiming the gateway writer and again before replacing the vault. A protected shelf with a plaintext database, index or backup state must finish conversion before restore can replace that vault. This also applies to the damaged-vault restore route.
 
 When no vault can open, the app offers recovery for damage or a missing or mismatched key. If the original key is lost, recovery uses a separate directory and a new device-only secret under `sqlcipher-recovery-v1`, preserving the original files. A temporary failure to read device storage offers retry.
 

@@ -414,6 +414,50 @@ fn protected_phone_restores_under_a_different_device_key() {
 }
 
 #[test]
+fn restore_cannot_replace_a_local_note_after_a_blocked_conversion() {
+    use centraid_vault::file::protection::Protection;
+    let _guard = backup_memory_lock();
+    let runtime = runtime();
+    let data = tempfile::tempdir().unwrap();
+    backed_up(&runtime, data.path(), 1);
+    let gateway = fake(&runtime, data.path(), Condition::Healthy);
+    let target = tempfile::tempdir().unwrap();
+    let home = target.path().join(keys().home_name());
+    let local = phone(&home);
+    command(
+        &local,
+        "note.create",
+        &json!({ "title": "Only here", "body": "local", "format": "plain" }),
+        "local",
+    );
+    local.close();
+    local.close_file().unwrap();
+    let file = home.join("vault.db");
+    let obstacle = home.join("vault.db.encrypting");
+    std::fs::create_dir(&obstacle).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let partial = Protection::mount(target.path(), [7; 32]).unwrap();
+    assert!(partial.skipped(&home));
+    assert!(std::fs::read(&file).unwrap() == before);
+    assert!(before.starts_with(b"SQLite format 3"));
+    let refused = try_restore(target.path(), &gateway.mint_pairing().0.to_json())
+        .expect_err("a pending conversion must block the restore");
+    assert!(
+        matches!(refused, centraid_core::CoreError::Unavailable { .. }),
+        "{refused}"
+    );
+    assert!(std::fs::read(&file).unwrap() == before);
+    drop(partial);
+    std::fs::remove_dir(obstacle).unwrap();
+    let _guard = Protection::mount(target.path(), [7; 32]).unwrap();
+    let vault = centraid_vault::Vault::open(&file).unwrap();
+    let titles = vault
+        .read(|c| Ok(centraid_vault::testdoor::note_titles(c)))
+        .unwrap();
+    assert_eq!(titles, ["Only here"]);
+}
+
+#[test]
 fn restore_replaces_damaged_encrypted_database_and_reopens_under_the_device_secret() {
     use centraid_vault::file::protection::Protection;
     let _guard = backup_memory_lock();

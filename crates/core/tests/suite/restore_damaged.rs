@@ -127,6 +127,48 @@ fn a_damaged_vault_is_restored_over_through_a_handle_that_holds_no_vault() {
     drop(root);
 }
 
+#[test]
+fn a_plaintext_vault_appearing_before_claim_blocks_even_a_damaged_restore() {
+    let gateway = gateway();
+    let (root, path, _) = backed_up_then_damaged(&gateway);
+    let local = tempfile::tempdir().unwrap();
+    let phone = phone(local.path());
+    note(&phone, "Local changes");
+    phone.close();
+    phone.close_file().unwrap();
+    let copy = local.path().join("vault.db");
+    let original = hash_of(&copy);
+    std::fs::remove_file(&path).unwrap();
+    let _guard = centraid_vault::file::protection::Protection::mount(root.path(), [4; 32]).unwrap();
+    let epoch = gateway.writer(&vault_id()).0;
+    let runtime = runtime();
+    let mut request = restore_request(gateway.payload());
+    let prepared = centraid_core::phone::restore::run_over_damaged_observed(
+        &path,
+        &request,
+        runtime.handle(),
+        &mut |_| panic!("unexpected claim"),
+    )
+    .unwrap();
+    request.credentials = Some(wire::WriterCredentials {
+        saved: prepared.credentials_to_store,
+    });
+    let result = centraid_core::phone::restore::run_over_damaged_observed(
+        &path,
+        &request,
+        runtime.handle(),
+        &mut |_| {
+            std::fs::copy(&copy, &path).unwrap();
+        },
+    );
+    assert!(
+        matches!(result, Err(centraid_core::CoreError::Unavailable { .. })),
+        "{result:?}"
+    );
+    assert_eq!(hash_of(&path), original);
+    assert_eq!(gateway.writer(&vault_id()).0, epoch);
+}
+
 /// **CANCELLED OR FAILED, THE DAMAGED FILE IS UNCHANGED** and the next open is `Damaged` again.
 #[test]
 fn a_restore_that_dies_before_its_claim_leaves_the_damaged_file_as_it_was() {

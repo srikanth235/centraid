@@ -61,9 +61,11 @@ use std::time::Duration;
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_core::vaults::{HeldVault, Vaults};
-use centraid_core::{Core, CoreConfig, EventQueue, Handle, Seed};
+use centraid_core::{Core, CoreConfig, CoreError, EventQueue, Handle, Seed};
+use centraid_vault::file::protection::{self, Protection};
 
 use super::files::{self, Marker};
+use super::service::Issue;
 use super::types::{Effected, Foreground, Found, FoundRefusal, Restored};
 use crate::custody::keeper::Keeper;
 use crate::custody::secrets::{VaultKey, VaultSecrets};
@@ -147,7 +149,9 @@ struct Inner {
     /// index at or below it.
     spent: Option<u32>,
     surveyed: Vec<Surveyed>,
-    unreadable: bool,
+    damaged: bool,
+    unavailable: bool,
+    protection: Option<Protection>,
     /// A restore laid a vault down, and nobody has asked for its first snapshot
     /// yet: taken by [`Shelf::take_restored`].
     restored: bool,
@@ -168,7 +172,6 @@ pub struct Shelf {
     secrets: VaultSecrets,
     front: OnceLock<Front>,
     inner: Mutex<Inner>,
-    protection: OnceLock<centraid_vault::file::protection::Protection>,
     restoring: OnceLock<bool>,
 }
 
@@ -185,9 +188,7 @@ impl Shelf {
     pub(super) fn recovery_dir(&self) -> Option<PathBuf> {
         Some(self.front.get()?.dir.join(".recovered"))
     }
-    pub(super) fn protect(&self, value: &str, recovery: bool) -> Result<(), super::service::Issue> {
-        use super::service::Issue;
-        use centraid_vault::file::protection::Protection;
+    pub(super) fn protect(&self, value: &str, recovery: bool) -> Result<(), Issue> {
         let front = self.front.get().ok_or(Issue::Unavailable)?;
         let dir = if recovery {
             self.recovery_dir().ok_or(Issue::Unavailable)?
@@ -201,16 +202,26 @@ impl Shelf {
         if !Protection::matches_secret(&dir, &key).map_err(|_| Issue::Unavailable)? {
             return Err(Issue::Key);
         }
-        let guard = Protection::mount(&dir, *key).map_err(|_| Issue::Unavailable)?;
-        if recovery {
-            front.recovery.set(dir).map_err(|_| Issue::Unavailable)?;
+        let mut guard = Protection::mount(&dir, *key).map_err(|_| Issue::Unavailable)?;
+        if front.dev_seed.is_some() {
+            guard.import_demo();
         }
-        self.protection.set(guard).map_err(|_| Issue::Unavailable)
+        if recovery {
+            front.recovery.get_or_init(|| dir);
+        }
+        self.lock().protection = Some(guard);
+        Ok(())
     }
 
-    pub(super) fn needs_restore(&self) -> bool {
+    pub(super) fn launch_issue(&self) -> Option<Issue> {
         let inner = self.lock();
-        inner.unreadable && inner.surveyed.is_empty()
+        match (inner.surveyed.is_empty(), inner.unavailable, inner.damaged) {
+            (true, true, _) => Some(Issue::Unavailable),
+            (true, false, true) if !self.restoring() => Some(Issue::Damaged),
+            (false, true, _) => Some(Issue::PartialUnavailable),
+            (false, false, true) => Some(Issue::PartialDamage),
+            _ => None,
+        }
     }
 
     /// A shelf over `secrets`, bound to nothing: [`Self::bind`] ties it to the
@@ -222,7 +233,6 @@ impl Shelf {
             secrets: secrets.clone(),
             front: OnceLock::new(),
             inner: Mutex::new(Inner::default()),
-            protection: OnceLock::new(),
             restoring: OnceLock::new(),
         })
     }
@@ -321,16 +331,17 @@ impl Shelf {
         };
         let mut inner = self.lock();
         inner.surveyed.clear();
-        inner.unreadable = false;
+        inner.damaged = false;
+        inner.unavailable = false;
         let mut writes = Vec::new();
         for home in files::homes(front.dir()) {
             let file = home.join(files::VAULT_FILE);
-            if self.protection.get().is_some_and(|p| p.skipped(&home)) {
-                inner.unreadable = true;
+            if inner.protection.as_ref().is_some_and(|p| p.skipped(&home)) {
+                inner.unavailable = true;
                 continue;
             }
             if let Err(error) = Core::recover_replacement(&file) {
-                inner.unreadable = true;
+                inner.unavailable = true;
                 tracing::error!(%error, "a cut-short replacement of a vault could not be put right; it is left as it is");
                 continue;
             }
@@ -345,11 +356,25 @@ impl Shelf {
             if !file.exists() {
                 continue;
             }
-            let named = self.open(&file, false, None, false).and_then(|(probe, _)| {
-                let named = identify(&probe);
-                shut(&probe);
-                named
-            });
+            if inner.protection.is_some()
+                && !matches!(protection::conversion_pending(&file), Ok(false))
+            {
+                inner.unavailable = true;
+                continue;
+            }
+            let probe = match Core::open(CoreConfig::new(&file).opening_existing()) {
+                Ok(probe) => probe,
+                Err(CoreError::Vault(centraid_vault::VaultError::Damaged { .. })) => {
+                    inner.damaged = true;
+                    continue;
+                }
+                Err(_) => {
+                    inner.unavailable = true;
+                    continue;
+                }
+            };
+            let named = identify(&probe);
+            shut(&probe);
             let Some((vault_id, name)) = named else {
                 // A DAMAGED FILE IS THE MEMBER'S DATA (#1214, S-1), kept for the restore over it.
                 if marker.is_some()
@@ -359,7 +384,7 @@ impl Shelf {
                     files::delete_vault(front.dir(), &file);
                     writes.extend(self.released(marker.as_ref()));
                 } else {
-                    inner.unreadable = true;
+                    inner.unavailable = true;
                 }
                 continue;
             };

@@ -84,6 +84,9 @@ catalog! {
     plain key_missing_title = ("Vault locked", "Vault locked");
     plain key_missing_line = ("This phone can’t find the key for your vault. Restore a separate copy from your backup.", "This phone can’t find the key for your vault. Restore a separate copy from your backup.");
     plain storage_unavailable_title = ("Vault unavailable", "Vault unavailable");
+    plain partial_damage_line = ("A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.", "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.");
+    plain partial_unavailable_line = ("A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.", "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.");
+    plain continue_to_vault = ("Continue", "Continue");
     plain storage_unavailable_line = ("Couldn’t open your vault. Unlock your phone and check its storage, then try again.", "Couldn’t open your vault. Unlock your phone and check its storage, then try again.");
     plain backup_status_damaged = ("Vault damaged", "Vault damaged");
     plain backup_line_pair_again = ("Your backup device doesn’t know this phone. Pair it again.", "Your backup device doesn’t know this phone. Pair it again.");

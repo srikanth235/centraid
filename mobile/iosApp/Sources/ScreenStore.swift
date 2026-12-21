@@ -66,6 +66,8 @@ final class ScreenStore: ObservableObject {
         case damaged = "vault.damaged"
         case missingKey = "vault.key-missing"
         case unavailable = "vault.unavailable"
+        case partialDamage = "vault.partial-damage"
+        case partialUnavailable = "vault.partial-unavailable"
     }
 
     @Published private(set) var vaultIssue: VaultIssue?
