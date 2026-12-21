@@ -68,7 +68,11 @@ fn general_read(app: &str, day: &str) -> Option<StarterRead> {
             Some(read("event", [("start", format!("{start}..{end}"))]))
         }
         "people" => Some(read("person", [])),
-        "photos" => Some(read("photo", [("sort", "newest".into())])),
+        "photos" => Some(StarterRead::Query(ReadPlan {
+            kind: "photo".to_owned(),
+            sort: Some("newest".to_owned()),
+            ..Default::default()
+        })),
         _ => None,
     }
 }
