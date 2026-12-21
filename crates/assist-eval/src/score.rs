@@ -548,6 +548,7 @@ fn canonical_eval_expr(expr: &EvalExpr) -> String {
         EvalExpr::DateOf(t) => format!("date({})", t.trim().to_ascii_lowercase()),
         EvalExpr::DaysIn(t) => format!("days({})", t.trim().to_ascii_lowercase()),
         EvalExpr::Weekday(inner) => format!("weekday({})", canonical_eval_expr(inner)),
+        EvalExpr::Sqrt(inner) => format!("sqrt({})", canonical_eval_expr(inner)),
         EvalExpr::Neg(inner) => format!("-({})", canonical_eval_expr(inner)),
         EvalExpr::Binary { op, left, right } => {
             let sym = match op {

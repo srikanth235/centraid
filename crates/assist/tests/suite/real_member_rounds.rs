@@ -2155,3 +2155,316 @@ fn round9_regressions() {
         Some("low_margin_chat_to_read")
     );
 }
+
+#[test]
+fn round10_regressions() {
+    let engine = TurnEngine::compiled();
+    let schema = AssistSchema::compiled();
+
+    let bad_eval = parse_statement("EVAL 1444").expect("parses");
+    assert!(validate_statement(&bad_eval, schema).is_err());
+
+    let monthly = parse_statement(
+        "SELECT month, sum(amount) FROM transactions WHERE flow = 'spending' GROUP BY month ORDER BY amount ASC LIMIT 1",
+    )
+    .expect("parses monthly");
+    validate_statement(&monthly, schema).expect("valid monthly");
+
+    let mut door = Round5Door::new();
+    door.now_iso = "2026-12-21T10:00:00Z".to_owned();
+    door.hits = vec![CeixHit {
+        kind: "person".to_owned(),
+        entity_id: "p_ana".to_owned(),
+        title: "Ana Díaz".to_owned(),
+        exact: true,
+    }];
+    let mut state = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt("SELECT * FROM people WHERE ref('Ana Diaz')"),
+            &door,
+            &mut state,
+            "tell me about ana diaz",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let ran = door.queries.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        ran.filters.get("id"),
+        Some(&SlotValue::Text("p_ana".to_owned()))
+    );
+
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt("SELECT * FROM photos WHERE during('christmas')"),
+            &door,
+            &mut SessionState::default(),
+            "did i take any photos on christmas",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let photo_q = door.queries.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        photo_q.filters.get("taken"),
+        Some(&SlotValue::Text("2025-12-25".to_owned()))
+    );
+
+    let out_sqrt = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &door,
+            &mut SessionState::default(),
+            "what's the square root of 1444",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_sqrt {
+        TurnOutcome::Answered { text, .. } => assert!(text.contains("38"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+
+    let out_split = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &door,
+            &mut SessionState::default(),
+            "split 1260 between 4 people",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_split {
+        TurnOutcome::Answered { text, .. } => assert!(text.contains("315"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+
+    let out_weeks = engine
+        .run_turn(
+            &ScriptedModel::stmt("EVAL date('new year') - today()"),
+            &door,
+            &mut SessionState::default(),
+            "how many weeks until the new year",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_weeks {
+        TurnOutcome::Answered { text, .. } => assert!(text.contains("week"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+
+    let out_tip = engine
+        .run_turn(
+            &ScriptedModel::low_margin("EVAL 840 + 15% * 840 / 3", 0.65, None),
+            &door,
+            &mut SessionState::default(),
+            "what's 15% tip on 840 split three ways",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_tip {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("numbers"), "{text}");
+            assert!(!text.contains("date"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_stretch = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                "do(task.add(title='Stretch', due=at('today 07:00')))",
+                0.59,
+                Some("do(task.add(title='Stretch', due=at('today 17:00')))".to_owned()),
+            ),
+            &door,
+            &mut SessionState::default(),
+            "remind me to stretch every morning at 7",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_stretch {
+        TurnOutcome::Answered { chips, .. } => {
+            assert_eq!(chips.len(), 2, "{chips:?}");
+            assert_ne!(chips[0].label, chips[1].label);
+            assert!(chips[0].label.contains("07:00"), "{chips:?}");
+            assert!(chips[1].label.contains("17:00"), "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let digest_door = Round5Door::new();
+    digest_door.results.lock().unwrap().insert(
+        "event".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: "@ws1".to_owned(),
+                kind: "event".to_owned(),
+                predicate: "{}".to_owned(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: vec![Card::new("calendar", "event", "e1", "Design review")],
+            has_more: false,
+            next_page_count: None,
+            summary: None,
+        },
+    );
+    digest_door.results.lock().unwrap().insert(
+        "transaction".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: "@ws2".to_owned(),
+                kind: "transaction".to_owned(),
+                predicate: "{}".to_owned(),
+                sort: String::new(),
+                total_count: 2,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: Vec::new(),
+            has_more: false,
+            next_page_count: None,
+            summary: Some("₹1,200.00".to_owned()),
+        },
+    );
+    let out_digest = engine
+        .run_turn(
+            &ScriptedModel::stmt("SELECT * FROM vault WHERE during('this week')"),
+            &digest_door,
+            &mut SessionState::default(),
+            "summarize my week",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_digest {
+        TurnOutcome::Answered { text, cards, .. } => {
+            assert!(text.contains("Calendar (1): Design review"), "{text}");
+            assert!(text.contains("Spending: ₹1,200.00"), "{text}");
+            assert_eq!(cards.len(), 1);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    digest_door.results.lock().unwrap().insert(
+        "transaction".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: "@ws3".to_owned(),
+                kind: "transaction".to_owned(),
+                predicate: "{}".to_owned(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: Vec::new(),
+            has_more: false,
+            next_page_count: None,
+            summary: Some("₹1200".to_owned()),
+        },
+    );
+    let out_bound_eval = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "$1 = SELECT sum(amount) FROM transactions WHERE flow = 'spending' AND during('this month'); EVAL $1 / 3",
+            ),
+            &digest_door,
+            &mut SessionState::default(),
+            "average spend split 3 ways",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_bound_eval {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(!text.contains("$1"), "{text}");
+            assert!(text.contains("400"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut person_door = Round5Door::new();
+    person_door.hits = vec![CeixHit {
+        kind: "person".to_owned(),
+        entity_id: "p_rohan".to_owned(),
+        title: "Rohan Mehta".to_owned(),
+        exact: true,
+    }];
+    person_door.results.lock().unwrap().insert(
+        "person".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: "@ws4".to_owned(),
+                kind: "person".to_owned(),
+                predicate: "{}".to_owned(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: vec![
+                Card::new("people", "person", "p_rohan", "Rohan Mehta")
+                    .said("Accountant · email (home): rohan@example.com · birthday: 4 Oct 1984"),
+            ],
+            has_more: false,
+            next_page_count: None,
+            summary: None,
+        },
+    );
+    let out_person = engine
+        .run_turn(
+            &ScriptedModel::stmt("SELECT * FROM people WHERE ref('Rohan')"),
+            &person_door,
+            &mut SessionState::default(),
+            "what is rohan's email",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_person {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("rohan@example.com"), "{text}");
+            assert!(!text.contains("4 Oct 1984"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

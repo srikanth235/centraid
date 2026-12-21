@@ -172,7 +172,7 @@ impl Said {
         Some(format!("{} – {}", self.when(starts)?, self.when(end_raw)?))
     }
 
-    fn local_iso(&self, at: &str) -> Option<String> {
+    pub(super) fn local_iso(&self, at: &str) -> Option<String> {
         if at.len() > 10 && at.bytes().all(|b| b.is_ascii_digit()) {
             Some(civil_minute(self.zone.zoned_parts(at.parse().ok()?)))
         } else if at.ends_with('Z') {

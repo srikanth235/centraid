@@ -130,7 +130,10 @@ pub(crate) fn collect_unproven_eval_expr(
                 bad.push(n.clone());
             }
         }
-        EvalExpr::Weekday(inner) | EvalExpr::Neg(inner) | EvalExpr::InUnit { expr: inner, .. } => {
+        EvalExpr::Weekday(inner)
+        | EvalExpr::Sqrt(inner)
+        | EvalExpr::Neg(inner)
+        | EvalExpr::InUnit { expr: inner, .. } => {
             collect_unproven_eval_expr(inner, lexed, bad);
         }
         EvalExpr::Binary { left, right, .. } => {
@@ -141,19 +144,7 @@ pub(crate) fn collect_unproven_eval_expr(
 }
 
 pub(crate) fn eval_expr_needs_scalar_guard(expr: &EvalExpr) -> bool {
-    match expr {
-        EvalExpr::Percent(_)
-        | EvalExpr::WithUnit { .. }
-        | EvalExpr::DateOf(_)
-        | EvalExpr::DaysIn(_)
-        | EvalExpr::Weekday(_)
-        | EvalExpr::InUnit { .. } => true,
-        EvalExpr::Reg(_) | EvalExpr::Number(_) | EvalExpr::Today => false,
-        EvalExpr::Neg(inner) => eval_expr_needs_scalar_guard(inner),
-        EvalExpr::Binary { left, right, .. } => {
-            eval_expr_needs_scalar_guard(left) || eval_expr_needs_scalar_guard(right)
-        }
-    }
+    !matches!(expr, EvalExpr::Today)
 }
 
 pub(crate) fn eval_expr_is_date_math(expr: &EvalExpr) -> bool {
@@ -164,7 +155,7 @@ pub(crate) fn eval_expr_is_date_math(expr: &EvalExpr) -> bool {
         | EvalExpr::Percent(_)
         | EvalExpr::WithUnit { .. }
         | EvalExpr::DaysIn(_) => false,
-        EvalExpr::Neg(inner) | EvalExpr::InUnit { expr: inner, .. } => {
+        EvalExpr::Sqrt(inner) | EvalExpr::Neg(inner) | EvalExpr::InUnit { expr: inner, .. } => {
             eval_expr_is_date_math(inner)
         }
         EvalExpr::Binary { left, right, .. } => {
@@ -256,6 +247,7 @@ pub(crate) fn eval_eval_expr(
         EvalExpr::Weekday(inner) => {
             eval_eval_expr(inner, regs, now, roll_future_month_day)?.weekday()
         }
+        EvalExpr::Sqrt(inner) => eval_eval_expr(inner, regs, now, roll_future_month_day)?.sqrt(),
         EvalExpr::Neg(inner) => eval_eval_expr(inner, regs, now, roll_future_month_day)?.negate(),
         EvalExpr::InUnit { expr: inner, unit } => {
             eval_eval_expr(inner, regs, now, roll_future_month_day)?.in_unit(*unit)

@@ -57,6 +57,7 @@ pub use denial::{Denial, Reading, denial_of};
 pub use error::{KitError, KitResult};
 
 pub use action::ActionDecl;
+pub use centraid_ontology::text::fold_like_index;
 pub use kind::KindDecl;
 pub use read::ReadDecl;
 

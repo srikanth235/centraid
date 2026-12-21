@@ -1,5 +1,6 @@
 use centraid_domain::chat::KINDS;
 
+use crate::ast::SelectItem;
 use crate::exec::ReadPlan;
 use crate::result::{Card, Chip, ChipKind};
 use crate::state::{SessionState, TurnTrace, WorkingSet};
@@ -30,9 +31,12 @@ pub(crate) fn format_query_summary(
     if cards.is_empty() {
         return format!("Found {total} {label}.");
     }
-    if total == 1 && cards[0].entity == "note" && cards[0].subtitle.contains('\n') {
-        let body = strip_wiki_links(&cards[0].subtitle);
-        return format!("Found 1 note: {}\n\n{body}", cards[0].title);
+    if total == 1 && cards[0].entity == "note" && !cards[0].subtitle.trim().is_empty() {
+        let excerpt = clean_excerpt(&cards[0].subtitle, 160);
+        if excerpt.is_empty() {
+            return format!("Found 1 note: {}.", cards[0].title);
+        }
+        return format!("Found 1 note: {} — {excerpt}", cards[0].title);
     }
     let preview: Vec<String> = cards.iter().take(3).map(summarize_card).collect();
     let limit = query.limit.map(|n| n as usize);
@@ -53,6 +57,99 @@ pub(crate) fn format_query_summary(
     } else {
         format!("Found {total} {label}, including {}.", preview.join(", "))
     }
+}
+
+pub(crate) fn clean_excerpt(raw: &str, max_chars: usize) -> String {
+    let unlinked = strip_wiki_links(raw);
+    let mut parts = Vec::new();
+    for line in unlinked.lines() {
+        let trimmed = line.trim();
+        let trimmed = trimmed.trim_start_matches('#').trim_start();
+        let trimmed = trimmed
+            .strip_prefix("- [ ] ")
+            .or_else(|| trimmed.strip_prefix("- [x] "))
+            .or_else(|| trimmed.strip_prefix("- [X] "))
+            .or_else(|| trimmed.strip_prefix("- "))
+            .unwrap_or(trimmed);
+        let cleaned = trimmed.replace("**", "").replace("__", "");
+        let t = cleaned.trim();
+        if !t.is_empty() {
+            parts.push(t.to_owned());
+        }
+    }
+    let flat = parts.join(" · ");
+    let mut chars = flat.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_none() {
+        return flat;
+    }
+    if let Some(last_space) = prefix.rfind(' ')
+        && last_space >= max_chars / 2
+    {
+        return format!("{}…", prefix[..last_space].trim_end());
+    }
+    format!("{}…", prefix.trim_end())
+}
+
+pub(crate) fn compact_person_said(said: &str) -> String {
+    let mut kept = Vec::new();
+    for seg in said.split(" · ") {
+        let t = seg.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let lower = t.to_ascii_lowercase();
+        if lower.starts_with("last contact:")
+            || (kept.is_empty()
+                && !lower.contains("phone")
+                && !lower.contains("email")
+                && !lower.contains("birthday")
+                && !lower.contains("address"))
+        {
+            kept.push(t.to_owned());
+        }
+    }
+    kept.join(" · ")
+}
+
+pub(crate) fn requested_person_details(
+    card: &Card,
+    user_text: &str,
+    cols: &[SelectItem],
+) -> Option<String> {
+    let u = user_text.to_ascii_lowercase();
+    let has_word = |words: &[&str]| {
+        u.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| words.contains(&w))
+    };
+    let has_col = |name: &str| {
+        cols.iter()
+            .any(|c| matches!(c, SelectItem::Column(col) if col == name))
+    };
+    let wants_email = has_col("email") || has_word(&["email", "mail"]);
+    let wants_phone = has_col("phone") || has_word(&["phone", "mobile", "cell", "number"]);
+    let wants_birthday = has_col("birthday") || has_word(&["birthday", "bday", "birth"]);
+    let wants_address = has_col("address") || has_word(&["address"]);
+    if !(wants_email || wants_phone || wants_birthday || wants_address) {
+        return None;
+    }
+    let said = strip_wiki_links(&card.said);
+    let picked: Vec<&str> = said
+        .split(" · ")
+        .map(str::trim)
+        .filter(|seg| {
+            let l = seg.to_ascii_lowercase();
+            (wants_email && (l.contains("email") || l.contains('@')))
+                || (wants_phone && l.contains("phone"))
+                || (wants_birthday && l.contains("birthday"))
+                || (wants_address && l.contains("address"))
+        })
+        .collect();
+    if picked.is_empty() {
+        return None;
+    }
+    let title = strip_wiki_links(&card.title);
+    Some(format!("{title} ({})", picked.join(" · ")))
 }
 
 pub(crate) fn format_checklist_summary(title: &str, body: &str) -> Option<String> {
@@ -85,6 +182,17 @@ pub(crate) fn format_checklist_summary(title: &str, body: &str) -> Option<String
 
 pub(crate) fn summarize_card(card: &Card) -> String {
     let title = strip_wiki_links(&card.title);
+    if matches!(card.entity.as_str(), "note" | "document") {
+        return title;
+    }
+    if card.entity == "person" {
+        let brief = compact_person_said(&strip_wiki_links(&card.said));
+        return if brief.is_empty() {
+            title
+        } else {
+            format!("{title} ({brief})")
+        };
+    }
     if card.said.is_empty() {
         title
     } else {

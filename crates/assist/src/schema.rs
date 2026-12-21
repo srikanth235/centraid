@@ -232,6 +232,7 @@ fn table_from_kind(kind: &ChatKind) -> TableDef {
 
     if kind.id == "transaction" {
         push_col("flow".to_owned(), ColType::Enum(FLOW_VALUES), None);
+        push_col("month".to_owned(), ColType::Text, None);
     }
     if kind.id == "person" {
         push_col("reconnect".to_owned(), ColType::Bool, None);

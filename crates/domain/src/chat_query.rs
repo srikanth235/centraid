@@ -1128,7 +1128,12 @@ impl Matched {
     ///
     /// # Errors
     /// Returns an error if the kind is not `transaction` or the group column is unsupported.
-    pub fn grouped_txn_sum(&self, group_by: &str, limit: usize) -> Result<Compiled> {
+    pub fn grouped_txn_sum(
+        &self,
+        group_by: &str,
+        ascending: bool,
+        limit: usize,
+    ) -> Result<Compiled> {
         if self.kind.id != "transaction" {
             return Err("Breakdown is only supported for transactions.".into());
         }
@@ -1141,12 +1146,14 @@ impl Matched {
                 "COALESCE(NULLIF((SELECT a.title FROM entity a WHERE a.id=t.account_id), ''), 'Account')"
             }
             "title" => "COALESCE(NULLIF(e.title, ''), 'Untitled')",
+            "month" => "substr(t.posted_on, 1, 7)",
             _ => return Err("Unsupported transaction grouping.".into()),
         };
+        let dir = if ascending { "ASC" } else { "DESC" };
         let cur_expr = "(SELECT currency FROM account WHERE id=t.account_id)";
         Ok(Compiled {
             sql: format!(
-                "SELECT {key_expr} AS grp, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY grp, cur ORDER BY total DESC LIMIT {lim}",
+                "SELECT {key_expr} AS grp, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY grp, cur ORDER BY total {dir}, grp ASC LIMIT {lim}",
                 self.from
             ),
             binds: self.binds.clone(),

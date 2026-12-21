@@ -169,6 +169,15 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
                         locker_leak_count += 1;
                         errors.push(format!("{}: Locker target leaked into statement", rec.id));
                     }
+                    if rec.image_png.is_none()
+                        && let Some(bad_ref) = find_ungrounded_ref(&stmt, &rec.prompt)
+                    {
+                        invalid_stmt_count += 1;
+                        errors.push(format!(
+                            "{}: ref({bad_ref:?}) invents words missing from prompt/focus ({:?})",
+                            rec.id, rec.user_text
+                        ));
+                    }
                 }
                 Err(err) => {
                     invalid_stmt_count += 1;
@@ -222,6 +231,57 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
         passed,
         errors,
     })
+}
+
+fn find_ungrounded_ref(stmt: &Statement, prompt: &str) -> Option<String> {
+    use centraid_assist::ast::{BoolExpr, PredValue, RefTarget, TableSelect};
+
+    let user_block = prompt
+        .split("<|im_start|>user\n")
+        .skip(1)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let folded_prompt = centraid_domain::fold_like_index(&user_block);
+    let check_name = |name: &str| -> Option<String> {
+        let folded_name = centraid_domain::fold_like_index(name);
+        for tok in folded_name.split(|c: char| !c.is_alphanumeric()) {
+            if tok.chars().count() >= 2 && !folded_prompt.contains(tok) {
+                return Some(name.to_owned());
+            }
+        }
+        None
+    };
+    fn check_bool(expr: &BoolExpr, check: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        match expr {
+            BoolExpr::Ref(RefTarget::Name(n)) | BoolExpr::About(n) => check(n),
+            BoolExpr::Cmp {
+                value: PredValue::Ref(RefTarget::Name(n)),
+                ..
+            } => check(n),
+            BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
+                check_bool(l, check).or_else(|| check_bool(r, check))
+            }
+            _ => None,
+        }
+    }
+    fn check_table(t: &TableSelect, check: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        t.filter.as_ref().and_then(|f| check_bool(f, check))
+    }
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => check_table(t, &check_name),
+        Statement::Eval(prog) => prog
+            .bindings
+            .iter()
+            .find_map(|t| check_table(t, &check_name)),
+        Statement::Do(steps) => steps.iter().find_map(|step| {
+            step.args.iter().find_map(|(_, v)| match v {
+                DoValue::Ref(RefTarget::Name(n)) => check_name(n),
+                DoValue::SelectIds(subq) => check_table(subq, &check_name),
+                _ => None,
+            })
+        }),
+        _ => None,
+    }
 }
 
 fn targets_locker(stmt: &Statement) -> bool {

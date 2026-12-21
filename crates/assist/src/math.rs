@@ -174,6 +174,28 @@ impl Decimal {
         base.checked_mul(self)?.checked_div(Self::HUNDRED)
     }
 
+    pub fn checked_sqrt(self) -> Option<Self> {
+        if self.scaled < 0 {
+            return None;
+        }
+        if self.scaled == 0 {
+            return Some(Self::ZERO);
+        }
+        let n = u128::try_from(self.scaled)
+            .ok()?
+            .checked_mul(SCALE as u128)?;
+        let shift = (128 - n.leading_zeros()).div_ceil(2);
+        let mut x = 1u128 << shift;
+        loop {
+            let y = (x + n / x) / 2;
+            if y >= x {
+                break;
+            }
+            x = y;
+        }
+        i128::try_from(x).ok().map(|scaled| Self { scaled })
+    }
+
     #[must_use]
     pub fn format_human(self) -> String {
         let neg = self.scaled < 0;
@@ -495,6 +517,18 @@ impl Quantity {
             }
             Self::WeekdayName { date, weekday } => Ok(Self::WeekdayName { date, weekday }),
             _ => Err("weekday() expects a calendar date.".to_owned()),
+        }
+    }
+
+    pub fn sqrt(self) -> Result<Self, String> {
+        match self {
+            Self::Number(d) => d.checked_sqrt().map(Self::Number).ok_or_else(|| {
+                "I can only take the square root of a non-negative number.".to_owned()
+            }),
+            other => Err(format!(
+                "I can only take the square root of a plain number, not {}.",
+                other.format_human()
+            )),
         }
     }
 

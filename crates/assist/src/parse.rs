@@ -36,6 +36,12 @@ pub(crate) fn calculation(text: &str) -> Option<EvalExpr> {
     if let Some(date_math) = parse_direct_date_math(question) {
         return Some(date_math);
     }
+    if let Some(root) = parse_direct_sqrt(question) {
+        return Some(root);
+    }
+    if let Some(split) = parse_direct_split(question) {
+        return Some(split);
+    }
 
     let body = ["what is ", "what's ", "calculate "]
         .iter()
@@ -87,6 +93,88 @@ pub(crate) fn calculation(text: &str) -> Option<EvalExpr> {
     }
     let expr = parse_pure(&expression)?;
     matches!(expr, EvalExpr::Binary { .. }).then_some(expr)
+}
+
+fn parse_clean_calc_number(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches(['$', '₹', '€', '£'])
+        .replace(',', "");
+    let s = trimmed
+        .strip_suffix(" rupees")
+        .or_else(|| trimmed.strip_suffix(" rupee"))
+        .or_else(|| trimmed.strip_suffix(" dollars"))
+        .or_else(|| trimmed.strip_suffix(" dollar"))
+        .unwrap_or(&trimmed)
+        .trim();
+    if s.is_empty() || s.len() > 16 || !s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    if s.starts_with('.')
+        || s.split('.').count() > 2
+        || s.split_once('.')
+            .is_some_and(|(_, f)| f.len() > 6 || f.is_empty())
+    {
+        return None;
+    }
+    Some(s.to_owned())
+}
+
+fn parse_direct_sqrt(question: &str) -> Option<EvalExpr> {
+    let body = ["what is ", "what's ", "calculate ", "find "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .unwrap_or(question)
+        .trim();
+    let body = body.strip_prefix("the ").unwrap_or(body).trim();
+    let num_raw = ["square root of ", "sqrt of ", "sqrt(", "sqrt "]
+        .iter()
+        .find_map(|prefix| body.strip_prefix(prefix))?
+        .trim_end_matches(')')
+        .trim();
+    let num = parse_clean_calc_number(num_raw)?;
+    Some(EvalExpr::Sqrt(Box::new(EvalExpr::Number(num))))
+}
+
+fn parse_direct_split(question: &str) -> Option<EvalExpr> {
+    let body = ["calculate ", "what is ", "what's "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .unwrap_or(question)
+        .trim();
+    if let Some(rest) = body.strip_prefix("split ") {
+        let (lhs_raw, rhs_raw) = rest
+            .split_once(" between ")
+            .or_else(|| rest.split_once(" among "))
+            .or_else(|| rest.split_once(" into "))
+            .or_else(|| rest.split_once(" by "))?;
+        let lhs = parse_clean_calc_number(lhs_raw)?;
+        let rhs_clean = rhs_raw
+            .trim()
+            .trim_end_matches(" people")
+            .trim_end_matches(" ways")
+            .trim_end_matches(" parts")
+            .trim_end_matches(" persons")
+            .trim();
+        let rhs = parse_clean_calc_number(rhs_clean)?;
+        return Some(EvalExpr::Binary {
+            op: ArithOp::Div,
+            left: Box::new(EvalExpr::Number(lhs)),
+            right: Box::new(EvalExpr::Number(rhs)),
+        });
+    }
+    if let Some(rest) = body.strip_prefix("divide ")
+        && let Some((lhs_raw, rhs_raw)) = rest.split_once(" by ")
+    {
+        let lhs = parse_clean_calc_number(lhs_raw)?;
+        let rhs = parse_clean_calc_number(rhs_raw)?;
+        return Some(EvalExpr::Binary {
+            op: ArithOp::Div,
+            left: Box::new(EvalExpr::Number(lhs)),
+            right: Box::new(EvalExpr::Number(rhs)),
+        });
+    }
+    None
 }
 
 fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
@@ -202,12 +290,42 @@ fn parse_direct_date_math(question: &str) -> Option<EvalExpr> {
             right: Box::new(EvalExpr::Today),
         });
     }
+    if let Some(rest) = [
+        "weeks until ",
+        "weeks till ",
+        "weeks left until ",
+        "weeks to ",
+    ]
+    .iter()
+    .find_map(|p| q.strip_prefix(p))
+    {
+        let target = normalize_calc_temporal(rest)?;
+        return Some(EvalExpr::InUnit {
+            expr: Box::new(EvalExpr::Binary {
+                op: ArithOp::Sub,
+                left: Box::new(EvalExpr::DateOf(target)),
+                right: Box::new(EvalExpr::Today),
+            }),
+            unit: DimUnit::Week,
+        });
+    }
     if let Some(rest) = q.strip_prefix("days since ") {
         let target = normalize_calc_temporal(rest)?;
         return Some(EvalExpr::Binary {
             op: ArithOp::Sub,
             left: Box::new(EvalExpr::Today),
             right: Box::new(EvalExpr::DateOf(target)),
+        });
+    }
+    if let Some(rest) = q.strip_prefix("weeks since ") {
+        let target = normalize_calc_temporal(rest)?;
+        return Some(EvalExpr::InUnit {
+            expr: Box::new(EvalExpr::Binary {
+                op: ArithOp::Sub,
+                left: Box::new(EvalExpr::Today),
+                right: Box::new(EvalExpr::DateOf(target)),
+            }),
+            unit: DimUnit::Week,
         });
     }
     if let Some(rest) = q.strip_prefix("days between ")
@@ -320,6 +438,16 @@ fn validate_eval_program(prog: &EvalProgram, schema: &AssistSchema) -> Result<()
         }
     }
     let max_reg = u8::try_from(prog.bindings.len()).unwrap_or(0);
+    if max_reg == 0
+        && matches!(
+            &prog.expr,
+            EvalExpr::Number(_) | EvalExpr::Percent(_) | EvalExpr::WithUnit { .. }
+        )
+    {
+        return Err(ParseError::Schema(
+            "EVAL without bindings requires an operation or unit conversion".to_owned(),
+        ));
+    }
     validate_eval_expr(&prog.expr, max_reg)
 }
 
@@ -341,7 +469,9 @@ fn validate_eval_expr(expr: &EvalExpr, max_reg: u8) -> Result<(), ParseError> {
             TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
             Ok(())
         }
-        EvalExpr::Weekday(inner) | EvalExpr::Neg(inner) => validate_eval_expr(inner, max_reg),
+        EvalExpr::Weekday(inner) | EvalExpr::Sqrt(inner) | EvalExpr::Neg(inner) => {
+            validate_eval_expr(inner, max_reg)
+        }
         EvalExpr::Binary { op, left, right } => {
             if *op == ArithOp::Sub
                 && left == right

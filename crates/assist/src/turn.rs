@@ -41,9 +41,10 @@ use crate::turn_guards::{
 };
 pub use crate::turn_render::{active_page_set, page_chip_id};
 use crate::turn_render::{
-    finalize_trace, format_checklist_summary, format_query_summary, kind_label, offered_page,
-    prob_to_bps, record_trace, summarize_card,
+    clean_excerpt, finalize_trace, format_checklist_summary, format_query_summary, kind_label,
+    offered_page, prob_to_bps, record_trace, requested_person_details, summarize_card,
 };
+use centraid_domain::fold_like_index;
 
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
 const BEAM_PROB_THRESHOLD: f32 = 0.85;
@@ -1280,8 +1281,13 @@ impl TurnEngine {
             && prob.is_some_and(|p| p < LOW_MARGIN_SCALAR_PROB)
         {
             *guard_status = Some("low_margin_scalar".to_owned());
+            let text = if eval_expr_is_date_math(&prog.expr) {
+                "I'm not sure I read the exact date for that calculation. Could you rephrase?"
+            } else {
+                "I'm not sure I read those numbers clearly. Could you rephrase?"
+            };
             return TurnOutcome::Answered {
-                text: "I'm not sure I read the exact date or numbers for that calculation. Could you rephrase?".to_owned(),
+                text: text.to_owned(),
                 cards: Vec::new(),
                 chips: Vec::new(),
                 guide: None,
@@ -1335,9 +1341,14 @@ impl TurnEngine {
                 }
             };
             if let Some((qty, desc)) = bound {
+                let note = if desc.trim().is_empty() {
+                    qty.format_human()
+                } else {
+                    desc
+                };
                 regs.push(qty);
                 headers.push(header);
-                receipts.push(format!("${} = {desc}", idx + 1));
+                receipts.push(note);
             } else if idx > 0
                 && let Some(first) = regs.first()
                 && sel.columns.iter().any(|c| {
@@ -1352,7 +1363,7 @@ impl TurnEngine {
                 })
             {
                 let zero = zero_quantity_like(first, &query);
-                receipts.push(format!("${} = {}", idx + 1, zero.format_human()));
+                receipts.push(zero.format_human());
                 regs.push(zero);
                 headers.push(header);
             } else {
@@ -1437,6 +1448,7 @@ impl TurnEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn run_table_select(
         &self,
         sel: &TableSelect,
@@ -1450,7 +1462,7 @@ impl TurnEngine {
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
         if sel.table == "vault" {
-            return self.run_vault_select(sel, door, state, executed_query, on_event);
+            return self.run_vault_select(sel, now, door, state, tz, executed_query, on_event);
         }
         let Some(table) = self.schema.table(&sel.table) else {
             return TurnOutcome::Refused {
@@ -1464,15 +1476,36 @@ impl TurnEngine {
             CompiledSelect::Single(query, header) => {
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
+                if sel.table == "people"
+                    && query.aggregate.is_none()
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                    && cards.len() == 1
+                    && cards[0].entity == "person"
+                    && let Some(detail) =
+                        requested_person_details(&cards[0], user_text, &sel.columns)
+                {
+                    *text = if header.is_empty() {
+                        detail
+                    } else {
+                        format!("{header}\n\n{detail}")
+                    };
+                }
                 if let Some(alt) = alt_sel
                     && let CompiledSelect::Single(alt_query, alt_header) =
                         compile_table_select(alt, table, user_text, now, door, state)
+                    && alt_query != query
+                    && let Some(chip_label) =
+                        alt_read_chip_label(&query, &alt_query, &header, &alt_header)
                     && let TurnOutcome::Answered { ref mut chips, .. } = outcome
                     && let Ok(payload) = serde_json::to_string(&alt_query)
                 {
                     chips.push(Chip {
                         id: "alt_read".to_owned(),
-                        label: format!("Try {alt_header}"),
+                        label: chip_label,
                         kind: ChipKind::ResolveSlot,
                         payload: format!("run_query={payload}"),
                     });
@@ -1526,20 +1559,30 @@ impl TurnEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_vault_select(
         &self,
         sel: &TableSelect,
+        now: &Zoned,
         door: &dyn VaultDoor,
         state: &mut SessionState,
+        tz: &str,
         executed_query: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
         let mut about_term = String::new();
         let mut kind_filter = None;
+        let mut during_term = None;
         if let Some(filter) = &sel.filter {
-            extract_vault_filters(filter, &mut about_term, &mut kind_filter);
+            extract_vault_filters(filter, &mut about_term, &mut kind_filter, &mut during_term);
         }
         *executed_query = Some(sel.to_string());
+        if about_term.is_empty()
+            && kind_filter.is_none()
+            && let Some(raw_during) = during_term
+        {
+            return self.run_vault_digest(&raw_during, now, door, state, tz, on_event);
+        }
         let allowed_slice = kind_filter.as_deref().map(|k| [k]);
         let allowed: &[&str] = match &allowed_slice {
             Some(arr) => arr,
@@ -1589,6 +1632,129 @@ impl TurnEngine {
         };
         TurnOutcome::Answered {
             text: format!("{header}\n\n{body}"),
+            cards,
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        }
+    }
+
+    fn run_vault_digest(
+        &self,
+        raw_during: &str,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let Ok((range, label)) = eval_temporal_filter(raw_during, now) else {
+            return TurnOutcome::Answered {
+                text: NOTHING_FOUND.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+        };
+        on_event(TurnEvent::Activity {
+            app: "vault".to_owned(),
+            op: "vault.digest".to_owned(),
+        });
+        let mut sections = Vec::new();
+        let mut cards = Vec::new();
+
+        let events_plan = ReadPlan {
+            kind: "event".to_owned(),
+            filters: BTreeMap::from([("start".to_owned(), SlotValue::Text(range.clone()))]),
+            sort: Some("oldest".to_owned()),
+            page: Some(3),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&events_plan, state, tz)
+            && res.working_set.total_count > 0
+        {
+            let names: Vec<String> = res.cards.iter().take(3).map(summarize_card).collect();
+            sections.push(format!(
+                "Calendar ({}): {}",
+                res.working_set.total_count,
+                names.join(", ")
+            ));
+            for c in res.cards.into_iter().take(3) {
+                cards.push(c);
+            }
+        }
+
+        let tasks_plan = ReadPlan {
+            kind: "task".to_owned(),
+            filters: BTreeMap::from([
+                ("status".to_owned(), SlotValue::Enum("open".to_owned())),
+                ("due".to_owned(), SlotValue::Text(range.clone())),
+            ]),
+            sort: Some("due_asc".to_owned()),
+            page: Some(3),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&tasks_plan, state, tz)
+            && res.working_set.total_count > 0
+        {
+            let names: Vec<String> = res.cards.iter().take(3).map(summarize_card).collect();
+            sections.push(format!(
+                "Reminders ({} due): {}",
+                res.working_set.total_count,
+                names.join(", ")
+            ));
+            for c in res.cards.into_iter().take(3) {
+                if cards.len() < CARD_CAP {
+                    cards.push(c);
+                }
+            }
+        }
+
+        let spend_plan = ReadPlan {
+            kind: "transaction".to_owned(),
+            filters: BTreeMap::from([
+                ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                ("posted".to_owned(), SlotValue::Text(range.clone())),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("amount".to_owned()),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&spend_plan, state, tz)
+            && res.working_set.total_count > 0
+            && let Some(sum) = res.summary
+        {
+            sections.push(format!("Spending: {sum}"));
+        }
+
+        let steps_plan = ReadPlan {
+            kind: "daily_figure".to_owned(),
+            filters: BTreeMap::from([
+                ("metric".to_owned(), SlotValue::Text("steps".to_owned())),
+                ("day".to_owned(), SlotValue::Text(range)),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("value".to_owned()),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&steps_plan, state, tz)
+            && res.working_set.total_count > 0
+            && let Some(sum) = res.summary
+        {
+            sections.push(format!("Steps: {sum}"));
+        }
+
+        if !cards.is_empty() {
+            on_event(TurnEvent::Cards(cards.clone()));
+        }
+        let body = if sections.is_empty() {
+            NOTHING_FOUND.to_owned()
+        } else {
+            sections.join("\n")
+        };
+        TurnOutcome::Answered {
+            text: format!("Summary · {label}\n\n{body}"),
             cards,
             chips: Vec::new(),
             guide: None,
@@ -1680,17 +1846,23 @@ impl TurnEngine {
                 if result.has_more
                     && let Some(set) = state.working_set(&set_handle)
                 {
-                    let next = result.next_page_count.or_else(|| {
-                        (query.kind != "page").then(|| {
-                            total
-                                .saturating_sub(result.cards.len() as u64)
-                                .min(CARD_CAP as u64) as usize
-                        })
-                    });
-                    let label = match next {
-                        Some(1) => "Show 1 more result".to_owned(),
-                        Some(n) if n > 0 => format!("Show {n} more results"),
-                        _ => "Show more".to_owned(),
+                    let label = if query.aggregate.as_deref() == Some("count")
+                        && result.cards.is_empty()
+                    {
+                        format!("Show {}", kind_label(&kind, total.max(2)))
+                    } else {
+                        let next = result.next_page_count.or_else(|| {
+                            (query.kind != "page").then(|| {
+                                total
+                                    .saturating_sub(result.cards.len() as u64)
+                                    .min(CARD_CAP as u64) as usize
+                            })
+                        });
+                        match next {
+                            Some(1) => "Show 1 more result".to_owned(),
+                            Some(n) if n > 0 => format!("Show {n} more results"),
+                            _ => "Show more".to_owned(),
+                        }
                     };
                     chips.push(Chip {
                         id: page_chip_id(set),
@@ -1707,10 +1879,35 @@ impl TurnEngine {
                 {
                     checklist
                 } else {
-                    result
-                        .summary
-                        .take()
-                        .unwrap_or_else(|| format_query_summary(query, &kind, total, &result.cards))
+                    let mut base = result.summary.take().unwrap_or_else(|| {
+                        format_query_summary(query, &kind, total, &result.cards)
+                    });
+                    if total == 1
+                        && result.cards.len() == 1
+                        && result.cards[0].entity == "document"
+                        && !result.cards[0].subtitle.trim().is_empty()
+                    {
+                        let excerpt = clean_excerpt(&result.cards[0].subtitle, 160);
+                        if !excerpt.is_empty() {
+                            base =
+                                format!("Found 1 document: {} — {excerpt}", result.cards[0].title);
+                        }
+                    } else if query.kind == "transaction"
+                        && query.aggregate.is_none()
+                        && query.limit.is_none()
+                        && total > 1
+                        && query.filters.get("flow") == Some(&SlotValue::Enum("outflow".to_owned()))
+                    {
+                        let mut sum_plan = query.clone();
+                        sum_plan.aggregate = Some("sum".to_owned());
+                        sum_plan.agg_field = Some("amount".to_owned());
+                        if let Ok(sum_res) = door.execute_scoped_query(&sum_plan, state, tz)
+                            && let Some(total_str) = sum_res.summary
+                        {
+                            base = format!("Total: {total_str}\n{base}");
+                        }
+                    }
+                    base
                 };
                 let text = match header {
                     Some(h) if !h.is_empty() && !body.starts_with(h) => format!("{h}\n\n{body}"),
@@ -1920,30 +2117,32 @@ impl TurnEngine {
                             serde_json::to_string(&alt_calls),
                         )
                     {
-                        let primary_label = label_do_choice(&steps, &calls);
-                        let alt_label = label_do_choice(&alt_steps, &alt_calls);
-                        let chips = vec![
-                            Chip {
-                                id: "low_margin_primary".to_owned(),
-                                label: primary_label.clone(),
-                                kind: ChipKind::ResolveSlot,
-                                payload: format!("preview_calls={primary_json}"),
-                            },
-                            Chip {
-                                id: "low_margin_alt".to_owned(),
-                                label: alt_label.clone(),
-                                kind: ChipKind::ResolveSlot,
-                                payload: format!("preview_calls={alt_json}"),
-                            },
-                        ];
-                        state.proposal_choices = chips.clone();
-                        return TurnOutcome::Answered {
-                            text: format!("Did you mean {primary_label} or {alt_label}?"),
-                            cards: Vec::new(),
-                            chips,
-                            guide: None,
-                            pending: None,
-                        };
+                        let (primary_label, alt_label) =
+                            diff_do_choice_labels(&steps, &calls, &alt_steps, &alt_calls);
+                        if primary_label != alt_label {
+                            let chips = vec![
+                                Chip {
+                                    id: "low_margin_primary".to_owned(),
+                                    label: primary_label.clone(),
+                                    kind: ChipKind::ResolveSlot,
+                                    payload: format!("preview_calls={primary_json}"),
+                                },
+                                Chip {
+                                    id: "low_margin_alt".to_owned(),
+                                    label: alt_label.clone(),
+                                    kind: ChipKind::ResolveSlot,
+                                    payload: format!("preview_calls={alt_json}"),
+                                },
+                            ];
+                            state.proposal_choices = chips.clone();
+                            return TurnOutcome::Answered {
+                                text: format!("Did you mean {primary_label} or {alt_label}?"),
+                                cards: Vec::new(),
+                                chips,
+                                guide: None,
+                                pending: None,
+                            };
+                        }
                     }
                 }
                 return TurnOutcome::Answered {
@@ -2056,7 +2255,11 @@ impl TurnEngine {
                 emitted_len = clean.len();
             }
         })?;
-        let reply = strip_markdown_noise(&strip_wiki_links(strip_thinking(out.text.trim()).trim()));
+        let mut reply =
+            strip_markdown_noise(&strip_wiki_links(strip_thinking(out.text.trim()).trim()));
+        if out.tokens_generated >= req.max_tokens {
+            reply = trim_incomplete_sentence(&reply);
+        }
         Ok(TurnOutcome::Answered {
             text: if reply.is_empty() {
                 "I'm here offline on your device and ready to help with your vault.".to_owned()
@@ -2272,17 +2475,36 @@ fn apply_bool_expr(
     expr: &BoolExpr,
     table: &TableDef,
     now: &Zoned,
-    _door: &dyn VaultDoor,
+    door: &dyn VaultDoor,
     state: &SessionState,
     filters: &mut BTreeMap<String, SlotValue>,
     header_parts: &mut Vec<String>,
 ) -> Result<(), String> {
     let normalize_temporal = |raw: &str| -> String {
-        if let Ok(TemporalSpec::MonthOnly { month, year: None }) = TemporalSpec::parse(raw)
-            && matches!(table.kind_id.as_str(), "event" | "task")
-            && month < now.date().month()
+        if let Ok(TemporalSpec::MonthOnly { month, year: None }) = TemporalSpec::parse(raw) {
+            if matches!(table.kind_id.as_str(), "event" | "task") && month < now.date().month() {
+                return format!("{} {}", month_name_for_num(month), now.date().year() + 1);
+            }
+            if matches!(
+                table.kind_id.as_str(),
+                "photo" | "transaction" | "daily_figure" | "workout"
+            ) && month > now.date().month()
+            {
+                return format!("{} {}", month_name_for_num(month), now.date().year() - 1);
+            }
+        }
+        if matches!(
+            table.kind_id.as_str(),
+            "photo" | "transaction" | "daily_figure" | "workout"
+        ) && matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Holiday { year: None, .. }
+                | TemporalSpec::MonthDay { year: None, .. })
+        ) && let Ok(EvaluatedTemporal::Date(iso)) = eval_temporal_zoned(raw, now)
+            && let Ok(parsed) = iso.parse::<jiff::civil::Date>()
+            && parsed > now.date()
         {
-            return format!("{} {}", month_name_for_num(month), now.date().year() + 1);
+            return format!("{raw} {}", now.date().year() - 1);
         }
         if table.kind_id == "daily_figure" && is_bare_weekday(raw) {
             return format!("last {}", raw.trim().to_ascii_lowercase());
@@ -2291,8 +2513,8 @@ fn apply_bool_expr(
     };
     match expr {
         BoolExpr::And(l, r) => {
-            apply_bool_expr(l, table, now, _door, state, filters, header_parts)?;
-            apply_bool_expr(r, table, now, _door, state, filters, header_parts)?;
+            apply_bool_expr(l, table, now, door, state, filters, header_parts)?;
+            apply_bool_expr(r, table, now, door, state, filters, header_parts)?;
         }
         BoolExpr::Or(l, r) => {
             if let (BoolExpr::During(t1), BoolExpr::During(t2)) = (l.as_ref(), r.as_ref()) {
@@ -2303,7 +2525,7 @@ fn apply_bool_expr(
                 header_parts.push(format!("{} & {}", d1.1, d2.1));
                 filters.insert(date_key.to_owned(), SlotValue::Text(combined));
             } else {
-                apply_bool_expr(l, table, now, _door, state, filters, header_parts)?;
+                apply_bool_expr(l, table, now, door, state, filters, header_parts)?;
             }
         }
         BoolExpr::During(t) => {
@@ -2348,14 +2570,57 @@ fn apply_bool_expr(
                 }
             }
             RefTarget::Name(name) => {
+                let name_folded = fold_like_index(name);
                 if let Some(hit) = state.salience_ring.iter().find(|e| {
-                    !e.deleted && e.kind == table.kind_id && e.title.eq_ignore_ascii_case(name)
+                    !e.deleted
+                        && e.kind == table.kind_id
+                        && fold_like_index(&e.title) == name_folded
                 }) {
                     filters.insert("id".to_owned(), SlotValue::Text(hit.entity_id.clone()));
                     header_parts.push(hit.title.clone());
                 } else {
-                    filters.insert("query".to_owned(), SlotValue::Text(name.clone()));
-                    header_parts.push(format!("\"{name}\""));
+                    let allowed = [table.kind_id.as_str()];
+                    let hits = door.resolve_mention(name, &allowed, state);
+                    let name_words: Vec<&str> = name_folded.split_whitespace().collect();
+                    let exact_hits: Vec<CeixHit> = hits
+                        .iter()
+                        .filter(|h| h.kind == table.kind_id && h.exact)
+                        .cloned()
+                        .collect();
+                    let word_hits: Vec<CeixHit> = if !exact_hits.is_empty() {
+                        exact_hits
+                    } else {
+                        hits.into_iter()
+                            .filter(|h| {
+                                if h.kind != table.kind_id || name_words.is_empty() {
+                                    return false;
+                                }
+                                let title_folded = fold_like_index(&h.title);
+                                name_words.iter().all(|w| {
+                                    title_folded
+                                        .split_whitespace()
+                                        .any(|tw| tw == *w || tw.starts_with(w))
+                                })
+                            })
+                            .collect()
+                    };
+                    if word_hits.len() == 1 {
+                        filters.insert(
+                            "id".to_owned(),
+                            SlotValue::Text(word_hits[0].entity_id.clone()),
+                        );
+                        header_parts.push(word_hits[0].title.clone());
+                    } else if word_hits.len() > 1 {
+                        let handles = word_hits
+                            .iter()
+                            .map(|h| Handle::Entity(h.entity_id.clone()))
+                            .collect();
+                        filters.insert("id".to_owned(), SlotValue::HandleList(handles));
+                        header_parts.push(format!("\"{name}\""));
+                    } else {
+                        filters.insert("query".to_owned(), SlotValue::Text(name.clone()));
+                        header_parts.push(format!("\"{name}\""));
+                    }
                 }
             }
             RefTarget::Step(_) => {}
@@ -2445,8 +2710,18 @@ fn extract_aggregate(cols: &[SelectItem]) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-fn extract_vault_filters(expr: &BoolExpr, about: &mut String, kind: &mut Option<String>) {
+fn extract_vault_filters(
+    expr: &BoolExpr,
+    about: &mut String,
+    kind: &mut Option<String>,
+    during: &mut Option<String>,
+) {
     match expr {
+        BoolExpr::During(t) => {
+            if during.is_none() {
+                *during = Some(t.clone());
+            }
+        }
         BoolExpr::About(s) => {
             if about.is_empty() {
                 *about = s.clone();
@@ -2465,11 +2740,57 @@ fn extract_vault_filters(expr: &BoolExpr, about: &mut String, kind: &mut Option<
             *kind = Some(s.clone());
         }
         BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
-            extract_vault_filters(l, about, kind);
-            extract_vault_filters(r, about, kind);
+            extract_vault_filters(l, about, kind, during);
+            extract_vault_filters(r, about, kind, during);
         }
         _ => {}
     }
+}
+
+fn trim_incomplete_sentence(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.ends_with(['.', '!', '?', '"', '\'', ')', ':']) {
+        return trimmed.to_owned();
+    }
+    if let Some(pos) = trimmed.rfind(['.', '!', '?'])
+        && pos >= 40
+    {
+        return trimmed[..=pos].to_owned();
+    }
+    trimmed.to_owned()
+}
+
+fn alt_read_chip_label(
+    query: &ReadPlan,
+    alt_query: &ReadPlan,
+    header: &str,
+    alt_header: &str,
+) -> Option<String> {
+    if query == alt_query {
+        return None;
+    }
+    let header_parts: Vec<&str> = header.split(" · ").collect();
+    let alt_parts: Vec<&str> = alt_header.split(" · ").collect();
+    let added: Vec<&str> = alt_parts
+        .iter()
+        .copied()
+        .filter(|p| !header_parts.contains(p))
+        .collect();
+    if !added.is_empty() {
+        return Some(format!("Try {}", added.join(" · ")));
+    }
+    let removed_query =
+        query.filters.contains_key("query") && !alt_query.filters.contains_key("query");
+    if removed_query {
+        return Some(format!("Try all {alt_header}"));
+    }
+    let removed_date = ["posted", "due", "start", "day", "due_before"]
+        .iter()
+        .any(|k| query.filters.contains_key(*k) && !alt_query.filters.contains_key(*k));
+    if removed_date {
+        return Some("Try all time".to_owned());
+    }
+    (alt_header != header).then(|| format!("Try {alt_header}"))
 }
 
 fn relax_empty_query(
@@ -2508,6 +2829,82 @@ fn dedupe_do_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
         }
     }
     out
+}
+
+fn diff_do_choice_labels(
+    steps: &[DoStep],
+    calls: &[ActCall],
+    alt_steps: &[DoStep],
+    alt_calls: &[ActCall],
+) -> (String, String) {
+    let base_p = label_do_choice(steps, calls);
+    let base_a = label_do_choice(alt_steps, alt_calls);
+    if base_p != base_a {
+        return (base_p, base_a);
+    }
+    let format_step_arg = |st: &[DoStep], cl: &[ActCall]| -> Option<String> {
+        let keys = [
+            "due",
+            "starts",
+            "ends",
+            "posted_on",
+            "shift",
+            "amount",
+            "rule",
+            "status",
+        ];
+        for k in keys {
+            let p_val = st
+                .iter()
+                .find_map(|s| s.args.iter().find(|(ak, _)| ak == k).map(|(_, v)| v));
+            let a_val = alt_steps
+                .iter()
+                .find_map(|s| s.args.iter().find(|(ak, _)| ak == k).map(|(_, v)| v));
+            if st.as_ptr() == steps.as_ptr() {
+                if p_val != a_val
+                    && let Some(v) = p_val
+                {
+                    return Some(match v {
+                        DoValue::At(t)
+                        | DoValue::Str(t)
+                        | DoValue::Interval(t)
+                        | DoValue::Number(t) => t.clone(),
+                        _ => v.to_string(),
+                    });
+                }
+            } else {
+                let p2 = steps
+                    .iter()
+                    .find_map(|s| s.args.iter().find(|(ak, _)| ak == k).map(|(_, v)| v));
+                if p_val != p2
+                    && let Some(v) = p_val
+                {
+                    return Some(match v {
+                        DoValue::At(t)
+                        | DoValue::Str(t)
+                        | DoValue::Interval(t)
+                        | DoValue::Number(t) => t.clone(),
+                        _ => v.to_string(),
+                    });
+                }
+            }
+        }
+        let op_p = calls.first().map_or("", |c| c.op.as_str());
+        let op_a = alt_calls.first().map_or("", |c| c.op.as_str());
+        if op_p != op_a {
+            return cl.first().map(|c| c.op.replace('.', " "));
+        }
+        None
+    };
+    let dp = format_step_arg(steps, calls);
+    let da = format_step_arg(alt_steps, alt_calls);
+    match (dp, da) {
+        (Some(p_diff), Some(a_diff)) if p_diff != a_diff => (
+            format!("{base_p} · {p_diff}"),
+            format!("{base_a} · {a_diff}"),
+        ),
+        _ => (base_p, base_a),
+    }
 }
 
 fn label_do_choice(steps: &[DoStep], calls: &[ActCall]) -> String {

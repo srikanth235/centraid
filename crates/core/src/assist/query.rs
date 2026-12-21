@@ -574,15 +574,31 @@ fn eval_binding_tx(
     } else {
         String::from_utf8_lossy(&id).into_owned()
     };
+    let said = super::said::Said::new(tz, false, now_ms);
+    let local_date = |raw: &str| {
+        said.as_ref()
+            .and_then(|s| s.local_iso(raw))
+            .as_deref()
+            .or(Some(raw))
+            .and_then(Quantity::date_from_prefix)
+    };
     let qty = match (kind.id, col) {
         ("document", "expires") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
             .and_then(|d| d.expires_on)
-            .and_then(|raw| Quantity::date_from_prefix(&raw)),
+            .and_then(|raw| local_date(&raw)),
+        ("document", "created") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
+            .and_then(|d| local_date(&d.created_at)),
+        ("note", "created") => one(
+            conn,
+            &centraid_domain::apps::notes::BY_ID,
+            &Args::new().text("id", &id_str),
+        )?
+        .and_then(|n| local_date(&n.updated_at).or_else(|| local_date(&n.created_at))),
         ("task", "due") => one(conn, &reminders::BY_ID, &Args::new().text("id", &id_str))?
             .and_then(|t| t.due)
-            .and_then(|raw| Quantity::date_from_prefix(&raw)),
+            .and_then(|raw| local_date(&raw)),
         ("event", "starts") => one(conn, &calendar::BY_ID, &Args::new().text("id", &id_str))?
-            .and_then(|e| Quantity::date_from_prefix(&e.starts)),
+            .and_then(|e| local_date(&e.starts)),
         ("workout", "start") => one(
             conn,
             &health::WORKOUT_BY_ID,
@@ -1087,11 +1103,15 @@ fn query_rows(
             });
         }
         if let Some(group_col) = q.group_by.as_deref()
-            && matches!(group_col, "category" | "account" | "title")
+            && matches!(group_col, "category" | "account" | "title" | "month")
             && kind.id == "transaction"
             && op == "sum"
         {
-            let compiled = matched.grouped_txn_sum(group_col, 20).map_err(|e| e.0)?;
+            let ascending = q.sort.as_deref() == Some("amount_asc");
+            let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
+            let compiled = matched
+                .grouped_txn_sum(group_col, ascending, lim)
+                .map_err(|e| e.0)?;
             let mut stmt = conn
                 .prepare_cached(&compiled.sql)
                 .map_err(|e| e.to_string())?;
@@ -1152,19 +1172,19 @@ fn query_rows(
         let (cards, has_more, next_page_count) = if let Some(card) = extreme_card {
             (vec![card], false, None)
         } else if op == "count" && total > 0 {
-            fetch_page_cards(
-                conn,
-                &matched,
-                kind,
-                &mut current,
-                PageSlice {
-                    after: None,
-                    back: false,
-                    limit: CARD_CAP,
-                    sort_override: None,
-                },
-                said.as_ref(),
-            )?
+            if current.entity_ids.is_empty()
+                && let Some(ids) = matched.ids(WORKING_SET_ID_CAP)
+            {
+                let mut id_stmt = conn.prepare_cached(&ids.sql).map_err(|e| e.to_string())?;
+                let rows = id_stmt
+                    .query_map(params_from_iter(values(&ids.binds)), |r| {
+                        r.get::<_, [u8; 16]>(0)
+                    })
+                    .map_err(|e| e.to_string())?;
+                current.entity_ids = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+            }
+            let preview_n = usize::try_from(total).unwrap_or(CARD_CAP).min(CARD_CAP);
+            (vec![], true, Some(preview_n))
         } else {
             (vec![], false, None)
         };
@@ -1201,13 +1221,9 @@ fn query_rows(
         CARD_CAP
     };
     let prior = if paging {
-        Some(
-            serde_json::from_str::<Window>(
-                base.and_then(|s| s.cursor.as_deref())
-                    .ok_or("This result set has no page to continue.")?,
-            )
-            .map_err(|_| "Invalid saved cursor")?,
-        )
+        base.and_then(|s| s.cursor.as_deref())
+            .map(|raw| serde_json::from_str::<Window>(raw).map_err(|_| "Invalid saved cursor"))
+            .transpose()?
     } else {
         None
     };
@@ -1377,14 +1393,25 @@ fn fetch_page_cards(
 }
 
 fn compact_meta(words: &str) -> String {
-    let trimmed = words.trim();
-    if trimmed.chars().count() <= 80 {
-        trimmed.to_owned()
-    } else {
-        let mut out: String = trimmed.chars().take(79).collect();
-        out.push('…');
-        out
+    let cleaned = words
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+        .replace("**", "");
+    let trimmed = cleaned.trim();
+    let mut chars = trimmed.chars();
+    let prefix: String = chars.by_ref().take(80).collect();
+    if chars.next().is_none() {
+        return trimmed.to_owned();
     }
+    if let Some(last_space) = prefix.rfind(' ')
+        && last_space >= 40
+    {
+        return format!("{}…", prefix[..last_space].trim_end());
+    }
+    format!("{}…", prefix.trim_end())
 }
 
 fn row_key(kind: &ChatKind, id: &str) -> Result<Vec<u8>, String> {
@@ -1887,7 +1914,7 @@ pub(super) fn resolve_mentions(
         .and_then(|a| a.targets())
         .unwrap_or_default();
 
-    let surface_lower = surface.trim().to_lowercase();
+    let surface_folded = centraid_ontology::text::fold_like_index(surface.trim());
     let scope = state.scope_app.as_deref();
 
     struct Scored<'a> {
@@ -1909,10 +1936,10 @@ pub(super) fn resolve_mentions(
         let Ok(cat_kind) = catalog(&t.entity) else {
             continue;
         };
-        let title_lower = t.title.to_lowercase();
-        let exact = !title_lower.is_empty()
-            && (title_lower == surface_lower
-                || contains_whole_phrase(&surface_lower, &title_lower));
+        let title_folded = centraid_ontology::text::fold_like_index(&t.title);
+        let exact = !title_folded.is_empty()
+            && (title_folded == surface_folded
+                || contains_whole_phrase(&surface_folded, &title_folded));
         let title_words = centraid_ontology::text::search_index_words(&t.title);
         let title_hits = words
             .iter()
@@ -1952,12 +1979,15 @@ pub(super) fn resolve_mentions(
             continue;
         }
         let kind_i = scored[idx].kind_id.as_str();
-        let title_i = scored[idx].target.title.to_lowercase();
+        let title_i = centraid_ontology::text::fold_like_index(&scored[idx].target.title);
         if title_i.split_whitespace().count() == 1
             && scored.iter().enumerate().any(|(j, other)| {
                 j != idx
                     && other.kind_id == kind_i
-                    && contains_whole_phrase(&other.target.title.to_lowercase(), &title_i)
+                    && contains_whole_phrase(
+                        &centraid_ontology::text::fold_like_index(&other.target.title),
+                        &title_i,
+                    )
             })
         {
             scored[idx].exact = false;
@@ -2402,11 +2432,28 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count_res.summary.as_deref(), Some("7 tasks"));
-        assert_eq!(count_res.cards.len(), CARD_CAP);
+        assert!(count_res.cards.is_empty());
         assert!(count_res.has_more);
         assert_eq!(count_res.working_set.total_count, 7);
+        let mut state = SessionState::default();
+        state.working_sets.push(count_res.working_set.clone());
+        let page_res = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "page".to_owned(),
+                    within: Some(centraid_assist::exec::Handle::Set(
+                        count_res.working_set.handle.clone(),
+                    )),
+                    page: Some(CARD_CAP as u32),
+                    ..Default::default()
+                },
+                &state,
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(page_res.cards.len(), CARD_CAP);
+        assert!(page_res.has_more);
 
-        let state = SessionState::default();
         let garden_hits = door.resolve_mention("Garden ideas", &["note"], &state);
         assert!(
             garden_hits

@@ -356,6 +356,14 @@ pub(crate) fn generate_raw_examples(
         140usize
     };
     build_v17_contrastives(pool, n_v17, &mut raw);
+    let n_r10 = if smoke {
+        10usize
+    } else if matches!(split, Split::Train) {
+        1200usize
+    } else {
+        120usize
+    };
+    build_round10_contrastives(pool, n_r10, &mut raw);
 
     let mut out = Vec::with_capacity(raw.len());
     let mut seen_utterances = BTreeSet::new();
@@ -1560,14 +1568,15 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
+                let mention = if i % 20 < 10 { first } else { person };
 
                 RawSample::simple(
                     Slice::S1,
                     format!(
                         "{lead} {ask} {}'s phone number?",
-                        first.to_ascii_lowercase()
+                        mention.to_ascii_lowercase()
                     ),
-                    format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
+                    format!("{SELECT_KW} * FROM people WHERE ref({})", sq(mention)),
                 )
             }
             6 => {
@@ -1579,11 +1588,12 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
+                let mention = if i % 20 < 10 { first } else { person };
 
                 RawSample::simple(
                     Slice::S1,
-                    format!("{lead} {ask} {}?", first.to_ascii_lowercase()),
-                    format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
+                    format!("{lead} {ask} {}?", mention.to_ascii_lowercase()),
+                    format!("{SELECT_KW} * FROM people WHERE ref({})", sq(mention)),
                 )
             }
             7 => {
@@ -1595,11 +1605,12 @@ fn build_hint_resolution(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     i,
                 );
                 let first = person.split_whitespace().next().unwrap_or(person);
+                let mention = if i % 20 < 10 { first } else { person };
 
                 RawSample::simple(
                     Slice::S1,
-                    format!("{lead} {ask} {}?", first.to_ascii_lowercase()),
-                    format!("{SELECT_KW} * FROM people WHERE ref({})", sq(person)),
+                    format!("{lead} {ask} {}?", mention.to_ascii_lowercase()),
+                    format!("{SELECT_KW} * FROM people WHERE ref({})", sq(mention)),
                 )
             }
             8 => {
@@ -1829,7 +1840,7 @@ fn build_bulk_and_chains(pool: &SplitPool, count: usize, out: &mut Vec<RawSample
                     format!(
                         "do(event.propose(title={}, starts=at('tomorrow 12:30')), event.add_guest(id=$1, person_id=ref({})))",
                         sq(&format!("{event} with {first}")),
-                        sq(person)
+                        sq(first)
                     ),
                 );
                 out.push(r);
@@ -2994,7 +3005,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         &["just finished", "cross off"],
                         i,
                     );
-                    let (ask_txt, target) = if i % 44 < 22 {
+                    let (ask_txt, ref_txt) = if i % 44 < 22 {
                         (format!("{verb} {task_low}"), task.clone())
                     } else {
                         let short = task_low
@@ -3002,12 +3013,12 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                             .take(3)
                             .collect::<Vec<_>>()
                             .join(" ");
-                        (format!("{verb} {short}"), task.clone())
+                        (format!("{verb} {short}"), short)
                     };
                     RawSample::simple(
                         Slice::S1,
                         ask_txt,
-                        format!("do(task.complete(id=ref({})))", sq(&target)),
+                        format!("do(task.complete(id=ref({})))", sq(&ref_txt)),
                     )
                 }
                 48 => {
@@ -3018,7 +3029,6 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         &["utility bill", "cable bill"],
                         i,
                     );
-                    let long_title = format!("Pay {bill} and confirm the revised payment date");
                     let verb = split_phrase(
                         pool,
                         &["tick off the", "mark off the"],
@@ -3029,7 +3039,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     RawSample::simple(
                         Slice::S1,
                         format!("{verb} {bill} one, i paid it"),
-                        format!("do(task.complete(id=ref({})))", sq(&long_title)),
+                        format!("do(task.complete(id=ref({})))", sq(bill)),
                     )
                 }
                 20 => {
@@ -3111,7 +3121,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     format!(
                         "do(event.add_guest(id=ref({}), person_id=ref({})))",
                         sq(event),
-                        sq(person)
+                        sq(first)
                     ),
                 )
             }
@@ -3332,7 +3342,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     phrase,
                     format!(
                         "do(touch.log(people=ref({}), kind={kind_v}, starts=at({})))",
-                        sq(person),
+                        sq(first),
                         sq(when_can)
                     ),
                 )
@@ -4508,6 +4518,468 @@ fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     &format!("$1 / days({})", sq(per_norm)),
                 )
             }
+        };
+        out.push(ex);
+    }
+}
+
+fn build_round10_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
+    const PERIODS: &[(&str, &str)] = &[
+        ("this month", "this month"),
+        ("last month", "last month"),
+        ("this week", "this week"),
+        ("last week", "last week"),
+    ];
+    for i in 0..count {
+        let lead = pick(pool.leadins, i);
+        let cat = pick(pool.categories, i);
+        let merch = pick(pool.merchants, i);
+        let note = pick(pool.notes, i);
+        let task = pick(pool.tasks, i);
+        let person = pick(pool.people_a, i);
+        let (per_phrase, per_norm) = PERIODS[i % PERIODS.len()];
+        let ex = match i % 10 {
+            0 => {
+                let (ord, dir) = if i % 20 < 10 {
+                    ("first", "ASC")
+                } else {
+                    ("last", "DESC")
+                };
+                let stem = split_phrase(
+                    pool,
+                    &["what time does my", "when does my"],
+                    &["what hour does my", "when is my"],
+                    &["at what time is my", "find when my"],
+                    i,
+                );
+                let noun = split_phrase(
+                    pool,
+                    &["event start", "meeting start"],
+                    &["appointment start", "session begin"],
+                    &["calendar item start", "booking begin"],
+                    i,
+                );
+                let day = ["today", "tomorrow", "friday", "monday", "this weekend"][i % 5];
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{stem} {ord} {noun} {day}?"),
+                    format!(
+                        "{SELECT_KW} * FROM events WHERE during({}) ORDER BY start {dir} LIMIT 1",
+                        sq(day)
+                    ),
+                )
+            }
+            1 => {
+                let (ask, metric, dir) = match i % 4 {
+                    0 => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "which day did i walk the most?",
+                                "what was my highest step count day?",
+                            ],
+                            &["what day had my top steps?", "peak daily steps day?"],
+                            &["best walking day by steps?", "maximum step day?"],
+                            i,
+                        ),
+                        "steps",
+                        "DESC",
+                    ),
+                    1 => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "which night did i sleep the most?",
+                                "what was my longest sleep ever?",
+                            ],
+                            &["which day had my longest sleep?", "max sleep duration day?"],
+                            &["best night of sleep by hours?", "highest sleep night?"],
+                            i,
+                        ),
+                        "sleep_min",
+                        "DESC",
+                    ),
+                    2 => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "which night did i sleep the least?",
+                                "what was my shortest sleep?",
+                            ],
+                            &[
+                                "which day had my shortest sleep?",
+                                "min sleep duration day?",
+                            ],
+                            &["least sleep on any night?", "lowest sleep night?"],
+                            i,
+                        ),
+                        "sleep_min",
+                        "ASC",
+                    ),
+                    _ => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "what was my lowest resting heart rate ever?",
+                                "minimum resting heart rate day?",
+                            ],
+                            &[
+                                "which day had my lowest resting heart rate?",
+                                "lowest rhr recorded?",
+                            ],
+                            &[
+                                "smallest resting heart rate reading?",
+                                "min heart rate day?",
+                            ],
+                            i,
+                        ),
+                        "resting_hr_bpm",
+                        "ASC",
+                    ),
+                };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{lead} {ask}"),
+                    format!(
+                        "{SELECT_KW} day, value FROM daily_figures WHERE metric = '{metric}' ORDER BY value {dir} LIMIT 1"
+                    ),
+                )
+            }
+            2 => {
+                let (ask, dir) = if i % 20 < 10 {
+                    (
+                        split_phrase(
+                            pool,
+                            &[
+                                "in which month did i spend the least?",
+                                "which month had my lowest spending?",
+                            ],
+                            &[
+                                "what month did i spend least?",
+                                "month with smallest total spending?",
+                            ],
+                            &[
+                                "which calendar month cost the least?",
+                                "lowest spend month?",
+                            ],
+                            i,
+                        ),
+                        "ASC",
+                    )
+                } else {
+                    (
+                        split_phrase(
+                            pool,
+                            &[
+                                "in which month did i spend the most?",
+                                "which month had my highest spending?",
+                            ],
+                            &[
+                                "what month did i spend most?",
+                                "month with largest total spending?",
+                            ],
+                            &[
+                                "which calendar month cost the most?",
+                                "highest spend month?",
+                            ],
+                            i,
+                        ),
+                        "DESC",
+                    )
+                };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{lead} {ask}"),
+                    format!(
+                        "{SELECT_KW} month, sum(amount) FROM transactions WHERE flow = 'spending' GROUP BY month ORDER BY amount {dir} LIMIT 1"
+                    ),
+                )
+            }
+            3 => {
+                let target = if i % 20 < 10 { cat } else { merch };
+                let ask = split_phrase(
+                    pool,
+                    &[
+                        "what percent of my income went to",
+                        "what share of my earnings went to",
+                    ],
+                    &[
+                        "what percentage of my income did i spend on",
+                        "portion of my pay spent on",
+                    ],
+                    &["share of income for", "percent of earnings on"],
+                    i,
+                );
+                eval_with_sample(
+                    format!("{ask} {target} {per_phrase}?"),
+                    &[
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!("flow = 'income' AND during({})", sq(per_norm)),
+                        ),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND during({}) AND about({})",
+                                sq(per_norm),
+                                sq(target)
+                            ),
+                        ),
+                    ],
+                    "($2 / $1) in %",
+                )
+            }
+            4 => match i % 3 {
+                0 => {
+                    let amt = [1260, 840, 2400, 1800, 960][i % 5];
+                    let ways = [3, 4, 5, 6][i % 4];
+                    let ask = split_phrase(
+                        pool,
+                        &["split", "divide"],
+                        &["share", "break up"],
+                        &["evenly split", "split up"],
+                        i,
+                    );
+                    let prep = split_phrase(
+                        pool,
+                        &["between", "among"],
+                        &["across", "for"],
+                        &["over", "by"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {amt} {prep} {ways} people"),
+                        eval_expr(&format!("{amt} / {ways}")),
+                    )
+                }
+                1 => {
+                    let pct = [10, 12, 15, 18, 20][i % 5];
+                    let bill = [840, 1200, 650, 900, 1450][i % 5];
+                    let ask = split_phrase(
+                        pool,
+                        &["what is a", "how much is a"],
+                        &["calculate a", "work out a"],
+                        &["find a", "whats a"],
+                        i,
+                    );
+                    let noun = split_phrase(
+                        pool,
+                        &["tip on", "gratuity on"],
+                        &["service tip on", "tip for"],
+                        &["extra tip on", "tip amount on"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {pct}% {noun} {bill}?"),
+                        eval_expr(&format!("{pct}% * {bill}")),
+                    )
+                }
+                _ => {
+                    let pct = [10, 15, 18, 20][i % 4];
+                    let bill = [840, 1200, 650, 900][i % 4];
+                    let ways = [2, 3, 4][i % 3];
+                    let ask = split_phrase(
+                        pool,
+                        &["what is a", "calculate a"],
+                        &["how much is a", "work out a"],
+                        &["find a", "give me a"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {pct}% tip on {bill} split {ways} ways?"),
+                        eval_expr(&format!("({pct}% * {bill}) / {ways}")),
+                    )
+                }
+            },
+            5 => {
+                let (phrase, at_val) = if i % 20 < 10 {
+                    (
+                        split_phrase(
+                            pool,
+                            &["every morning at 7", "each morning at 7am"],
+                            &["daily at 7am", "every day at 07:00"],
+                            &["every morning at 7:00", "each day at 7am"],
+                            i,
+                        ),
+                        "today 07:00",
+                    )
+                } else {
+                    (
+                        split_phrase(
+                            pool,
+                            &["every evening at 8", "each night at 8pm"],
+                            &["daily at 8pm", "every night at 20:00"],
+                            &["every evening at 8:00", "each evening at 8pm"],
+                            i,
+                        ),
+                        "today 20:00",
+                    )
+                };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("remind me to {task} {phrase}"),
+                    format!(
+                        "do(task.add(title={}, due=at({}), rule='FREQ=DAILY'))",
+                        sq(task),
+                        sq(at_val)
+                    ),
+                )
+            }
+            6 => {
+                let ask = split_phrase(
+                    pool,
+                    &["how many days since i last", "days passed since i last"],
+                    &["how long since i last", "number of days since i last"],
+                    &["days ago i last", "how many days back did i"],
+                    i,
+                );
+                if i % 20 < 10 {
+                    eval_with_sample(
+                        format!("{ask} added a note?"),
+                        &[format!(
+                            "{SELECT_KW} created FROM notes ORDER BY created DESC LIMIT 1"
+                        )],
+                        "today() - $1",
+                    )
+                } else {
+                    eval_with_sample(
+                        format!("{ask} added a doc?"),
+                        &[format!(
+                            "{SELECT_KW} created FROM documents ORDER BY created DESC LIMIT 1"
+                        )],
+                        "today() - $1",
+                    )
+                }
+            }
+            7 => {
+                let (ask, span) = match i % 4 {
+                    0 => (
+                        split_phrase(
+                            pool,
+                            &["summarize my week", "weekly summary"],
+                            &["recap this week", "week overview"],
+                            &["sum up this week", "weekly digest"],
+                            i,
+                        ),
+                        "this week",
+                    ),
+                    1 => (
+                        split_phrase(
+                            pool,
+                            &["what happened last week?", "summarize last week"],
+                            &["recap last week", "last week summary"],
+                            &["last week overview", "digest for last week"],
+                            i,
+                        ),
+                        "last week",
+                    ),
+                    2 => (
+                        split_phrase(
+                            pool,
+                            &["summarize today", "today's summary"],
+                            &["daily recap", "recap today"],
+                            &["today overview", "digest for today"],
+                            i,
+                        ),
+                        "today",
+                    ),
+                    _ => (
+                        split_phrase(
+                            pool,
+                            &["summary of this month", "summarize this month"],
+                            &["monthly recap", "this month overview"],
+                            &["month summary", "monthly digest"],
+                            i,
+                        ),
+                        "this month",
+                    ),
+                };
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{lead} {ask}"),
+                    format!("{SELECT_KW} * FROM vault WHERE during({})", sq(span)),
+                )
+            }
+            8 => {
+                let holiday = if i % 20 < 10 { "christmas" } else { "new year" };
+                let ask = split_phrase(
+                    pool,
+                    &["how many weeks until", "weeks until"],
+                    &["how many weeks till", "weeks left before"],
+                    &["weeks remaining until", "count weeks to"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{ask} {holiday}?"),
+                    eval_expr(&format!("(date({}) - today()) in weeks", sq(holiday))),
+                )
+            }
+            _ => match i % 4 {
+                0 => {
+                    let accented = split_phrase(
+                        pool,
+                        &["Ana Diaz", "Tomas Silva"],
+                        &["Chloe Perez", "Jose Garcia"],
+                        &["Ines Costa", "Nuria Gomez"],
+                        i,
+                    );
+                    let ask = split_phrase(
+                        pool,
+                        &["tell me about", "show details for"],
+                        &["look up", "find contact"],
+                        &["who is", "contact info for"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {accented}"),
+                        format!("{SELECT_KW} * FROM people WHERE ref({})", sq(accented)),
+                    )
+                }
+                1 => {
+                    let note_low = note.to_ascii_lowercase();
+                    let new_title = format!("{note} archive");
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("rename the {note_low} note to {new_title}"),
+                        format!(
+                            "do(note.edit(id=ref({}), title={}))",
+                            sq(&note_low),
+                            sq(&new_title)
+                        ),
+                    )
+                }
+                2 => {
+                    let note_low = note.to_ascii_lowercase();
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("star the {note_low} note"),
+                        format!("do(flag.set/starred(id=ref({})))", sq(&note_low)),
+                    )
+                }
+                _ => {
+                    let first = person.split_whitespace().next().unwrap_or(person);
+                    if i % 8 < 4 {
+                        RawSample::simple(
+                            Slice::S1,
+                            format!("move the {task} task to tomorrow"),
+                            format!("do(task.edit(id=ref({}), due=at('tomorrow')))", sq(task)),
+                        )
+                    } else {
+                        RawSample::simple(
+                            Slice::S1,
+                            format!("what is {first}'s phone number?"),
+                            format!("{SELECT_KW} * FROM people WHERE ref({})", sq(first)),
+                        )
+                    }
+                }
+            },
         };
         out.push(ex);
     }

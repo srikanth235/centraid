@@ -560,9 +560,15 @@ impl CoreDoor {
                         if observed_title.is_empty() && title != "Item" {
                             observed_title = title.to_owned();
                         }
-                        let diff = super::changes::describe(&previous, &after);
-                        if !diff.is_empty() {
-                            row_changes.push(format!("{title}\n{diff}"));
+                        let is_note_patch = command == "note.edit"
+                            && (call.slots.contains_key("append")
+                                || call.slots.contains_key("remove_item")
+                                || call.slots.contains_key("toggle_item"));
+                        if !is_note_patch {
+                            let diff = super::changes::describe(&previous, &after);
+                            if !diff.is_empty() {
+                                row_changes.push(format!("{title}\n{diff}"));
+                            }
                         }
                         Ok(())
                     })?;

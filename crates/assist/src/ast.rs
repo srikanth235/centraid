@@ -41,6 +41,7 @@ pub enum EvalExpr {
     DateOf(String),
     DaysIn(String),
     Weekday(Box<Self>),
+    Sqrt(Box<Self>),
     Neg(Box<Self>),
     Binary {
         op: ArithOp,
@@ -235,6 +236,7 @@ impl fmt::Display for EvalExpr {
                     write!(f, "weekday({inner})")
                 }
             }
+            Self::Sqrt(inner) => write!(f, "sqrt({inner})"),
             Self::Neg(inner) => {
                 if matches!(inner.as_ref(), Self::Binary { .. } | Self::InUnit { .. }) {
                     write!(f, "-({inner})")
