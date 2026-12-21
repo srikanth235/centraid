@@ -1862,13 +1862,74 @@ impl TurnEngine {
         if let Some(p) = prob
             && p < threshold
         {
-            let alt_differs = matches!(
-                alternate_stmt,
-                Some(Statement::Do(alt_steps))
-                if !alt_steps.is_empty() && dedupe_do_steps(alt_steps.clone()) != steps
-            );
-            if destructive || p < 0.52 || alt_differs {
+            let alt_steps_opt = match alternate_stmt {
+                Some(Statement::Do(alt_steps)) => {
+                    let deduped = dedupe_do_steps(alt_steps.clone());
+                    (!deduped.is_empty() && deduped != steps).then_some(deduped)
+                }
+                _ => None,
+            };
+            if destructive || p < 0.52 || alt_steps_opt.is_some() {
                 *guard_status = Some("low_margin_write".to_owned());
+                if let Some(alt_steps) = alt_steps_opt {
+                    let mut alt_calls = Vec::new();
+                    let mut alt_amb = Vec::new();
+                    let mut alt_missing = Vec::new();
+                    let mut alt_ok = true;
+                    for (idx, step) in alt_steps.iter().enumerate() {
+                        match lower_do_step(
+                            step,
+                            idx,
+                            user_text,
+                            now,
+                            door,
+                            state,
+                            &mut alt_amb,
+                            &mut alt_missing,
+                        ) {
+                            Ok(mut lowered) => alt_calls.append(&mut lowered),
+                            Err(_) => {
+                                alt_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if alt_ok
+                        && !alt_calls.is_empty()
+                        && alt_amb.is_empty()
+                        && alt_missing.is_empty()
+                        && alt_calls != calls
+                        && let (Ok(primary_json), Ok(alt_json)) = (
+                            serde_json::to_string(&calls),
+                            serde_json::to_string(&alt_calls),
+                        )
+                    {
+                        let primary_label = label_do_choice(&steps, &calls);
+                        let alt_label = label_do_choice(&alt_steps, &alt_calls);
+                        let chips = vec![
+                            Chip {
+                                id: "low_margin_primary".to_owned(),
+                                label: primary_label.clone(),
+                                kind: ChipKind::ResolveSlot,
+                                payload: format!("preview_calls={primary_json}"),
+                            },
+                            Chip {
+                                id: "low_margin_alt".to_owned(),
+                                label: alt_label.clone(),
+                                kind: ChipKind::ResolveSlot,
+                                payload: format!("preview_calls={alt_json}"),
+                            },
+                        ];
+                        state.proposal_choices = chips.clone();
+                        return TurnOutcome::Answered {
+                            text: format!("Did you mean {primary_label} or {alt_label}?"),
+                            cards: Vec::new(),
+                            chips,
+                            guide: None,
+                            pending: None,
+                        };
+                    }
+                }
                 return TurnOutcome::Answered {
                     text: "I wasn't confident about the exact change you wanted. Could you rephrase with the item or time?".to_owned(),
                     cards: Vec::new(),
@@ -2464,6 +2525,37 @@ fn dedupe_do_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
         }
     }
     out
+}
+
+fn label_do_choice(steps: &[DoStep], calls: &[ActCall]) -> String {
+    let op = calls
+        .first()
+        .map_or_else(|| "change", |c| c.op.as_str())
+        .split('.')
+        .next()
+        .unwrap_or("change");
+    let kind_label = match op {
+        "task" => "Reminder",
+        "event" => "Event",
+        "note" => "Note",
+        "transaction" => "Transaction",
+        "document" => "Document",
+        "person" => "Contact",
+        "workout" => "Workout",
+        "daily_figure" => "Health figure",
+        other => other,
+    };
+    let target = steps.iter().find_map(|s| {
+        s.args.iter().find_map(|(k, v)| match (k.as_str(), v) {
+            ("id" | "title", DoValue::Ref(RefTarget::Name(n))) => Some(n.as_str()),
+            ("title", DoValue::Str(n)) => Some(n.as_str()),
+            _ => None,
+        })
+    });
+    match target {
+        Some(name) if !name.trim().is_empty() => format!("{name} ({kind_label})"),
+        _ => kind_label.to_owned(),
+    }
 }
 
 fn user_asks_to_remove(text: &str) -> bool {

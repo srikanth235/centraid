@@ -2091,10 +2091,18 @@ fn round9_regressions() {
             .and_then(|t| t.guard_status.as_deref()),
         Some("low_margin_write")
     );
-    assert!(
-        matches!(out_alt_do, TurnOutcome::Answered { pending: None, .. }),
-        "{out_alt_do:?}"
-    );
+    match out_alt_do {
+        TurnOutcome::Answered {
+            pending: None,
+            chips,
+            ..
+        } => {
+            assert_eq!(chips.len(), 2, "{chips:?}");
+            assert!(chips[0].payload.starts_with("preview_calls="), "{chips:?}");
+            assert!(chips[1].payload.starts_with("preview_calls="), "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
 
     let mut trash_door = Round5Door::new();
     trash_door.hits = vec![
