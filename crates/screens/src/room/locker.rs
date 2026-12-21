@@ -192,25 +192,14 @@ fn locker_band(
         "Key",
         active_tab == LOCKER,
     )];
-    let mut more_items = vec![super::more::trash(sel, Handler::Open(TRASH.to_owned()))];
-    if allow_lock {
-        more_items.push(super::more::row(
-            sel,
-            "more/export",
-            &shared::export_entry(EN),
-            &words::more_export_meta(EN),
-            "Upload",
-            Handler::Tag("more:export".to_owned()),
-        ));
-    }
-    more_items.push(super::more::row(
+    let mut more_items = vec![super::more::row(
         sel,
         "more/alerts",
         &words::more_alerts(EN),
         &words::more_alerts_meta(EN),
         "Bell",
         Handler::Open(ALERTS.to_owned()),
-    ));
+    )];
     if allow_lock {
         let mut lock = super::more::row(
             sel,
@@ -222,7 +211,16 @@ fn locker_band(
         );
         lock.chevron = false;
         more_items.push(lock);
+        more_items.push(super::more::row(
+            sel,
+            "more/export",
+            &shared::export_entry(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Tag("more:export".to_owned()),
+        ));
     }
+    more_items.push(super::more::trash(sel, Handler::Open(TRASH.to_owned())));
     let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let search_handler = allow_search.then_some(Handler::SearchOpen);
     let mut band = frame::band(
@@ -1293,7 +1291,7 @@ impl RoomScreen for LockerDetailRoom {
             .title(&item.title)
             .secure()
             .back(&mut b.sel, &words::title(EN))
-            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), menu)
+            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
             .key(
                 &mut b.sel,
                 "key/edit",

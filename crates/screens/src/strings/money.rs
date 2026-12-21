@@ -5,7 +5,6 @@ catalog! {
     plain tab_cashflow = ("Cash flow", "Cash flow");
     plain search_placeholder = ("Search transactions", "Search transactions");
 
-    plain add_txn = ("Add transaction", "Add transaction");
     plain spent_in = ("Spent in {month}", "Spent in {month}");
     plain pending_total_policy = ("Monthly totals count posted entries. Daily totals include pending entries.", "Monthly totals count posted entries. Daily totals include pending entries.");
     plain planned_left = ("Planned {planned} · Left {left}", "Planned {planned} · Left {left}");
@@ -19,7 +18,7 @@ catalog! {
     plain no_category_chip = ("No category", "No category");
     plain transfer_meta = ("Transfer · not counted as spending", "Transfer · not counted as spending");
     plain month_choice = ("Month", "Month");
-    plain empty_month = ("Nothing in {month}.", "Nothing in {month}.");
+    plain empty_month = ("Nothing in {month}", "Nothing in {month}");
     plain new_txn_title = ("New transaction", "New transaction");
     plain edit_txn_title = ("Edit transaction", "Edit transaction");
     plain txn_detail_title = ("Transaction", "Transaction");
@@ -91,7 +90,7 @@ catalog! {
     plain empty_action = ("Import statement", "Import statement");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No transaction matches “{term}”.", "No transaction matches “{term}”.");
-    plain empty_filtered = ("No transactions match these filters.", "No transactions match these filters.");
+    plain empty_filtered = ("No transactions match these filters", "No transactions match these filters");
 
     counted txn_count = ("1 transaction", "{n} transactions");
     counted selected_count = ("1 selected", "{n} selected");
@@ -99,7 +98,6 @@ catalog! {
     plain starred_chip = ("Starred", "Starred");
     plain archived_chip = ("Archived", "Archived");
 
-    plain menu_more = ("More", "More");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
@@ -287,7 +285,7 @@ catalog! {
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
     plain new_account_title = ("New account", "New account");
-    plain account_not_found = ("This account isn’t here.", "This account isn’t here.");
+    plain account_not_found = ("This account isn’t here", "This account isn’t here");
     plain account_saved = ("Account saved", "Account saved");
     plain account_balance_label = ("Balance", "Balance");
     plain account_opening_label = ("Opening balance", "Opening balance");

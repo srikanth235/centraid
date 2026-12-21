@@ -8,9 +8,9 @@ room app_place key="calendar"
       section
         item "Connect Calendar" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-calendar
         item "Import .ics" secondary="Events from a calendar file" sym="CalendarPlus" chevron #more/import-ics
-        item "Export" sym="Upload" chevron #more/export
+        item "Export" secondary="Events as a calendar file" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     empty glyph="Calendar" body="Your events and invitations, day by day. Or tap + to write one."
       action "Connect your calendar" #first/calendar/action
-  search placeholder="Search Calendar" #search
+  search placeholder="Search events" #search

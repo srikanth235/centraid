@@ -307,7 +307,6 @@ fn chat_frame(
 ) -> Frame {
     let band = super::home::shell_band(&mut b.sel, super::home::ShellTab::Chat);
     let mut frame = room(wire::RoomKind::Chat, key)
-        .plain_page()
         .band(band)
         .title(title)
         .key(

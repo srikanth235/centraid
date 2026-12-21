@@ -15,14 +15,14 @@ struct KitMenuList: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(menu.sections.enumerated()), id: \.offset) { index, section in
                     if index > 0 {
-                        Rectangle().fill(Surface.line).frame(height: 6).accessibilityHidden(true)
+                        Rectangle().fill(Surface.border).frame(height: CentraidGeometry.hairline).padding(.vertical, 4).accessibilityHidden(true)
                     }
                     if !section.heading.isEmpty {
                         Text(section.heading)
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                             .padding(.leading, choice ? 40 : 16)
-                            .padding(.top, 8)
+                            .padding(.top, 4)
                             .padding(.bottom, 2)
                             .accessibilityAddTraits(.isHeader)
                     }

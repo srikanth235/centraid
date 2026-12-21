@@ -139,12 +139,10 @@ fn notes_journey_typed_words_survive_leaving_and_stale_saves_are_refused() {
     let handle = phone(dir.path(), "golden-notes");
 
     let empty = open(&handle, "notes/new");
-    assert!(empty.room.as_ref().unwrap().plain_page);
     let created = send(&handle, &empty, note_edit("", "First line\nMore words", 1));
     let editor = created.shown.last().expect("the saved note");
     let key = editor.room.as_ref().expect("a room").key.clone();
     assert!(key.starts_with("notes/note/"), "{key}");
-    assert!(editor.room.as_ref().unwrap().plain_page);
 
     let list = open(&handle, "notes");
     assert!(

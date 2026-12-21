@@ -2132,7 +2132,7 @@ impl DocDetail {
                     &shared::kit_done(EN),
                     Handler::Tag("done".to_owned()),
                 )
-                .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+                .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
                 .ready(vec![editor])
                 .build(),
         )
@@ -2559,7 +2559,7 @@ impl RoomScreen for DocDetail {
             .title(&file_name(&doc.title, &doc.media_type))
             .subtitle(&breadcrumb(path.iter().map(|(_, name)| name.as_str())))
             .back_from(b, &words::title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .action_bar(&mut b.sel, bar)
             .ready(content)
             .build()

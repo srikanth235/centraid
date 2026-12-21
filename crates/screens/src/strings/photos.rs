@@ -14,6 +14,7 @@ catalog! {
     plain tab_collections = ("Collections", "Collections");
 
     plain more_export = ("Export", "Export");
+    plain more_export_meta = ("Photos as one archive", "Photos as one archive");
 
     plain search_placeholder = ("Search photos", "Search photos");
     plain add_album = ("New album", "New album");
@@ -83,11 +84,11 @@ catalog! {
     plain empty_place_body = ("Photos, events, and workouts at this place appear here.", "Photos, events, and workouts at this place appear here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No photo matches “{term}”.", "No photo matches “{term}”.");
-    plain empty_filtered_photos = ("No photos match these filters.", "No photos match these filters.");
+    plain empty_filtered_photos = ("No photos match these filters", "No photos match these filters");
 
     plain not_found = ("This photo isn’t here.", "This photo isn’t here.");
-    plain album_not_found = ("This album isn’t here.", "This album isn’t here.");
-    plain place_not_found = ("This place isn’t here.", "This place isn’t here.");
+    plain album_not_found = ("This album isn’t here", "This album isn’t here");
+    plain place_not_found = ("This place isn’t here", "This place isn’t here");
 
     plain starred_chip = ("Starred", "Starred");
     plain video_chip = ("Video", "Video");
@@ -96,7 +97,6 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
     plain selection_none = ("Select items", "Select items");
 
-    plain menu_more = ("More", "More");
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_slideshow = ("Slideshow", "Slideshow");
@@ -169,7 +169,7 @@ catalog! {
     plain edit_explanation = ("Saves a new photo with the original’s date and place; the original stays untouched.", "Saves a new photo with the original’s date and place; the original stays untouched.");
     plain edit_from_dated = ("from a photo taken {date}", "from a photo taken {date}");
     plain edit_nothing = ("Crop, turn or flip the photo first.", "Crop, turn or flip the photo first.");
-    plain edit_not_a_photo = ("Crop and rotate work on photos only.", "Crop and rotate work on photos only.");
+    plain edit_not_a_photo = ("Crop and rotate work on photos only", "Crop and rotate work on photos only");
     plain edit_saved = ("Saved as a new photo", "Saved as a new photo");
     plain edited_copy_action = ("Add edited copy", "Add edited copy");
     plain edited_copy_title = ("Add an edited copy", "Add an edited copy");

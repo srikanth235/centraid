@@ -42,7 +42,7 @@ fn the_library_with_access_off_says_it_and_counts_zero_photos() {
     camera_roll_access(&handle, wire::FollowGrant::Refused);
     let shown = library(&handle);
     let text = rendered(&shown);
-    assert!(text.contains("Photo access is off."), "{text}");
+    assert!(text.contains("Photo access is off"), "{text}");
     assert!(text.contains("Turn it on in Settings"), "{text}");
     assert!(text.contains("Open Settings"), "{text}");
     let header = shown

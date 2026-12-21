@@ -4,7 +4,7 @@ room editor key="person/01900000-0000-7000-8000-000000000010/edit"
     form
       text #field/name "Name" "Priya Nair" rev=0 required
       text #field/role "Role" "Architect" rev=0
-      text #field/org "Organisation" "Studio North" rev=0
+      text #field/org "Organization" "Studio North" rev=0
       text #field/nickname "Nickname" "Pri" rev=0
       text #field/met "How you met" "Design week" rev=0
       choice #field/cadence_every "Reach out every"

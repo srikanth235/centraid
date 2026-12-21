@@ -36,7 +36,7 @@ catalog! {
     plain highlight_hr_more = ("Over the last 30 days your resting heart rate was {pct} higher than the 30 days before.", "Over the last 30 days your resting heart rate was {pct} higher than the 30 days before.");
     plain highlight_hr_less = ("Over the last 30 days your resting heart rate was {pct} lower than the 30 days before.", "Over the last 30 days your resting heart rate was {pct} lower than the 30 days before.");
     plain trends_compare = ("Last 30 days, against the 30 days before", "Last 30 days, against the 30 days before");
-    plain trends_empty = ("Nothing to compare yet.", "Nothing to compare yet.");
+    plain trends_empty = ("Nothing to compare yet", "Nothing to compare yet");
     plain trends_delta = ("{delta} against the 30 days before", "{delta} against the 30 days before");
     plain trends_compare_90 = ("Last 90 days, against the 90 days before", "Last 90 days, against the 90 days before");
     plain trends_compare_year = ("Last year, against the year before", "Last year, against the year before");
@@ -69,6 +69,7 @@ catalog! {
     plain fact_days_above = ("Days above typical", "Days above typical");
     plain days_above_value = ("{n} of {m}", "{n} of {m}");
     plain period_empty = ("Nothing in this period.", "Nothing in this period.");
+    plain period_empty_title = ("Nothing in this period", "Nothing in this period");
     plain chart_typical = ("typical", "typical");
     plain more_workout_kinds = ("Workout kinds", "Workout kinds");
     plain more_vitals_meta = ("Weight, blood pressure, glucose", "Weight, blood pressure, glucose");
@@ -125,7 +126,7 @@ catalog! {
     plain workouts_title = ("Workouts", "Workouts");
     plain workouts_empty_title = ("No workouts yet", "No workouts yet");
     plain workouts_empty_body = ("Log a workout or connect your phone’s health data.", "Log a workout or connect your phone’s health data.");
-    plain workout_add = ("Log workout", "Log workout");
+    plain workout_new = ("New workout", "New workout");
     plain workout_edit = ("Edit workout", "Edit workout");
     plain workout_not_found = ("Workout not found.", "Workout not found.");
     plain workout_saved = ("Workout saved", "Workout saved");

@@ -82,6 +82,7 @@ catalog! {
     plain kit_close_search = ("Close search", "Close search");
     plain kit_delete = ("Delete", "Delete");
     plain kit_details = ("Details", "Details");
+    plain menu_more = ("More", "More");
     plain kit_dismiss = ("Dismiss", "Dismiss");
     plain kit_done = ("Done", "Done");
     plain kit_filter = ("Filter", "Filter");
@@ -160,7 +161,7 @@ catalog! {
     counted trash_count = ("Trash · 1", "Trash · {n}");
     plain trash_empty_action = ("Empty trash", "Empty trash");
     plain trash_empty_body = ("Everything in trash leaves this vault for good. This cannot be undone.", "Everything in trash leaves this vault for good. This cannot be undone.");
-    plain trash_empty_headline = ("Trash is empty.", "Trash is empty.");
+    plain trash_empty_headline = ("Trash is empty", "Trash is empty");
     plain trash_empty_state_body = ("Deleted items wait here for 30 days, then they are erased.", "Deleted items wait here for 30 days, then they are erased.");
     plain trash_empty_title = ("Empty trash?", "Empty trash?");
     plain trash_entry = ("Trash", "Trash");

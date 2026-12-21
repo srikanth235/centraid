@@ -39,7 +39,7 @@ identity_hues = [
   ["teal", 210.0], ["slate", 255.0], ["indigo", 290.0], ["violet", 320.0],
 ]
 
-# Surfaces. Two page colours (pages of cards, plain lists) and white cards.
+# Surfaces. Two page colours (page for every app, plain_page for Chat) and white cards.
 # `line` is the 1px rule between rows inside a card; `border` is a card's edge.
 [surface.light]
 page = "#F4F2EE"
@@ -50,6 +50,8 @@ sheet_card = "#FFFFFF"
 fill = "#E9E5DE"
 line = "#EEEBE5"
 border = "#E4E0D8"
+# The outline of an unticked circle or box: strong enough to see on the page (3:1).
+stroke = "#8E897F"
 # A tile of ink under a white letter or glyph (the Locker item's hero): it keeps its ink in dark.
 tile = "#1C1B19"
 
@@ -63,6 +65,7 @@ sheet_card = "#2B2927"
 fill = "#2A2826"
 line = "#2C2A27"
 border = "#3A3733"
+stroke = "#5C5852"
 tile = "#1C1B19"
 
 # Text. The light values are the ones the Design rules board draws with.

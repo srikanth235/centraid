@@ -392,6 +392,7 @@
           "boards": [
             {"name": "AndroidLocker", "title": "1 · Locker on Android"},
             {"name": "AndroidPeople", "title": "2 · People on Android"},
+            {"name": "AndroidCalendar", "title": "2 · Calendar day on Android"},
             {"name": "AndroidDocs", "title": "3 · Docs on Android"},
             {"name": "AndroidMoney", "title": "4 · Money on Android"},
             {"name": "AndroidNotes", "title": "5 · Notes on Android"},

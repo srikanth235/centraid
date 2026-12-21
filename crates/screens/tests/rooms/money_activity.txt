@@ -1,8 +1,12 @@
 room app_place key="money"
   header title="Money"
-    key add sym="Plus" "Add transaction" #key/add
+    key add sym="Plus" "New transaction" #key/add
     filter clear=#filter/clear
       menu #money/filter
+        section
+          item "Select" #filter/select
+        section
+          item "Filter" chevron opens_filters #filter/open
       menu title="Filter" sheet #filter/sheet
         section "Show"
           item "Uncategorized" #filter/uncategorized
@@ -49,7 +53,7 @@ room app_place key="money"
         item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
         item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
         item "Transfers" secondary="Moves between your accounts" sym="Transfer" chevron #more/transfers
-        item "Add transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
+        item "New transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
         item "Match lines" secondary="Pair statement lines with entries" sym="ListDots" chevron #more/match-lines
         item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
         item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv

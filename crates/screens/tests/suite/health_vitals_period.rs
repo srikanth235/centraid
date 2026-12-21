@@ -39,7 +39,7 @@ fn vitals_show_one_period_at_a_time_and_say_when_it_holds_nothing() {
         "choice/period",
         "week",
     )));
-    assert!(week.contains("Nothing in this period."), "{week}");
+    assert!(week.contains("Nothing in this period"), "{week}");
     assert!(week.contains("20 Nov"), "{week}");
     assert_eq!(week.matches("row #reading/").count(), 0, "{week}");
     assert!(!week.contains("chart #chart/vitals"), "{week}");
@@ -111,7 +111,7 @@ fn a_workout_that_is_gone_says_so_and_a_connected_phone_with_nothing_to_compare_
     );
     let trends = rendered(&open(&handle, "health/trends"));
     assert_eq!(
-        trends.matches("Nothing to compare yet.").count(),
+        trends.matches("Nothing to compare yet").count(),
         1,
         "{trends}"
     );

@@ -1117,7 +1117,7 @@ final class AccessibilityAuditTests: XCTestCase {
         // scaling type. The rows below the header are matched by position; the band and the header
         // are audited. NEEDS THE OWNER'S RULING: an eager roster would clear these and costs the
         // laziness a long contact list wants.
-        Exemption(screen: "Reminders", type: .dynamicType, id: nil, label: "^(My lists|Add list)$", exactScreen: true),
+        Exemption(screen: "Reminders", type: .dynamicType, id: nil, label: "^(My lists|New list)$", exactScreen: true),
         // PEOPLE: the state badge's word holds its size (behaviour.md: the words inside a badge hold).
         // The audit reads the word as typed ("Overdue") and the badge draws it in capitals, so either case matches; a badge is 14pt tall.
         Exemption(screen: "People", type: .dynamicType, id: "", label: "^[A-Za-z][A-Za-z ]{2,}$", frame: { f, _ in f.height < 20 }, exactScreen: true),

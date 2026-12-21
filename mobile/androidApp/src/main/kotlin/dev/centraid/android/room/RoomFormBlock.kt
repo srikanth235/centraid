@@ -44,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -106,6 +108,8 @@ private val LocalRowsCard = compositionLocalOf { false }
 
 /** The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only. */
 internal val LocalLabelHidden = compositionLocalOf { false }
+
+internal val LocalBareField = compositionLocalOf { false }
 
 /** The field is the last one of its form: its keyboard key is Done, and every field before it has Next. */
 internal val LocalLastField = compositionLocalOf { true }
@@ -341,6 +345,12 @@ private fun RoomMoneyField(
 ) {
     var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
     var typed by remember(field.selector_id) { mutableStateOf(money.entry) }
+    val focusRequester = remember(field.selector_id) { FocusRequester() }
+    LaunchedEffect(field.selector_id, field.focused) {
+        if (field.focused) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
     val symbol = money.display.filterNot { it.isDigit() || it in ".,-−+ \u00a0\u202f" }.ifEmpty { money.currency }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -378,6 +388,7 @@ private fun RoomMoneyField(
                 cursorBrush = SolidColor(Surface.ink),
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(focusRequester)
                     .testTag("${field.selector_id}-keypad")
                     .semantics { contentDescription = field.label.ifEmpty { money.currency } },
             )
@@ -805,7 +816,7 @@ private fun RoomRepeatView(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (repeat.label.isNotEmpty()) {
-            KitText(repeat.label, KitType.Group, Surface.meta, Modifier.semantics { heading() })
+            KitText(repeat.label, KitType.Meta, Surface.meta, Modifier.semantics { heading() })
         }
         val stacked = rememberLargestText()
         if (repeat.rows.isNotEmpty()) {

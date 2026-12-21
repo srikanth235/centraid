@@ -63,10 +63,10 @@ message Room {
   // Said above the foot button ("3 chosen") and under it (a note).
   string foot_caption = 62;
   string foot_note = 63;
-  // The page is drawn on the plain page colour, the chat canvas, not the card page's.
-  bool plain_page = 64;
   // The caption leads in bold and the note follows it, both above the foot button (the album picker's count).
   bool foot_intro = 65;
+  reserved 64;
+  reserved "plain_page";
 }
 
 message RoomActionBar {
@@ -104,8 +104,8 @@ message RoomHeader {
   RoomFilterMenu filter = 6;
   // Home's vault lockup: the mark, the name (`title`) and the line under it. Absent on every other room.
   RoomLockup lockup = 7;
-  // A leading chip that names where the room is and goes up one level ("‹ November" on Calendar's Day
-  // and Week). When set the shell draws it instead of `title`, which stays the spoken name.
+  // The month under Calendar's title in a subtitle's place, with a small down chevron after it
+  // ("December 2026 ⌄" on Day, Week and List). Tapping it opens Month; its `a11y_label` is spoken.
   RoomKey lead = 10;
   // Where the page sits, outermost first and ending with itself. A shell that draws these draws
   // `crumbs_caption` under them in place of `subtitle`.
@@ -178,6 +178,8 @@ message RoomKey {
   string label = 4;
   bool enabled = 5;
   RoomMenu menu = 6;
+  // What a screen reader says when it differs from `label`.
+  string a11y_label = 8;
   reserved 7;
   reserved "outlined";
 }
@@ -975,14 +977,14 @@ message RoomSection {
   bool ruled = 66;
 }
 
-// How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
+// How a section's heading reads. UNSPECIFIED: the group heading, a sentence in ink. TITLE: a page heading in
 // ink (Photos' months, Collections' shelves). DAY: a bold day with its count (a total) at the
 // trailing edge (Money's days).
 enum RoomSectionStyle {
   ROOM_SECTION_STYLE_UNSPECIFIED = 0;
   ROOM_SECTION_STYLE_TITLE = 1;
   ROOM_SECTION_STYLE_DAY = 2;
-  // The small caps eyebrow over a card of rows (Settings).
+  // The group heading over a card of rows (Settings), the same sentence in ink.
   ROOM_SECTION_STYLE_EYEBROW = 50;
   // One white card holds the heading line (heading leading, `count_label` trailing) and the section's blocks (Money's spending per currency).
   ROOM_SECTION_STYLE_CARD = 51;

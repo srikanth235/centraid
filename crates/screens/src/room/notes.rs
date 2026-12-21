@@ -178,14 +178,6 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
     let more_items = vec![
         super::more::row(
             sel,
-            "more/import",
-            &words::more_import(EN),
-            "",
-            "Download",
-            Handler::Tag("more:import".to_owned()),
-        ),
-        super::more::row(
-            sel,
             "more/tags",
             &words::more_tags(EN),
             &words::more_tags_meta(EN),
@@ -194,9 +186,17 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
         ),
         super::more::row(
             sel,
+            "more/import",
+            &words::more_import(EN),
+            &words::more_import_meta(EN),
+            "Download",
+            Handler::Tag("more:import".to_owned()),
+        ),
+        super::more::row(
+            sel,
             "more/export",
             &words::more_export(EN),
-            "",
+            &words::more_export_meta(EN),
             "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
@@ -1475,7 +1475,7 @@ impl RoomScreen for NotebookDetail {
             .title(&book.title)
             .subtitle(&count_str)
             .back_from(b, &words::notebooks_title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .ready(content)
             .build()
     }
@@ -2246,9 +2246,7 @@ impl RoomScreen for NoteEditor {
 
         let page_title = note_display_title(&self.title, &self.body);
 
-        let mut frame = room(wire::RoomKind::Editor, &self.key())
-            .plain_page()
-            .back_from(b, &words::title(EN));
+        let mut frame = room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN));
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);
@@ -2378,7 +2376,7 @@ impl RoomScreen for NoteEditor {
             );
             menu.title.clone_from(&page_title);
             menu.sheet = true;
-            frame = frame.menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu);
+            frame = frame.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu);
         }
 
         frame.ready(blocks_out).build()
@@ -3072,7 +3070,7 @@ impl RoomScreen for TagDetail {
             .title(&tag.title)
             .subtitle(&count_str)
             .back_from(b, &words::tags_title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .ready(content)
             .build()
     }

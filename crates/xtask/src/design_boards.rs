@@ -60,6 +60,7 @@ pub fn css_roles(tokens: &Tokens) -> Vec<CssRole> {
         ("fill", &l.fill, &d.fill),
         ("line", &l.line, &d.line),
         ("border", &l.border, &d.border),
+        ("stroke", &l.stroke, &d.stroke),
         ("tile", &l.tile, &d.tile),
     ] {
         out.push(CssRole {
@@ -905,6 +906,7 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
         &l.fill,
         &l.line,
         &l.border,
+        &l.stroke,
         &l.tile,
         &d.page,
         &d.plain_page,
@@ -914,6 +916,7 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
         &d.fill,
         &d.line,
         &d.border,
+        &d.stroke,
         &d.tile,
     ] {
         put(&mut core, value);

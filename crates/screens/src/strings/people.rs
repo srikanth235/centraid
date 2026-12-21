@@ -52,7 +52,9 @@ catalog! {
     plain sort_recent = ("Recently updated", "Recently updated");
 
     plain more_import = ("Import", "Import");
+    plain more_import_meta = ("A vCard or CSV file", "A vCard or CSV file");
     plain more_export = ("Export", "Export");
+    plain more_export_meta = ("People as a vCard file", "People as a vCard file");
 
     plain empty_title = ("No people yet", "No people yet");
     plain empty_body = ("Add someone you want to keep up with.", "Add someone you want to keep up with.");
@@ -63,7 +65,7 @@ catalog! {
     plain empty_list_members_title = ("No one in this list", "No one in this list");
     plain empty_list_members_body = ("Add people to keep them together.", "Add people to keep them together.");
     plain not_found = ("This person isn’t here.", "This person isn’t here.");
-    plain list_not_found = ("This list isn’t here.", "This list isn’t here.");
+    plain list_not_found = ("This list isn’t here", "This list isn’t here");
 
     plain my_card = ("My card", "My card");
     plain starred_chip = ("Starred", "Starred");
@@ -73,7 +75,6 @@ catalog! {
 
     plain catch_up = ("Log a touch", "Log a touch");
     plain catch_up_logged = ("Touch logged · {kind}", "Touch logged · {kind}");
-    plain menu_more = ("More", "More");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
@@ -93,7 +94,7 @@ catalog! {
     plain section_dates = ("Dates", "Dates");
     plain section_events = ("Events", "Events");
     plain section_notes = ("Notes", "Notes");
-    plain section_orgs = ("Organisations", "Organisations");
+    plain section_orgs = ("Organizations", "Organizations");
     plain section_photos = ("Photos", "Photos");
     plain section_payments = ("Payments", "Payments");
     plain section_workouts = ("Workouts", "Workouts");
@@ -127,7 +128,7 @@ catalog! {
     plain field_name_required = ("Enter a name", "Enter a name");
     plain field_role = ("Role", "Role");
     plain field_department = ("Department", "Department");
-    plain field_org = ("Organisation", "Organisation");
+    plain field_org = ("Organization", "Organization");
     plain field_nickname = ("Nickname", "Nickname");
     plain field_met = ("How you met", "How you met");
     plain field_notes = ("Notes", "Notes");
@@ -195,7 +196,7 @@ catalog! {
     plain trash_emptied = ("Trash emptied", "Trash emptied");
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
-    plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
+    plain add_member_empty = ("Everyone is already in this list", "Everyone is already in this list");
     plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
     plain import_failed = ("This contacts file could not be imported.", "This contacts file could not be imported.");
     plain import_review_title = ("Import people", "Import people");

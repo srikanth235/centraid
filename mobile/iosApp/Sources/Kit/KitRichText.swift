@@ -91,15 +91,7 @@ struct KitRichText: View {
             Button {
                 if !line.toggleSelectorID.isEmpty { onTap(line.toggleSelectorID) }
             } label: {
-                ZStack {
-                    if line.done {
-                        Circle().fill(accent.fill)
-                        CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
-                    } else {
-                        Circle().strokeBorder(Surface.meta, lineWidth: 1.6)
-                    }
-                }
-                .frame(width: 22, height: 22)
+                NoteCheckCircle(done: line.done)
                 .frame(width: CentraidGeometry.targetMinFine, height: CentraidGeometry.targetMinFine)
                 .contentShape(Rectangle())
             }
@@ -260,7 +252,7 @@ private struct FlowLead: LayoutValueKey {
 /// Words and pills wrapped together: a pill is a rounded view, which a run of text cannot be.
 private struct RichFlowLayout: Layout {
     var gap: CGFloat
-    var rowSpacing: CGFloat
+    var lineHeight: CGFloat
 
     private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var points = [CGPoint](repeating: .zero, count: subviews.count)
@@ -273,7 +265,7 @@ private struct RichFlowLayout: Layout {
             let ascent = row.map(\.baseline).max() ?? 0
             let descent = row.map { $0.size.height - $0.baseline }.max() ?? 0
             for item in row { points[item.index] = CGPoint(x: item.x, y: y + ascent - item.baseline) }
-            y += ascent + descent + rowSpacing
+            y += max(ascent + descent, lineHeight)
             row.removeAll()
         }
         for (index, subview) in subviews.enumerated() {
@@ -292,7 +284,7 @@ private struct RichFlowLayout: Layout {
             widest = max(widest, x)
         }
         flush()
-        return (points, CGSize(width: widest, height: max(y - rowSpacing, 0)))
+        return (points, CGSize(width: widest, height: max(y, 0)))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -319,7 +311,10 @@ private struct RichChipFlow: View {
     let spokenLabel: String
     let onTap: (String) -> Void
 
-    @ScaledMetric(relativeTo: .body) private var rowSpacing: CGFloat = 4
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var lineHeight: CGFloat { Theme.resolve("kitRow", scheme, typeSize).lineHeight }
 
     private var gap: CGFloat {
         let base = UIFont(name: centraidTypeFaces["sans"]?[400] ?? "InstrumentSans-Book", size: CentraidScale.rowSize)
@@ -351,7 +346,8 @@ private struct RichChipFlow: View {
             for (index, word) in words.enumerated() {
                 var piece = span
                 piece.text = String(word)
-                out.append(Item(span: piece, chip: false, lead: space))
+                let tight = out.last?.chip == true && word.first.map { ".,;:!?)".contains($0) } == true
+                out.append(Item(span: piece, chip: false, lead: space && !tight))
                 space = index < words.count - 1
             }
             if text.last?.isWhitespace == true { space = true }
@@ -360,7 +356,7 @@ private struct RichChipFlow: View {
     }
 
     var body: some View {
-        let flow = RichFlowLayout(gap: gap, rowSpacing: rowSpacing) {
+        let flow = RichFlowLayout(gap: gap, lineHeight: lineHeight) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Group {
                     if item.chip {
@@ -402,8 +398,9 @@ private struct RichChipFlow: View {
             Text(span.text).font(face).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 1)
-        .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill).padding(.vertical, -1)
+        }
         if span.selectorID.isEmpty {
             pill
         } else {
@@ -411,5 +408,42 @@ private struct RichChipFlow: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(span.selectorID)
         }
+    }
+}
+
+struct NoteCheckCircle: View {
+    let done: Bool
+    @Environment(\.appAccent) private var accent
+
+    var body: some View {
+        ZStack {
+            if done {
+                Circle().fill(accent.fill)
+                CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
+            } else {
+                Circle().strokeBorder(Surface.stroke, lineWidth: 1.6)
+            }
+        }
+        .frame(width: NoteChecklistMetrics.circle, height: NoteChecklistMetrics.circle)
+    }
+}
+
+struct NoteEditCheck: View {
+    let done: Bool
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            NoteCheckCircle(done: done)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .environment(\.appAccent, AppAccent("notes"))
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(done ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
     }
 }

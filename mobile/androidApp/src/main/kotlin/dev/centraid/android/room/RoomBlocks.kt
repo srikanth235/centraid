@@ -739,7 +739,7 @@ internal fun RoomSectionBlock(
 
 internal val GROUP_GAP = 2.dp
 
-internal val LocalOnPlainPage = compositionLocalOf { true }
+internal val LocalOnPlainPage = compositionLocalOf { false }
 
 /** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
 private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
@@ -763,7 +763,7 @@ internal fun RoomGroupedItems(items: List<RoomRow>, onTap: (String) -> Unit, mod
     }
 }
 
-/** THE ONE GROUP HEADING (Eyebrow sections and the footer blocks): Android's boards draw it as a bold sentence, never in capitals; iOS draws the same style as small capitals. */
+/** THE ONE GROUP HEADING (Eyebrow sections and the footer blocks): a bold sentence in ink, never in capitals, as iOS draws it. */
 @Composable
 internal fun RoomGroupHeading(text: String, modifier: Modifier = Modifier, ink: Color = Surface.ink) {
     KitText(text, KitType.Key, ink, modifier)
@@ -1361,7 +1361,7 @@ internal fun RoomChoiceBlock(
                 choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO
             KitText(
                 choice.label,
-                if (grouped) KitType.Group else KitType.Meta,
+                KitType.Meta,
                 Surface.meta,
                 if (grouped) Modifier.semantics { heading() } else Modifier,
             )
@@ -2514,14 +2514,14 @@ internal fun RoomDropdownMenu(
             val choice = menu.sections.any { section -> section.items.any { it.checked } }
             menu.sections.forEachIndexed { sIndex, section ->
                 if (sIndex > 0) {
-                    Spacer(Modifier.fillMaxWidth().height(6.dp).background(Surface.line))
+                    Spacer(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(KitGeometry.HAIRLINE).background(Surface.border))
                 }
                 if (section.heading.isNotEmpty()) {
                     KitText(
                         section.heading,
                         KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(start = if (choice) 42.dp else 16.dp, top = 8.dp, bottom = 2.dp),
+                        Modifier.padding(start = if (choice) 42.dp else 16.dp, top = 4.dp, bottom = 2.dp),
                     )
                 }
                 section.items.forEachIndexed { index, item ->

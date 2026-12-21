@@ -534,4 +534,32 @@ private struct NoteFormattingFixture: Decodable {
             CalendarGridMath.hourGutterWidth(for: .xxxLarge)
         )
     }
+
+    @MainActor func testAChecklistLineEditsAtTheReadingRowPitch() {
+        for lineHeight in [19.5, 24, 30] as [CGFloat] {
+            let style = NoteBodyTextEditor.checklistParagraphStyle(lineHeight: lineHeight)
+            XCTAssertEqual(style.firstLineHeadIndent, NoteChecklistMetrics.circle + NoteChecklistMetrics.gap)
+            XCTAssertEqual(style.headIndent, style.firstLineHeadIndent)
+            XCTAssertEqual(style.minimumLineHeight, lineHeight)
+            let row = max(lineHeight, NoteChecklistMetrics.circle)
+            XCTAssertEqual(
+                style.paragraphSpacingBefore + lineHeight + style.paragraphSpacing,
+                row + 2 * NoteChecklistMetrics.rowPad + NoteChecklistMetrics.stackGap
+            )
+        }
+        XCTAssertEqual(
+            NoteBodyTextEditor.ordinaryParagraphStyle(lineHeight: 24).paragraphSpacing,
+            NoteChecklistMetrics.stackGap
+        )
+    }
+
+    @MainActor func testABlankSeparatorCostsReadingsBlockGap() {
+        let style = NoteBodyTextEditor.separatorParagraphStyle()
+        let ordinary = NoteBodyTextEditor.ordinaryParagraphStyle(lineHeight: 21.5)
+        XCTAssertEqual(style.minimumLineHeight, style.maximumLineHeight)
+        XCTAssertEqual(
+            ordinary.paragraphSpacing + style.minimumLineHeight + style.paragraphSpacing,
+            NoteChecklistMetrics.stackGap + NoteChecklistMetrics.separator + NoteChecklistMetrics.stackGap
+        )
+    }
 }

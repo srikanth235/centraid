@@ -3,7 +3,7 @@ import UIKit
 
 /// THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), read from the generated colour sets.
 ///
-/// Two page colours: `page` for a page of cards and `plainPage` for a plain list. In dark there
+/// Two page colours: `page` for every app and `plainPage` for Chat. In dark there
 /// is one page colour, so both resolve to it (the tokens say so, `surface.dark.plain_page`).
 /// Cards are white (`card`) and carry the card radius; only floating glass casts a shadow, so
 /// nothing here has one. A sheet sits one level up in dark (`sheet`, with `sheetCard` on it).
@@ -23,6 +23,8 @@ enum Surface {
     /// reads the environment for it and every screen built from the kit inherits it.
     static let line = contrasting(CentraidAsset.surfaceLine, increased: CentraidAsset.textMeta)
     static let border = contrasting(CentraidAsset.surfaceBorder, increased: CentraidAsset.textMeta)
+    /// The outline of an unticked circle or box.
+    static let stroke = Color(CentraidAsset.surfaceStroke)
     /// Ink under a white letter or glyph; it keeps its ink in dark.
     static let tile = Color(CentraidAsset.surfaceTile)
 

@@ -1,6 +1,6 @@
 room app_place key="health/workouts"
   header title="Workouts"
-    key add sym="Plus" "Log workout" #key/add
+    key add sym="Plus" "New workout" #key/add
   band home=#band/home search=#band/search more=#band/more
     tab "Summary" sym="Heart" #tab/summary
     tab "Trends" sym="BarChart2" #tab/trends

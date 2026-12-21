@@ -37,13 +37,14 @@ catalog! {
     counted month_scope = ("{period} · 1 event", "{period} · {n} events");
     plain list_empty = ("Nothing in the next two weeks", "Nothing in the next two weeks");
     plain previous_month = ("Previous month", "Previous month");
+    plain show_month = ("{period}, show month", "{period}, show month");
     plain next_month = ("Next month", "Next month");
     plain previous_year = ("Previous year", "Previous year");
     plain next_year = ("Next year", "Next year");
     plain previous_weeks = ("Earlier", "Earlier");
     plain next_weeks = ("Later", "Later");
     plain grid_all_day = ("all-day", "all-day");
-    plain search_placeholder = ("Search Calendar", "Search Calendar");
+    plain search_placeholder = ("Search events", "Search events");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No event matches “{term}”.", "No event matches “{term}”.");
     plain add_event = ("New event", "New event");
@@ -61,6 +62,7 @@ catalog! {
     plain ics_choose_file = ("Choose .ics file", "Choose .ics file");
     plain ics_subtitle = ("Paste calendar text or choose a saved file.", "Paste calendar text or choose a saved file.");
     plain more_export = ("Export", "Export");
+    plain more_export_meta = ("Events as a calendar file", "Events as a calendar file");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
     plain empty_calendars_title = ("No calendars yet", "No calendars yet");
@@ -166,8 +168,8 @@ catalog! {
     plain action_cancel_series = ("Cancel series", "Cancel series");
     plain keep_event = ("Keep event", "Keep event");
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
-    plain cancel_event_body = ("Cancel “{title}”? It will be marked cancelled. Undo brings it back.", "Cancel “{title}”? It will be marked cancelled. Undo brings it back.");
-    plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked cancelled. Undo brings it back.", "Cancel the entire “{title}” series? Every occurrence will be marked cancelled. Undo brings it back.");
+    plain cancel_event_body = ("Cancel “{title}”? It will be marked canceled. Undo brings it back.", "Cancel “{title}”? It will be marked canceled. Undo brings it back.");
+    plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked canceled. Undo brings it back.", "Cancel the entire “{title}” series? Every occurrence will be marked canceled. Undo brings it back.");
     plain action_import = ("Import", "Import");
     plain status_event_saved = ("Event saved", "Event saved");
     plain status_event_created = ("Event added", "Event added");
@@ -201,7 +203,6 @@ catalog! {
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");
-    plain calendar_create = ("Create", "Create");
     plain calendar_phone_note = ("Connected from your phone. To delete it, disconnect Calendar first.", "Connected from your phone. To delete it, disconnect Calendar first.");
     plain field_repeats = ("Repeats", "Repeats");
     plain repeats_chip = ("Repeats {rule}", "Repeats {rule}");

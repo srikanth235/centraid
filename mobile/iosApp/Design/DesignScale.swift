@@ -67,6 +67,7 @@ public enum CentraidAsset {
     public static let surfaceFill = "CentraidSurfaceFill"
     public static let surfaceLine = "CentraidSurfaceLine"
     public static let surfaceBorder = "CentraidSurfaceBorder"
+    public static let surfaceStroke = "CentraidSurfaceStroke"
     public static let surfaceTile = "CentraidSurfaceTile"
     public static let textInk = "CentraidTextInk"
     public static let textBody = "CentraidTextBody"

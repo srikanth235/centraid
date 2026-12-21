@@ -8,8 +8,8 @@ struct RoomAttachmentsBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(attachments.heading)
-                    .kitType(.group)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(.key)
+                    .foregroundStyle(Surface.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if attachments.hasAdd {
@@ -76,8 +76,8 @@ struct RoomLinkedBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             if !linked.heading.isEmpty {
                 Text(linked.heading)
-                    .kitType(.group)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(.key)
+                    .foregroundStyle(Surface.ink)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .padding(.top, 16)
@@ -102,8 +102,8 @@ struct RoomMentionedInBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             if !mentioned.heading.isEmpty {
                 Text(mentioned.heading)
-                    .kitType(.group)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(.key)
+                    .foregroundStyle(Surface.ink)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .padding(.top, 16)
@@ -127,8 +127,8 @@ struct RoomSaysBlock: View {
         VStack(alignment: .leading, spacing: 8) {
             if !says.heading.isEmpty {
                 Text(says.heading)
-                    .kitType(.group)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(.key)
+                    .foregroundStyle(Surface.ink)
                     .accessibilityAddTraits(.isHeader)
             }
             ForEach(Array(says.fields.enumerated()), id: \.offset) { _, field in
