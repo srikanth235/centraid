@@ -81,7 +81,7 @@ class CameraRollMetadataTest {
     }
 
     @Test
-    @Config(sdk = [24, 28])
+    @Config(sdk = [24, 28, 29])
     fun newlyIndexedFileWithOldModificationDateIsDiscovered() {
         val context = RuntimeEnvironment.getApplication()
         val provider = MetadataProvider()
@@ -96,7 +96,7 @@ class CameraRollMetadataTest {
     }
 
     @Test
-    @Config(sdk = [24, 28])
+    @Config(sdk = [24, 28, 29])
     fun legacyInsertionPagesAlsoRevisitTheBoundarySecondForEarlierEdits() {
         val context = RuntimeEnvironment.getApplication()
         val provider = MetadataProvider()
@@ -157,6 +157,9 @@ class CameraRollMetadataTest {
             else source.filter { it.generation <= marks[0] && (it.generation > marks[1] || (it.generation == marks[2] && it.id > marks[3])) }
                 .sortedWith(compareBy<Row> { it.generation }.thenBy { it.id })
             val cols = requireNotNull(projection)
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                require("description" !in cols) { "Invalid column description" }
+            }
             return MatrixCursor(cols).apply {
                 found.take(limit).forEach { row ->
                     val values = Array<Any?>(cols.size) { i ->
