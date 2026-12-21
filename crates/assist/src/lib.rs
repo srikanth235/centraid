@@ -20,6 +20,9 @@ pub mod state;
 pub mod suggest;
 pub mod temporal;
 pub mod turn;
+mod turn_eval;
+mod turn_guards;
+mod turn_render;
 
 mod hashes {
     include!(concat!(env!("OUT_DIR"), "/assist_hashes.rs"));
