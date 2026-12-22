@@ -22,10 +22,8 @@ import kotlin.io.encoding.Base64
  *   vault id out of the file the way `EncryptedSharedPreferences`' SIV-sealed
  *   names did.
  *
- * On a phone both keys are generated inside the ANDROID KEYSTORE and never
- * leave it ([SecretStores]); the keys are parameters so that a JVM test
- * can drive exactly this code with software keys (`SealedEntriesTest` in
- * `:androidApp`'s unit tests). Nothing here reads a platform API.
+ * Both keys are derived in memory from the store's data key ([DeviceSecretStore]).
+ * Nothing here reads a platform API.
  */
 internal class SealedEntries(
     private val valueKey: () -> SecretKey,
@@ -41,9 +39,7 @@ internal class SealedEntries(
     /** [value] sealed to [logicalName]. Never the same text twice. */
     public fun seal(logicalName: String, value: String): String {
         val cipher = Cipher.getInstance(AEAD)
-        // NO NONCE IS SUPPLIED. A Keystore AES key refuses a caller-chosen
-        // nonce unless it was generated with randomised encryption turned off;
-        // the provider draws one, and it travels in front of the ciphertext.
+        // No nonce is supplied: the provider draws one, and it travels in front of the ciphertext.
         cipher.init(Cipher.ENCRYPT_MODE, valueKey())
         cipher.updateAAD(logicalName.encodeToByteArray())
         val nonce = cipher.iv

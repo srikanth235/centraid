@@ -41,7 +41,7 @@ import kotlinx.coroutines.tasks.await
 internal object SecretStores {
     private const val GENERATION_FILE = "secure-store-generation"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    private val keyLock = Any()
+    private val wrappingKeys = WrappingKeys(find = ::keystoreKey, generate = ::newKeystoreKey)
     // Every ShellEffects instance shares the device value/index mutation boundary.
     // Block Store awaits stay outside it; only synchronous local operations enter.
     private val deviceMutations = DeviceSecretMutations()
@@ -106,7 +106,7 @@ internal object SecretStores {
 
     private fun device(context: Context) = DeviceSecretStore(
         preferences = { context.getSharedPreferences(it, Context.MODE_PRIVATE) },
-        key = ::keystoreKey,
+        wrapping = wrappingKeys,
         generations = SecretGenerations(File(context.noBackupFilesDir, GENERATION_FILE)),
         mutations = deviceMutations,
     )
@@ -115,24 +115,19 @@ internal object SecretStores {
 
     fun write(context: Context, key: String, value: String): Boolean = device(context).write(key, value)
 
-    /** The Keystore key under [alias], generated on first use, under a lock so two first reads cannot each generate one. */
-    private fun keystoreKey(alias: String, algorithm: String): SecretKey = synchronized(keyLock) {
-        val keystore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keystore.getKey(alias, null) as SecretKey?) ?: KeyGenerator.getInstance(algorithm, ANDROID_KEYSTORE)
-            .apply { init(spec(alias, algorithm)) }
-            .generateKey()
-    }
+    private fun keystoreKey(alias: String): SecretKey? =
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.getKey(alias, null) as SecretKey?
 
-    private fun spec(alias: String, algorithm: String): KeyGenParameterSpec =
-        if (algorithm == KeyProperties.KEY_ALGORITHM_AES) {
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        } else {
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN).build()
-        }
+    private fun newKeystoreKey(alias: String): SecretKey =
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).apply {
+            init(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+        }.generateKey()
 
     // ---- synchronised (Block Store) ------------------------------------------------
 

@@ -107,7 +107,7 @@ public object KitWords {
     public const val VAULT_PARTIAL_UNAVAILABLE: String = "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app."
     public const val VAULT_CONTINUE: String = "Continue"
     public const val VAULT_STORAGE_UNAVAILABLE_TITLE: String = "Vault unavailable"
-    public const val VAULT_STORAGE_UNAVAILABLE_LINE: String = "Couldn’t open your vault. Unlock your phone and check its storage, then try again."
+    public const val VAULT_STORAGE_UNAVAILABLE_LINE: String = "Couldn’t open your vault. Restart your phone, then try again. If it still won’t open, check your phone’s free space."
     public const val VAULT_RESTORE_COPY_TITLE: String = "Restore a separate copy?"
     public const val VAULT_RESTORE_COPY_LINE: String = "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused."
     public const val VAULT_DAMAGED_TITLE: String = "Vault damaged"

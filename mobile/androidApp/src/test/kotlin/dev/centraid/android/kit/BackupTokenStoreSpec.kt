@@ -13,10 +13,10 @@ import org.junit.rules.TemporaryFolder
  * THE GATEWAY TOKEN'S HOME ON ANDROID (#1191 B15, `contracts/backup/decisions.md` E12).
  *
  * The token lives in the device secret store under `gateway-token.<vault hex>.<gateway hex>`: a value
- * AES-GCM sealed under a Keystore key, in preferences that Auto Backup and device transfer exclude. A
+ * AES-GCM sealed under a key the Keystore wraps, in preferences that Auto Backup and device transfer exclude. A
  * JVM test cannot reach the Keystore, so this proves what it can: the sealing hides the token and the
  * vault and gateway ids from every byte the preferences file holds, and the backup rules exclude that
- * file by domain. The Keystore key's non-exportability and a restart are the owner's device walk.
+ * file by domain. The Keystore wrapping key's non-exportability and a restart are the owner's device walk.
  */
 class BackupTokenStoreSpec {
     @get:Rule val folder = TemporaryFolder()

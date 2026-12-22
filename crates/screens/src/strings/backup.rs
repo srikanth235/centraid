@@ -89,7 +89,7 @@ catalog! {
     plain partial_damage_line = ("A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.", "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.");
     plain partial_unavailable_line = ("A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.", "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.");
     plain continue_to_vault = ("Continue", "Continue");
-    plain storage_unavailable_line = ("Couldn’t open your vault. Unlock your phone and check its storage, then try again.", "Couldn’t open your vault. Unlock your phone and check its storage, then try again.");
+    plain storage_unavailable_line = ("Couldn’t open your vault. Restart your phone, then try again. If it still won’t open, check your phone’s free space.", "Couldn’t open your vault. Restart your phone, then try again. If it still won’t open, check your phone’s free space.");
     plain restore_copy_title = ("Restore a separate copy?", "Restore a separate copy?");
     plain restore_copy_line = ("Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.", "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.");
     plain backup_status_damaged = ("Vault damaged", "Vault damaged");

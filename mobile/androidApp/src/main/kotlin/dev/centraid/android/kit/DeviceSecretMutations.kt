@@ -3,6 +3,9 @@ package dev.centraid.android.kit
 internal class DeviceSecretMutations {
     private val lock = Any()
 
+    // Unwrapped keys by store file, for the life of the process. Read and written only inside [exclusive].
+    val unlocked = mutableMapOf<String, StoreKeys>()
+
     fun change(
         key: String,
         present: Boolean,
