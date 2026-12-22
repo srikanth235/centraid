@@ -1488,7 +1488,8 @@ impl HandleState {
         let started = std::time::Instant::now();
         loop {
             let left = timeout.saturating_sub(started.elapsed());
-            match self.events.next(left) {
+            let (next, tables) = self.events.next_announcing(left);
+            match next {
                 Next::Event(event) => {
                     let host = self.screens.get();
                     match (&event.kind, host) {
@@ -1526,13 +1527,15 @@ impl HandleState {
                             }
                             return Ok(Some(event));
                         }
-                        (Some(wire::event::Kind::Change(change)), host) => {
-                            self.notify_changed(&change.table);
-                            if let Some(rooms) = self.rooms.get() {
-                                rooms.changed(self, std::slice::from_ref(&change.table));
-                            }
-                            if let Some(host) = host {
-                                host.changed(self, std::slice::from_ref(&change.table));
+                        (Some(wire::event::Kind::Change(_)), host) => {
+                            if !tables.is_empty() {
+                                self.notify_changed(&tables);
+                                if let Some(rooms) = self.rooms.get() {
+                                    rooms.changed(self, &tables);
+                                }
+                                if let Some(host) = host {
+                                    host.changed(self, &tables);
+                                }
                             }
                             return Ok(Some(event));
                         }

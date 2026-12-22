@@ -950,6 +950,21 @@ pub const PROPOSAL_HANDS: &str = concat!(
       ORDER BY h.posted_on, h.id LIMIT :n"
 );
 
+pub const PROPOSAL_HAND_COUNT: &str = concat!(
+    "SELECT count(*) AS count \
+       FROM txn h INDEXED BY txn_hand_by_account \
+       CROSS JOIN entity eh ON eh.id = h.id \
+      WHERE h.account_id = :account AND h.entered = 'hand' \
+        AND eh.deleted_at IS NULL \
+        AND EXISTS (SELECT 1 FROM txn s INDEXED BY txn_by_account_day \
+                     CROSS JOIN entity es ON es.id = s.id \
+                    WHERE ",
+    proposal_candidate!(),
+    " AND ",
+    proposal_not_dismissed!(),
+    " AND es.deleted_at IS NULL)"
+);
+
 /// All non-dismissed statement partners for the selected hand line, in the
 /// account/day index order. The statement is paged so dense dates remain bounded.
 pub const PROPOSAL_CANDIDATES: &str = concat!(

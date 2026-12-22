@@ -244,11 +244,22 @@ fn proposals(b: &mut Build<'_>) -> Result<Vec<(String, reads::MatchProposalRow)>
 
 /// What the Activity banner counts and To review lists.
 pub(super) fn review_count(b: &mut Build<'_>) -> Option<u64> {
-    let mut accounts = money::read_all_app_pages(b, &reads::ACCOUNTS).ok()?;
-    accounts.extend(money::read_all_app_pages(b, &reads::ACCOUNTS_ARCHIVED).ok()?);
-    let mut uncategorised = 0;
-    for account in accounts {
-        uncategorised += b
+    let accounts = money::read_all_app_pages(b, &reads::ACCOUNTS).ok()?;
+    let archived = money::read_all_app_pages(b, &reads::ACCOUNTS_ARCHIVED).ok()?;
+    let mut total = 0;
+    for account in &accounts {
+        let args = Args::new()
+            .text("account", &account.id)
+            .int("days", MATCH_DAYS);
+        total += b
+            .run(&reads::MATCH_PROPOSAL_COUNT, &args)
+            .ok()?
+            .rows
+            .first()
+            .map_or(0, |count| count.0);
+    }
+    for account in accounts.iter().chain(&archived) {
+        total += b
             .run(
                 &reads::REVIEW_UNCATEGORISED_COUNT,
                 &Args::new().text("account", &account.id),
@@ -258,8 +269,7 @@ pub(super) fn review_count(b: &mut Build<'_>) -> Option<u64> {
             .first()
             .map_or(0, |count| count.0);
     }
-    let pairs = proposals(b).ok()?.len();
-    Some(u64::try_from(uncategorised).unwrap_or(0) + pairs as u64)
+    u64::try_from(total).ok()
 }
 
 #[derive(Default)]

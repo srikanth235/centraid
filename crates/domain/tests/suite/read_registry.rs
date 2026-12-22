@@ -1352,6 +1352,13 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
     assert_eq!(hands.rows[0].hand_id, hand);
     assert_eq!(hands.rows[0].hand_title, "Whole Foods");
     assert_eq!(hands.rows[0].currency, "USD");
+    let counted = reader
+        .run(
+            &apps::money::MATCH_PROPOSAL_COUNT,
+            &Args::new().text("account", &account).int("days", 5),
+        )
+        .expect("the proposals counted");
+    assert_eq!(counted.rows[0].0, 1);
 
     let mut candidates = Vec::new();
     let mut after = None;

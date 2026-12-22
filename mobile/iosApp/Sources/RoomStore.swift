@@ -42,6 +42,26 @@ private final class RoomDirectoryEnumerationStatus: @unchecked Sendable {
 }
 
 #if os(iOS)
+struct HealthWatchGate {
+    private var installing: Set<String>
+    private var passWanted = false
+
+    init(installing: Set<String> = []) {
+        self.installing = installing
+    }
+
+    mutating func heard(_ type: String, failed: Bool) -> Bool {
+        let first = installing.remove(type) != nil
+        guard !first, !failed, !passWanted else { return false }
+        passWanted = true
+        return true
+    }
+
+    mutating func readStarted() {
+        passWanted = false
+    }
+}
+
 private final class RoomFileWatch: NSObject, NSFilePresenter {
     let presentedItemOperationQueue: OperationQueue
     let presentedItemURL: URL?
@@ -175,6 +195,7 @@ final class RoomStore: ObservableObject {
     private weak var activeShareController: UIActivityViewController?
     #endif
     private var healthWatchQueries: [HKObserverQuery] = []
+    private var healthWatchGate = HealthWatchGate()
     private var filesWatchers: [String: RoomFileWatch] = [:]
     private var roomFilesWalks: [String: FileFollowWalk] = [:]
     private var fileTriggerScheduled = false
@@ -983,6 +1004,7 @@ final class RoomStore: ObservableObject {
         }
         switch effect.kind {
         case .storeRead(let read)?:
+            if read.system == "health" { healthWatchGate.readStarted() }
             let result: (Centraid_Core_V1_FollowGrant, String)
             if let nativeFollowReader {
                 result = await nativeFollowReader(read)
@@ -1117,11 +1139,14 @@ final class RoomStore: ObservableObject {
             healthWatchStore = store
             let types = Self.healthWatchTypes()
             guard !types.isEmpty else { return false }
+            healthWatchGate = HealthWatchGate(installing: Set(types.map(\.identifier)))
             for type in types {
+                let identifier = type.identifier
                 let query = HKObserverQuery(sampleType: type, predicate: nil) { [weak self] _, _, error in
-                    guard error == nil else { return }
+                    let failed = error != nil
                     Task { @MainActor in
-                        await self?.triggerFollow("health")
+                        guard let self, self.healthWatchGate.heard(identifier, failed: failed) else { return }
+                        if !(await self.triggerFollow("health")) { self.healthWatchGate.readStarted() }
                     }
                 }
                 store.execute(query)
@@ -1167,7 +1192,8 @@ final class RoomStore: ObservableObject {
         return quantities + categories + [HKObjectType.workoutType()]
     }
 
-    private func triggerFollow(_ system: String) async {
+    @discardableResult
+    private func triggerFollow(_ system: String) async -> Bool {
         var follow = Centraid_Core_V1_FollowRequest()
         follow.verb = .trigger
         follow.system = system
@@ -1178,13 +1204,15 @@ final class RoomStore: ObservableObject {
             if case .follow(let answer)? = response.kind, !answer.sentence.isEmpty {
                 followSentence = answer.sentence
             }
+            return true
         } catch let Core.Failure.refused(error) {
             errorSentence = error.sentence
         } catch let Core.Failure.poisoned(_, sentence) {
             errorSentence = sentence
         } catch {
-            return
+            return false
         }
+        return false
     }
 
     @discardableResult
@@ -1378,7 +1406,6 @@ final class RoomStore: ObservableObject {
             CNContactDatesKey as CNKeyDescriptor,
             CNContactImageDataAvailableKey as CNKeyDescriptor,
             CNContactThumbnailImageDataKey as CNKeyDescriptor,
-            CNContactImageDataKey as CNKeyDescriptor,
         ]
         let keysWithNotes = baseKeys + [CNContactNoteKey as CNKeyDescriptor]
 
@@ -1428,8 +1455,8 @@ final class RoomStore: ObservableObject {
         for contact in contacts {
             guard !Task.isCancelled else { return nil }
             let lists = listsByContactID[contact.identifier] ?? []
-            guard var record = Self.contactRecord(contact, lists: lists) else { continue }
-            if let avatar = Self.contactAvatarData(contact) {
+            var record = Self.contactRecord(contact, lists: lists)
+            if let avatar = Self.contactAvatarData(contact, in: store) {
                 let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
                 let begin = StageDoor.Begin(mediaType: mediaType)
                 if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
@@ -1451,15 +1478,14 @@ final class RoomStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
-    private nonisolated static func contactAvatarData(_ contact: CNContact) -> Data? {
+    private nonisolated static func contactAvatarData(_ contact: CNContact, in store: CNContactStore) -> Data? {
         guard contact.isKeyAvailable(CNContactImageDataAvailableKey), contact.imageDataAvailable else { return nil }
         if contact.isKeyAvailable(CNContactThumbnailImageDataKey), let thumb = contact.thumbnailImageData, !thumb.isEmpty {
             return thumb
         }
-        if contact.isKeyAvailable(CNContactImageDataKey), let full = contact.imageData, !full.isEmpty {
-            return full
-        }
-        return nil
+        let keys = [CNContactImageDataKey as CNKeyDescriptor]
+        let full = try? store.unifiedContact(withIdentifier: contact.identifier, keysToFetch: keys).imageData
+        return full?.isEmpty == false ? full : nil
     }
 
     private static func calendarSnapshot(askPermission: Bool, daysBack: Int, daysOn: Int) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
@@ -2435,14 +2461,13 @@ final class RoomStore: ObservableObject {
         return parts.joined(separator: ";")
     }
 
-    nonisolated static func contactRecord(_ contact: CNContact, lists: [String] = []) -> [String: Any]? {
+    nonisolated static func contactRecord(_ contact: CNContact, lists: [String] = []) -> [String: Any] {
         let points = contactPoints(contact)
         let displayName = CNContactFormatter.string(from: contact, style: .fullName)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let firstReachable = points.first { ($0["value"] as? String)?.isEmpty == false }?["value"] as? String
         let title = [displayName, contact.organizationName, firstReachable]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
-            .first
-        guard let title else { return nil }
+            .first ?? ""
 
         let prefix = contact.isKeyAvailable(CNContactNamePrefixKey) ? contact.namePrefix : ""
         let middle = contact.isKeyAvailable(CNContactMiddleNameKey) ? contact.middleName : ""
@@ -2488,6 +2513,9 @@ final class RoomStore: ObservableObject {
             ("department", department),
         ] {
             fields[key] = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NSNull() : value as Any
+        }
+        if contact.isKeyAvailable(CNContactImageDataAvailableKey), !contact.imageDataAvailable {
+            fields["avatar"] = NSNull()
         }
         if contact.isKeyAvailable(CNContactNoteKey) {
             let note = contact.note.trimmingCharacters(in: .whitespacesAndNewlines)

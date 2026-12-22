@@ -210,19 +210,21 @@ impl HandleState {
         })
     }
 
-    /// A commit wrote `table`: when the alert index may have moved, the set is read again and,
+    /// A commit wrote `tables`: when the alert index may have moved, the set is read again and,
     /// when it differs, pushed to the shell.
-    pub(crate) fn notify_changed(&self, table: &str) {
+    pub(crate) fn notify_changed(&self, tables: &[String]) {
         let Some(service) = self.notify.get() else {
             return;
         };
-        if matches!(
-            table,
-            "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
-        ) {
+        if tables.iter().any(|table| {
+            matches!(
+                table.as_str(),
+                "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
+            )
+        }) {
             self.widget_refresh(service);
         }
-        if !watches(table) {
+        if !tables.iter().any(|table| watches(table)) {
             return;
         }
         self.events().refresh_notifications();

@@ -812,6 +812,20 @@ pub const MATCH_PROPOSALS: Read<MatchProposalRow> = read(
     MatchProposalRow::of,
 );
 
+pub const MATCH_PROPOSAL_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "money.match_proposal_count",
+        shape: Shape::Aggregate,
+        sql: centraid_vault::commands::txn::PROPOSAL_HAND_COUNT,
+        params: MATCH_PROPOSAL_PARAMS,
+        reads: &["txn", "txn_match_dismissal"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
 /// Candidate statement lines for one selected hand line, loaded as pages on demand.
 pub const MATCH_CANDIDATES: Read<MatchCandidate> = read(
     ReadDecl {
@@ -1892,6 +1906,7 @@ pub const READS: &[ReadDecl] = &[
     RULE_BY_ID.decl,
     CHECKPOINTS.decl,
     MATCH_PROPOSALS.decl,
+    MATCH_PROPOSAL_COUNT.decl,
     RECURRING_OBSERVATIONS.decl,
     MATCH_DISMISSALS.decl,
     LINKED.decl,

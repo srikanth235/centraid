@@ -363,6 +363,8 @@ internal object FollowReaders {
             if (staged != null) {
                 fields.put("avatar", staged.first)
                 fields.put("avatar_size", staged.second)
+            } else {
+                fields.remove("avatar")
             }
         }
         return built.snapshot.toString()
@@ -584,9 +586,8 @@ internal object FollowReaders {
             values.put("form", if (organizationForm) "org" else "person")
             if (values.optString("title").isBlank()) {
                 val name = listOfNotNull(given, family).joinToString(" ")
-                values.put("title", name.ifBlank { organization.orEmpty() })
+                values.put("title", name.ifBlank { organization ?: firstReachable(points) })
             }
-            check(values.optString("title").isNotBlank()) { "a Contacts record has no usable name" }
         }
         val records = JSONArray().also { out -> contacts.values.forEach(out::put) }
         val snapshot = JSONObject()
@@ -594,6 +595,15 @@ internal object FollowReaders {
             .put("records", records)
             .put("complete", true)
         return ContactsBuild(snapshot, contacts, photoRefs)
+    }
+
+    private fun firstReachable(points: JSONArray): String {
+        val reachable = (0 until points.length()).map(points::getJSONObject)
+            .filter { it.getString("value").isNotBlank() }
+        val best = reachable.firstOrNull { it.getString("kind") == "phone" }
+            ?: reachable.firstOrNull { it.getString("kind") == "email" }
+            ?: reachable.firstOrNull()
+        return best?.getString("value").orEmpty()
     }
 
     private suspend fun stageContactAvatar(
@@ -742,6 +752,11 @@ internal object FollowReaders {
                 val instancesByEvent = if (masters.any { !it.rule.isNullOrBlank() }) {
                     calendarInstances(query, calendarId, start, end)
                 } else null
+                val reminders = calendarReminders(query, masters.filter { it.hasAlarm }.map { it.eventId })
+                val attendees = calendarAttendees(
+                    query,
+                    masters.filter { it.hasAttendeeData }.associate { it.eventId to it.organizer },
+                )
                 val records = JSONArray()
                 for (row in masters) {
                     val endsMs = calendarEventEnd(row.startsMs, row.providerEndMs, row.duration)
@@ -770,13 +785,9 @@ internal object FollowReaders {
                         .put("availability", availability)
                         .put("status", status)
                         .put("conference_url", conferenceUrl.jsonValue())
-                    if (row.hasAlarm) {
-                        fields.put("reminders", calendarReminders(query, row.eventId))
-                    } else {
-                        fields.put("reminders", JSONArray())
-                    }
+                    fields.put("reminders", JSONArray().apply { reminders[row.eventId]?.forEach(::put) })
                     if (row.hasAttendeeData) {
-                        fields.put("attendees", calendarAttendees(query, row.eventId, row.organizer))
+                        fields.put("attendees", attendees[row.eventId] ?: JSONArray())
                     }
                     if (!row.rule.isNullOrBlank() && instancesByEvent != null) {
                         val exceptions = buildList {
@@ -880,62 +891,79 @@ internal object FollowReaders {
             .put("moved", moved)
     }
 
-    private fun calendarReminders(query: PhoneStoreQuery, eventId: Long): JSONArray {
-        val minutes = sortedSetOf<Int>()
-        readQuery(
+    private fun calendarReminders(query: PhoneStoreQuery, eventIds: List<Long>): Map<Long, Set<Int>> {
+        val minutes = mutableMapOf<Long, java.util.SortedSet<Int>>()
+        forEachEventRow(
             query,
             CalendarContract.Reminders.CONTENT_URI,
-            arrayOf(CalendarContract.Reminders.MINUTES),
-            "${CalendarContract.Reminders.EVENT_ID} = ?",
-            arrayOf(eventId.toString()),
-            null,
-        ).use { reminders ->
-            while (reminders.moveToNext()) {
-                val min = reminders.getInt(0)
-                if (min in 0..MAX_REMINDER_OFFSET_MIN) {
-                    minutes += min
-                }
+            arrayOf(CalendarContract.Reminders.EVENT_ID, CalendarContract.Reminders.MINUTES),
+            CalendarContract.Reminders.EVENT_ID,
+            eventIds,
+        ) { reminder ->
+            val min = reminder.getInt(1)
+            if (min in 0..MAX_REMINDER_OFFSET_MIN) {
+                minutes.getOrPut(reminder.getLong(0)) { sortedSetOf() } += min
             }
         }
-        return JSONArray().apply { minutes.forEach(::put) }
+        return minutes
     }
 
-    private fun calendarAttendees(query: PhoneStoreQuery, eventId: Long, organizerEmail: String?): JSONArray {
-        val guests = JSONArray()
-        var organizerSeen = false
-        readQuery(
+    private fun calendarAttendees(query: PhoneStoreQuery, organizers: Map<Long, String?>): Map<Long, JSONArray> {
+        val guests = mutableMapOf<Long, JSONArray>()
+        val organizerSeen = mutableSetOf<Long>()
+        forEachEventRow(
             query,
             CalendarContract.Attendees.CONTENT_URI,
             arrayOf(
+                CalendarContract.Attendees.EVENT_ID,
                 CalendarContract.Attendees.ATTENDEE_NAME,
                 CalendarContract.Attendees.ATTENDEE_EMAIL,
                 CalendarContract.Attendees.ATTENDEE_STATUS,
                 CalendarContract.Attendees.ATTENDEE_RELATIONSHIP,
                 CalendarContract.Attendees.ATTENDEE_TYPE,
             ),
-            "${CalendarContract.Attendees.EVENT_ID} = ?",
-            arrayOf(eventId.toString()),
-            null,
-        ).use { attendees ->
-            while (attendees.moveToNext()) {
-                val email = attendees.string(1)?.trim().orEmpty()
-                if (email.isEmpty()) continue
-                val role = if (attendees.isNull(4)) "required" else attendeeRole(attendees.getInt(4))
-                val guest = JSONObject()
-                    .put("email", email)
-                    .put("state", attendeeState(attendees.getInt(2)))
-                    .put("role", role)
-                attendees.string(0)?.takeIf(String::isNotBlank)?.let { guest.put("name", it) }
-                val organizes = attendees.getInt(3) == CalendarContract.Attendees.RELATIONSHIP_ORGANIZER ||
-                    email.equals(organizerEmail?.trim(), ignoreCase = true)
-                if (organizes && !organizerSeen) {
-                    organizerSeen = true
-                    guest.put("organizer", true)
-                }
-                guests.put(guest)
+            CalendarContract.Attendees.EVENT_ID,
+            organizers.keys.toList(),
+        ) { attendee ->
+            val eventId = attendee.getLong(0)
+            val email = attendee.string(2)?.trim().orEmpty()
+            if (email.isEmpty()) return@forEachEventRow
+            val role = if (attendee.isNull(5)) "required" else attendeeRole(attendee.getInt(5))
+            val guest = JSONObject()
+                .put("email", email)
+                .put("state", attendeeState(attendee.getInt(3)))
+                .put("role", role)
+            attendee.string(1)?.takeIf(String::isNotBlank)?.let { guest.put("name", it) }
+            val organizes = attendee.getInt(4) == CalendarContract.Attendees.RELATIONSHIP_ORGANIZER ||
+                email.equals(organizers[eventId]?.trim(), ignoreCase = true)
+            if (organizes && organizerSeen.add(eventId)) {
+                guest.put("organizer", true)
             }
+            guests.getOrPut(eventId) { JSONArray() }.put(guest)
         }
         return guests
+    }
+
+    private fun forEachEventRow(
+        query: PhoneStoreQuery,
+        uri: android.net.Uri,
+        projection: Array<String>,
+        eventColumn: String,
+        eventIds: List<Long>,
+        row: (Cursor) -> Unit,
+    ) {
+        for (chunk in eventIds.chunked(EVENT_IDS_PER_QUERY)) {
+            readQuery(
+                query,
+                uri,
+                projection,
+                "$eventColumn IN (${chunk.joinToString { "?" }})",
+                chunk.map(Long::toString).toTypedArray(),
+                null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) row(cursor)
+            }
+        }
     }
 
     private fun attendeeRole(type: Int): String = when (type) {
@@ -1297,6 +1325,7 @@ internal object FollowReaders {
     private val PDF_CREATION_DATE_REGEX = Regex("""/CreationDate\s*\(D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?([^)]*)\)""")
     private const val MAX_REMINDER_OFFSET_MIN = 525_600
     private const val MAX_AVATAR_BYTES = 8 * 1024 * 1024
+    private const val EVENT_IDS_PER_QUERY = 500
     private const val MAX_FOLLOW_FILES_PER_PAGE = 64
     private const val MAX_FOLLOW_FILE_PAGE_BYTES = 448L * 1024L * 1024L
 }

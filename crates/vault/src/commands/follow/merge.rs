@@ -98,11 +98,9 @@ pub(crate) fn current(
 ) -> Result<Map<String, Json>> {
     let mut out = Map::new();
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let title: String = connection.query_row(
-        "SELECT title FROM entity WHERE id = ?1",
-        [id_bytes.as_slice()],
-        |row| row.get(0),
-    )?;
+    let title: String = connection
+        .prepare_cached("SELECT title FROM entity WHERE id = ?1")?
+        .query_row([id_bytes.as_slice()], |row| row.get(0))?;
     out.insert("title".to_owned(), Json::String(title));
     for child in map.children {
         out.insert(child.name.to_owned(), (child.read)(connection, id)?);
@@ -117,13 +115,13 @@ pub(crate) fn current(
         .map(|field| crate::log::quoted(field))
         .collect::<Vec<_>>()
         .join(", ");
-    connection.query_row(
-        &format!(
-            "SELECT {columns} FROM {} WHERE id = ?1",
-            crate::log::quoted(host)
-        ),
-        [id_bytes.as_slice()],
-        |row| {
+    let select = format!(
+        "SELECT {columns} FROM {} WHERE id = ?1",
+        crate::log::quoted(host)
+    );
+    connection
+        .prepare_cached(&select)?
+        .query_row([id_bytes.as_slice()], |row| {
             for (index, field) in map.fields.iter().enumerate() {
                 let value = match row.get_ref(index)? {
                     rusqlite::types::ValueRef::Null => Json::Null,
@@ -155,8 +153,7 @@ pub(crate) fn current(
                 out.insert((*field).to_owned(), value);
             }
             Ok(())
-        },
-    )?;
+        })?;
     Ok(out)
 }
 
@@ -516,9 +513,11 @@ fn statement_at(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Json
 fn source_of(connection: &Connection, origin: &str, record: &Record) -> Result<Option<SourceRow>> {
     let origin_bytes = crate::id::parse_id_bytes(origin)?;
     Ok(connection
-        .query_row(
+        .prepare_cached(
             "SELECT id, entity_id, stated, stated_shape, gone_at FROM source
               WHERE origin_id = ?1 AND external_id = ?2 AND ifnull(device_id, '') = ?3",
+        )?
+        .query_row(
             rusqlite::params![
                 origin_bytes.as_slice(),
                 record.external_id,

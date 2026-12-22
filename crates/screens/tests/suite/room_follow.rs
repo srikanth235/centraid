@@ -642,6 +642,82 @@ fn triggers_during_a_pass_queue_exactly_one_more_and_a_stale_answer_changes_noth
     assert!(shell.pump().is_empty());
 }
 
+fn blocked(shell: &Shell<'_>) -> i32 {
+    shell
+        .verb(wire::FollowVerb::Status, "contacts")
+        .status
+        .unwrap()
+        .blocked
+}
+
+#[test]
+fn a_failed_read_is_said_and_the_next_trigger_reads_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let failing = shell.pump().remove(0);
+    let done = shell.answer(
+        &failing,
+        wire::FollowGrant::Unavailable,
+        serde_json::Value::Null,
+    );
+    assert_eq!(done.asked, 0, "nothing retries on its own");
+    assert!(shell.pump().is_empty());
+    assert_eq!(blocked(&shell), wire::FollowGrant::Unavailable as i32);
+
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let again = shell.pump().remove(0);
+    shell.answer(
+        &again,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Grace Hopper"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(blocked(&shell), wire::FollowGrant::Unspecified as i32);
+}
+
+#[test]
+fn a_change_that_arrives_during_a_failing_read_is_read_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let failing = shell.pump().remove(0);
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let done = shell.answer(
+        &failing,
+        wire::FollowGrant::Unavailable,
+        serde_json::Value::Null,
+    );
+    assert_eq!(done.asked, 1);
+    assert_eq!(shell.pump().len(), 1);
+}
+
+#[test]
+fn one_pass_draws_the_open_room_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let ask = shell.pump().remove(0);
+    shell.answer(
+        &ask,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Grace Hopper"), ("c3", "Ada Lovelace")]),
+    );
+    let mut drawn = 0;
+    while let Some(event) = handle.next_event(Duration::ZERO).unwrap() {
+        drawn += u32::from(matches!(event.kind, Some(wire::event::Kind::Room(_))));
+    }
+    assert_eq!(drawn, 1);
+}
+
 #[test]
 fn a_shell_that_never_answers_is_asked_again_on_the_next_trigger_after_the_queued_one() {
     let dir = tempfile::tempdir().unwrap();

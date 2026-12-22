@@ -155,7 +155,7 @@ fn refused(detail: impl Into<String>) -> CoreError {
 fn is_blocking(grant: wire::FollowGrant) -> bool {
     matches!(
         grant,
-        wire::FollowGrant::Refused | wire::FollowGrant::Restricted | wire::FollowGrant::Unavailable
+        wire::FollowGrant::Refused | wire::FollowGrant::Restricted
     )
 }
 
@@ -1099,9 +1099,11 @@ impl crate::handle::HandleState {
                     inner.files_plans.clear();
                 }
             }
-            blocked if is_blocking(blocked) => {
+            blocked if is_blocking(blocked) || blocked == wire::FollowGrant::Unavailable => {
                 let mut inner = self.follower.lock();
-                inner.queued.remove(&store);
+                if is_blocking(blocked) {
+                    inner.queued.remove(&store);
+                }
                 inner.reports.entry(store).or_default().blocked = Some(blocked);
                 if store == Store::Files {
                     inner.files_pending.remove(&request.ask_id);
@@ -1506,6 +1508,11 @@ impl crate::handle::HandleState {
                 response.declined = true;
                 response.sentence = outcome.reason.unwrap_or_default();
                 break;
+            }
+            if store == Store::Contacts {
+                let left_out = outcome.output.get("refused").and_then(Value::as_u64);
+                count =
+                    count.saturating_sub(u32::try_from(left_out.unwrap_or(0)).unwrap_or(u32::MAX));
             }
             doubted += u32::try_from(
                 outcome

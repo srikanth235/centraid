@@ -653,6 +653,21 @@ final class RoomStoreTests: XCTestCase {
         }
     }
 
+    func testContactWithNothingToCallItIsStillSentAndSaysItHasNoPhoto() throws {
+        let record = RoomStore.contactRecord(CNMutableContact())
+        let fields = try XCTUnwrap(record["fields"] as? [String: Any])
+        XCTAssertEqual(fields["title"] as? String, "")
+        XCTAssertTrue(fields["avatar"] is NSNull)
+    }
+
+    func testHealthWatchAsksNothingOnInstallAndOncePerBurst() {
+        var gate = HealthWatchGate(installing: ["steps", "heart"])
+        XCTAssertEqual(["steps", "heart"].filter { gate.heard($0, failed: false) }.count, 0)
+        XCTAssertEqual((0..<24).filter { _ in gate.heard("steps", failed: false) }.count, 1)
+        gate.readStarted()
+        XCTAssertEqual((0..<24).filter { _ in gate.heard("heart", failed: false) }.count, 1)
+    }
+
     func testCalendarOccurrenceIdentityUsesOriginalOccurrenceDate() throws {
         let formatter = ISO8601DateFormatter()
         let monday = try XCTUnwrap(formatter.date(from: "2026-11-02T09:00:00Z"))
