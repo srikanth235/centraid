@@ -435,7 +435,7 @@ fn vault_run(
         kv_cache_dir: None,
     };
     let model = LlamaLoader::for_evaluation(Config::default()).load(&paths)?;
-    let report = evaluate_with_model(&inputs, &gold, &model).map_err(anyhow::Error::msg)?;
+    let report = evaluate_with_model(&inputs, &gold, model.as_ref()).map_err(anyhow::Error::msg)?;
     let json = serde_json::to_string_pretty(&report)?;
     if let Some(out) = out_path {
         fs::write(out, &json)?;
