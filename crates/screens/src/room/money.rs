@@ -926,7 +926,7 @@ fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
             sel,
             &format!("row/{id}/menu/select"),
             &words::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ),
         trash,
     ];

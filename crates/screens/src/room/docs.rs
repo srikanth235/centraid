@@ -431,7 +431,7 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
             sel,
             &format!("{prefix}/{id}/menu/select"),
             &words::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ),
         trash,
     ];
