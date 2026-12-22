@@ -139,6 +139,8 @@
           "boards": [
             {"name": "Calendar", "title": "1 · Calendar (Day view)"},
             {"name": "CalendarMonth", "title": "1 · Calendar (Month view)"},
+            {"name": "CalendarViewMenu", "title": "1 \u00b7 Calendar, the view menu"},
+            {"name": "CalendarMonthAway", "title": "1 \u00b7 Calendar, away from today"},
             {"name": "CalendarQuickAdd", "title": "1 · Add an event by typing"},
             {"name": "CalendarQuickAddChoose", "title": "1 · Add by typing, the date is not clear"},
             {"name": "Main", "title": "2 · Reminders home"},

@@ -1598,13 +1598,13 @@ reach = "manual: no screen: a design sheet, part or system surface"
 reach = "manual: no screen: a design sheet, part or system surface"
 
 [BackupOptions]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [PairDeviceMismatch]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [PairSetupGuide]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [CourtyardSheetDone]
 reach = "manual: the board is ahead of the app"
@@ -1658,4 +1658,10 @@ reach = "manual: the board is ahead of the app"
 reach = "manual: the board is ahead of the app"
 
 [VaultSettingUpLong]
+reach = "manual: the board is ahead of the app"
+
+[CalendarViewMenu]
+reach = "manual: the board is ahead of the app"
+
+[CalendarMonthAway]
 reach = "manual: the board is ahead of the app"
