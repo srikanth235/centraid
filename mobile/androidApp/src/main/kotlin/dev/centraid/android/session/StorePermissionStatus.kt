@@ -34,5 +34,10 @@ internal fun existingStoreGrant(context: Context, system: String): FollowGrant =
     else -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
 }
 
+/** The stores allowed now. Android cannot tell a refusal from a permission never asked for, so neither is named. */
+internal fun allowedStores(grantOf: (String) -> FollowGrant): Map<String, FollowGrant> =
+    listOf("contacts", "calendar", "camera_roll").associateWith(grantOf)
+        .filterValues { it == FollowGrant.FOLLOW_GRANT_GRANTED || it == FollowGrant.FOLLOW_GRANT_LIMITED }
+
 private fun Context.has(permission: String): Boolean =
     checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

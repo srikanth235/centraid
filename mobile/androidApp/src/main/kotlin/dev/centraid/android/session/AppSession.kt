@@ -185,6 +185,7 @@ internal object AppSession {
         private suspend fun comeBack(withRooms: Boolean) {
             effects.resetThumbnails(true)
             effects.shareReturned()
+            effects.observeStoreAccess()
             if (withRooms) rooms.foreground()
             AppSession.environment(context, screens)
             AppSession.drainShareInbox(context, rooms)

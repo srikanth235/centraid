@@ -291,6 +291,18 @@ internal class ShellEffects(
 
     fun forgetRollScan() = rollScan.forget()
 
+    suspend fun observeStoreAccess() {
+        val access = allowedStores { existingStoreGrant(context, it) }.toMutableMap()
+        if (!HealthFollowReader.granted(context).isNullOrEmpty()) access["health"] = FollowGrant.FOLLOW_GRANT_GRANTED
+        if (access.isEmpty()) return
+        core.call(centraid.core.v1.Envelope(
+            request = centraid.core.v1.Request(follow = FollowRequest(
+                verb = FollowVerb.FOLLOW_VERB_OBSERVE_ACCESS,
+                access = access,
+            )),
+        ))
+    }
+
     private suspend fun triggerFollow(system: String) {
         core.call(centraid.core.v1.Envelope(
             request = centraid.core.v1.Request(follow = FollowRequest(

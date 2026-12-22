@@ -116,6 +116,8 @@ struct Inner {
     current: BTreeMap<Store, u64>,
     queued: BTreeSet<Store>,
     watching: BTreeSet<Store>,
+    /// Stores whose access the member was sent to Settings to allow.
+    sent_to_settings: BTreeSet<Store>,
     reports: BTreeMap<Store, Report>,
     files_plans: BTreeMap<String, FilesPlan>,
     files_pending: BTreeMap<u64, PendingFilesRead>,
@@ -132,6 +134,7 @@ impl Default for Follower {
             current: BTreeMap::new(),
             queued: BTreeSet::new(),
             watching: BTreeSet::new(),
+            sent_to_settings: BTreeSet::new(),
             reports: BTreeMap::new(),
             files_plans: BTreeMap::new(),
             files_pending: BTreeMap::new(),
@@ -973,7 +976,11 @@ impl crate::handle::HandleState {
                 self.observe_access(&access)
             }
             wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?, true),
-            wire::FollowVerb::Settle => self.follow_enrol(store(&request.system)?, false),
+            wire::FollowVerb::Settle => {
+                let store = store(&request.system)?;
+                self.follower.lock().sent_to_settings.insert(store);
+                self.follow_enrol(store, false)
+            }
             wire::FollowVerb::Trigger => {
                 let stores: Vec<Store> = if request.system.is_empty() {
                     Store::ALL.to_vec()
@@ -1037,9 +1044,16 @@ impl crate::handle::HandleState {
         use wire::FollowGrant as Grant;
         let mut changed = false;
         let mut resume = Vec::new();
+        let mut enrol = Vec::new();
         {
             let mut inner = self.follower.lock();
             for &(store, grant) in access {
+                if matches!(grant, Grant::Granted | Grant::Limited)
+                    && inner.sent_to_settings.remove(&store)
+                {
+                    enrol.push(store);
+                    continue;
+                }
                 let previous = inner.reports.get(&store).and_then(|report| report.blocked);
                 let blocked = match grant {
                     Grant::Refused | Grant::Restricted => Some(grant),
@@ -1066,7 +1080,11 @@ impl crate::handle::HandleState {
         if changed {
             self.follow_changed();
         }
-        self.follow_trigger(&resume)
+        let mut answer = self.follow_trigger(&resume)?;
+        for store in enrol {
+            answer.asked += self.follow_enrol(store, false)?.asked;
+        }
+        Ok(answer)
     }
 
     fn follow_enrol(&self, store: Store, ask_permission: bool) -> Result<wire::FollowResponse> {
@@ -1176,6 +1194,7 @@ impl crate::handle::HandleState {
                 }
             }
             granted => {
+                self.follower.lock().sent_to_settings.remove(&store);
                 self.follow_set_habit(store, true);
                 if !matches!(store, Store::Files | Store::CameraRoll) {
                     self.follow_watch(store, true);
@@ -1644,6 +1663,7 @@ impl crate::handle::HandleState {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
+        self.follower.lock().sent_to_settings.remove(&store);
         let reader = self.reader_for_follow()?;
         let origins = reader
             .run(

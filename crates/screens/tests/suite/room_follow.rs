@@ -440,6 +440,40 @@ fn current_phone_access_restores_settings_without_enrolling_or_prompting() {
 }
 
 #[test]
+fn access_allowed_in_settings_connects_when_the_member_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.verb(wire::FollowVerb::Settle, "contacts");
+    let early = shell.pump();
+    assert_eq!(early.len(), 1);
+    shell.answer(
+        &early[0],
+        wire::FollowGrant::Refused,
+        serde_json::Value::Null,
+    );
+    assert!(open_text(&handle, "people").contains("#first/people/settings"));
+
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
+        1
+    );
+    let read = shell.pump();
+    assert_eq!(read.len(), 1);
+    assert!(!read_of(&read[0]).ask_permission);
+    shell.answer(
+        &read[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Grace Hopper")]),
+    );
+    assert!(open_text(&handle, "people").contains("Grace Hopper"));
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
+        0
+    );
+}
+
+#[test]
 fn revoking_during_a_read_rejects_the_old_answer_and_regrant_resumes_once() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
