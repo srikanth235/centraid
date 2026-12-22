@@ -498,6 +498,39 @@ pub const READING_BY_ID: Read<ReadingDetail> = read(
     ReadingDetail::of,
 );
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrashedReading {
+    pub metric: String,
+    pub value: f64,
+    pub value2: Option<f64>,
+    pub unit: String,
+}
+
+pub const TRASHED_READING: Read<TrashedReading> = read(
+    ReadDecl {
+        name: "health.trashed_reading",
+        shape: Shape::ByKey,
+        sql: "SELECT reading.metric, reading.value, reading.value2, health_metric.unit \
+              FROM reading \
+              JOIN entity ON entity.id = reading.id \
+              JOIN health_metric ON health_metric.code = reading.metric \
+              WHERE reading.id = :id AND +entity.deleted_at IS NOT NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["reading", "health_metric"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(TrashedReading {
+            metric: row.get("metric")?,
+            value: row.get("value")?,
+            value2: row.get("value2")?,
+            unit: row.get("unit")?,
+        })
+    },
+);
+
 pub const WORKOUT_KINDS: Read<WorkoutKindRow> = read(
     ReadDecl {
         name: "health.workout_kinds",
@@ -621,6 +654,7 @@ pub const READS: &[ReadDecl] = &[
     LATEST_READING.decl,
     READING_MEAN.decl,
     READING_BY_ID.decl,
+    TRASHED_READING.decl,
     WORKOUT_KINDS.decl,
     WORKOUT_COUNT_BY_TYPE.decl,
     TRASH.decl,

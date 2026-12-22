@@ -8,9 +8,9 @@
 //! `{"match", "text", "min", "max", "account"}`, the keys a rule does not use
 //! left out.
 //!
-//! All matching rules apply, ordered by `(specificity, position, id)` ascending;
-//! the last one to set the category wins, so the most specific rule decides and
-//! a tie goes to the later position. Specificity is the kind's weight (three for
+//! All matching rules apply in reverse [`Rule::by_priority`] order; the last one
+//! to set the category wins, so the most specific rule decides and a tie goes to
+//! the earlier position. Specificity is the kind's weight (three for
 //! `is`, two for `matches`, one for `contains`) plus one for each of the lower
 //! bound, the upper bound and the account that is set.
 //!
@@ -113,6 +113,16 @@ impl Rule {
             + i64::from(self.account.is_some())
     }
 
+    /// The deciding rule sorts first: the most specific, then the earlier position.
+    #[must_use]
+    pub fn by_priority(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .specificity()
+            .cmp(&self.specificity())
+            .then(self.position.total_cmp(&other.position))
+            .then_with(|| self.id.cmp(&other.id))
+    }
+
     /// Does this rule match a line? `normalised` is the line's description after
     /// [`normalise`]; `magnitude` is its amount without the sign.
     #[must_use]
@@ -211,12 +221,7 @@ pub fn load_for_scope(connection: &rusqlite::Connection, scope: &str) -> Result<
         )?
         .query_map([scope], from_row)?
         .collect::<rusqlite::Result<_>>()?;
-    rules.sort_by(|a, b| {
-        a.specificity()
-            .cmp(&b.specificity())
-            .then(a.position.total_cmp(&b.position))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    rules.sort_by(|a, b| b.by_priority(a));
     Ok(rules)
 }
 

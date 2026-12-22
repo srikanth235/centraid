@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
-use centraid_domain::apps::{chat as reads, entity as entity_reads};
+use centraid_domain::apps::{chat as reads, entity as entity_reads, shared as shared_reads};
 use centraid_domain::read::Args;
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -12,7 +12,7 @@ use super::chat_stored::{self, Parts};
 use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::{Frame, room};
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
@@ -25,6 +25,9 @@ const SETTINGS: &str = "chat/settings";
 const DELETE_ALL: &str = "chat/threads/delete-all";
 const REMOVE_MODEL: &str = "chat/settings/remove-model";
 pub const CONCEPTS: &str = "chat/concepts";
+pub const TRASH: &str = "chat/trash";
+const TRASH_EMPTY: &str = "chat/trash/empty";
+const TRASH_PURGE: &str = "chat/trash/purge/";
 
 const EN: Locale = Locale::En;
 const THREAD_TITLE_MAX_CHARS: usize = 60;
@@ -38,7 +41,12 @@ pub fn registry() -> Registry {
         .exact(REMOVE_MODEL, || Box::new(RemoveModelConfirm::default()))
         .exact(CONCEPTS, || Box::new(ConceptsRoom))
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
+        .exact(TRASH, || Box::new(ChatTrash::default()))
+        .exact(TRASH_EMPTY, || Box::new(EmptyChatTrashConfirm))
         .with(Box::new(|key| {
+            if let Some(id) = key.strip_prefix(TRASH_PURGE) {
+                return Some(Box::new(PurgeChatConfirm { id: id.to_owned() }));
+            }
             if let Some(id) = key
                 .strip_prefix(THREADS_FROM)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
@@ -75,7 +83,10 @@ pub fn registry() -> Registry {
             }
             if let Some(thread_id) = key.strip_prefix("chat/")
                 && !thread_id.is_empty()
-                && !matches!(thread_id, "threads" | "clear" | "concepts" | "settings")
+                && !matches!(
+                    thread_id,
+                    "threads" | "clear" | "concepts" | "settings" | "trash"
+                )
                 && !thread_id.contains('/')
             {
                 return Some(Box::new(ThreadDetailRoom {
@@ -791,32 +802,240 @@ impl RoomScreen for ChatSettingsRoom {
             );
             blocks_out.push(blocks::quiet(&words::model_note(EN)));
         }
+        let trashed = match b.run(&reads::TRASH_COUNT, &Args::new()) {
+            Ok(page) => page.rows.first().copied().unwrap_or_default(),
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, SETTINGS)
+                    .title(&words::settings_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut trash = blocks::row(
+            &mut b.sel,
+            "settings/trash",
+            &shared::trash_entry(EN),
+            Handler::Open(TRASH.to_owned()),
+        );
+        if trashed > 0 {
+            trash = trash.trailing(&trashed.to_string(), wire::RoomTone::Neutral);
+        }
+        let mut chats = vec![trash.chevron().into_block()];
         let any_chat = b
             .run(&reads::THREADS, &Args::new())
             .is_ok_and(|page| !page.rows.is_empty());
         if any_chat {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "settings/chats", &words::chats_section(EN))
-                    .blocks([blocks::row(
-                        &mut b.sel,
-                        "settings/delete-all",
-                        &words::delete_all_chats(EN),
-                        Handler::Open(DELETE_ALL.to_owned()),
-                    )
-                    .destructive()
-                    .into_block()])
-                    .into_block(),
+            chats.push(
+                blocks::row(
+                    &mut b.sel,
+                    "settings/delete-all",
+                    &words::delete_all_chats(EN),
+                    Handler::Open(DELETE_ALL.to_owned()),
+                )
+                .destructive()
+                .into_block(),
             );
-            blocks_out.push(blocks::quiet(&words::chats_note(EN)));
         }
-        if blocks_out.is_empty() {
-            blocks_out.push(blocks::quiet(&words::settings_empty(EN)));
-        }
+        blocks_out.push(
+            blocks::section(&mut b.sel, "settings/chats", &words::chats_section(EN))
+                .blocks(chats)
+                .into_block(),
+        );
+        blocks_out.push(blocks::quiet(&words::chats_note(EN)));
         room(wire::RoomKind::PushedPage, SETTINGS)
             .title(&words::settings_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()
+    }
+}
+
+struct ChatTrash {
+    loaded: usize,
+}
+
+impl Default for ChatTrash {
+    fn default() -> Self {
+        Self { loaded: 50 }
+    }
+}
+
+impl RoomScreen for ChatTrash {
+    fn key(&self) -> String {
+        TRASH.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let answer = match b.pages(
+            &shared_reads::TRASH,
+            &Args::new(),
+            self.loaded,
+            LastPage::Trim,
+        ) {
+            Ok(answer) => answer,
+            Err(err) => {
+                return room(wire::RoomKind::PushedPage, TRASH)
+                    .title(&shared::trash_title(EN))
+                    .back_from(b, &words::settings_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut content = Vec::new();
+        if answer.rows.is_empty() {
+            content.push(blocks::empty(
+                blocks::glyph("Trash", ""),
+                &shared::trash_empty_headline(EN),
+                &shared::trash_empty_state_body(EN),
+                None,
+            ));
+        } else {
+            let rows: Vec<_> = answer
+                .rows
+                .iter()
+                .map(|row| {
+                    let title = if row.title.is_empty() {
+                        shared::trash_untitled(EN)
+                    } else {
+                        row.title.clone()
+                    };
+                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
+                    let mut drawn = blocks::trash_row(
+                        &mut b.sel,
+                        &format!("trash/{}", row.id),
+                        &title,
+                        &meta,
+                        Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
+                        Handler::Open(format!("{TRASH_PURGE}{}", row.id)),
+                    );
+                    drawn.mark = Some(blocks::glyph_mark("MessageCircle", ""));
+                    drawn
+                })
+                .collect();
+            let empty_button = blocks::destructive(
+                &mut b.sel,
+                "trash/empty",
+                &shared::trash_empty_action(EN),
+                "Trash",
+                Handler::Open(TRASH_EMPTY.to_owned()),
+            );
+            let mut trash =
+                blocks::trash(blocks::glyph("MessageCircle", ""), rows, Some(empty_button));
+            if answer.next.is_some() {
+                trash.next_page_selector_id = b
+                    .sel
+                    .on("trash/more", Handler::NextPage("trash".to_owned()));
+            }
+            content.push(blocks::trash_block(trash));
+        }
+        room(wire::RoomKind::PushedPage, TRASH)
+            .title(&shared::trash_title(EN))
+            .back_from(b, &words::settings_title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+        }
+        Outcome::default()
+    }
+}
+
+struct PurgeChatConfirm {
+    id: String,
+}
+
+impl RoomScreen for PurgeChatConfirm {
+    fn key(&self) -> String {
+        format!("{TRASH_PURGE}{}", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let title = fill(
+            &shared::trash_purge_title(EN),
+            &[("noun", &shared::trash_noun_chat(EN))],
+        );
+        let body = format!(
+            "{} {}",
+            shared::trash_purge_lead(EN),
+            shared::trash_cannot_undo(EN)
+        );
+        let block = blocks::confirm(
+            &mut b.sel,
+            Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &title,
+                body: &body,
+                warning: "",
+                confirm_label: &shared::trash_purge(EN),
+                confirm: Handler::Tag("confirm".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .ready(vec![block])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "confirm" {
+            return Outcome::default();
+        }
+        pop_after(e, &Act::new("entity.purge", json!({ "id": self.id })))
+    }
+}
+
+struct EmptyChatTrashConfirm;
+
+impl RoomScreen for EmptyChatTrashConfirm {
+    fn key(&self) -> String {
+        TRASH_EMPTY.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let block = blocks::confirm(
+            &mut b.sel,
+            Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &shared::trash_empty_title(EN),
+                body: &shared::trash_empty_body(EN),
+                warning: "",
+                confirm_label: &shared::trash_empty_action(EN),
+                confirm: Handler::Tag("confirm".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, TRASH_EMPTY)
+            .title(&shared::trash_empty_title(EN))
+            .ready(vec![block])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "confirm" {
+            return Outcome::default();
+        }
+        pop_after(
+            e,
+            &Act::new("entity.empty_trash", json!({ "kinds": ["thread"] })),
+        )
+    }
+}
+
+fn pop_after(e: &mut Event<'_>, act: &Act) -> Outcome {
+    match e.door.act(act) {
+        Ok(done) => {
+            let mut out = Outcome::done(&done.sentence, false);
+            out.nav = super::screen::Nav::Pop;
+            out
+        }
+        Err(refused) => Outcome::refuse(&refused.0),
     }
 }
 

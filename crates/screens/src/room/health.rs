@@ -4224,13 +4224,36 @@ impl RoomScreen for HealthTrash {
                 None,
             )]
         } else {
+            let units = member_units(b.door);
             let rows: Vec<wire::RoomTrashRow> = page
                 .rows
                 .iter()
                 .map(|item| {
-                    let named = (item.kind == "workout")
-                        .then(|| name_of(b.door, &item.id))
+                    let reading = (item.kind == "reading")
+                        .then(|| {
+                            b.run(&reads::TRASHED_READING, &Args::new().text("id", &item.id))
+                                .ok()?
+                                .rows
+                                .into_iter()
+                                .next()
+                        })
                         .flatten();
+                    let named = match &reading {
+                        Some(reading) => Some(format!(
+                            "{} · {}",
+                            metric_label(&reading.metric),
+                            fmt_metric_value(
+                                units,
+                                &reading.metric,
+                                &reading.unit,
+                                reading.value,
+                                reading.value2
+                            )
+                        )),
+                        None => (item.kind == "workout")
+                            .then(|| name_of(b.door, &item.id))
+                            .flatten(),
+                    };
                     let title = named.unwrap_or_else(|| {
                         if item.kind == "reading" {
                             shared::trash_bare_reading(EN)
@@ -4249,8 +4272,9 @@ impl RoomScreen for HealthTrash {
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
                         Handler::Open(format!("health/trash/purge/{}/{}", item.id, item.kind)),
                     );
-                    if item.kind == "reading" {
-                        drawn.mark = Some(blocks::glyph_mark("Gauge", "health"));
+                    if let Some(reading) = &reading {
+                        let symbol = metric_icon(&reading.metric);
+                        drawn.mark = Some(blocks::glyph_mark(symbol, "health"));
                     }
                     drawn
                 })

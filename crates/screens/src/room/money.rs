@@ -6567,12 +6567,12 @@ fn rule_meta(rule: &reads::RuleRow) -> String {
     parts.join(" · ")
 }
 
-fn rule_specificity(match_mode: &str, rule: &reads::RuleRow) -> i64 {
+fn engine_rule(rule: &reads::RuleRow) -> centraid_vault::commands::rule::Rule {
     centraid_vault::commands::rule::Rule {
         id: rule.id.clone(),
         scope: rule.scope.clone(),
         enabled: rule.enabled,
-        kind: match_mode.to_owned(),
+        kind: rule.match_mode.clone(),
         text: String::new(),
         min: rule.min_minor,
         max: rule.max_minor,
@@ -6583,16 +6583,10 @@ fn rule_specificity(match_mode: &str, rule: &reads::RuleRow) -> i64 {
         action_json: None,
         position: rule.position,
     }
-    .specificity()
 }
 
-fn sort_as_applied(rules: &mut [reads::RuleRow]) {
-    rules.sort_by(|a, b| {
-        rule_specificity(&a.match_mode, a)
-            .cmp(&rule_specificity(&b.match_mode, b))
-            .then(a.position.total_cmp(&b.position))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+fn sort_by_priority(rules: &mut [reads::RuleRow]) {
+    rules.sort_by(|a, b| engine_rule(a).by_priority(&engine_rule(b)));
 }
 
 fn rules_in_order(
@@ -6610,7 +6604,7 @@ fn rules_in_order(
             .map_err(|refused| refused.0)?,
         );
     }
-    sort_as_applied(&mut rules);
+    sort_by_priority(&mut rules);
     Ok(rules)
 }
 
@@ -7309,18 +7303,16 @@ impl RoomScreen for RuleEditForm {
             own.position = self.position;
             own.match_mode.clone_from(&self.match_kind);
         }
-        sort_as_applied(&mut order);
+        sort_by_priority(&mut order);
         let at = order
             .iter()
             .position(|rule| rule.id == self.id)
             .unwrap_or_default();
-        let weight = order
-            .get(at)
-            .map(|rule| rule_specificity(&rule.match_mode, rule));
+        let weight = order.get(at).map(|rule| engine_rule(rule).specificity());
         let peer = |index: Option<usize>| {
             index
                 .and_then(|index| order.get(index))
-                .filter(|rule| Some(rule_specificity(&rule.match_mode, rule)) == weight)
+                .filter(|rule| Some(engine_rule(rule).specificity()) == weight)
                 .map(|rule| rule.position)
         };
         self.earlier = peer(at.checked_sub(1)).map(|next| {

@@ -210,6 +210,21 @@ pub const PINNED: Read<ThreadSummary> = read(
     ThreadSummary::of,
 );
 
+pub const TRASH_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "chat.trash_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity INDEXED BY entity_by_updated \
+              WHERE kind = 'thread' AND deleted_at > 0 AND trashed_by IS NULL",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
 pub const THREAD_BY_ID: Read<ThreadDetail> = read(
     ReadDecl {
         name: "chat.thread_by_id",
@@ -505,6 +520,7 @@ pub const READS: &[ReadDecl] = &[
     PINNED.decl,
     RECENT.decl,
     THREAD_BY_ID.decl,
+    TRASH_COUNT.decl,
     MESSAGES.decl,
     EXCHANGE.decl,
     VERSIONS.decl,

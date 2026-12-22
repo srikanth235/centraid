@@ -1532,7 +1532,7 @@ fn the_drawer_keeps_chat_settings_at_the_foot_when_empty_and_when_full() {
 }
 
 #[test]
-fn the_empty_drawer_says_so_and_empty_chat_settings_say_so_too() {
+fn the_empty_drawer_says_so_and_empty_chat_settings_keep_the_trash_row() {
     use crate::room_support::{open, text};
     let phone = phone(false);
     let drawer = open(&phone.handle, "chat/threads", true);
@@ -1544,7 +1544,10 @@ fn the_empty_drawer_says_so_and_empty_chat_settings_say_so_too() {
     );
     let settings = open(&phone.handle, "chat/settings", false);
     let drawn = text(&settings);
-    assert!(drawn.contains("Nothing to manage yet."), "{drawn}");
+    assert!(
+        drawn.contains("Trash") && !drawn.contains("Delete all chats"),
+        "{drawn}"
+    );
     assert_eq!(
         settings.room.as_ref().unwrap().kind(),
         wire::RoomKind::PushedPage
@@ -1742,12 +1745,8 @@ fn chat_settings_shows_the_model_only_with_one_and_the_chats_only_with_chats() {
     let phone = phone(false);
     let _ = phone.facts(wire::AssistNetwork::Wifi);
     let nothing = open(&phone.handle, "chat/settings", false);
-    assert!(section_labels(nothing.room.as_ref().unwrap()).is_empty());
-    assert!(
-        text(&nothing).contains("Nothing to manage yet."),
-        "{}",
-        text(&nothing)
-    );
+    assert_eq!(section_labels(nothing.room.as_ref().unwrap()), ["Chats"]);
+    assert!(!text(&nothing).contains("Delete all chats"));
 
     command(
         &phone.handle,
@@ -1759,7 +1758,8 @@ fn chat_settings_shows_the_model_only_with_one_and_the_chats_only_with_chats() {
     assert_eq!(section_labels(chats.room.as_ref().unwrap()), ["Chats"]);
     let drawn = text(&chats);
     assert!(
-        drawn.contains("Delete all chats") && drawn.contains("They move to Trash."),
+        drawn.contains("Delete all chats")
+            && drawn.contains("Deleted chats stay in Trash for 30 days."),
         "{drawn}"
     );
     assert!(!drawn.contains("Remove model"));

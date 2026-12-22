@@ -100,7 +100,25 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         assert!(!page.contains("Untitled"), "{app}: {page}");
     }
     let health = rendered(&open(&handle, "health/trash", false));
-    assert!(health.contains("Reading"), "{health}");
+    assert!(health.contains("Weight · 61.0 kg"), "{health}");
+    let pressure = command(
+        &handle,
+        "reading.add",
+        json!({ "metric": "blood_pressure", "at": "2026-11-26T09:00:00.000Z", "value": 121.0, "value2": 79.0 }),
+        "pressure",
+    )["id"]
+        .clone();
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [pressure] }),
+        "trash-pressure",
+    );
+    let health = rendered(&open(&handle, "health/trash", false));
+    assert!(health.contains("Blood pressure · 121/79 mmHg"), "{health}");
+    for glyph in ["Scale", "Gauge"] {
+        assert!(health.contains(glyph), "{glyph}: {health}");
+    }
 
     let unnamed = command(
         &handle,

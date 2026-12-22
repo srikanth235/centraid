@@ -299,6 +299,48 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
 }
 
 #[test]
+fn emptying_the_chat_trash_erases_only_chats_and_the_thirty_days_erase_covers_them() {
+    let w = world("chat_empty_trash");
+    let kept = chat(&w, "still here");
+    let gone = chat(&w, "old words");
+    let due = chat(&w, "overdue words");
+    let task = w.ok("task.add", json!({ "title": "Renew" }))["id"]
+        .as_str()
+        .expect("a task")
+        .to_owned();
+    w.ok("entity.trash", json!({ "ids": [gone, task] }));
+    let messages = "SELECT count(*) FROM message WHERE thread_id = ?1";
+
+    w.ok("entity.empty_trash", json!({ "kinds": ["thread"] }));
+    assert_eq!(count(&w, messages, &[&gone]), 0);
+    assert_eq!(count(&w, messages, &[&kept]), 2);
+    assert_eq!(
+        count(&w, "SELECT count(*) FROM entity WHERE id = ?1", &[&task]),
+        1
+    );
+
+    w.ok("entity.trash", json!({ "id": due }));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT (purge_at - deleted_at) / 86400000 FROM entity WHERE id = ?1",
+            &[&due]
+        ),
+        30
+    );
+    w.vault()
+        .empty_overdue_trash(&w.registry, 50)
+        .expect("a pass");
+    assert_eq!(count(&w, messages, &[&due]), 2);
+    w.scratch.clock.advance_ms(30 * 86_400_000);
+    chat(&w, "a month on");
+    w.scratch.clock.advance_ms(86_400_000);
+    w.vault()
+        .empty_overdue_trash(&w.registry, 50)
+        .expect("a pass");
+    assert_eq!(count(&w, messages, &[&due]), 0);
+}
+
+#[test]
 fn a_chat_is_titled_by_words_and_the_kind_says_it_needs_one() {
     let w = world("chat_title");
     assert_eq!(

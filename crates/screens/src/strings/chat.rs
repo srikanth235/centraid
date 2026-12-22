@@ -35,8 +35,7 @@ catalog! {
     plain model_remove = ("Remove model", "Remove model");
     plain model_note = ("Your chats stay. Chat needs the model again before it can answer.", "Your chats stay. Chat needs the model again before it can answer.");
     plain chats_section = ("Chats", "Chats");
-    plain chats_note = ("They move to Trash.", "They move to Trash.");
-    plain settings_empty = ("Nothing to manage yet.", "Nothing to manage yet.");
+    plain chats_note = ("Deleted chats stay in Trash for 30 days.", "Deleted chats stay in Trash for 30 days.");
     plain model_remove_title = ("Remove the model?", "Remove the model?");
     plain model_remove_body = ("It frees {size}. Chat needs it again before it can answer.", "It frees {size}. Chat needs it again before it can answer.");
     plain model_remove_confirm = ("Remove", "Remove");

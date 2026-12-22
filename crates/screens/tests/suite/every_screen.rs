@@ -417,13 +417,12 @@ fn looks(room: &wire::Room) -> Vec<(String, String)> {
     out
 }
 
-/// Answered out of sight, except "/menu/select": open defect, Select does nothing on some pages.
+/// Answered out of sight.
 const ANSWERS_UNSEEN: &[&str] = &[
     "more/follow-",
     "more/vitals",
     "selection/all",
     "filter/select",
-    "/menu/select",
 ];
 
 fn must_answer(room: &wire::Room, id: &str) -> bool {
@@ -1012,7 +1011,11 @@ fn walk_apps(filled: bool) -> Report {
         };
         let mut seeds = seeds(app, &extra);
         if app == "chat" {
-            seeds.extend(["chat/threads".to_owned(), "chat/concepts".to_owned()]);
+            seeds.extend([
+                "chat/threads".to_owned(),
+                "chat/concepts".to_owned(),
+                "chat/trash".to_owned(),
+            ]);
         }
         walk(&phone, &seeds)
     })

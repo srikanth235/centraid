@@ -173,6 +173,7 @@ catalog! {
     plain trash_move_named = ("Move {title} to trash", "Move {title} to trash");
     plain trash_moved = ("{title} moved to trash", "{title} moved to trash");
     plain trash_moved_with = ("{title} and {things} moved to trash", "{title} and {things} moved to trash");
+    plain trash_noun_chat = ("chat", "chat");
     plain trash_noun_calendar = ("calendar", "calendar");
     plain trash_noun_album = ("album", "album");
     plain trash_noun_document = ("document", "document");

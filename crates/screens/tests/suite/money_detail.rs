@@ -97,7 +97,7 @@ fn the_funnel_offers_select_first_and_selecting_offers_the_bulk_verbs() {
 }
 
 #[test]
-fn rules_are_listed_as_the_engine_applies_them_and_counted_from_one() {
+fn rules_are_listed_with_the_deciding_rule_first_and_counted_from_one() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-rule-order");
     let category = |title: &str| {
@@ -128,15 +128,15 @@ fn rules_are_listed_as_the_engine_applies_them_and_counted_from_one() {
         words.map(|(_, word)| word)
     };
     let drawn = text(&open(&handle, "money/rules", false));
-    assert_eq!(listed(&drawn), ["FIRST", "SECOND", "EXACT"], "{drawn}");
+    assert_eq!(listed(&drawn), ["EXACT", "FIRST", "SECOND"], "{drawn}");
 
     let form = open(&handle, &format!("money/rule/{books_rule}/edit"), false);
-    assert!(text(&form).contains("1 · Earlier rules"), "{}", text(&form));
+    assert!(text(&form).contains("2 · Earlier rules"), "{}", text(&form));
     let moved = text(&first(tap(&handle, form.instance, "rule/position-down")));
-    assert!(moved.contains("2 · Earlier rules"), "{moved}");
+    assert!(moved.contains("3 · Earlier rules"), "{moved}");
     tap(&handle, form.instance, "form/save");
     let drawn = text(&open(&handle, "money/rules", false));
-    assert_eq!(listed(&drawn), ["SECOND", "FIRST", "EXACT"], "{drawn}");
+    assert_eq!(listed(&drawn), ["EXACT", "SECOND", "FIRST"], "{drawn}");
 }
 
 #[test]

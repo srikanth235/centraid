@@ -2,6 +2,8 @@ package dev.centraid.android.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,10 +15,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.PageState
 import centraid.core.v1.TransferEvent
@@ -71,6 +75,8 @@ public fun TransferScreen(
     }
 }
 
+private val VALUE_GAP = 8.dp
+
 @Composable
 private fun TransferRow(row: centraid.core.v1.TransferRow, busy: Boolean, onEvent: (TransferEvent) -> Unit) {
     Column {
@@ -91,8 +97,24 @@ private fun TransferRow(row: centraid.core.v1.TransferRow, busy: Boolean, onEven
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (row.icon_key.isNotEmpty()) KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 30.dp)
-            KitText(row.label, KitType.Row, Surface.ink, modifier = Modifier.weight(1f))
-            if (row.value_.isNotEmpty()) KitText(row.value_, KitType.Row, Surface.meta)
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val measurer = rememberTextMeasurer()
+                val rowStyle = kitTextStyle(KitType.Row)
+                val oneLine = row.value_.isEmpty() ||
+                    measurer.measure(row.label, rowStyle).size.width + measurer.measure(row.value_, rowStyle).size.width +
+                    with(LocalDensity.current) { VALUE_GAP.roundToPx() } <= constraints.maxWidth
+                if (oneLine) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        KitText(row.label, KitType.Row, Surface.ink, modifier = Modifier.weight(1f))
+                        if (row.value_.isNotEmpty()) KitText(row.value_, KitType.Row, Surface.meta, Modifier.padding(start = VALUE_GAP))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KitText(row.label, KitType.Row, Surface.ink)
+                        KitText(row.value_, KitType.Meta, Surface.meta)
+                    }
+                }
+            }
             if (row.tappable) CentraidIcon("ChevronRight", Surface.meta, size = 14.dp, modifier = Modifier.padding(start = 8.dp))
         }
         Spacer(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))

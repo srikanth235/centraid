@@ -1411,6 +1411,9 @@ impl RoomScreen for NotebookDetail {
             }
         };
 
+        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let new_in_book = format!("notes/new/in/{}", self.id);
         let count_str = words::notes_count(EN, answer.rows.len() as u64);
         let mut content = Vec::new();
@@ -1433,7 +1436,8 @@ impl RoomScreen for NotebookDetail {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
+                    let on = b.ui.is_picked(&row.id);
+                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, selecting, on)
                 })
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
@@ -1475,12 +1479,15 @@ impl RoomScreen for NotebookDetail {
             ),
             &["Plus", "Pencil", "Trash"],
         );
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&book.title)
             .subtitle(&count_str)
             .back_from(b, &words::notebooks_title(EN))
             .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }
@@ -1719,6 +1726,9 @@ impl RoomScreen for JournalList {
 
         let today = crate::kit::civil::civil_day_of(b.door.now_ms().div_euclid(86_400_000));
         let new_today = format!("notes/new/journal/{today}");
+        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let count_str = words::entries_count(EN, answer.rows.len() as u64);
         let mut content = Vec::new();
         if answer.rows.is_empty() {
@@ -1733,7 +1743,10 @@ impl RoomScreen for JournalList {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(b.door, &mut b.sel, "journal", row, &notebooks, false, false)
+                    let on = b.ui.is_picked(&row.id);
+                    build_note_row(
+                        b.door, &mut b.sel, "journal", row, &notebooks, selecting, on,
+                    )
                 })
                 .collect();
             let mut sec =
@@ -1745,6 +1758,8 @@ impl RoomScreen for JournalList {
             content.push(sec.into_block());
         }
 
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = notes_band(&mut b.sel, JOURNAL);
         let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
         room(wire::RoomKind::AppPlace, JOURNAL)
@@ -1764,6 +1779,7 @@ impl RoomScreen for JournalList {
                 Handler::Open(new_today),
             )
             .band(band)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }
@@ -3081,6 +3097,9 @@ impl RoomScreen for TagDetail {
                     .build();
             }
         };
+        b.ui.list(notes.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let count_str = words::notes_count(EN, notes.rows.len() as u64);
         let mut content = Vec::new();
         if notes.rows.is_empty() {
@@ -3095,7 +3114,8 @@ impl RoomScreen for TagDetail {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
+                    let on = b.ui.is_picked(&row.id);
+                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, selecting, on)
                 })
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
@@ -3129,11 +3149,14 @@ impl RoomScreen for TagDetail {
             ),
             &["Pencil", "GitBranch", "Trash"],
         );
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&tag.title)
             .subtitle(&count_str)
             .back_from(b, &words::tags_title(EN))
             .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }

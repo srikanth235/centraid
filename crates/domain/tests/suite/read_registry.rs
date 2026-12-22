@@ -7,7 +7,7 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::READS;
-use centraid_domain::apps::{self, calendar, entity, money, notes, people};
+use centraid_domain::apps::{self, calendar, chat, entity, money, notes, people, shared};
 use centraid_domain::read::door::run_on;
 use centraid_domain::read::plan::{Allowlist, Finding};
 use centraid_domain::read::{
@@ -103,7 +103,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 10] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 12] = [
         (
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
@@ -113,6 +113,18 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
                 "edge_reverse",
                 "event_guest_by_person",
             ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
+        (
+            "shared.trash",
+            &shared::TRASH.decl,
+            &["entity_trashed"],
+            &["USE TEMP B-TREE"],
+        ),
+        (
+            "chat.trash_count",
+            &chat::TRASH_COUNT.decl,
+            &["entity_by_updated (kind=? AND deleted_at>?)"],
             &["SCAN ", "USE TEMP B-TREE"],
         ),
         (

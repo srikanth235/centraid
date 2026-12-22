@@ -1212,6 +1212,9 @@ impl RoomScreen for FoldersList {
                     .build();
             }
         };
+        b.ui.list(loose.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let mut content = Vec::new();
         if folders.is_empty() && loose.rows.is_empty() {
             let add = blocks::action(
@@ -1241,7 +1244,8 @@ impl RoomScreen for FoldersList {
                     .rows
                     .iter()
                     .map(|row| {
-                        build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, false, false)
+                        let on = b.ui.is_picked(&row.id);
+                        build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, selecting, on)
                     })
                     .collect();
                 let mut sec = blocks::section(
@@ -1256,12 +1260,15 @@ impl RoomScreen for FoldersList {
                 content.push(sec.into_block());
             }
         }
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, FOLDERS);
         let place = room(wire::RoomKind::AppPlace, FOLDERS)
             .title(&words::browse_title(EN))
             .subtitle(&words::folders_count(EN, folders.len() as u64));
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }
@@ -1331,6 +1338,9 @@ impl RoomScreen for FolderDetail {
             }
         };
 
+        b.ui.list(docs.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let add_in_folder = format!("docs/add/in/{}", self.id);
         let mut content = Vec::new();
         if subfolders.is_empty() && docs.rows.is_empty() {
@@ -1361,7 +1371,8 @@ impl RoomScreen for FolderDetail {
                     .rows
                     .iter()
                     .map(|row| {
-                        build_doc_row(b.door, &mut b.sel, row, RowStyle::InFolder, false, false)
+                        let on = b.ui.is_picked(&row.id);
+                        build_doc_row(b.door, &mut b.sel, row, RowStyle::InFolder, selecting, on)
                     })
                     .collect();
                 let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(rows);
@@ -1405,12 +1416,15 @@ impl RoomScreen for FolderDetail {
                 &[("path", &trail), ("count", &words::docs_count(EN, count))],
             )
         };
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .subtitle(&subtitle)
             .crumbs(crumbs, &caption)
             .back(&mut b.sel, &parent);
         add_key(page, &mut b.sel, add_in_folder)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }

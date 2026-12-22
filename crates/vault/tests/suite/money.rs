@@ -1936,6 +1936,58 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
 }
 
 #[test]
+fn of_two_equally_specific_rules_the_earlier_one_decides() {
+    let w = world("rules_tie");
+    let id = account(&w, "Everyday");
+    import(&w, &id, &[COFFEE]);
+    let rule = |words: &str, category: &str, name: &str| {
+        w.ok(
+            "rule.add",
+            json!({ "match": "contains", "text": words, "category_id": category,
+                    "display_name": name }),
+        )["id"]
+            .as_str()
+            .expect("a rule")
+            .to_owned()
+    };
+    let earlier = rule("coffee", "category:food.dining", "Roasters");
+    rule("blue", "category:shopping.general", "Blue Shop");
+    let filed = || {
+        let line = stated(&w, COFFEE.0);
+        (
+            parts(&w, &line)[0].0.clone(),
+            w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&line]),
+        )
+    };
+    w.ok("rule.apply", json!({}));
+    assert_eq!(
+        filed(),
+        ("category:food.dining".to_owned(), "Roasters".to_owned())
+    );
+    import(
+        &w,
+        &id,
+        &[("csv:eeeee", "2026-03-06", -900, "BLUE COFFEE KIOSK")],
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT title FROM entity WHERE id = ?1",
+            &[&stated(&w, "csv:eeeee")]
+        ),
+        "Roasters"
+    );
+    w.ok("rule.edit", json!({ "id": earlier, "position": 9 }));
+    w.ok("rule.apply", json!({ "overwrite": true }));
+    assert_eq!(
+        filed(),
+        (
+            "category:shopping.general".to_owned(),
+            "Blue Shop".to_owned()
+        )
+    );
+}
+
+#[test]
 fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split_line_is_left_alone()
  {
     let w = world("rules");
