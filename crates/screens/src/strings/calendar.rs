@@ -196,10 +196,6 @@ catalog! {
     plain error_starts_required = ("Enter a start time.", "Enter a start time.");
     plain event_canceled = ("Canceled", "Canceled");
     plain status_event_canceled = ("Event canceled", "Event canceled");
-    plain discard_title = ("Discard changes?", "Discard changes?");
-    plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("That calendar file contains events this app cannot import safely.", "That calendar file contains events this app cannot import safely.");
     plain error_not_found = ("Event not found.", "Event not found.");

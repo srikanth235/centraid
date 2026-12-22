@@ -462,6 +462,8 @@ impl RoomScreen for ConnectRoom {
                 .chevron()
                 .into_block(),
             );
+        } else if let Some(access_off) = first::store_access_off(b, "health") {
+            content.push(access_off);
         } else {
             let mut connect = blocks::action(
                 &mut b.sel,
@@ -1856,6 +1858,16 @@ impl RoomScreen for MetricRoom {
     }
 }
 
+fn day_field_label(metric: &str) -> String {
+    match metric {
+        "sleep_min" => words::day_field_sleep(EN),
+        "active_energy_kcal" => words::day_field_energy(EN),
+        "exercise_min" => words::day_field_exercise(EN),
+        "resting_hr_bpm" => words::day_field_resting_hr(EN),
+        other => metric_label(other),
+    }
+}
+
 struct DayFiguresForm {
     day: String,
     loaded: bool,
@@ -1901,7 +1913,7 @@ impl RoomScreen for DayFiguresForm {
                 &mut b.sel,
                 &mut b.ui.fields,
                 code,
-                &metric_label(code),
+                &day_field_label(code),
                 wire::RoomTextKind::Number,
                 "",
                 32,
@@ -2754,7 +2766,6 @@ struct WorkoutForm {
     loaded: bool,
     drafted: bool,
     dirty: bool,
-    confirm_discard: bool,
     expected_rev: Option<i64>,
     selected_type: String,
     original_fields: BTreeMap<String, String>,
@@ -2767,7 +2778,6 @@ impl WorkoutForm {
             loaded: false,
             drafted: false,
             dirty: false,
-            confirm_discard: false,
             expected_rev: None,
             selected_type: "run".to_owned(),
             original_fields: BTreeMap::new(),
@@ -2780,7 +2790,6 @@ impl WorkoutForm {
             loaded: false,
             drafted: false,
             dirty: false,
-            confirm_discard: false,
             expected_rev: None,
             selected_type: "run".to_owned(),
             original_fields: BTreeMap::new(),
@@ -2830,25 +2839,6 @@ impl RoomScreen for WorkoutForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
         let units = member_units(b.door);
         let kinds = match b.run(&reads::WORKOUT_KINDS, &Args::new()) {
             Ok(answer) => answer.rows,
@@ -3116,20 +3106,8 @@ impl RoomScreen for WorkoutForm {
             return Outcome::default();
         }
         if tag == "workout:cancel" {
-            if self.dirty || self.drafted {
-                self.confirm_discard = true;
-                return Outcome::default();
-            }
             self.clear_draft(e.door);
             return Outcome::pop();
-        }
-        if tag == "discard:yes" {
-            self.clear_draft(e.door);
-            return Outcome::pop();
-        }
-        if tag == "discard:no" {
-            self.confirm_discard = false;
-            return Outcome::default();
         }
         if tag != "workout:save" {
             return Outcome::default();
@@ -3556,7 +3534,6 @@ struct ReadingForm {
     loaded: bool,
     dirty: bool,
     expected_rev: Option<i64>,
-    confirm_discard: bool,
     original_value: Option<String>,
     drafted: bool,
 }
@@ -3569,7 +3546,6 @@ impl ReadingForm {
             loaded: false,
             dirty: false,
             expected_rev: None,
-            confirm_discard: false,
             original_value: None,
             drafted: false,
         }
@@ -3582,7 +3558,6 @@ impl ReadingForm {
             loaded: false,
             dirty: false,
             expected_rev: None,
-            confirm_discard: false,
             original_value: None,
             drafted: false,
         }
@@ -3628,25 +3603,6 @@ impl RoomScreen for ReadingForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
         let units = member_units(b.door);
         if !self.loaded {
             if let Some(id) = &self.id {
@@ -3849,20 +3805,8 @@ impl RoomScreen for ReadingForm {
             return Outcome::default();
         }
         if tag == "reading:cancel" {
-            if self.dirty || self.drafted {
-                self.confirm_discard = true;
-                return Outcome::default();
-            }
             self.clear_draft(e.door);
             return Outcome::pop();
-        }
-        if tag == "discard:yes" {
-            self.clear_draft(e.door);
-            return Outcome::pop();
-        }
-        if tag == "discard:no" {
-            self.confirm_discard = false;
-            return Outcome::default();
         }
         if tag == "reading:metric" {
             if let Input::Option(code) = input {
@@ -4288,21 +4232,27 @@ impl RoomScreen for HealthTrash {
                         .then(|| name_of(b.door, &item.id))
                         .flatten();
                     let title = named.unwrap_or_else(|| {
-                        if item.title.is_empty() {
+                        if item.kind == "reading" {
+                            shared::trash_bare_reading(EN)
+                        } else if item.title.is_empty() {
                             shared::trash_untitled(EN)
                         } else {
                             item.title.clone()
                         }
                     });
                     let meta = super::said::trash_line(EN, b.door, &item.purge_at);
-                    blocks::trash_row(
+                    let mut drawn = blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", item.id),
                         &title,
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
                         Handler::Open(format!("health/trash/purge/{}/{}", item.id, item.kind)),
-                    )
+                    );
+                    if item.kind == "reading" {
+                        drawn.mark = Some(blocks::glyph_mark("Gauge", "health"));
+                    }
+                    drawn
                 })
                 .collect();
             let empty_action = Some(blocks::destructive(

@@ -533,13 +533,17 @@ pub(super) fn task_row_full(
     .meta(&meta)
     .selected(selected);
     if !mark.is_empty() {
-        row = row.a11y(&fill(
+        let mut said = fill(
             &words::priority_spoken(EN),
             &[
                 ("title", &task.title),
                 ("priority", &priority_label(task.priority).to_lowercase()),
             ],
-        ));
+        );
+        if !meta.is_empty() {
+            said = format!("{said}, {meta}");
+        }
+        row = row.a11y(&said);
     }
     if !selecting {
         row = row
@@ -2212,7 +2216,6 @@ struct ListStyleForm {
     error: Option<String>,
     loaded: bool,
     drafted: bool,
-    confirm_discard: bool,
 }
 
 impl ListStyleForm {
@@ -2312,25 +2315,6 @@ impl RoomScreen for ListStyleForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
         if !self.loaded {
             if let Err(sentence) = self.load(b) {
                 return room(wire::RoomKind::Sheet, &self.key())
@@ -2425,21 +2409,8 @@ impl RoomScreen for ListStyleForm {
                 Outcome::default()
             }
             "form:cancel" => {
-                if self.dirty(&e.ui.fields) {
-                    self.confirm_discard = true;
-                    Outcome::default()
-                } else {
-                    self.clear_draft(e.door);
-                    Outcome::pop()
-                }
-            }
-            "discard:yes" => {
                 self.clear_draft(e.door);
                 Outcome::pop()
-            }
-            "discard:no" => {
-                self.confirm_discard = false;
-                Outcome::default()
             }
             "form:save" => {
                 let title = e.ui.fields.value("title").unwrap_or("").trim().to_owned();
@@ -3046,6 +3017,9 @@ impl RoomScreen for TaskDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(id) = tag.strip_prefix("task:snooze:") {
+            return snooze_task(e, id);
+        }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
@@ -3640,7 +3614,6 @@ struct TaskForm {
     date_chip: Option<(String, String)>,
     title_error: Option<String>,
     date_error: Option<String>,
-    confirm_discard: bool,
     loaded_values: Vec<String>,
     date_needs_review: bool,
     preview_confirm: bool,
@@ -3679,7 +3652,6 @@ impl TaskForm {
             date_chip: None,
             title_error: None,
             date_error: None,
-            confirm_discard: false,
             loaded_values: Vec::new(),
             date_needs_review: false,
             preview_confirm: false,
@@ -4279,26 +4251,6 @@ impl RoomScreen for TaskForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
-
         if !self.loaded {
             let id = self.editing_id.clone();
             if let Err(sentence) = self.load_task(b, &id) {
@@ -4501,6 +4453,9 @@ impl RoomScreen for TaskForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(id) = tag.strip_prefix("task:snooze:") {
+            return snooze_task(e, id);
+        }
         if super::mention::pick(&mut e.ui.fields, "notes", tag).is_some() {
             return Outcome::default();
         }
@@ -4655,19 +4610,7 @@ impl RoomScreen for TaskForm {
                 }
                 Outcome::default()
             }
-            "form:cancel" => {
-                if self.is_dirty(&e.ui.fields) {
-                    self.confirm_discard = true;
-                    Outcome::default()
-                } else {
-                    Outcome::pop()
-                }
-            }
-            "discard:yes" => Outcome::pop(),
-            "discard:no" => {
-                self.confirm_discard = false;
-                Outcome::default()
-            }
+            "form:cancel" => Outcome::pop(),
             "form:save" => {
                 if self.date_needs_review {
                     return Outcome::refuse(&words::ambiguous_date_review(EN));

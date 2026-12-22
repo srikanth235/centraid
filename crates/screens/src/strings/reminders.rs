@@ -113,10 +113,6 @@ catalog! {
     plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
-    plain discard_title = ("Discard changes?", "Discard changes?");
-    plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
     plain error_not_found = ("Reminder not found.", "Reminder not found.");
     plain purge_title = ("Erase forever?", "Erase forever?");
     plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");

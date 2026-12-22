@@ -97,7 +97,26 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         let page = rendered(&open(&handle, &format!("{app}/trash"), false));
         assert!(!page.contains("Trash is empty"), "{app}: {page}");
         assert!(page.contains("Kept for 30 days"), "{app}: {page}");
+        assert!(!page.contains("Untitled"), "{app}: {page}");
     }
+    let health = rendered(&open(&handle, "health/trash", false));
+    assert!(health.contains("Reading"), "{health}");
+
+    let unnamed = command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1 }),
+        "unnamed",
+    )["id"]
+        .clone();
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [unnamed] }),
+        "trash-unnamed",
+    );
+    let money = rendered(&open(&handle, "money/trash", false));
+    assert!(money.contains("Transaction"), "{money}");
 }
 
 fn header_of(shown: &centraid_api_proto::core_v1::RoomShown) -> String {

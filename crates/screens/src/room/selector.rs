@@ -263,6 +263,12 @@ impl HandlerMap {
         self.handlers.get(id)
     }
 
+    pub(super) fn way_out(&mut self) -> String {
+        let id = "system/back".to_owned();
+        self.handlers.insert(id.clone(), Handler::Back);
+        id
+    }
+
     /// Whether the room holds this selector at all (handler or not).
     #[must_use]
     pub fn knows(&self, id: &str) -> bool {

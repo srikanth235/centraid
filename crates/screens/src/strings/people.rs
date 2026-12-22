@@ -176,10 +176,6 @@ catalog! {
     plain member_added = ("Added to list", "Added to list");
     plain member_removed = ("Removed from list", "Removed from list");
 
-    plain discard_title = ("Discard changes?", "Discard changes?");
-    plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
 
     plain merge_title = ("Merge person", "Merge person");
     plain merge_pick_heading = ("Merge {name} into", "Merge {name} into");

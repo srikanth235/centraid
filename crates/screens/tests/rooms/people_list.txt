@@ -37,7 +37,7 @@ room app_place key="people"
           item "Move to trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
     row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Touch":accent mark=glyph:Activity
     section #section/letter/P "P" rail
-      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
+      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Architect · No touch logged yet, Birthday in 5 days, Overdue, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000010/menu/open

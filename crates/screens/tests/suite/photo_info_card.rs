@@ -132,3 +132,14 @@ fn the_card_is_not_read_while_the_details_are_closed() {
     let text = rendered(&closed);
     assert!(!text.contains("Add a tag"), "{text}");
 }
+
+#[test]
+fn a_photos_add_attachment_menu_opens_the_picker() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "info-card-attach");
+    let photo = photo_with(&handle, None);
+    let viewer = open_viewer(&handle, &photo);
+    let opened = last(send(&handle, &viewer, tap("viewer/verb/info")));
+    let asked = send(&handle, &opened, tap("attach/add/photo"));
+    assert!(!asked.effects.is_empty(), "{}", rendered(&opened));
+}

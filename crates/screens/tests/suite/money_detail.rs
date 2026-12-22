@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::room_support::{command, open, phone, text};
+use super::room_support::{command, first, open, phone, tap, text};
 
 fn seeded_transaction(handle: &centraid_core::Handle) -> String {
     let account = command(
@@ -94,4 +94,104 @@ fn the_funnel_offers_select_first_and_selecting_offers_the_bulk_verbs() {
         .find(|line| line.contains("item "))
         .unwrap_or_else(|| panic!("no funnel item:\n{rendered}"));
     assert!(section.contains("#filter/select"), "{rendered}");
+}
+
+#[test]
+fn rules_are_listed_as_the_engine_applies_them_and_counted_from_one() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-rule-order");
+    let category = |title: &str| {
+        command(&handle, "category.add", json!({ "title": title }), title)["id"]
+            .as_str()
+            .expect("a category")
+            .to_owned()
+    };
+    let (apples, books) = (category("Apples"), category("Books"));
+    let rule = |mode: &str, words: &str, category: &str| {
+        command(
+            &handle,
+            "rule.add",
+            json!({ "match": mode, "text": words, "category_id": category }),
+            words,
+        )["id"]
+            .as_str()
+            .expect("a rule")
+            .to_owned()
+    };
+    rule("is", "EXACT", &apples);
+    let books_rule = rule("contains", "FIRST", &books);
+    rule("contains", "SECOND", &apples);
+    let listed = |drawn: &str| {
+        let mut words =
+            ["EXACT", "FIRST", "SECOND"].map(|word| (drawn.find(word).expect("listed"), word));
+        words.sort_unstable();
+        words.map(|(_, word)| word)
+    };
+    let drawn = text(&open(&handle, "money/rules", false));
+    assert_eq!(listed(&drawn), ["FIRST", "SECOND", "EXACT"], "{drawn}");
+
+    let form = open(&handle, &format!("money/rule/{books_rule}/edit"), false);
+    assert!(text(&form).contains("1 · Earlier rules"), "{}", text(&form));
+    let moved = text(&first(tap(&handle, form.instance, "rule/position-down")));
+    assert!(moved.contains("2 · Earlier rules"), "{moved}");
+    tap(&handle, form.instance, "form/save");
+    let drawn = text(&open(&handle, "money/rules", false));
+    assert_eq!(listed(&drawn), ["SECOND", "FIRST", "EXACT"], "{drawn}");
+}
+
+#[test]
+fn spending_and_cash_flow_add_and_cash_flow_follows_the_account_and_month() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-headers");
+    let account = |title: &str| {
+        command(
+            &handle,
+            "account.add",
+            json!({ "title": title, "type": "checking", "currency": "USD" }),
+            title,
+        )["id"]
+            .as_str()
+            .expect("an account")
+            .to_owned()
+    };
+    let (cash, bank) = (account("Cash"), account("Bank"));
+    for (key, account, day, amount) in [
+        ("a", &cash, "2026-11-10", -1100),
+        ("b", &bank, "2026-11-11", -2200),
+        ("c", &cash, "2026-10-12", -3300),
+    ] {
+        command(
+            &handle,
+            "txn.add",
+            json!({ "account_id": account, "posted_on": day, "amount_minor": amount }),
+            key,
+        );
+    }
+    let spending = text(&open(&handle, "money/spending", true));
+    assert!(spending.contains("#key/add"), "{spending}");
+
+    let shown = open(&handle, "money/cashflow", true);
+    let drawn = text(&shown);
+    for wanted in ["#key/add", "#month", "#filter/account/all", "Net · -$33.00"] {
+        assert!(drawn.contains(wanted), "{wanted}: {drawn}");
+    }
+    let one = text(&first(tap(
+        &handle,
+        shown.instance,
+        &format!("filter/account/{cash}"),
+    )));
+    assert!(
+        one.contains("Net · -$11.00") && !one.contains("$22.00"),
+        "{one}"
+    );
+    let october = text(&first(super::room_support::change_option(
+        &handle,
+        shown.instance,
+        "month",
+        "2026-10",
+    )));
+    assert!(
+        october.contains("Net · -$33.00") && !october.contains("$11.00"),
+        "{october}"
+    );
 }

@@ -295,6 +295,20 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
     )
 }
 
+fn share_note(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
+        Ok(answer) => answer.rows.into_iter().next(),
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+    };
+    let Some(note) = detail else {
+        return Outcome::refuse(&words::not_found(EN));
+    };
+    super::export::share(&note.title, "note", Some(&note.body), &words::shared(EN))
+}
+
 fn build_note_row(
     door: &dyn super::door::Door,
     sel: &mut Sel,
@@ -1203,20 +1217,8 @@ impl RoomScreen for NotesList {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
-        if tag.starts_with("share:") {
-            let id = tag.trim_start_matches("share:");
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(note) = detail else {
-                return Outcome::refuse(&words::not_found(EN));
-            };
-            return super::export::share(&note.title, "note", Some(&note.body), &words::shared(EN));
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_note(e, id);
         }
         Outcome::default()
     }
@@ -1484,8 +1486,8 @@ impl RoomScreen for NotebookDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("tag-delete:") {
-            return delete_tag_now(e, id, true);
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_note(e, id);
         }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
@@ -1770,6 +1772,9 @@ impl RoomScreen for JournalList {
         if let Some(out) = self.import.on(e, tag, input) {
             return out;
         }
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_note(e, id);
+        }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -1822,6 +1827,7 @@ impl RoomScreen for JournalEntryForm {
                 .is_some_and(|value| !value.trim().is_empty())
         };
         let save_enabled = filled("mood") && filled("entry");
+        let typed = filled("mood") || filled("entry");
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
         let save = form::explicit(
@@ -1830,7 +1836,7 @@ impl RoomScreen for JournalEntryForm {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled,
-                dirty: save_enabled,
+                dirty: typed,
                 drafted: false,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,
@@ -3018,7 +3024,7 @@ fn delete_tag_now(e: &mut Event<'_>, id: &str, leave: bool) -> Outcome {
         Ok(done) => {
             let mut out = Outcome::done(&words::tag_deleted(EN), done.undo);
             if leave {
-                out.nav = super::screen::Nav::Replace(TAGS.to_owned());
+                out.nav = super::screen::Nav::Pop;
             }
             out
         }
@@ -3132,7 +3138,13 @@ impl RoomScreen for TagDetail {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if let Some(id) = tag.strip_prefix("tag-delete:") {
+            return delete_tag_now(e, id, true);
+        }
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_note(e, id);
+        }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -3784,6 +3796,10 @@ impl RoomScreen for NotePropertiesSheet {
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
         let current_key = b.ui.fields.value("key").unwrap_or("").trim().to_owned();
+        let current_value = b.ui.fields.value("value").unwrap_or("").trim().to_owned();
+        let stored = self.props.get(&current_key).map(property_display);
+        let typed = !(current_key.is_empty() && current_value.is_empty())
+            && stored.is_none_or(|stored| stored.trim() != current_value);
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3792,7 +3808,7 @@ impl RoomScreen for NotePropertiesSheet {
                 cancel_label: &cancel_label,
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: !current_key.is_empty(),
+                dirty: typed,
                 drafted: false,
             },
         );

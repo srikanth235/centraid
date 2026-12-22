@@ -179,15 +179,9 @@ pub struct FirstOpen<'a> {
 
 #[must_use]
 pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
+    b.watch(&[super::follow::WATCH]);
     if let Some((title, body)) = card.refused {
-        let action = blocks::action(
-            &mut b.sel,
-            &format!("first/{}/settings", card.app),
-            &words::refused_open_settings(EN),
-            "",
-            settings(card.app),
-        );
-        return blocks::empty(glyph(card.icon, card.hue), &title, &body, Some(action));
+        return access_off(b, card.app, glyph(card.icon, card.hue), &title, &body);
     }
     let tail = match card.tail {
         Tail::None => String::new(),
@@ -251,6 +245,61 @@ pub(super) fn permission_refused(status: &wire::FollowStatus) -> bool {
         wire::FollowGrant::try_from(status.blocked),
         Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
     )
+}
+
+pub(super) fn access_off(
+    b: &mut Build<'_>,
+    app: &str,
+    icon: wire::RoomGlyph,
+    title: &str,
+    body: &str,
+) -> wire::RoomBlock {
+    let action = blocks::action(
+        &mut b.sel,
+        &format!("first/{app}/settings"),
+        &words::refused_open_settings(EN),
+        "",
+        settings(app),
+    );
+    blocks::empty(icon, title, body, Some(action))
+}
+
+pub(super) fn store_access_off(b: &mut Build<'_>, system: &str) -> Option<wire::RoomBlock> {
+    if !refused(b.door, system) {
+        return None;
+    }
+    let (app, icon, hue, title, body) = match system {
+        "contacts" => (
+            "people",
+            "User",
+            "people",
+            words::refused_contacts_title(EN),
+            words::refused_contacts_body(EN),
+        ),
+        "calendar" => (
+            "calendar",
+            "Calendar",
+            "",
+            words::refused_calendar_title(EN),
+            words::refused_calendar_body(EN),
+        ),
+        "reminders" => (
+            "reminders",
+            "Bell",
+            "reminders",
+            words::refused_reminders_title(EN),
+            words::refused_reminders_body(EN),
+        ),
+        "health" => (
+            "health",
+            "Activity",
+            "app.health",
+            words::refused_health_title(EN),
+            words::refused_health_body(EN),
+        ),
+        _ => return None,
+    };
+    Some(access_off(b, app, glyph(icon, hue), &title, &body))
 }
 
 pub(super) fn connected_empty(

@@ -79,3 +79,22 @@ fn editing_a_workout_opens_with_its_stored_values_and_an_untouched_save_changes_
         "{versions}"
     );
 }
+
+#[test]
+fn every_day_figure_says_its_unit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "day-units");
+    let drawn = super::room_support::text(&super::room_support::open(
+        &handle,
+        "health/day/2026-11-26/edit",
+        false,
+    ));
+    for label in [
+        "Sleep (minutes)",
+        "Active energy (kcal)",
+        "Exercise (minutes)",
+        "Resting heart rate (bpm)",
+    ] {
+        assert!(drawn.contains(label), "{label}: {drawn}");
+    }
+}

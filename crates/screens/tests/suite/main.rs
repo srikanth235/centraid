@@ -22,6 +22,7 @@ mod courtyard;
 mod design_rulings;
 mod docs_file_import;
 mod every_screen;
+mod form_guard;
 mod golden_apps;
 mod golden_notes_docs;
 mod health_edit_form;

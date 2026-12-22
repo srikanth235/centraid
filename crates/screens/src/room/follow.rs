@@ -489,6 +489,9 @@ impl RoomScreen for StorePage {
             )]));
         }
         content.push(blocks::prose(&words::follow_meta(EN)));
+        let access_off = super::first::store_access_off(b, system);
+        let refused = access_off.is_some();
+        content.extend(access_off);
         let verb = if status.enrolled {
             blocks::row(
                 &mut b.sel,
@@ -505,11 +508,13 @@ impl RoomScreen for StorePage {
                 Handler::Tag(format!("follow:enrol:{system}")),
             )
         };
-        content.push(
-            blocks::section(&mut b.sel, "section/store", "")
-                .block(verb.into_block())
-                .into_block(),
-        );
+        if status.enrolled || !refused {
+            content.push(
+                blocks::section(&mut b.sel, "section/store", "")
+                    .block(verb.into_block())
+                    .into_block(),
+            );
+        }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&name)
             .back(&mut b.sel, &parent(system))

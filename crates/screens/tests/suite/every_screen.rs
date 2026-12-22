@@ -149,6 +149,7 @@ struct Node {
     parent: Option<usize>,
     text: Vec<(String, String)>,
     off: bool,
+    chosen: bool,
 }
 
 /// The messages of a room, read from its `Debug` form: prost offers no reflection.
@@ -181,6 +182,7 @@ fn nodes(room: &wire::Room) -> Vec<Node> {
                     parent: open.last().copied(),
                     text: Vec::new(),
                     off: false,
+                    chosen: false,
                 });
                 open.push(out.len() - 1);
             }
@@ -205,6 +207,11 @@ fn nodes(room: &wire::Room) -> Vec<Node> {
 fn mark(out: &mut [Node], open: &[usize], word: &str, field: &str) {
     let inert = matches!((field, word), ("enabled", "false"))
         || matches!((field, word), ("informational" | "opens_filters", "true"));
+    if matches!((field, word), ("selected" | "checked", "true"))
+        && let Some(&at) = open.last()
+    {
+        out[at].chosen = true;
+    }
     if inert && let Some(&at) = open.last() {
         out[at].off = true;
     }
@@ -408,6 +415,24 @@ fn looks(room: &wire::Room) -> Vec<(String, String)> {
         _ => out.push(("blank".to_owned(), "still loading".to_owned())),
     }
     out
+}
+
+/// Answered out of sight, except "/menu/select": open defect, Select does nothing on some pages.
+const ANSWERS_UNSEEN: &[&str] = &[
+    "more/follow-",
+    "more/vitals",
+    "selection/all",
+    "filter/select",
+    "/menu/select",
+];
+
+fn must_answer(room: &wire::Room, id: &str) -> bool {
+    if ANSWERS_UNSEEN.iter().any(|known| id.contains(known)) {
+        return false;
+    }
+    nodes(room).iter().any(|node| {
+        node.name == "RoomMenuItem" && !node.off && !node.chosen && get(node, "selector_id") == id
+    })
 }
 
 /// A route or selector with its ids, category names included, replaced.
@@ -684,6 +709,13 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                     continue;
                 }
             };
+            if control == Control::Tap
+                && answer.effects.is_empty()
+                && must_answer(&at.room, &id)
+                && answer.shown.iter().all(|s| s.room == at.room)
+            {
+                report.add(&here, &format!("inert #{}", shape(&id)), label.clone());
+            }
             let Some(next) = answer.shown.into_iter().last() else {
                 if control == Control::Tap && answer.effects.is_empty() {
                     report.add(&here, &format!("dead #{}", shape(&id)), label);

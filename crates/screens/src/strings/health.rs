@@ -133,6 +133,10 @@ catalog! {
     plain workout_type_label = ("Type", "Type");
     plain workout_title_label = ("Title", "Title");
     plain workout_starts_label = ("Starts", "Starts");
+    plain day_field_sleep = ("Sleep (minutes)", "Sleep (minutes)");
+    plain day_field_energy = ("Active energy (kcal)", "Active energy (kcal)");
+    plain day_field_exercise = ("Exercise (minutes)", "Exercise (minutes)");
+    plain day_field_resting_hr = ("Resting heart rate (bpm)", "Resting heart rate (bpm)");
     plain workout_duration_label = ("Duration (minutes)", "Duration (minutes)");
     plain workout_distance_label = ("Distance", "Distance");
     plain workout_energy_label = ("Active energy (kcal)", "Active energy (kcal)");
@@ -196,9 +200,5 @@ catalog! {
     plain kind_merged = ("Workout kinds merged", "Workout kinds merged");
 
     plain trash_purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
-    plain discard_title = ("Discard changes?", "Discard changes?");
-    plain discard_body = ("Your unsaved edits will be lost.", "Your unsaved edits will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

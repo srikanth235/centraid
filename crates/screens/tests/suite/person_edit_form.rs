@@ -120,3 +120,27 @@ fn people_pickers_page_candidates_and_exclude_all_existing_members() {
         assert!(!choices.contains(&format!("pick/{member}")));
     }
 }
+
+#[test]
+fn a_starred_person_is_read_with_the_second_line_then_starred() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "starred-row");
+    let id = super::room_support::command(
+        &handle,
+        "person.add",
+        serde_json::json!({ "title": "Ana Díaz", "role": "Neighbour" }),
+        "ana",
+    )["id"]
+        .clone();
+    super::room_support::command(
+        &handle,
+        "flag.set",
+        serde_json::json!({ "flag": "starred", "ids": [id] }),
+        "star",
+    );
+    let drawn = super::room_support::text(&super::room_support::open(&handle, "people", true));
+    assert!(
+        drawn.contains("a11y=\"Ana Díaz, Neighbour · No touch logged yet, Starred\""),
+        "{drawn}"
+    );
+}

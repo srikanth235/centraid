@@ -1400,8 +1400,15 @@ impl RoomScreen for CalendarRoot {
             };
             if overdue && due_day < today.as_str() {
                 let ago = super::schedule_words::due_label(EN, due_day, "", &today, false);
-                let a11y_label =
-                    words::calendar_item_a11y(EN, &task.title, &ago, true, false, false, true);
+                let a11y_label = words::calendar_item_a11y(
+                    EN,
+                    &task.title,
+                    &ago,
+                    task.due_timing.as_deref() == Some("all-day"),
+                    false,
+                    false,
+                    true,
+                );
                 overdue_items.push((
                     due_day.to_owned(),
                     wire::RoomCalendarItem {
@@ -2396,6 +2403,9 @@ impl RoomScreen for NewCalendarForm {
             };
             b.ui.fields.get_or("title", &calendar.title);
             self.color = calendar_hue_key(&calendar.id, calendar.color.as_deref());
+            if ListColor::parse(&self.color).is_none() {
+                "blue".clone_into(&mut self.color);
+            }
             self.mark = calendar.icon.unwrap_or_default();
             self.followed = followed;
             self.saved = Some((calendar.title, self.color.clone(), self.mark.clone()));
@@ -3841,7 +3851,6 @@ struct EventForm {
     title_error: Option<String>,
     starts_error: Option<String>,
     ends_error: Option<String>,
-    confirm_discard: bool,
     loaded_values: Vec<String>,
     /// The saved title, which heads an edit as the board draws it.
     /// What quick add had read: the title, and a start that is a day, a wall time or empty.
@@ -4115,26 +4124,6 @@ impl RoomScreen for QuickAddRoom {
     }
 }
 
-fn discard_confirm(b: &mut Build<'_>, key: &str) -> wire::Room {
-    let confirm = blocks::confirm(
-        &mut b.sel,
-        Confirm {
-            class: wire::RoomConfirmClass::Outlined,
-            title: &words::discard_title(EN),
-            body: &words::discard_body(EN),
-            warning: "",
-            confirm_label: &words::discard_confirm(EN),
-            confirm: Handler::Tag("discard:yes".to_owned()),
-            cancel_label: &words::discard_keep(EN),
-            cancel: Handler::Tag("discard:no".to_owned()),
-        },
-    );
-    room(wire::RoomKind::Sheet, key)
-        .title(&words::discard_title(EN))
-        .ready(vec![confirm])
-        .build()
-}
-
 struct OccurrenceTimeForm {
     id: String,
     original_start: String,
@@ -4152,7 +4141,6 @@ struct OccurrenceTimeForm {
     conference_url_changed: bool,
     starts_error: Option<String>,
     ends_error: Option<String>,
-    confirm_discard: bool,
 }
 
 impl OccurrenceTimeForm {
@@ -4174,7 +4162,6 @@ impl OccurrenceTimeForm {
             conference_url_changed: false,
             starts_error: None,
             ends_error: None,
-            confirm_discard: false,
         }
     }
 }
@@ -4265,9 +4252,6 @@ impl RoomScreen for OccurrenceTimeForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            return discard_confirm(b, &self.key());
-        }
         if !self.loaded {
             let failed = |b: &mut Build<'_>, sentence: &str| {
                 room(wire::RoomKind::Editor, &self.key())
@@ -4584,15 +4568,7 @@ impl RoomScreen for OccurrenceTimeForm {
                 self.conference_url_changed = true;
                 Outcome::default()
             }
-            "occurrence:cancel" if self.values(&e.ui.fields) != self.loaded_values => {
-                self.confirm_discard = true;
-                Outcome::default()
-            }
-            "occurrence:cancel" | "discard:yes" => Outcome::pop(),
-            "discard:no" => {
-                self.confirm_discard = false;
-                Outcome::default()
-            }
+            "occurrence:cancel" => Outcome::pop(),
             "occurrence:save" => {
                 let starts = e.ui.fields.value("starts").unwrap_or("").trim();
                 let ends = e.ui.fields.value("ends").unwrap_or("").trim();
@@ -5004,7 +4980,6 @@ impl EventForm {
             title_error: None,
             starts_error: None,
             ends_error: None,
-            confirm_discard: false,
             loaded_values: Vec::new(),
             prefill: None,
             keeps_draft: false,
@@ -5158,9 +5133,6 @@ impl RoomScreen for EventForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            return discard_confirm(b, &self.key());
-        }
         if let Some(sheet) = &self.sheet {
             return sheet.room(b, &self.key());
         }
@@ -6102,21 +6074,8 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "form:cancel" => {
-                if self.is_dirty(&e.ui.fields) {
-                    self.confirm_discard = true;
-                    Outcome::default()
-                } else {
-                    self.clear_draft(e.door);
-                    Outcome::pop()
-                }
-            }
-            "discard:yes" => {
                 self.clear_draft(e.door);
                 Outcome::pop()
-            }
-            "discard:no" => {
-                self.confirm_discard = false;
-                Outcome::default()
             }
             "form:save" => {
                 let title = e.ui.fields.value("title").unwrap_or("").trim().to_owned();

@@ -197,6 +197,9 @@ catalog! {
     plain trash_title = ("Trash", "Trash");
     plain trash_undo = ("Undo", "Undo");
     plain trash_untitled = ("Untitled", "Untitled");
+    plain trash_bare_photo = ("Photo", "Photo");
+    plain trash_bare_reading = ("Reading", "Reading");
+    plain trash_bare_transaction = ("Transaction", "Transaction");
     plain weekday_fri = ("Fri", "Fri");
     plain weekday_mon = ("Mon", "Mon");
     plain weekday_sat = ("Sat", "Sat");
@@ -359,4 +362,8 @@ catalog! {
     counted undo_partial = ("{n} change was not undone", "{n} changes were not undone");
     plain undo_stale = ("This changed again, so it was not undone", "This changed again, so it was not undone");
     plain undone = ("Undone", "Undone");
+    plain discard_title = ("Discard changes?", "Discard changes?");
+    plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
+    plain discard_confirm = ("Discard", "Discard");
+    plain discard_keep = ("Keep editing", "Keep editing");
 }

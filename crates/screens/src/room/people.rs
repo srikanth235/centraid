@@ -825,9 +825,16 @@ fn roster_row(
         row = row.boxed("neutral");
     }
     if person.starred_at.is_some() {
-        row = row
-            .starred()
-            .a11y(&format!("{}, {}", person.title, words::starred_chip(EN)));
+        let mut said = [person.title.as_str(), &meta, &accent_run]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if folded.overdue_by.is_some() && !my_card {
+            said.push(words::overdue_chip(EN));
+        }
+        said.push(words::starred_chip(EN));
+        row = row.starred().a11y(&said.join(", "));
     }
     if folded.overdue_by.is_some() && !my_card {
         row = row.chip(blocks::chip(
@@ -2801,7 +2808,6 @@ struct PersonForm {
     more: bool,
     loaded_values: Vec<String>,
     drafted: bool,
-    confirm_discard: bool,
     name_error: String,
     contact_errors: std::collections::BTreeMap<usize, String>,
     date_errors: std::collections::BTreeMap<usize, String>,
@@ -2820,7 +2826,6 @@ impl PersonForm {
             more: false,
             loaded_values: Vec::new(),
             drafted: false,
-            confirm_discard: false,
             name_error: String::new(),
             contact_errors: std::collections::BTreeMap::new(),
             date_errors: std::collections::BTreeMap::new(),
@@ -2839,7 +2844,6 @@ impl PersonForm {
             more: false,
             loaded_values: Vec::new(),
             drafted: false,
-            confirm_discard: false,
             name_error: String::new(),
             contact_errors: std::collections::BTreeMap::new(),
             date_errors: std::collections::BTreeMap::new(),
@@ -3244,26 +3248,6 @@ impl RoomScreen for PersonForm {
                 .build();
         }
 
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
-
         let mut name_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -3599,19 +3583,8 @@ impl RoomScreen for PersonForm {
                 return Outcome::default();
             }
             "cancel" => {
-                if self.is_dirty(&e.ui.fields) {
-                    self.confirm_discard = true;
-                    return Outcome::default();
-                }
-                return Outcome::pop();
-            }
-            "discard:yes" => {
                 self.clear_draft(e.door);
                 return Outcome::pop();
-            }
-            "discard:no" => {
-                self.confirm_discard = false;
-                return Outcome::default();
             }
             "save" => {
                 let done = match self.commit(e) {

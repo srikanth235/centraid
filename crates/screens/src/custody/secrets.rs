@@ -132,6 +132,7 @@ impl fmt::Debug for OwnSeed {
 struct Cache {
     device_loaded: bool,
     synced_loaded: bool,
+    synchronizing: Option<bool>,
     device: BTreeMap<String, String>,
     synced: BTreeMap<String, String>,
     /// The identity (64 hex, the spelling of a token's key) of each vault the shelf opened keyed this
@@ -535,6 +536,17 @@ impl VaultSecrets {
             seed: seed_hex.to_owned(),
             sync,
         }
+    }
+
+    pub fn heard_sync(&self, synchronizing: bool) {
+        self.cache().synchronizing = Some(synchronizing);
+    }
+
+    #[must_use]
+    pub fn key_only_here(&self) -> bool {
+        self.seed().is_some()
+            && !self.words_saved()
+            && (!self.seed_synced() || self.cache().synchronizing == Some(false))
     }
 
     /// Whether the synchronised store holds this phone's seed right now, read

@@ -2124,6 +2124,9 @@ impl RoomScreen for PhotoViewer {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
+        }
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
             return outcome;
         }
@@ -4658,7 +4661,11 @@ impl RoomScreen for PhotosTrash {
                 .iter()
                 .filter(|row| row.kind == "photo")
                 .map(|row| {
-                    let title = titled(&row.title);
+                    let title = if row.title.is_empty() {
+                        shared::trash_bare_photo(EN)
+                    } else {
+                        row.title.clone()
+                    };
                     let left = fill(
                         &shared::days_count(EN, days_left(b.door, &row.purge_at)),
                         &[("n", &days_left(b.door, &row.purge_at).to_string())],

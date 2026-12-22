@@ -4,6 +4,8 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::{Value, json};
 
+use crate::custody::secrets::VaultSecrets;
+
 use super::blocks::{self, Confirm};
 use super::form;
 
@@ -46,8 +48,18 @@ pub fn locker_lock_delay_ms(door: &dyn super::door::Door) -> i64 {
 
 #[must_use]
 pub fn registry() -> Registry {
+    registry_with(&VaultSecrets::new())
+}
+
+#[must_use]
+pub fn registry_with(secrets: &VaultSecrets) -> Registry {
+    let secrets = secrets.clone();
     Registry::new()
-        .exact(SETTINGS, || Box::new(Settings))
+        .exact(SETTINGS, move || {
+            Box::new(Settings {
+                secrets: secrets.clone(),
+            })
+        })
         .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
         .exact(SETTINGS_DETAILS, || Box::new(ShowDetails))
         .merge(super::follow::registry())
@@ -163,7 +175,9 @@ fn choice_row(
     blocks::choice_block(choice)
 }
 
-struct Settings;
+struct Settings {
+    secrets: VaultSecrets,
+}
 
 impl RoomScreen for Settings {
     fn key(&self) -> String {
@@ -366,7 +380,7 @@ impl RoomScreen for Settings {
             .block(version)
             .into_block(),
         ];
-        if !key_prompt_answered(b.door) {
+        if self.secrets.key_only_here() {
             sections.insert(
                 sections.len() - 1,
                 blocks::quiet(&settings_words::settings_recovery_only_here(EN)),
@@ -543,11 +557,6 @@ impl RoomScreen for ShowDetails {
             &settings_words::settings_details_refused(EN),
         )
     }
-}
-
-fn key_prompt_answered(door: &dyn super::door::Door) -> bool {
-    door.device_get(crate::backup::rule::KEY_PROMPT_KEY)
-        .is_some_and(|text| !text.is_empty())
 }
 
 /// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab, Home's

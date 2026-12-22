@@ -27,7 +27,7 @@ room pushed_page key="reminders/smart/today"
             item "Select" #task/01900000-0000-7000-8000-000000000203/menu/select
             item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000203/menu/trash
     section #section/part-0 "Today" count="4"
-      row #task/01900000-0000-7000-8000-000000000202 "!!! Send invoice" meta="Work" mark=check:off#task/01900000-0000-7000-8000-000000000202/check a11y="Send invoice, high priority" starred swipe="Move to trash" #task/01900000-0000-7000-8000-000000000202/swipe
+      row #task/01900000-0000-7000-8000-000000000202 "!!! Send invoice" meta="Work" mark=check:off#task/01900000-0000-7000-8000-000000000202/check a11y="Send invoice, high priority, Work" starred swipe="Move to trash" #task/01900000-0000-7000-8000-000000000202/swipe
         menu #task/01900000-0000-7000-8000-000000000202/menu
           section
             item "Open" #task/01900000-0000-7000-8000-000000000202/menu/open

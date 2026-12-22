@@ -1274,3 +1274,56 @@ fn connected_empty_phone_calendar_offers_details_and_month_navigation() {
     shell.tap_id("header/period");
     assert!(shell.rendered().contains("cal/next"));
 }
+
+#[test]
+fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
+    for (root, row, page, title) in [
+        (
+            "photos/collections",
+            "Connect Photos",
+            "photos",
+            "Photo access is off",
+        ),
+        (
+            "people",
+            "Connect Contacts",
+            "follow/store/contacts",
+            "Contacts access is off",
+        ),
+        (
+            "calendar",
+            "Connect Calendar",
+            "follow/store/calendar",
+            "Calendar access is off",
+        ),
+        (
+            "health",
+            "Connect Apple Health",
+            "health/connect",
+            "Health access is off",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open(root);
+        shell.tap(row);
+        if root == "health" {
+            shell.tap_id("connect/primary");
+        }
+        let asks = shell.pump();
+        shell.answer(
+            &asks[0],
+            wire::FollowGrant::Refused,
+            serde_json::Value::Null,
+        );
+        shell.pump();
+        shell.open(page);
+        let drawn = shell.rendered();
+        assert!(
+            drawn.contains(title) && drawn.contains("Open Settings"),
+            "{page}: {drawn}"
+        );
+        assert!(!drawn.contains("Connect Apple Health"), "{page}: {drawn}");
+    }
+}

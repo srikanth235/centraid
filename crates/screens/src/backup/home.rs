@@ -657,6 +657,7 @@ impl Backup {
         match result.outcome {
             Some(O::Secrets(batched)) => self.secrets_answered(&batched, ctx),
             Some(O::SyncedStatus(status)) => {
+                self.secrets.heard_sync(status.synchronizing);
                 self.synced = Some(status);
                 Vec::new()
             }

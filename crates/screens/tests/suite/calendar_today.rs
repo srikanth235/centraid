@@ -63,3 +63,29 @@ fn a_day_the_member_chose_stays_when_the_date_changes() {
     let shown = shown_at(&foreground(&handle), "calendar");
     assert_eq!(grid(&shown).anchor_day, day);
 }
+
+#[test]
+fn an_overdue_reminder_with_a_time_is_not_read_as_all_day() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone_at(
+        dir.path(),
+        "calendar-overdue",
+        Arc::new(FixedClock::at(NOW)),
+    );
+    command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-11-20T09:00" }),
+        "add",
+    );
+    command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
+        "event",
+    );
+    let shown = open(&handle, "calendar", true);
+    let said = &grid(&shown).overdue[0].a11y_label;
+    assert!(said.starts_with("Pay rent, 6 days ago"), "{said}");
+    assert!(!said.contains("All day"), "{said}");
+}

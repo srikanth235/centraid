@@ -179,4 +179,6 @@ catalog! {
     plain refused_contacts_body = ("Turn it on in Settings to connect your contacts.", "Turn it on in Settings to connect your contacts.");
     plain refused_reminders_title = ("Reminders access is off", "Reminders access is off");
     plain refused_reminders_body = ("Turn it on in Settings to connect your reminders.", "Turn it on in Settings to connect your reminders.");
+    plain refused_health_title = ("Health access is off", "Health access is off");
+    plain refused_health_body = ("Turn it on in Settings to connect your health data.", "Turn it on in Settings to connect your health data.");
 }

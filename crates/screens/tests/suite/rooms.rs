@@ -29,6 +29,7 @@ struct Recorder {
     locker_open: AtomicBool,
     undo_generation: AtomicU64,
     reader_path: Mutex<Option<PathBuf>>,
+    alerts: Mutex<centraid_screens::kit::permission::AlertFacts>,
 }
 
 impl Door for Recorder {
@@ -73,6 +74,10 @@ impl Door for Recorder {
 
     fn now_ms(&self) -> i64 {
         0
+    }
+
+    fn alert_facts(&self) -> centraid_screens::kit::permission::AlertFacts {
+        self.alerts.lock().unwrap().clone()
     }
 
     fn locker_unlocked(&self) -> bool {
@@ -1158,4 +1163,70 @@ fn a_status_line_is_dismissed_once_the_member_navigates_away() {
         "the line lingered after navigation: {:?}",
         back.room.status_line
     );
+}
+
+fn drawn_room(door: &Recorder, registry: Registry, key: &str) -> String {
+    let shown = Rooms::new(registry)
+        .open(door, key, "home", true)
+        .expect("the room opens");
+    snapshot::render(&shown.room)
+}
+
+#[test]
+fn a_reminder_with_an_alert_says_notifications_are_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "alert-off");
+    let task = super::room_support::command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-12-01T09:00", "reminders": [0] }),
+        "add",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let door = Recorder::default();
+    *door.reader_path.lock().unwrap() = Some(
+        handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("the path"),
+    );
+    door.alerts.lock().unwrap().permission = Some(wire::NotificationPermission::Denied);
+    let form = drawn_room(
+        &door,
+        centraid_screens::room::shell::registry(),
+        &format!("reminders/task/{task}/edit"),
+    );
+    assert!(form.contains("Notifications are off"), "{form}");
+}
+
+#[test]
+fn settings_says_only_on_this_phone_only_when_the_key_is_nowhere_else() {
+    use centraid_screens::custody::secrets::VaultSecrets;
+
+    let said = |synced: bool, carried: Option<bool>| {
+        let secrets = VaultSecrets::new();
+        let ops = VaultSecrets::remember_seed(&"a".repeat(128), synced).first();
+        let answers = vec![
+            wire::SecretAnswer {
+                ok: true,
+                ..Default::default()
+            };
+            ops.len()
+        ];
+        secrets.absorb(&ops, &answers);
+        if let Some(carried) = carried {
+            secrets.heard_sync(carried);
+        }
+        drawn_room(
+            &Recorder::default(),
+            centraid_screens::room::shell::registry_with(&secrets),
+            "settings",
+        )
+        .contains("only on this phone")
+    };
+    assert!(!said(true, Some(true)));
+    assert!(!said(true, None));
+    assert!(said(false, Some(true)));
+    assert!(said(true, Some(false)));
 }

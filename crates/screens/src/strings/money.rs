@@ -377,10 +377,6 @@ catalog! {
     plain review_statement = ("Statement line · {day}", "Statement line · {day}");
     plain review_empty_title = ("Nothing to review", "Nothing to review");
     plain filter_transfers = ("Transfers", "Transfers");
-    plain discard_title = ("Discard changes?", "Discard changes?");
-    plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
 
     plain purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
     plain purged = ("Deleted forever", "Deleted forever");

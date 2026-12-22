@@ -32,6 +32,15 @@ pub fn standard() -> Runtime {
 /// (`vault`): the shell's core is bound to it by [`attach`].
 #[must_use]
 pub fn assemble() -> (Runtime, std::sync::Arc<vault::Shelf>) {
+    let (runtime, shelf, _) = assemble_with_secrets();
+    (runtime, shelf)
+}
+
+fn assemble_with_secrets() -> (
+    Runtime,
+    std::sync::Arc<vault::Shelf>,
+    custody::secrets::VaultSecrets,
+) {
     // The vault plumbing's one cache of what the shell keeps secret: custody,
     // pairing, the backup screen and the pass service all read the same one.
     let secrets = custody::secrets::VaultSecrets::new();
@@ -63,7 +72,7 @@ pub fn assemble() -> (Runtime, std::sync::Arc<vault::Shelf>) {
         ]
         .concat(),
     );
-    (runtime, shelf)
+    (runtime, shelf, secrets)
 }
 
 /// Attach [`standard`] to a core. `centraid_open` calls this.
@@ -75,10 +84,10 @@ pub fn attach(handle: &centraid_core::Handle) {
 /// store, an engine the core crate cannot link). A core opened as the door to a
 /// shelf of vaults is bound to the shelf; any other is a single-vault core.
 pub fn attach_with(handle: &centraid_core::Handle, prepare: vault::Prepare) {
-    let (runtime, shelf) = assemble();
+    let (runtime, shelf, secrets) = assemble_with_secrets();
     handle.attach_screens(std::sync::Arc::new(runtime));
     handle.attach_rooms(std::sync::Arc::new(room::RoomRuntime::new(
-        room::shell::registry(),
+        room::shell::registry_with(&secrets),
     )));
     let words = std::sync::Arc::new(room::notify_words::Catalogue::default());
     // A shelf forwards Notify requests and child commit events to the vault core

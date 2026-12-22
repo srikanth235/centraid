@@ -1,6 +1,7 @@
 //! The Earlier versions page of a reminder against board VersionsTask: each line says when it was
 //! due, its priority, how long before it sounded and how it repeated.
 
+use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::reminders::OPEN_BY_DUE;
 use centraid_domain::read::Args;
 use serde_json::json;
@@ -66,7 +67,7 @@ fn a_kept_view_beside_the_pages_own_clear_opens_again_and_clears() {
         json!({ "title": "Pay rent", "due": "2026-11-26T09:00" }),
         "add",
     );
-    let filtering = |shown: &centraid_api_proto::core_v1::RoomShown| {
+    let filtering = |shown: &wire::RoomShown| {
         shown
             .room
             .as_ref()
@@ -115,4 +116,93 @@ fn complete_all_is_one_step_that_undo_takes_back() {
     assert!(page.contains("#status/undo"), "{page}");
     send(&handle, &done, tap("status/undo"));
     assert_eq!(open_tasks(), before);
+}
+
+#[test]
+fn a_subtask_can_be_snoozed_from_its_parents_page() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "subtask-snooze");
+    let id = |input, key: &str| {
+        command(&handle, "task.add", input, key)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let parent = id(json!({ "title": "Move" }), "parent");
+    let child = id(
+        json!({ "title": "Pack", "parent_id": parent, "due": "2026-11-26T09:00" }),
+        "child",
+    );
+    for key in [
+        format!("reminders/task/{parent}"),
+        format!("reminders/task/{parent}/edit"),
+    ] {
+        let mut page = push(&handle, &key);
+        if key.ends_with("/edit") {
+            page = last(send(
+                &handle,
+                &page,
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: "field/more".to_owned(),
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Flag(true)),
+                }),
+            ));
+        }
+        let drawn = rendered(&page);
+        let snooze = format!("sub/{child}/menu/snooze");
+        assert!(drawn.contains(&snooze), "{key}: {drawn}");
+        let after = last(send(&handle, &page, tap(&snooze)));
+        assert!(
+            after.room.as_ref().expect("a room").status_line.is_some(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn complete_all_completes_none_when_one_cannot_be() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "catch-up-all-or-nothing");
+    let ids: Vec<String> = [("Water plants", "01"), ("Pay rent", "02")]
+        .into_iter()
+        .map(|(title, day)| {
+            command(
+                &handle,
+                "task.add",
+                json!({ "title": title, "due": format!("2026-11-{day}T09:00") }),
+                title,
+            )["id"]
+                .as_str()
+                .expect("an id")
+                .to_owned()
+        })
+        .collect();
+    let page = push(&handle, "reminders/catch-up");
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [ids[1]] }),
+        "behind-its-back",
+    );
+    send(&handle, &page, tap("catch-up/complete-all"));
+    let still_open: Vec<String> = read(&handle, &OPEN_BY_DUE, &Args::new())
+        .into_iter()
+        .map(|task| task.id)
+        .collect();
+    assert_eq!(still_open, [ids[0].clone()]);
+}
+
+#[test]
+fn a_priority_reminder_is_read_with_its_second_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "priority-spoken");
+    command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-11-27T09:00", "priority": 1 }),
+        "add",
+    );
+    let page = rendered(&push(&handle, "reminders/inbox"));
+    assert!(page.contains("Pay rent, high priority, "), "{page}");
 }

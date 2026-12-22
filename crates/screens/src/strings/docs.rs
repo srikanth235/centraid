@@ -108,10 +108,6 @@ catalog! {
 
     plain field_name = ("Name", "Name");
     plain field_name_required = ("Enter a name", "Enter a name");
-    plain discard_title = ("Discard changes?", "Discard changes?");
-    plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
     plain field_body = ("Text", "Text");
     plain field_folder_name = ("Folder name", "Folder name");
 

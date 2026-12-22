@@ -514,11 +514,13 @@ pub struct Explicit<'a> {
 
 /// Cancel and Save. Save stays off until a field has changed (`dirty`), in every structured form.
 pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
-    let save_enabled = spec.save_enabled && spec.dirty;
+    let dirty = spec.dirty || spec.drafted;
+    let save_enabled = spec.save_enabled && dirty;
     done(
         sel,
         Explicit {
             save_enabled,
+            dirty,
             ..spec
         },
     )

@@ -200,3 +200,73 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
     ));
     assert!(!text(&fixed).contains("correctly grouped digits"));
 }
+
+#[test]
+fn one_category_follows_a_changed_amount_and_two_parts_that_no_longer_add_up_refuse() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-split-follows");
+    let id_of = |name: &str, input, key: &str| {
+        command(&handle, name, input, key)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let account = id_of(
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let books = id_of("category.add", json!({"title": "Books"}), "books");
+    let music = id_of("category.add", json!({"title": "Music"}), "music");
+    let parts = |txn: &str| {
+        reader(&handle)
+            .run(&reads::TXN_SPLITS, &Args::new().text("txn", txn))
+            .expect("splits")
+            .rows
+            .into_iter()
+            .map(|row| (row.category_id, row.amount_minor))
+            .collect::<Vec<_>>()
+    };
+    for (case, amount, direction, category, expected) in [
+        ("raise", "20", None, None, (&books, -2000)),
+        ("lower", "5", None, None, (&books, -500)),
+        ("income", "12", Some("income"), None, (&books, 1200)),
+        ("category", "7", None, Some(&music), (&music, -700)),
+    ] {
+        let txn = id_of(
+            "txn.add",
+            json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "category_id": books}),
+            case,
+        );
+        let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
+        change_text(&handle, form, "field/amount", amount);
+        if let Some(direction) = direction {
+            change_option(&handle, form, "field/direction/choice", direction);
+        }
+        if let Some(category) = category {
+            change_option(&handle, form, "field/split_cat_0/choice", category);
+        }
+        tap(&handle, form, "form/save");
+        assert_eq!(parts(&txn), [(expected.0.clone(), expected.1)], "{case}");
+    }
+
+    let txn = id_of(
+        "txn.add",
+        json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "splits": [
+            {"category_id": books, "amount_minor": -600},
+            {"category_id": music, "amount_minor": -400},
+        ]}),
+        "two",
+    );
+    let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
+    change_text(&handle, form, "field/amount", "20");
+    let refused = text(&first(tap(&handle, form, "form/save")));
+    let at = refused
+        .find("field/split_amt_1")
+        .expect("the splits are open");
+    assert!(
+        refused[at..].lines().next().unwrap().contains("error"),
+        "{refused}"
+    );
+    assert_eq!(parts(&txn), [(books.clone(), -600), (music.clone(), -400)]);
+}

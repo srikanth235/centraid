@@ -1028,14 +1028,21 @@ impl Door for CtxDoor<'_> {
     fn act_together(&self, acts: &[Act]) -> std::result::Result<bool, Refused> {
         let mut steps = Vec::new();
         for act in acts {
-            if self.act(act)?.undo {
-                steps.extend(
+            match self.act(act) {
+                Ok(done) if done.undo => steps.extend(
                     self.runtime
                         .last
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .take(),
-                );
+                ),
+                Ok(_) => {}
+                Err(refused) => {
+                    while let Some(step) = steps.pop() {
+                        let _ = self.take_back(&step);
+                    }
+                    return Err(refused);
+                }
             }
         }
         let undo = !steps.is_empty();

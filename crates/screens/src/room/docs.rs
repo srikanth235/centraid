@@ -1081,10 +1081,6 @@ impl RoomScreen for AddDocSheet {
             Some(id) => format!("docs/new-text/in/{id}"),
             None => NEW_TEXT.to_owned(),
         };
-        let folder_route = match &self.folder_id {
-            Some(id) => format!("docs/folders/new/in/{id}"),
-            None => NEW_FOLDER.to_owned(),
-        };
         let menu = blocks::menu(
             "add/menu",
             vec![blocks::menu_section(
@@ -1112,7 +1108,7 @@ impl RoomScreen for AddDocSheet {
                         &mut b.sel,
                         "add/folder",
                         &words::add_folder(EN),
-                        Handler::Open(folder_route),
+                        Handler::Tag("folder".to_owned()),
                     ),
                 ],
             )],
@@ -1139,6 +1135,10 @@ impl RoomScreen for AddDocSheet {
         match tag {
             "scan" => super::attachments::ask("scan", self.folder_id.as_deref().unwrap_or("")),
             "file" => super::attachments::ask("file", self.folder_id.as_deref().unwrap_or("")),
+            "folder" => Outcome::swap(&match &self.folder_id {
+                Some(id) => format!("docs/folders/new/in/{id}"),
+                None => NEW_FOLDER.to_owned(),
+            }),
             _ => Outcome::default(),
         }
     }
@@ -1501,7 +1501,6 @@ struct NewFolderForm {
     error: Option<String>,
     dirty: bool,
     drafted: bool,
-    confirm_discard: bool,
 }
 
 impl NewFolderForm {
@@ -1512,7 +1511,6 @@ impl NewFolderForm {
             error: None,
             dirty: false,
             drafted: false,
-            confirm_discard: false,
         }
     }
 }
@@ -1526,25 +1524,6 @@ impl RoomScreen for NewFolderForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
         if !self.loaded_draft {
             self.loaded_draft = true;
             if let Some(key) = draft_key(b.door, "folder")
@@ -1596,24 +1575,10 @@ impl RoomScreen for NewFolderForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if tag == "cancel" {
-            if self.dirty || self.drafted {
-                self.confirm_discard = true;
-                return Outcome::default();
-            }
             if let Some(key) = draft_key(e.door, "folder") {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
-        }
-        if tag == "discard:yes" {
-            if let Some(key) = draft_key(e.door, "folder") {
-                let _ = e.door.device_delete(&key);
-            }
-            return Outcome::pop();
-        }
-        if tag == "discard:no" {
-            self.confirm_discard = false;
-            return Outcome::default();
         }
         if tag == "name" && matches!(input, Input::Text(_)) {
             self.dirty = true;
@@ -1729,7 +1694,6 @@ struct TextDocForm {
     error: Option<String>,
     dirty: bool,
     drafted: bool,
-    confirm_discard: bool,
 }
 
 impl TextDocForm {
@@ -1740,7 +1704,6 @@ impl TextDocForm {
             error: None,
             dirty: false,
             drafted: false,
-            confirm_discard: false,
         }
     }
 }
@@ -1754,25 +1717,6 @@ impl RoomScreen for TextDocForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
-        }
         if !self.initialized {
             self.initialized = true;
             if let Some(key) = draft_key(b.door, "document")
@@ -1842,24 +1786,10 @@ impl RoomScreen for TextDocForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "cancel" {
-            if self.dirty || self.drafted {
-                self.confirm_discard = true;
-                return Outcome::default();
-            }
             if let Some(key) = draft_key(e.door, "document") {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
-        }
-        if tag == "discard:yes" {
-            if let Some(key) = draft_key(e.door, "document") {
-                let _ = e.door.device_delete(&key);
-            }
-            return Outcome::pop();
-        }
-        if tag == "discard:no" {
-            self.confirm_discard = false;
-            return Outcome::default();
         }
         let picked = super::mention::pick(&mut e.ui.fields, "body", tag) == Some(true);
         if picked || tag == "name" || tag == "body" {

@@ -248,6 +248,7 @@ struct Entry {
     deferred_effect_results: Vec<wire::ShellEffectResult>,
     outbox: Vec<wire::ShellEffect>,
     asked: u64,
+    discard: Option<Handler>,
 }
 
 // The backup ledger publishes progress while the member types. Clearing search on
@@ -421,6 +422,7 @@ impl Rooms {
             deferred_effect_results: Vec::new(),
             outbox: Vec::new(),
             asked: 0,
+            discard: None,
         };
         rebuild(&mut entry, door)?;
         self.next += 1;
@@ -741,8 +743,20 @@ impl Rooms {
             }
             Then::Rebuild => {
                 let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+                // A sheet swiped away has already left the shell's screen: only a push puts
+                // the question back up.
+                let asking_over_sheet = entry.discard.is_some()
+                    && entry
+                        .last
+                        .as_ref()
+                        .is_some_and(|room| room.kind() == wire::RoomKind::Sheet);
                 rebuild(entry, door)?;
-                Ok(Some(self.shown(&tab, Move::Reload)))
+                let movement = if asking_over_sheet {
+                    Move::Push
+                } else {
+                    Move::Reload
+                };
+                Ok(Some(self.shown(&tab, movement)))
             }
             Then::Go(Nav::Stay) => Ok(None),
             Then::Go(nav) => self.navigate(door, &tab, at, nav).map(Some),
@@ -1187,6 +1201,7 @@ impl Rooms {
             entry.watched.clear();
             entry.status = None;
             entry.last = None;
+            entry.discard = None;
             stack.push(entry);
             stack.extend(preserved);
         }
@@ -1424,11 +1439,14 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             Some(tag) => own(entry, &tag, &Input::Effect(result.clone()), door),
             None => Then::Nothing,
         },
-        Some(E::Tap(tap)) => dispatch(entry, &tap.selector_id, &Input::Tap, door),
-        Some(E::Dismissed(_)) => match entry.last.as_ref().and_then(confirm_cancel) {
-            Some(cancel) => dispatch(entry, &cancel, &Input::Tap, door),
-            None => Then::Go(Nav::Pop),
-        },
+        Some(E::Tap(tap)) => {
+            if leaves_edits(entry, &tap.selector_id) {
+                ask_to_discard(entry)
+            } else {
+                dispatch(entry, &tap.selector_id, &Input::Tap, door)
+            }
+        }
+        Some(E::Dismissed(_)) => dismiss(entry, door),
         Some(E::Change(change)) => {
             let input = match &change.value {
                 Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),
@@ -1461,6 +1479,94 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
         },
         None => Then::Nothing,
     }
+}
+
+fn explicit_save(blocks: &[wire::RoomBlock]) -> Option<&wire::RoomExplicitSave> {
+    blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Form(wire::RoomForm {
+            save: Some(wire::room_form::Save::Explicit(save)),
+            ..
+        })) => Some(save),
+        Some(wire::room_block::Kind::Section(section)) => explicit_save(&section.blocks),
+        _ => None,
+    })
+}
+
+fn form_save(entry: &Entry) -> Option<&wire::RoomExplicitSave> {
+    match entry.last.as_ref()?.state.as_ref()? {
+        wire::room::State::Ready(ready) => explicit_save(&ready.blocks),
+        _ => None,
+    }
+}
+
+fn leaves_edits(entry: &Entry, selector: &str) -> bool {
+    form_save(entry).is_some_and(|save| {
+        save.dirty
+            && (save.cancel_selector_id == selector
+                || entry.handlers.get(selector) == Some(&Handler::Back))
+    })
+}
+
+fn ask_to_discard(entry: &mut Entry) -> Then {
+    entry.discard = form_save(entry)
+        .and_then(|save| entry.handlers.get(&save.cancel_selector_id))
+        .cloned();
+    Then::Rebuild
+}
+
+fn dismiss(entry: &mut Entry, door: &dyn Door) -> Then {
+    if let Some(cancel) = entry.last.as_ref().and_then(confirm_cancel) {
+        return dispatch(entry, &cancel, &Input::Tap, door);
+    }
+    let Some((cancel, dirty)) =
+        form_save(entry).map(|save| (save.cancel_selector_id.clone(), save.dirty))
+    else {
+        return Then::Go(Nav::Pop);
+    };
+    if draft_held(door, &entry.screen.key()) {
+        Then::Go(Nav::Pop)
+    } else if dirty {
+        ask_to_discard(entry)
+    } else {
+        dispatch(entry, &cancel, &Input::Tap, door)
+    }
+}
+
+fn draft_held(door: &dyn Door, key: &str) -> bool {
+    let vault = door.vault_id();
+    RESUMABLE_DRAFTS.iter().any(|(kind, base)| {
+        let route = if *kind == "checkpoint" {
+            key.starts_with(base) && key.ends_with("/checkpoint")
+        } else {
+            key.strip_prefix(base)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+        };
+        route && door.device_get(&format!("draft.{vault}.{kind}")).is_some()
+    })
+}
+
+fn discard_question(key: &str) -> Result<(wire::Room, HandlerMap), RoomError> {
+    let locale = crate::strings::Locale::En;
+    let mut sel = super::selector::Sel::new();
+    let title = crate::strings::shared::discard_title(locale);
+    let confirm = super::blocks::confirm(
+        &mut sel,
+        super::blocks::Confirm {
+            class: wire::RoomConfirmClass::Outlined,
+            title: &title,
+            body: &crate::strings::shared::discard_body(locale),
+            warning: "",
+            confirm_label: &crate::strings::shared::discard_confirm(locale),
+            confirm: Handler::Tag("system:discard".to_owned()),
+            cancel_label: &crate::strings::shared::discard_keep(locale),
+            cancel: Handler::Tag("system:keep".to_owned()),
+        },
+    );
+    let room = super::frame::room(wire::RoomKind::Sheet, &format!("{key}/discard"))
+        .title(&title)
+        .ready(vec![confirm])
+        .build();
+    Ok((room, sel.finish()?))
 }
 
 fn confirm_cancel(room: &wire::Room) -> Option<String> {
@@ -1504,6 +1610,7 @@ fn clear_locker_entry(entry: &mut Entry, door: Option<&dyn Door>) {
         }
     }
     cancel_owner_prompts_into_outbox(entry);
+    entry.discard = None;
     entry.screen.clear_ephemeral();
     scrub_locker_snapshot(entry);
     entry.deferred_effect_results.clear();
@@ -1796,6 +1903,14 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             own(entry, &tag, input, door)
         }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
+        Handler::Tag(tag) if tag == "system:keep" => {
+            entry.discard = None;
+            Then::Rebuild
+        }
+        Handler::Tag(tag) if tag == "system:discard" => match entry.discard.take() {
+            Some(Handler::Tag(cancel)) => own(entry, &cancel, input, door),
+            _ => Then::Go(Nav::Pop),
+        },
         Handler::Tag(tag) => own(entry, &tag, input, door),
         Handler::NextPage(section) if is_search_section(&section) => {
             entry.ui.advance_search_page();
@@ -1848,6 +1963,13 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             status.undo = false;
         }
         entry.status_undo_generation = None;
+    }
+    if entry.discard.is_some() {
+        let (mut room, handlers) = discard_question(&entry.screen.key())?;
+        room.hue_key.clone_from(&entry.hue_key);
+        entry.handlers = handlers;
+        entry.last = Some(room);
+        return Ok(());
     }
     let mut build = Build::new(&mut entry.ui, door, entry.depth);
     build.parent.clone_from(&entry.parent);
@@ -1933,7 +2055,8 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             }
         }
     }
-    let handlers = sel.finish()?;
+    let mut handlers = sel.finish()?;
+    keep_a_way_out(&mut room, &mut handlers);
     if room.kind() == wire::RoomKind::PushedPage
         && !entry.over_own_root
         && let Some(parent) = entry.parent.as_deref()
@@ -1955,6 +2078,28 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     entry.watched = watched;
     entry.last = Some(room);
     Ok(())
+}
+
+fn keep_a_way_out(room: &mut wire::Room, handlers: &mut HandlerMap) {
+    if !matches!(room.state, Some(wire::room::State::Failed(_)))
+        || !matches!(room.kind(), wire::RoomKind::Editor | wire::RoomKind::Sheet)
+    {
+        return;
+    }
+    let header = room.header.get_or_insert_with(wire::RoomHeader::default);
+    if header
+        .back
+        .as_ref()
+        .is_some_and(|back| handlers.get(&back.selector_id).is_some())
+    {
+        return;
+    }
+    let label = crate::strings::shared::kit_cancel(crate::strings::Locale::En);
+    header.back = Some(wire::RoomBack {
+        selector_id: handlers.way_out(),
+        shown: super::frame::back_shown(&label),
+        label,
+    });
 }
 
 /// The app hue is explicit Rust room authority, resolved from registered route families.
