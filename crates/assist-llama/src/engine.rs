@@ -34,16 +34,18 @@ use llama_cpp_2::token::data::LlamaTokenData;
 use llama_cpp_2::token::data_array::LlamaTokenDataArray;
 use llama_cpp_2::{LlamaStateSeqFlags, LogOptions, SeqState, send_logs_to_tracing};
 
-use crate::Config;
 use crate::adapter;
 use crate::cache::{
-    DECISION_PROB_THRESHOLD, DecisionCheckpoint, EngineCounters, EngineStats, ImageCache,
-    PrefixCache, request_fingerprint,
+    DECISION_PROB_THRESHOLD, DecisionCheckpoint, EngineCounters, EngineStats, ImageCache, Pin,
+    PinClaim, PrefixCache, claim_pin, request_fingerprint,
 };
 use crate::cartridge::CartridgeStore;
 use crate::forced::{self, Next};
 use crate::generate::{Backend, MEDIA_MARKER, SampleResult, run_from_checkpoint, run_observed};
 use crate::sampling;
+use crate::{Config, SEQUENCES};
+
+const PIN_SEQUENCE: i32 = 1;
 
 fn backend(config: &Config) -> Result<&'static LlamaBackend, ModelError> {
     static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
@@ -257,13 +259,6 @@ struct CachedImage {
     tokens: u32,
 }
 
-#[derive(Clone, Copy)]
-struct PinnedSlot {
-    mode: LoraMode,
-    hash: [u8; 32],
-    tokens: u32,
-}
-
 // `llama-cpp-2` does not re-export `llama_cpp_sys_2::LLAMA_FLASH_ATTN_TYPE_ENABLED` (`1`).
 const LLAMA_FLASH_ATTN_ENABLED: std::os::raw::c_int = 1;
 
@@ -273,7 +268,7 @@ struct WarmContext {
     active_lora: Option<LoraMode>,
     prefix_cache: PrefixCache<SeqState>,
     cached_prefix_tokens: Option<([u8; 32], Vec<LlamaToken>)>,
-    pinned_slot: Option<PinnedSlot>,
+    pin: Option<Pin<LlamaToken>>,
     decision_checkpoint: Option<DecisionCheckpoint<SeqState, LlamaToken>>,
 }
 
@@ -305,7 +300,7 @@ impl LoadedModel {
                     .with_n_ctx(NonZeroU32::new(config.context))
                     .with_n_batch(config.chunk)
                     .with_n_ubatch(config.chunk)
-                    .with_n_seq_max(2)
+                    .with_n_seq_max(SEQUENCES)
                     .with_kv_unified(true)
                     .with_flash_attention_policy(LLAMA_FLASH_ATTN_ENABLED)
                     .with_type_k(KvCacheType::Q8_0)
@@ -323,7 +318,7 @@ impl LoadedModel {
             active_lora: None,
             prefix_cache: PrefixCache::new(),
             cached_prefix_tokens: None,
-            pinned_slot: None,
+            pin: None,
             decision_checkpoint: None,
         });
         Ok(())
@@ -332,8 +327,29 @@ impl LoadedModel {
 
 impl WarmContext {
     fn release_pinned_prefix(&mut self) -> Result<(), ModelError> {
-        self.pinned_slot = None;
-        self.clear_sequence(1)
+        self.pin = None;
+        self.clear_sequence(PIN_SEQUENCE.unsigned_abs())
+    }
+
+    /// Clears the way for a prefix this request will pin; one that pins nothing runs beside the pin.
+    fn make_room(&mut self, pins: bool) -> Result<(), ModelError> {
+        if pins {
+            self.release_pinned_prefix()
+        } else {
+            Ok(())
+        }
+    }
+
+    fn pin_prefix(&mut self, pins: bool, pin: Pin<LlamaToken>) {
+        if pins
+            && self.release_pinned_prefix().is_ok()
+            && self
+                .context
+                .copy_kv_cache_seq(0, PIN_SEQUENCE, None, None)
+                .is_ok()
+        {
+            self.pin = Some(pin);
+        }
     }
 
     fn clear_sequence(&mut self, seq: u32) -> Result<(), ModelError> {
@@ -540,6 +556,8 @@ impl Model for LlamaModel {
                     cartridge: None,
                     probes: &self.probes,
                     effective_lora,
+                    pins: true,
+                    keeps_head: false,
                     request_fingerprint: fingerprint,
                     force_branch_on_first_choice: false,
                     branched: true,
@@ -591,6 +609,7 @@ impl Model for LlamaModel {
             return;
         };
         let has_adapter = self.has_adapter.load(Ordering::Acquire);
+        let pins = pins_prefix(loaded.adapter.as_ref(), effective_lora);
         let key = self.cartridge_key_for(static_prefix, effective_lora, has_adapter);
         let cartridge = self.cartridge.as_ref().map(|s| {
             CartridgeStore::new(s.dir().join(match lora_mode {
@@ -613,6 +632,8 @@ impl Model for LlamaModel {
             cartridge,
             probes: &self.probes,
             effective_lora,
+            pins,
+            keeps_head: false,
             request_fingerprint: [0; 32],
             force_branch_on_first_choice: false,
             branched: false,
@@ -633,6 +654,8 @@ impl Model for LlamaModel {
         {
             return;
         }
+        let cells = u32::try_from(tokens.len()).unwrap_or(u32::MAX);
+        session.claim_pin(effective_lora, Some(hash), &[], cells);
         let Ok(restored) = session.restore_prefix(effective_lora, hash, key.as_ref(), &tokens)
         else {
             return;
@@ -646,7 +669,15 @@ impl Model for LlamaModel {
                 if let Ok(done) = u32::try_from(session.position)
                     && done > 0
                 {
-                    pin_prefix_slot(session.warm, effective_lora, hash, done);
+                    session.warm.pin_prefix(
+                        pins,
+                        Pin {
+                            mode: effective_lora,
+                            hash,
+                            head: Vec::new(),
+                            tokens: done,
+                        },
+                    );
                 }
                 return;
             }
@@ -734,6 +765,7 @@ impl LlamaModel {
         let warm = loaded.warm.as_mut().expect("warm context initialized");
         let effective_lora = apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
         let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
+        let pins = pins_prefix(loaded.adapter.as_ref(), effective_lora);
         if !force_branch {
             warm.decision_checkpoint = None;
         }
@@ -765,6 +797,8 @@ impl LlamaModel {
             cartridge,
             probes: &self.probes,
             effective_lora,
+            pins,
+            keeps_head: pins && self.config.gpu_layers == 0,
             request_fingerprint: request_fingerprint(request),
             force_branch_on_first_choice: force_branch,
             branched: false,
@@ -784,12 +818,9 @@ fn failed(what: &str, error: impl std::fmt::Display) -> ModelError {
     ModelError::Engine(format!("{what}: {error}"))
 }
 
-fn pin_prefix_slot(warm: &mut WarmContext, mode: LoraMode, hash: [u8; 32], tokens: u32) {
-    if warm.release_pinned_prefix().is_ok()
-        && warm.context.copy_kv_cache_seq(0, 1, None, None).is_ok()
-    {
-        warm.pinned_slot = Some(PinnedSlot { mode, hash, tokens });
-    }
+/// With an adapter the pin is the router's: the chat pass restores from its snapshot instead.
+fn pins_prefix(adapter: Option<&Attached>, mode: LoraMode) -> bool {
+    adapter.is_none() || mode == LoraMode::On
 }
 
 struct Session<'m> {
@@ -801,6 +832,8 @@ struct Session<'m> {
     cartridge: Option<CartridgeStore>,
     probes: &'m OnceLock<Option<Probes>>,
     effective_lora: LoraMode,
+    pins: bool,
+    keeps_head: bool,
     request_fingerprint: [u8; 32],
     force_branch_on_first_choice: bool,
     branched: bool,
@@ -850,21 +883,28 @@ impl Backend for Session<'_> {
         prefix_tokens: &[LlamaToken],
     ) -> Result<usize, ModelError> {
         let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
-        if let Some(slot) = self
+        if let Some(pinned) = self
             .warm
-            .pinned_slot
-            .filter(|s| s.mode == self.effective_lora && s.hash == hash && s.tokens <= count)
+            .pin
+            .as_ref()
+            .filter(|p| p.mode == self.effective_lora && p.hash == hash && p.head.is_empty())
+            .map(|p| p.tokens)
+            .filter(|&tokens| tokens <= count)
         {
             self.warm.clear_sequence(0)?;
-            if let Err(error) = self.warm.context.copy_kv_cache_seq(1, 0, None, None) {
+            if let Err(error) = self
+                .warm
+                .context
+                .copy_kv_cache_seq(PIN_SEQUENCE, 0, None, None)
+            {
                 self.warm.release_pinned_prefix()?;
                 return Err(failed("prefix slot copy", error));
             }
-            self.position = i32::try_from(slot.tokens).map_err(|e| failed("prefix position", e))?;
-            if slot.tokens == count {
+            self.position = i32::try_from(pinned).map_err(|e| failed("prefix position", e))?;
+            if pinned == count {
                 self.stats.record_prefix_cache_hit();
             }
-            return Ok(slot.tokens as usize);
+            return Ok(pinned as usize);
         }
 
         let ram_state = self
@@ -873,7 +913,7 @@ impl Backend for Session<'_> {
             .get(self.effective_lora, hash, count)
             .cloned();
         let ram_hit = if let Some(state) = ram_state {
-            self.warm.release_pinned_prefix()?;
+            self.warm.make_room(self.pins)?;
             self.warm.clear_sequence(0)?;
             self.warm
                 .context
@@ -884,7 +924,15 @@ impl Backend for Session<'_> {
             false
         };
         if ram_hit {
-            pin_prefix_slot(self.warm, self.effective_lora, hash, count);
+            self.warm.pin_prefix(
+                self.pins,
+                Pin {
+                    mode: self.effective_lora,
+                    hash,
+                    head: Vec::new(),
+                    tokens: count,
+                },
+            );
             self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
             self.stats.record_prefix_cache_hit();
             return Ok(prefix_tokens.len());
@@ -893,7 +941,7 @@ impl Backend for Session<'_> {
         if let (Some(store), Some(key)) = (&self.cartridge, key)
             && let Some(path) = store.lookup(key)
         {
-            self.warm.release_pinned_prefix()?;
+            self.warm.make_room(self.pins)?;
             self.warm.clear_sequence(0)?;
             match self
                 .warm
@@ -910,7 +958,15 @@ impl Backend for Session<'_> {
                             .prefix_cache
                             .insert(self.effective_lora, hash, count, state);
                     }
-                    pin_prefix_slot(self.warm, self.effective_lora, hash, count);
+                    self.warm.pin_prefix(
+                        self.pins,
+                        Pin {
+                            mode: self.effective_lora,
+                            hash,
+                            head: Vec::new(),
+                            tokens: count,
+                        },
+                    );
                     self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
                     self.stats.record_prefix_cache_hit();
                     return Ok(prefix_tokens.len());
@@ -934,7 +990,15 @@ impl Backend for Session<'_> {
         prefix_tokens: &[LlamaToken],
     ) -> Result<(), ModelError> {
         let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
-        pin_prefix_slot(self.warm, self.effective_lora, hash, count);
+        self.warm.pin_prefix(
+            self.pins,
+            Pin {
+                mode: self.effective_lora,
+                hash,
+                head: Vec::new(),
+                tokens: count,
+            },
+        );
         if let Ok(state) = self
             .warm
             .context
@@ -955,6 +1019,68 @@ impl Backend for Session<'_> {
             let _ = store.record_saved(key, count);
         }
         Ok(())
+    }
+
+    fn keeps_head(&self) -> bool {
+        self.keeps_head
+    }
+
+    fn claim_pin(
+        &mut self,
+        _mode: LoraMode,
+        hash: Option<[u8; 32]>,
+        head: &[LlamaToken],
+        cells: u32,
+    ) -> bool {
+        let Some(pin) = &self.warm.pin else {
+            return false;
+        };
+        let claim = claim_pin(
+            self.context_size,
+            cells,
+            self.pins && hash.is_some(),
+            self.effective_lora,
+            hash,
+            head,
+            pin,
+        );
+        let (tokens, with_head) = (pin.tokens, !pin.head.is_empty());
+        match claim {
+            PinClaim::Use if with_head => {
+                if self.warm.clear_sequence(0).is_ok()
+                    && self
+                        .warm
+                        .context
+                        .copy_kv_cache_seq(PIN_SEQUENCE, 0, None, None)
+                        .is_ok()
+                    && let Ok(position) = i32::try_from(tokens)
+                {
+                    self.position = position;
+                    self.stats.record_prefix_cache_hit();
+                    return true;
+                }
+                let _ = self.warm.release_pinned_prefix();
+            }
+            PinClaim::Use | PinClaim::Keep => {}
+            PinClaim::Release => {
+                let _ = self.warm.release_pinned_prefix();
+            }
+        }
+        false
+    }
+
+    fn pin_head(&mut self, _mode: LoraMode, hash: [u8; 32], head: &[LlamaToken]) {
+        if let Ok(tokens) = u32::try_from(self.position) {
+            self.warm.pin_prefix(
+                self.pins,
+                Pin {
+                    mode: self.effective_lora,
+                    hash,
+                    head: head.to_vec(),
+                    tokens,
+                },
+            );
+        }
     }
 
     fn checkpoint_decision(

@@ -56,6 +56,8 @@ pub struct VisionInput {
 pub struct GenerateRequest {
     pub static_prefix: String,
     pub dynamic_prompt: String,
+    /// Leading bytes of `dynamic_prompt` that later turns repeat; 0 for none.
+    pub prompt_head: usize,
     pub gbnf_grammar: Option<String>,
     pub lora_mode: LoraMode,
     pub kv_cartridge: Option<KvCartridgeKey>,

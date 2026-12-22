@@ -30,6 +30,13 @@ pub fn render_static_prefix() -> &'static str {
 
 #[must_use]
 pub fn render_dynamic_prompt(ctx: &PromptContext<'_>) -> String {
+    render_dynamic_prompt_with_head(ctx).0
+}
+
+/// The prompt and the length of the head every turn of a day starts with: 0 when an image or extra
+/// actions come before the date.
+#[must_use]
+pub fn render_dynamic_prompt_with_head(ctx: &PromptContext<'_>) -> (String, usize) {
     let mut out = String::from("<|im_start|>user\n");
     if ctx.image {
         out.push_str("<__media__>\n");
@@ -46,6 +53,11 @@ pub fn render_dynamic_prompt(ctx: &PromptContext<'_>) -> String {
     out.push_str("TODAY: ");
     out.push_str(ctx.today_line);
     out.push('\n');
+    let head = if ctx.image || !ctx.extra_actions.is_empty() {
+        0
+    } else {
+        out.len()
+    };
     if let Some(prev) = ctx.prev_stmt {
         out.push_str("PREV: ");
         out.push_str(prev);
@@ -77,5 +89,26 @@ pub fn render_dynamic_prompt(ctx: &PromptContext<'_>) -> String {
     }
     out.push_str(&vault_text(ctx.user_text));
     out.push_str(ASSISTANT_START);
-    out
+    (out, head)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_head_is_the_date_line_unless_something_comes_before_it() {
+        let ctx = PromptContext {
+            today_line: "2026-12-21 (Monday)",
+            user_text: "hi",
+            ..PromptContext::default()
+        };
+        let (prompt, head) = render_dynamic_prompt_with_head(&ctx);
+        assert_eq!(
+            &prompt[..head],
+            "<|im_start|>user\nTODAY: 2026-12-21 (Monday)\n"
+        );
+        let image = PromptContext { image: true, ..ctx };
+        assert_eq!(render_dynamic_prompt_with_head(&image).1, 0);
+    }
 }

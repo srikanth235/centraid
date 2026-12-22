@@ -33,7 +33,7 @@ pub struct SampleResult<T> {
 
 /// Engine operations required by [`run`], one generation at a time.
 pub trait Backend {
-    type Token: Copy;
+    type Token: Copy + PartialEq;
 
     /// Tokenizes `text` with special tokens parsed.
     ///
@@ -87,6 +87,27 @@ pub trait Backend {
     ) -> Result<(), ModelError> {
         Ok(())
     }
+
+    /// Whether this request's prefix may be pinned together with the dynamic prompt's head.
+    fn keeps_head(&self) -> bool {
+        false
+    }
+
+    /// Makes room for a request that may occupy `cells` of the context, releasing a pin that
+    /// cannot serve it or stay beside it. Called before anything is restored; `head` is empty for
+    /// a request without one. Returns whether the static prefix and `head` were restored.
+    fn claim_pin(
+        &mut self,
+        _mode: LoraMode,
+        _prefix_hash: Option<[u8; 32]>,
+        _head: &[Self::Token],
+        _cells: u32,
+    ) -> bool {
+        false
+    }
+
+    /// Pins the static prefix and `head`, just evaluated. Failing to leaves nothing pinned.
+    fn pin_head(&mut self, _mode: LoraMode, _prefix_hash: [u8; 32], _head: &[Self::Token]) {}
 
     /// Captures a sequence-state checkpoint immediately before a low-margin decision token so
     /// `alternate()` can restore it and branch `second_token` without re-prefilling the prompt.
@@ -339,6 +360,28 @@ impl<'a> Reply<'a> {
     }
 }
 
+/// The tokens of the request's repeated head, only when they are a strict prefix of the whole
+/// dynamic prompt's, so the tokens evaluated never depend on the split.
+fn repeated_head<B: Backend>(
+    backend: &B,
+    request: &GenerateRequest,
+    tokens: &[B::Token],
+) -> Result<Vec<B::Token>, ModelError> {
+    let Some(text) = request
+        .dynamic_prompt
+        .get(..request.prompt_head)
+        .filter(|text| !text.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let head = backend.tokenize(text)?;
+    Ok(if head.len() < tokens.len() && tokens.starts_with(&head) {
+        head
+    } else {
+        Vec::new()
+    })
+}
+
 /// Takes a chosen token and whatever the grammar then forces, and advances the context past them
 /// while there is room for more. Returns whether a stop string ended the text.
 fn take<B: Backend>(
@@ -457,7 +500,26 @@ pub(crate) fn run_observed<B: Backend>(
         .iter()
         .any(|seg| matches!(seg, Segment::Text(tokens) if !tokens.is_empty()));
 
-    if !prefix_tokens.is_empty()
+    let head = match (&segments[..], &static_prefix_hash) {
+        ([Segment::Text(tokens)], Some(_)) if request.vision.is_none() && backend.keeps_head() => {
+            repeated_head(backend, request, tokens)?
+        }
+        _ => Vec::new(),
+    };
+    let cells = if request.vision.is_some() {
+        u32::MAX
+    } else {
+        prompt_tokens.saturating_add(request.max_tokens)
+    };
+    if !head.is_empty()
+        && let Some(Segment::Text(tokens)) = segments.first_mut()
+    {
+        tokens.drain(..head.len());
+    }
+    let restored_head = backend.claim_pin(request.lora_mode, static_prefix_hash, &head, cells);
+
+    if !restored_head
+        && !prefix_tokens.is_empty()
         && let Some(hash) = static_prefix_hash
     {
         let restored = backend.restore_prefix(
@@ -484,6 +546,15 @@ pub(crate) fn run_observed<B: Backend>(
                 request.kv_cartridge.as_ref(),
                 &prefix_tokens,
             );
+        }
+        if !head.is_empty() {
+            for slice in head.chunks(chunk) {
+                if request.cancel.is_cancelled() {
+                    return Err(ModelError::Cancelled);
+                }
+                backend.prefill(slice, false)?;
+            }
+            backend.pin_head(request.lora_mode, hash, &head);
         }
     }
 
@@ -636,7 +707,8 @@ mod tests {
     use centraid_assist::model::CancelFlag;
 
     use crate::cache::{
-        DecisionCheckpoint, EngineCounters, ImageCache, PrefixCache, request_fingerprint,
+        DecisionCheckpoint, EngineCounters, ImageCache, Pin, PinClaim, PrefixCache, claim_pin,
+        request_fingerprint,
     };
 
     use super::*;
@@ -661,6 +733,11 @@ mod tests {
         image_cost: u32,
         order: Vec<String>,
         need_probs_log: Vec<bool>,
+        pin: Option<Pin<u16>>,
+        snapshots: Vec<(LoraMode, [u8; 32])>,
+        adapter: bool,
+        offloaded: bool,
+        merges_after_newline: bool,
     }
 
     impl Fake {
@@ -685,6 +762,28 @@ mod tests {
                 image_cost: 50,
                 order: Vec::new(),
                 need_probs_log: Vec::new(),
+                pin: None,
+                snapshots: Vec::new(),
+                adapter: true,
+                offloaded: false,
+                merges_after_newline: false,
+            }
+        }
+    }
+
+    impl Fake {
+        fn pins(&self, mode: LoraMode) -> bool {
+            !self.adapter || mode == LoraMode::On
+        }
+
+        fn pin(&mut self, mode: LoraMode, hash: [u8; 32], head: &[u16], tokens: usize) {
+            if self.pins(mode) {
+                self.pin = Some(Pin {
+                    mode,
+                    hash,
+                    head: head.to_vec(),
+                    tokens: u32::try_from(tokens).unwrap(),
+                });
             }
         }
     }
@@ -693,7 +792,16 @@ mod tests {
         type Token = u16;
 
         fn tokenize(&self, text: &str) -> Result<Vec<u16>, ModelError> {
-            Ok(text.bytes().map(u16::from).collect())
+            let mut tokens: Vec<u16> = Vec::new();
+            for byte in text.bytes() {
+                match tokens.last_mut() {
+                    Some(last) if self.merges_after_newline && *last == u16::from(b'\n') => {
+                        *last = 0x100 + u16::from(byte);
+                    }
+                    _ => tokens.push(u16::from(byte)),
+                }
+            }
+            Ok(tokens)
         }
 
         fn context_size(&self) -> u32 {
@@ -706,22 +814,56 @@ mod tests {
 
         fn restore_prefix(
             &mut self,
-            _mode: LoraMode,
-            _prefix_hash: [u8; 32],
+            mode: LoraMode,
+            hash: [u8; 32],
             _key: Option<&KvCartridgeKey>,
-            _prefix_tokens: &[u16],
+            prefix_tokens: &[u16],
         ) -> Result<usize, ModelError> {
-            Ok(self.restored)
+            if !self.snapshots.contains(&(mode, hash)) {
+                return Ok(self.restored);
+            }
+            self.pin(mode, hash, &[], prefix_tokens.len());
+            Ok(prefix_tokens.len())
+        }
+
+        fn keeps_head(&self) -> bool {
+            !self.offloaded
+        }
+
+        fn claim_pin(
+            &mut self,
+            mode: LoraMode,
+            hash: Option<[u8; 32]>,
+            head: &[u16],
+            cells: u32,
+        ) -> bool {
+            let Some(pin) = &self.pin else {
+                return false;
+            };
+            let pins = hash.is_some() && self.pins(mode);
+            match claim_pin(self.context, cells, pins, mode, hash, head, pin) {
+                PinClaim::Use => return !pin.head.is_empty(),
+                PinClaim::Keep => {}
+                PinClaim::Release => self.pin = None,
+            }
+            false
+        }
+
+        fn pin_head(&mut self, mode: LoraMode, hash: [u8; 32], head: &[u16]) {
+            let statics = self.pin.as_ref().map_or(0, |pin| pin.tokens as usize);
+            self.pin(mode, hash, head, statics + head.len());
         }
 
         fn save_prefix(
             &mut self,
-            _mode: LoraMode,
-            _prefix_hash: [u8; 32],
+            mode: LoraMode,
+            hash: [u8; 32],
             _key: Option<&KvCartridgeKey>,
-            _prefix_tokens: &[u16],
+            prefix_tokens: &[u16],
         ) -> Result<(), ModelError> {
             self.cartridge_saved = true;
+            self.snapshots.push((mode, hash));
+            self.pin(mode, hash, &[], prefix_tokens.len());
             Ok(())
         }
 
@@ -790,6 +932,7 @@ mod tests {
         GenerateRequest {
             static_prefix: String::new(),
             dynamic_prompt: dynamic.to_owned(),
+            prompt_head: 0,
             gbnf_grammar: None,
             lora_mode: LoraMode::On,
             kv_cartridge: None,
@@ -1450,5 +1593,121 @@ mod tests {
         assert_eq!(second.text, "act @e2)");
         assert_eq!(second.tokens_generated, 8);
         assert_eq!(fake.position, cp.state + 2);
+    }
+
+    const STATIC: &str = "static prefix";
+
+    fn router_request(head: &str, question: &str) -> GenerateRequest {
+        let mut req = base_request(&format!("{head}{question}"));
+        req.static_prefix = STATIC.to_owned();
+        req.prompt_head = head.len();
+        req
+    }
+
+    fn chat_request(prompt: &str) -> GenerateRequest {
+        let mut req = base_request(prompt);
+        req.static_prefix = "chat".to_owned();
+        req.lora_mode = LoraMode::Off;
+        req
+    }
+
+    fn prefilled(fake: &mut Fake, req: &GenerateRequest) -> usize {
+        fake.prefilled.clear();
+        fake.at = 0;
+        assert_eq!(run(fake, req, &mut |_| {}).unwrap().text, "ok");
+        fake.prefilled.iter().sum()
+    }
+
+    fn head_fake() -> Fake {
+        let mut fake = Fake::saying("ok");
+        fake.chunk = 64;
+        fake
+    }
+
+    #[test]
+    fn a_second_turn_of_the_day_evaluates_only_what_follows_the_head() {
+        let mut fake = head_fake();
+        let first = prefilled(&mut fake, &router_request("day 1\n", "why"));
+        assert_eq!(first, STATIC.len() + 6 + 3);
+        assert_eq!(fake.prefilled, [STATIC.len(), 6, 3]);
+        assert_eq!(prefilled(&mut fake, &router_request("day 1\n", "where")), 5);
+        assert_eq!(prefilled(&mut fake, &router_request("day 2\n", "why")), 9);
+        assert_eq!(fake.prefilled, [6, 3]);
+        assert_eq!(prefilled(&mut fake, &router_request("day 2\n", "who")), 3);
+    }
+
+    fn pinned_head_len(fake: &Fake) -> usize {
+        fake.pin.as_ref().map_or(0, |pin| pin.head.len())
+    }
+
+    #[test]
+    fn an_image_turn_releases_the_head_and_keeps_the_static_prefix() {
+        let mut fake = head_fake();
+        prefilled(&mut fake, &router_request("day 1\n", "why"));
+        let mut photo = router_request("day 1\n", "why");
+        photo.vision = Some(VisionInput {
+            bytes: vec![1],
+            mime: "image/png".to_owned(),
+        });
+        assert_eq!(prefilled(&mut fake, &photo), 9);
+        assert_eq!(pinned_head_len(&fake), 0);
+        assert!(fake.pin.is_some());
+        assert_eq!(prefilled(&mut fake, &router_request("day 1\n", "why")), 9);
+        assert_eq!(pinned_head_len(&fake), 6);
+    }
+
+    #[test]
+    fn a_chat_pass_between_router_turns_keeps_the_head_while_it_fits() {
+        let mut fake = head_fake();
+        let router = router_request("day 1\n", "why");
+        prefilled(&mut fake, &router);
+        assert_eq!(prefilled(&mut fake, &chat_request("hello")), 4 + 5);
+        assert_eq!(prefilled(&mut fake, &router), 3);
+        assert_eq!(prefilled(&mut fake, &chat_request("hello")), 5);
+
+        let mut long = chat_request("hello");
+        long.max_tokens = fake.context;
+        prefilled(&mut fake, &long);
+        assert!(fake.pin.is_none());
+        assert_eq!(prefilled(&mut fake, &router), 9);
+        assert_eq!(pinned_head_len(&fake), 6);
+    }
+
+    #[test]
+    fn without_an_adapter_the_chat_pass_takes_the_pin() {
+        let mut fake = head_fake();
+        fake.adapter = false;
+        let mut router = router_request("day 1\n", "why");
+        router.lora_mode = LoraMode::Off;
+        prefilled(&mut fake, &router);
+        prefilled(&mut fake, &chat_request("hello"));
+        assert_eq!(pinned_head_len(&fake), 0);
+        assert_eq!(prefilled(&mut fake, &router), 9);
+        assert_eq!(prefilled(&mut fake, &router), 3);
+    }
+
+    #[test]
+    fn with_layers_offloaded_the_whole_dynamic_prompt_is_one_batch() {
+        let mut fake = head_fake();
+        fake.offloaded = true;
+        let router = router_request("day 1\n", "why");
+        prefilled(&mut fake, &router);
+        assert_eq!(prefilled(&mut fake, &router), 9);
+        assert_eq!(fake.prefilled, [9]);
+        assert_eq!(pinned_head_len(&fake), 0);
+    }
+
+    #[test]
+    fn a_head_that_is_not_a_strict_token_prefix_is_ignored() {
+        let mut fake = head_fake();
+        fake.merges_after_newline = true;
+        let req = router_request("day 1\n", "why");
+        assert_eq!(prefilled(&mut fake, &req), STATIC.len() + 8);
+        assert_eq!(fake.prefilled, [STATIC.len(), 8]);
+        assert_eq!(pinned_head_len(&fake), 0);
+
+        fake.merges_after_newline = false;
+        assert_eq!(prefilled(&mut fake, &router_request("day 1\n", "")), 6);
+        assert_eq!(pinned_head_len(&fake), 0);
     }
 }

@@ -22,7 +22,9 @@ use crate::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
 };
 use crate::parse::{parse_statement, validate_statement};
-use crate::prompt::{OPEN_CHAT_PREFIX, PromptContext, render_dynamic_prompt, render_static_prefix};
+use crate::prompt::{
+    OPEN_CHAT_PREFIX, PromptContext, render_dynamic_prompt_with_head, render_static_prefix,
+};
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
 use crate::schema::{AssistSchema, TableDef};
 use crate::state::{EntityHandle, Proposal, SessionState, TurnTrace, WorkingSet};
@@ -463,7 +465,7 @@ impl TurnEngine {
         };
 
         let static_prefix = render_static_prefix();
-        let dynamic_prompt = render_dynamic_prompt(&ctx);
+        let (dynamic_prompt, prompt_head) = render_dynamic_prompt_with_head(&ctx);
         let grammar = compile_gbnf(&self.schema, &lexed, &extra_actions, active_focus.is_some());
         let lora_mode = if model.has_adapter() {
             LoraMode::On
@@ -473,6 +475,7 @@ impl TurnEngine {
         let request = GenerateRequest {
             static_prefix: static_prefix.to_owned(),
             dynamic_prompt,
+            prompt_head,
             gbnf_grammar: Some(grammar),
             lora_mode,
             kv_cartridge: model.cartridge_key(static_prefix, lora_mode),
@@ -2372,6 +2375,7 @@ impl TurnEngine {
         let req = GenerateRequest {
             static_prefix: static_prefix.to_owned(),
             dynamic_prompt: dynamic,
+            prompt_head: 0,
             gbnf_grammar: None,
             lora_mode: LoraMode::Off,
             kv_cartridge: model.cartridge_key(static_prefix, LoraMode::Off),

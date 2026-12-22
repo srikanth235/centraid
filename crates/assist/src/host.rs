@@ -239,6 +239,7 @@ impl ModelHost {
                 "<|im_start|>user\nList tasks.{}",
                 crate::state::ASSISTANT_START
             ),
+            prompt_head: 0,
             gbnf_grammar: Some(r#"root ::= "find(task)" "#.trim_end().to_owned()),
             lora_mode: if candidate.has_adapter() {
                 LoraMode::On
