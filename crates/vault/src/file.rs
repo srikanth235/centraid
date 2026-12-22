@@ -178,7 +178,7 @@ fn attach_index(
         let hex = zeroize::Zeroizing::new(format_raw_hex_key(key));
         connection.execute("ATTACH DATABASE ?1 AS ix KEY ?2", [index, hex.as_str()])?;
     } else {
-        connection.execute("ATTACH DATABASE ?1 AS ix", [index])?;
+        connection.execute("ATTACH DATABASE ?1 AS ix KEY ''", [index])?;
     }
     Ok(())
 }

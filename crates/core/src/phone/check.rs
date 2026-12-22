@@ -361,7 +361,10 @@ impl Checking<'_> {
                     });
                 }
                 Err(CheckFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
-                Err(CheckFailed::Wont) => {}
+                Err(CheckFailed::Wont(why)) => {
+                    let why = why.replace(&scratch.0.display().to_string(), "<scratch>");
+                    tracing::warn!(error = %why, newest = at == 0, "a backup would not open in the check");
+                }
             }
         }
         // NOTHING THE DEVICE HOLDS OPENS.
@@ -379,7 +382,11 @@ enum CheckFailed {
     /// The device stopped answering.
     Silent,
     /// The snapshot would not open.
-    Wont,
+    Wont(String),
+}
+
+fn wont(error: impl std::fmt::Display) -> CheckFailed {
+    CheckFailed::Wont(error.to_string())
 }
 
 fn in_scope(row: &centraid_vault::backup::state::BlobRow, metered: bool) -> bool {
@@ -398,18 +405,17 @@ fn open_copy(
     let restore = match Restore::open(keys, &stores, name) {
         Ok(restore) => restore,
         Err(PlaneError::Store(error)) if unreachable(&error) => return Err(CheckFailed::Silent),
-        Err(_) => return Err(CheckFailed::Wont),
+        Err(error) => return Err(wont(error)),
     };
     match restore.records(file) {
         Ok(_) => {}
         Err(error) if heard_nothing(&error) => return Err(CheckFailed::Silent),
-        Err(_) => return Err(CheckFailed::Wont),
+        Err(error) => return Err(wont(error)),
     }
-    let vault = Vault::open(file).map_err(|_| CheckFailed::Wont)?;
-    let state =
-        DeviceState::check_inventory(&vault, exclude_videos).map_err(|_| CheckFailed::Wont)?;
-    vault.close().map_err(|_| CheckFailed::Wont)?;
-    let mut page = state.blob_page(None, 500).map_err(|_| CheckFailed::Wont)?;
+    let vault = Vault::open(file).map_err(wont)?;
+    let state = DeviceState::check_inventory(&vault, exclude_videos).map_err(wont)?;
+    vault.close().map_err(wont)?;
+    let mut page = state.blob_page(None, 500).map_err(wont)?;
     let mut offset = 0;
     let mut stats = InventoryStats::default();
     let visited = restore.visit_entries(&mut |entry| {
@@ -439,17 +445,14 @@ fn open_copy(
     if let Err(error) = visited {
         return Err(match error {
             PlaneError::Store(error) if unreachable(&error) => CheckFailed::Silent,
-            _ => CheckFailed::Wont,
+            error => wont(error),
         });
     }
     let after = page.last().map(|row| row.hash);
-    if offset != page.len()
-        || !state
-            .blob_page(after.as_ref(), 1)
-            .map_err(|_| CheckFailed::Wont)?
-            .is_empty()
-    {
-        return Err(CheckFailed::Wont);
+    if offset != page.len() || !state.blob_page(after.as_ref(), 1).map_err(wont)?.is_empty() {
+        return Err(wont(
+            "the signed BlobSet is shorter than the restored records",
+        ));
     }
     Ok(SnapshotFiles {
         state,

@@ -9,6 +9,7 @@ use crate::common;
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::rules::state::State;
 use centraid_media::sealed::{self, Class, PlaintextHash};
+use centraid_vault::file::protection::Protection;
 use serde_json::json;
 use wire::device_check::{NotRun, Verdict};
 
@@ -90,6 +91,28 @@ fn a_backup_that_opens_is_counted_and_the_vault_is_left_alone() {
                 .is_none(),
         "the spare copy is removed on every path out"
     );
+}
+
+#[test]
+fn an_encrypted_phones_backup_opens() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let _protection = Protection::mount(dir.path(), [7; 32]).expect("mounts");
+    let home = dir.path().join("vault");
+    let phone = phone(&home);
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    assert!(
+        !std::fs::read(home.join("vault.db"))
+            .expect("reads")
+            .starts_with(b"SQLite format 3")
+    );
+
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!((device.files_held, device.files_opened), (2, 2));
 }
 
 /// **A DAMAGED CHUNK FAILS THE LINE AND IS OWED AGAIN**: the check names the file, the gateway
