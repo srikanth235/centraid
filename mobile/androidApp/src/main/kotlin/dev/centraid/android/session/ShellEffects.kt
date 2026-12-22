@@ -57,6 +57,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import dev.centraid.android.kit.LibraryThumbnails
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -116,7 +117,16 @@ internal class ShellEffects(
     )
     private val pendingWatchTriggers = ConcurrentHashMap.newKeySet<String>()
 
-    /** The photo library changed since the last pass that checked it for deletions. */
+    private val thumbnails = MutableStateFlow<LibraryThumbnails?>(null)
+    val photoThumbnails = thumbnails.asStateFlow()
+
+    @Synchronized
+    fun resetThumbnails(enabled: Boolean? = null) {
+        val keep = enabled ?: (thumbnails.value != null)
+        thumbnails.value?.close()
+        thumbnails.value = if (keep) LibraryThumbnails() else null
+    }
+
     private val rollChanged = java.util.concurrent.atomic.AtomicLong(1)
     private val rollChecked = java.util.concurrent.atomic.AtomicLong(0)
     private data class RollCheck(val generation: Long, val next: String)
@@ -279,6 +289,7 @@ internal class ShellEffects(
 
     fun followAccepted(answer: FollowRequest) {
         if (answer.system != "camera_roll") return
+        if (answer.grant != FollowGrant.FOLLOW_GRANT_GRANTED) resetThumbnails()
         val checked = pendingRollChecks.remove(answer.ask_id) ?: return
         if (answer.grant != FollowGrant.FOLLOW_GRANT_GRANTED || rollChanged.get() != checked.generation) return
         rollProgress.set(checked)
@@ -463,6 +474,7 @@ internal class ShellEffects(
     }
 
     private suspend fun phoneWatch(system: String, on: Boolean, folderRefs: List<String>): ShellEffectResult = watchChanges.withLock {
+        if (!on && system == "camera_roll") resetThumbnails()
         watches.remove(system)
         if (on) {
             val uris = when (system) {
@@ -482,7 +494,10 @@ internal class ShellEffects(
             }
             if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
             val watching = watches.start(system, uris) {
-                if (system == "camera_roll") rollChanged.incrementAndGet()
+                if (system == "camera_roll") {
+                    rollChanged.incrementAndGet()
+                    resetThumbnails()
+                }
                 if (pendingWatchTriggers.add(system)) scope.launch {
                     try {
                         triggerFollow(system)
@@ -562,6 +577,7 @@ internal class ShellEffects(
     }
 
     fun backgrounded() {
+        resetThumbnails(false)
         // Preserve directories leased to the current share target, and sweep only abandoned copies.
         ShareCopyCache.sweep(context)
         ShareCopyCache.sweepScratch(context)

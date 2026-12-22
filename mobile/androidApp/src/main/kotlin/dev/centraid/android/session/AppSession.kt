@@ -1,6 +1,9 @@
 package dev.centraid.android.session
 
 import android.content.Context
+import androidx.lifecycle.LifecycleOwner
+import centraid.core.v1.Room
+import dev.centraid.android.kit.OwnerPrompt
 import android.database.ContentObserver
 import android.os.Handler
 import android.provider.Settings
@@ -69,6 +72,9 @@ import org.json.JSONObject
  * application class is never an opener.
  */
 internal object AppSession {
+    fun credentialHandoff(room: Room?, confirming: Boolean): Boolean =
+        confirming && room?.secure == true && room.ready?.blocks?.any { it.wall != null } == true
+
     /** One open session: the front core, the runtime over it and the shell's performers. */
     class Open(
         val core: CentraidCore,
@@ -145,6 +151,14 @@ internal object AppSession {
             )
         }
 
+        fun leaving(owner: LifecycleOwner) {
+            val room = rooms.tabs.value[rooms.activeTab.value]?.room
+            // Android 10 opens Settings for a passcode. Backgrounding cancels the locked wall's own request.
+            if (credentialHandoff(room, OwnerPrompt.confirmingPasscode(owner))) return
+            rooms.coverSecureRoomsImmediately()
+            foreground(false)
+        }
+
         fun foreground(on: Boolean) {
             foregroundChanges.trySend(on)
         }
@@ -152,6 +166,7 @@ internal object AppSession {
         private suspend fun transitionForeground(on: Boolean) {
             if (foregroundState == on) return
             if (on) {
+                effects.resetThumbnails(true)
                 effects.shareReturned()
                 rooms.foreground()
                 AppSession.environment(context, screens)
@@ -411,7 +426,10 @@ internal object AppSession {
             rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
         }
         rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
-        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
+        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion {
+            effects.resetThumbnails(false)
+            chatFacts.stop()
+        }
         val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
         effects.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -425,7 +443,10 @@ internal object AppSession {
                 }
                 when (event.change?.table) {
                     "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
-                    "shelf" -> open.refreshWidgets(refreshNotifications = true)
+                    "shelf" -> {
+                        effects.resetThumbnails()
+                        open.refreshWidgets(refreshNotifications = true)
+                    }
                 }
             }
         }

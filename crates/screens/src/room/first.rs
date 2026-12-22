@@ -241,10 +241,36 @@ pub fn following(door: &dyn Door, store: &str) -> bool {
 /// Whether the member refused (or the OS restricts) the permission this store needs.
 #[must_use]
 pub fn refused(door: &dyn Door, store: &str) -> bool {
-    super::follow::status(door, system(store)).is_some_and(|status| {
-        matches!(
-            wire::FollowGrant::try_from(status.blocked),
-            Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
-        )
-    })
+    super::follow::status(door, system(store))
+        .as_ref()
+        .is_some_and(permission_refused)
+}
+
+pub(super) fn permission_refused(status: &wire::FollowStatus) -> bool {
+    matches!(
+        wire::FollowGrant::try_from(status.blocked),
+        Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
+    )
+}
+
+pub(super) fn connected_empty(
+    b: &mut Build<'_>,
+    app: &str,
+    icon: wire::RoomGlyph,
+    title: &str,
+    body: &str,
+    hint: String,
+) -> wire::RoomBlock {
+    let action = blocks::action(
+        &mut b.sel,
+        &format!("first/{app}/connection"),
+        &crate::strings::follow::connection_details(EN),
+        "",
+        Handler::Open(super::follow::store_route(system(app))),
+    );
+    let mut empty = blocks::empty(icon, title, body, Some(action));
+    if let Some(wire::room_block::Kind::Empty(card)) = empty.kind.as_mut() {
+        card.hint = hint;
+    }
+    empty
 }

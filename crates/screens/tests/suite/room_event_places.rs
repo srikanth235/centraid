@@ -128,3 +128,25 @@ fn an_event_keeps_its_coordinates_through_both_editors() {
     assert!(after.contains("https://meet.example/walk"), "{after}");
     assert!(after.contains("12.00000, 77.00000"), "{after}");
 }
+
+#[test]
+fn empty_calendar_month_header_opens_a_navigable_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "empty-calendar");
+    let calendar = open(&handle, "calendar", true);
+    let month = |selector| {
+        let shown = first(tap(&handle, calendar.instance, selector));
+        let Some(wire::room::State::Ready(ready)) = shown.room.unwrap().state else {
+            panic!("calendar not ready");
+        };
+        let Some(wire::room_block::Kind::CalendarGrid(grid)) =
+            ready.blocks.into_iter().next().unwrap().kind
+        else {
+            panic!("expected calendar grid");
+        };
+        assert_eq!(grid.view, wire::RoomCalendarView::Month as i32);
+        assert_eq!(grid.days.len(), 42);
+        grid.anchor_day
+    };
+    assert_ne!(month("header/period"), month("cal/next"));
+}

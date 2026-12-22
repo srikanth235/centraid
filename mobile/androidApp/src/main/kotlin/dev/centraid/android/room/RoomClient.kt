@@ -261,12 +261,20 @@ internal class RoomClient internal constructor(
             if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return emptyMap()
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
-                if (url.content_id !in asked || !url.embeddable || !accepts(url.media_type)) return@forEach
-                if (library && url.source == ContentSource.CONTENT_SOURCE_OS_LIBRARY) {
-                    libraryVideoUri(url.os_ref)?.let { paths[url.content_id] = it }
+                if (url.content_id !in asked || !url.embeddable) return@forEach
+                if (url.source == ContentSource.CONTENT_SOURCE_OS_LIBRARY) {
+                    val uri = when {
+                        picture && url.media_type.startsWith("image/") && accepts(url.media_type) &&
+                            url.os_ref.startsWith("image:") -> dev.centraid.android.session.LibraryRoll.uriOf(url.os_ref)?.toString()
+                        url.media_type.startsWith("video/") &&
+                            ((picture && accepts("image/jpeg")) || (library && accepts(url.media_type))) ->
+                            libraryVideoUri(url.os_ref)
+                        else -> null
+                    }
+                    if (uri != null) paths[url.content_id] = uri
                     return@forEach
                 }
-                if (url.source != ContentSource.CONTENT_SOURCE_STORE) return@forEach
+                if (url.source != ContentSource.CONTENT_SOURCE_STORE || !accepts(url.media_type)) return@forEach
                 val path = url.path.orEmpty()
                 if (path.isNotEmpty()) {
                     val validPath = withContext(Dispatchers.IO) {

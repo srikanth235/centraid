@@ -852,7 +852,7 @@ internal object LibraryRoll {
         add("bucket_display_name")
         add("orientation")
         // The provider rejects the whole query on a column it does not expose.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) add("description")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) add("description")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             add(MediaStore.MediaColumns.IS_FAVORITE)
             add(MediaStore.MediaColumns.XMP)

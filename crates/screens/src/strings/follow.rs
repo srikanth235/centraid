@@ -4,6 +4,7 @@
 //! app's own name.
 
 catalog! {
+    plain connection_details = ("Connection details", "Connection details");
     plain follow_row = ("Connect {store}", "Connect {store}");
     plain follow_meta = (
         "Changes on your phone come in. Nothing here is written back.",

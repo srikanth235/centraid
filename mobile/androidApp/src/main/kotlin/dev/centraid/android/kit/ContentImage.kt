@@ -10,7 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import android.content.ContentResolver
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Size
+import androidx.compose.ui.platform.LocalContext
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -19,29 +25,18 @@ import java.util.LinkedHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * A PHOTOGRAPH FROM THE VAULT'S OWN FILE STORE (#1020, D-1020-DC1).
- *
- * The core answers a byte-door request with a PATH — a file inside this app's
- * own storage — rather than with bytes, so decoding and caching stay the
- * platform's and the core never buffers a photograph so a view can buffer it
- * again. This is the composable that opens one.
- *
- * **Decoded off the UI thread and cached across lazy-list exits.** The shared
- * least-recently-used cache is capped at 16 MiB; `produceState` holds each
- * composed result across recompositions.
- *
- * **A path that will not open draws nothing**, never a broken-image glyph: the
- * cell keeps its ground and the tile already says how many photographs there
- * are.
- */
 internal val LocalContentImageCacheScope = compositionLocalOf { "" }
 
 @Composable
 public fun ContentImage(path: String, modifier: Modifier = Modifier, fit: Boolean = false, maxDimension: Int = 2048) {
     val scope = LocalContentImageCacheScope.current
+    val resolver = LocalContext.current.contentResolver
     val bitmap = key(scope, path, maxDimension) {
         produceState<ImageBitmap?>(initialValue = null) {
+            if (path.startsWith("content:")) {
+                value = withContext(mediaReads) { mediaThumbnail(resolver, path, maxDimension)?.asImageBitmap() }
+                return@produceState
+            }
             val cacheKey = if (scope.isEmpty()) null else withContext(Dispatchers.IO) {
                 val source = File(path)
                 "$scope\u0000$maxDimension\u0000${source.length()}\u0000${source.lastModified()}\u0000$path"
@@ -64,6 +59,96 @@ public fun ContentImage(path: String, modifier: Modifier = Modifier, fit: Boolea
             // four different grounds read as a broken grid.
             contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
         )
+    }
+}
+
+internal class LibraryThumbnails {
+    private val scope = "library-${nextId.incrementAndGet()}"
+    private var active = true
+    private val locations = LinkedHashMap<String, String>(64, 0.75f, true)
+
+    private fun key(ref: String, path: String, edge: Int) = "$scope\u0000$edge\u0000$ref\u0000$path"
+
+    @Synchronized
+    fun peek(ref: String, edge: Int, path: String? = null): ImageBitmap? {
+        val known = locations[ref] ?: return null
+        if (path != null && path != known) return null
+        return contentImageCache[key(ref, known, edge)]
+    }
+
+    @Synchronized
+    fun reconcile(ref: String, path: String?) {
+        if (locations[ref] != path) locations.remove(ref)
+    }
+
+    suspend fun load(ref: String, path: String, edge: Int, decode: () -> ImageBitmap?): ImageBitmap? {
+        peek(ref, edge, path)?.let { return it }
+        val image = withContext(mediaReads) { decode() } ?: return null
+        synchronized(this) {
+            if (!active) return null
+            locations[ref] = path
+            while (locations.size > 128) locations.remove(locations.keys.first())
+            contentImageCache[key(ref, path, edge)] = image
+        }
+        return image
+    }
+
+    @Synchronized
+    fun close() {
+        active = false
+        locations.clear()
+        contentImageCache.clearScope(scope)
+    }
+
+    private companion object {
+        val nextId = java.util.concurrent.atomic.AtomicLong()
+    }
+}
+
+@Composable
+internal fun LibraryTile(cache: LibraryThumbnails, ref: String, path: String?, edge: Int, modifier: Modifier) {
+    val resolver = LocalContext.current.contentResolver
+    val image = key(cache, ref, path, edge) {
+        produceState(initialValue = cache.peek(ref, edge, path)) {
+            if (value == null && path != null) {
+                value = cache.load(ref, path, edge) {
+                    val bitmap = mediaThumbnail(resolver, path, edge) ?: return@load null
+                    val longest = maxOf(bitmap.width, bitmap.height)
+                    if (longest <= edge) bitmap.asImageBitmap() else {
+                        val width = (bitmap.width * edge / longest).coerceAtLeast(1)
+                        val height = (bitmap.height * edge / longest).coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(bitmap, width, height, true).asImageBitmap()
+                    }
+                }
+            }
+        }
+    }
+    image.value?.let {
+        Image(bitmap = it, contentDescription = null, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+}
+
+private val mediaReads = Dispatchers.IO.limitedParallelism(3)
+private val mediaPath = Regex("content://media/[A-Za-z0-9_-]+/(images|video)/media/([0-9]+)")
+
+internal fun mediaThumbnail(resolver: ContentResolver, path: String, edge: Int): Bitmap? {
+    val match = mediaPath.matchEntire(path) ?: return null
+    val id = match.groupValues[2].toLongOrNull() ?: return null
+    if (edge <= 0) return null
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            resolver.loadThumbnail(Uri.parse(path), Size(edge, edge), null)
+        } else if (match.groupValues[1] == "video") {
+            MediaStore.Video.Thumbnails.getThumbnail(resolver, id, MediaStore.Video.Thumbnails.MINI_KIND, null)
+        } else {
+            MediaStore.Images.Thumbnails.getThumbnail(resolver, id, MediaStore.Images.Thumbnails.MINI_KIND, null)
+        }
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     }
 }
 
