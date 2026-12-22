@@ -22,7 +22,7 @@ use crate::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
 };
 use crate::parse::{parse_statement, validate_statement};
-use crate::prompt::{PromptContext, render_dynamic_prompt, render_static_prefix};
+use crate::prompt::{OPEN_CHAT_PREFIX, PromptContext, render_dynamic_prompt, render_static_prefix};
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
 use crate::schema::{AssistSchema, TableDef};
 use crate::state::{EntityHandle, Proposal, SessionState, TurnTrace, WorkingSet};
@@ -39,6 +39,7 @@ use crate::turn_guards::{
     parse_human_amount_to_minor, strip_markdown_noise, strip_thinking, unused_month,
     user_asks_all_time, user_asks_to_remove, user_mentions_explicit_date, user_mentions_income,
 };
+use crate::turn_plan::ReadSniffer;
 pub use crate::turn_render::{active_page_set, page_chip_id};
 use crate::turn_render::{
     clean_excerpt, finalize_trace, format_checklist_summary, format_query_summary, kind_label,
@@ -47,7 +48,6 @@ use crate::turn_render::{
 use centraid_domain::fold_like_index;
 
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
-const BEAM_PROB_THRESHOLD: f32 = 0.85;
 const ROUTER_MAX_TOKENS: u32 = 160;
 const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
 const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
@@ -69,6 +69,7 @@ pub use crate::state::TurnTrace as AssistTurnTrace;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnEvent {
+    Planned { app: String },
     Activity { app: String, op: String },
     Cards(Vec<Card>),
     Token(String),
@@ -226,6 +227,8 @@ pub trait VaultDoor: Send + Sync {
         Vec::new()
     }
 }
+
+type Alternate<'a> = dyn FnMut() -> Result<Option<Statement>, ModelError> + 'a;
 
 pub struct TurnEngine {
     catalog: CatalogManifest,
@@ -479,27 +482,21 @@ impl TurnEngine {
             cancel: cancel.clone(),
         };
 
-        let first = model.generate(&request, &mut |_| {})?;
-        let mut alternate_raw = None;
-        let mut alternate_stmt = None;
-        if !cancel.is_cancelled()
-            && first.decision_prob.is_some_and(|p| p < BEAM_PROB_THRESHOLD)
-            && let Some(alt) = model.alternate(&request)?
-        {
-            alternate_raw = Some(alt.text.trim().to_owned());
-            if let Ok((astmt, _)) = Self::parse_generation(alt)
-                && unused_month(&astmt, &lexed.months, now.date()).is_none()
+        let mut sniffer = ReadSniffer::default();
+        let first = model.generate(&request, &mut |token| {
+            if let Some(app) = sniffer
+                .push(token)
+                .and_then(|table| self.planned_app(table))
             {
-                alternate_stmt = Some(astmt);
+                on_event(TurnEvent::Planned { app });
             }
-        }
+        })?;
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
 
         trace.raw_primary_ir = Some(first.text.trim().to_owned());
         trace.primary_prob_bps = first.decision_prob.map(prob_to_bps);
-        trace.raw_alternate_ir = alternate_raw;
 
         let (stmt, prob) = match Self::parse_generation(first) {
             Ok((stmt, prob)) => (stmt, prob),
@@ -592,6 +589,24 @@ impl TurnEngine {
 
         let mut guard_status = Some("passed".to_owned());
         let mut executed_query = None;
+        let mut alternate_raw = None;
+        let mut alternate = || -> Result<Option<Statement>, ModelError> {
+            if request.cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            let generated = model.alternate(&request)?;
+            if request.cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            let Some(generated) = generated else {
+                return Ok(None);
+            };
+            alternate_raw = Some(generated.text.trim().to_owned());
+            Ok(Self::parse_generation(generated)
+                .ok()
+                .map(|(stmt, _)| stmt)
+                .filter(|stmt| unused_month(stmt, &lexed.months, now.date()).is_none()))
+        };
 
         let outcome = match stmt {
             Statement::Open(id) => {
@@ -656,18 +671,19 @@ impl TurnEngine {
                 }
             }
             Statement::Chat => {
-                if let Some(p) = prob
-                    && p < LOW_MARGIN_WRITE_PROB
-                    && let Some(Statement::Select(SelectStmt::Table(alt_sel))) = &alternate_stmt
-                    && validate_statement(
-                        &Statement::Select(SelectStmt::Table(alt_sel.clone())),
-                        &self.schema,
-                    )
-                    .is_ok()
+                let read = if prob.is_some_and(|p| p < LOW_MARGIN_WRITE_PROB)
+                    && let Some(other) = alternate()?
+                    && validate_statement(&other, &self.schema).is_ok()
+                    && let Statement::Select(SelectStmt::Table(sel)) = other
                 {
+                    Some(sel)
+                } else {
+                    None
+                };
+                if let Some(sel) = read {
                     guard_status = Some("low_margin_chat_to_read".to_owned());
                     self.run_table_select(
-                        alt_sel,
+                        &sel,
                         user_text,
                         &now,
                         door,
@@ -676,7 +692,7 @@ impl TurnEngine {
                         None,
                         &mut executed_query,
                         on_event,
-                    )
+                    )?
                 } else {
                     self.run_chat(model, door, state, user_text, vision, cancel, on_event)?
                 }
@@ -706,18 +722,18 @@ impl TurnEngine {
                 if low_margin {
                     guard_status = Some("low_margin_read".to_owned());
                 }
-                let alternate = match alternate_stmt {
-                    Some(Statement::Select(SelectStmt::Table(alt_sel)))
-                        if low_margin && alt_sel.table == table_sel.table =>
-                    {
-                        Some(alt_sel)
-                    }
-                    _ => None,
-                };
                 if low_margin && leaves_out_a_number(user_text, &table_sel.to_string()) {
+                    let other = match alternate()? {
+                        Some(Statement::Select(SelectStmt::Table(other)))
+                            if other.table == table_sel.table =>
+                        {
+                            Some(other)
+                        }
+                        _ => None,
+                    };
                     self.clarify_low_margin_read(
                         &table_sel,
-                        alternate.as_deref(),
+                        other.as_deref(),
                         user_text,
                         &now,
                         door,
@@ -731,10 +747,10 @@ impl TurnEngine {
                         door,
                         state,
                         tz,
-                        alternate.as_deref(),
+                        low_margin.then_some(&mut alternate),
                         &mut executed_query,
                         on_event,
-                    )
+                    )?
                 }
             }
             Statement::Do(steps) => self.run_do(
@@ -742,15 +758,16 @@ impl TurnEngine {
                 user_text,
                 &now,
                 prob,
-                alternate_stmt.as_ref(),
+                &mut alternate,
                 door,
                 state,
                 tz,
                 &mut guard_status,
                 on_event,
-            ),
+            )?,
         };
 
+        trace.raw_alternate_ir = alternate_raw;
         trace.guard_status = guard_status;
         finalize_trace(&mut trace, &outcome, executed_query);
         record_trace(state, trace);
@@ -1535,22 +1552,22 @@ impl TurnEngine {
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
-        alt_sel: Option<&TableSelect>,
+        alternate: Option<&mut Alternate<'_>>,
         executed_query: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
-    ) -> TurnOutcome {
+    ) -> Result<TurnOutcome, ModelError> {
         if sel.table == "vault" {
-            return self.run_vault_select(sel, now, door, state, tz, executed_query, on_event);
+            return Ok(self.run_vault_select(sel, now, door, state, tz, executed_query, on_event));
         }
         let Some(table) = self.schema.table(&sel.table) else {
-            return TurnOutcome::Refused {
+            return Ok(TurnOutcome::Refused {
                 reason: "unknown_table".to_owned(),
                 detail: format!("Unknown table `{}`.", sel.table),
-            };
+            });
         };
 
         let compiled = compile_table_select(sel, table, user_text, now, door, state);
-        match compiled {
+        Ok(match compiled {
             CompiledSelect::Single(query, header) => {
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
@@ -1572,23 +1589,37 @@ impl TurnEngine {
                         format!("{header}\n\n{detail}")
                     };
                 }
-                if let Some(alt) = alt_sel
-                    && let CompiledSelect::Single(alt_query, alt_header) =
-                        compile_table_select(alt, table, user_text, now, door, state)
-                    && alt_query != query
-                    && let Some(chip_label) =
-                        alt_read_chip_label(&query, &alt_query, &header, &alt_header)
-                    && let TurnOutcome::Answered { ref mut chips, .. } = outcome
-                    && let Ok(payload) = serde_json::to_string(&alt_query)
+                if let Some(alternate) = alternate
+                    && let TurnOutcome::Answered {
+                        ref text,
+                        ref mut chips,
+                        ..
+                    } = outcome
                 {
-                    let chip = Chip {
-                        id: "alt_read".to_owned(),
-                        label: chip_label,
-                        kind: ChipKind::ResolveSlot,
-                        payload: format!("run_query={payload}"),
+                    on_event(TurnEvent::Token(text.clone()));
+                    let other = match alternate() {
+                        Ok(other) => other,
+                        Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
+                        Err(_) => None,
                     };
-                    offer_query_chips(state, std::slice::from_ref(&chip));
-                    chips.push(chip);
+                    if let Some(Statement::Select(SelectStmt::Table(other))) = other
+                        && other.table == sel.table
+                        && let CompiledSelect::Single(alt_query, alt_header) =
+                            compile_table_select(&other, table, user_text, now, door, state)
+                        && alt_query != query
+                        && let Some(chip_label) =
+                            alt_read_chip_label(&query, &alt_query, &header, &alt_header)
+                        && let Ok(payload) = serde_json::to_string(&alt_query)
+                    {
+                        let chip = Chip {
+                            id: "alt_read".to_owned(),
+                            label: chip_label,
+                            kind: ChipKind::ResolveSlot,
+                            payload: format!("run_query={payload}"),
+                        };
+                        offer_query_chips(state, std::slice::from_ref(&chip));
+                        chips.push(chip);
+                    }
                 }
                 outcome
             }
@@ -1600,10 +1631,10 @@ impl TurnEngine {
                     let res = match door.execute_scoped_query(&q, state, tz) {
                         Ok(res) => res,
                         Err(detail) => {
-                            return TurnOutcome::Refused {
+                            return Ok(TurnOutcome::Refused {
                                 reason: "query_failed".to_owned(),
                                 detail,
-                            };
+                            });
                         }
                     };
                     let summary = res.summary.unwrap_or_else(|| {
@@ -1640,7 +1671,7 @@ impl TurnEngine {
                 guide: None,
                 pending: None,
             },
-        }
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1857,6 +1888,20 @@ impl TurnEngine {
         }
     }
 
+    fn read_app(&self, kind: &str) -> String {
+        self.catalog
+            .read(kind)
+            .map_or_else(|| "vault".to_owned(), |r| r.app.clone())
+    }
+
+    fn planned_app(&self, table: &str) -> Option<String> {
+        if table == "vault" {
+            return None;
+        }
+        let table = self.schema.table(table)?;
+        (table.app != "locker").then(|| self.read_app(&table.kind_id))
+    }
+
     fn run_query(
         &self,
         query: &ReadPlan,
@@ -1875,10 +1920,7 @@ impl TurnEngine {
         } else {
             query.kind.as_str()
         };
-        let app = self
-            .catalog
-            .read(effective_kind)
-            .map_or_else(|| "vault".to_owned(), |r| r.app.clone());
+        let app = self.read_app(effective_kind);
         on_event(TurnEvent::Activity {
             app,
             op: query.kind.clone(),
@@ -2030,34 +2072,34 @@ impl TurnEngine {
         user_text: &str,
         now: &Zoned,
         prob: Option<f32>,
-        alternate_stmt: Option<&Statement>,
+        alternate: &mut Alternate<'_>,
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
         guard_status: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
-    ) -> TurnOutcome {
+    ) -> Result<TurnOutcome, ModelError> {
         if !is_compose_request(user_text) && is_external_send_request(user_text) {
             *guard_status = Some("external_send_boundary".to_owned());
-            return TurnOutcome::Answered {
+            return Ok(TurnOutcome::Answered {
                 text: EXTERNAL_SEND_BOUNDARY.to_owned(),
                 cards: Vec::new(),
                 chips: Vec::new(),
                 guide: None,
                 pending: None,
-            };
+            });
         }
 
         let steps = dedupe_do_steps(raw_steps);
         if steps.iter().any(|s| s.op == "note.remove_item") && !user_asks_to_remove(user_text) {
             *guard_status = Some("unexpected_remove".to_owned());
-            return TurnOutcome::Answered {
+            return Ok(TurnOutcome::Answered {
                 text: "It sounds like you wanted to add items rather than remove them. Could you rephrase?".to_owned(),
                 cards: Vec::new(),
                 chips: Vec::new(),
                 guide: None,
                 pending: None,
-            };
+            });
         }
 
         if let Some(dup_outcome) = maybe_duplicate_note_choice(&steps, door, state) {
@@ -2066,13 +2108,13 @@ impl TurnEngine {
             state.proposal_choices = chips.clone();
             state.pending_proposal = Some(proposal.clone());
             on_event(TurnEvent::Pending(proposal.clone()));
-            return TurnOutcome::Answered {
+            return Ok(TurnOutcome::Answered {
                 text,
                 cards: Vec::new(),
                 chips,
                 guide: None,
                 pending: Some(Box::new(proposal)),
-            };
+            });
         }
 
         let mut calls = Vec::new();
@@ -2093,20 +2135,20 @@ impl TurnEngine {
                 Ok(mut lowered) => calls.append(&mut lowered),
                 Err(msg) => {
                     *guard_status = Some("do_lowering_error".to_owned());
-                    return TurnOutcome::Answered {
+                    return Ok(TurnOutcome::Answered {
                         text: msg,
                         cards: Vec::new(),
                         chips: Vec::new(),
                         guide: None,
                         pending: None,
-                    };
+                    });
                 }
             }
         }
 
         if let Some(empty_group) = ambiguous_groups.iter().find(|g| g.candidates.is_empty()) {
             *guard_status = Some("target_not_found".to_owned());
-            return TurnOutcome::Answered {
+            return Ok(TurnOutcome::Answered {
                 text: format!(
                     "I couldn't find anything matching \"{}\" in your vault.",
                     empty_group.surface
@@ -2115,7 +2157,7 @@ impl TurnEngine {
                 chips: Vec::new(),
                 guide: None,
                 pending: None,
-            };
+            });
         }
 
         if !missing_slots.is_empty() || !ambiguous_groups.is_empty() {
@@ -2152,13 +2194,13 @@ impl TurnEngine {
             state.proposal_choices = choices.clone();
             state.pending_proposal = Some(proposal.clone());
             on_event(TurnEvent::Pending(proposal.clone()));
-            return TurnOutcome::Answered {
+            return Ok(TurnOutcome::Answered {
                 text: question,
                 cards: Vec::new(),
                 chips: choices,
                 guide: None,
                 pending: Some(Box::new(proposal)),
-            };
+            });
         }
 
         let destructive = calls.iter().any(|c| is_destructive_op(&c.op));
@@ -2170,9 +2212,9 @@ impl TurnEngine {
         if let Some(p) = prob
             && p < threshold
         {
-            let alt_steps_opt = match alternate_stmt {
+            let alt_steps_opt = match alternate()? {
                 Some(Statement::Do(alt_steps)) => {
-                    let deduped = dedupe_do_steps(alt_steps.clone());
+                    let deduped = dedupe_do_steps(alt_steps);
                     (!deduped.is_empty() && deduped != steps).then_some(deduped)
                 }
                 _ => None,
@@ -2230,27 +2272,27 @@ impl TurnEngine {
                                 },
                             ];
                             state.proposal_choices = chips.clone();
-                            return TurnOutcome::Answered {
+                            return Ok(TurnOutcome::Answered {
                                 text: format!("Did you mean {primary_label} or {alt_label}?"),
                                 cards: Vec::new(),
                                 chips,
                                 guide: None,
                                 pending: None,
-                            };
+                            });
                         }
                     }
                 }
-                return TurnOutcome::Answered {
+                return Ok(TurnOutcome::Answered {
                     text: "I wasn't confident about the exact change you wanted. Could you rephrase with the item or time?".to_owned(),
                     cards: Vec::new(),
                     chips: Vec::new(),
                     guide: None,
                     pending: None,
-                };
+                });
             }
         }
 
-        self.preview_write(calls, door, state, tz, on_event)
+        Ok(self.preview_write(calls, door, state, tz, on_event))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2266,7 +2308,6 @@ impl TurnEngine {
     ) -> Result<TurnOutcome, ModelError> {
         const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. Use plain text without markdown headings or LaTeX markup.\n<|im_end|>\n";
         const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, or draft messages directly in plain text without markdown headings or LaTeX markup. You have no live internet access for current weather, news, or prices, so never invent live forecasts, never offer to look up current weather or live data, and never ask for dates or locations to look them up.\n<|im_end|>\n";
 
         if vision.is_none() && !is_compose_request(user_text) && is_external_send_request(user_text)
         {

@@ -1420,6 +1420,10 @@ impl AssistChatState {
                 } else {
                     app
                 };
+                if activity.planned {
+                    turn.activity = fill(&words::activity(EN), &[("app", &app)]);
+                    return Some(Outcome::default());
+                }
                 let preview = centraid_domain::catalogue::ACTIONS
                     .iter()
                     .any(|a| a.name() == activity.tool);
@@ -3223,6 +3227,51 @@ mod tests {
             answer.ended.as_ref().map(|e| e.label.as_str()),
             Some("Stopped")
         );
+    }
+
+    #[test]
+    fn a_planned_lookup_shows_its_words_and_leaves_no_work() {
+        use wire::assist_event::Kind as K;
+        let mut turn = a_turn("Spent?");
+        turn.end = End::Streaming;
+        let turn_id = turn.turn_id;
+        let mut state = AssistChatState {
+            session_id: Some(7),
+            live_turns: vec![turn],
+            ..Default::default()
+        };
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: Default::default(),
+        };
+        let mut ui = Ui::default();
+        let mut event = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+        let push = |kind| wire::AssistEvent {
+            session_id: 7,
+            turn_id,
+            kind: Some(kind),
+        };
+        let planned = push(K::Activity(wire::AssistActivity {
+            app: "money".into(),
+            planned: true,
+            ..wire::AssistActivity::default()
+        }));
+        state.on_assist(&mut event, &planned);
+        assert_eq!(state.live_turns[0].activity, "Looking in Money…");
+        assert!(state.live_turns[0].activity_steps.is_empty());
+        assert!(state.live_turns[0].apps.is_empty());
+        let answer = push(K::Answer(Box::new(wire::AssistAnswer {
+            text: "Which account?".into(),
+            ..Default::default()
+        })));
+        state.on_assist(&mut event, &answer);
+        assert!(state.live_turns[0].activity.is_empty());
+        assert!(state.live_turns[0].activity_steps.is_empty());
+        assert!(state.live_turns[0].apps.is_empty());
     }
 
     #[test]

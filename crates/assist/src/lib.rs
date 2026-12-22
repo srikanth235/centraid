@@ -22,6 +22,7 @@ pub mod temporal;
 pub mod turn;
 mod turn_eval;
 mod turn_guards;
+mod turn_plan;
 mod turn_render;
 
 mod hashes {

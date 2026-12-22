@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod injection;
+mod lazy_alternate;
 mod model_record;
 mod multiturn_sets;
 mod nothing_leaves;

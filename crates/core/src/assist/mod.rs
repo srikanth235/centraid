@@ -1020,6 +1020,16 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
         &tz,
         running.cancel.clone(),
         &mut |event| match event {
+            TurnEvent::Planned { app } => emit(
+                handle,
+                session_id,
+                turn_id,
+                wire::assist_event::Kind::Activity(wire::AssistActivity {
+                    app,
+                    tool: String::new(),
+                    planned: true,
+                }),
+            ),
             TurnEvent::Activity { app, op } => {
                 read_ran = true;
                 if !centraid_domain::catalogue::ACTIONS
