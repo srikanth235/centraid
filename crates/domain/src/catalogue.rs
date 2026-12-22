@@ -320,6 +320,15 @@ pub const ACTIONS: &[ActionDecl] = &[
         "txn.dismiss_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
+    .pair("txn.reconsider_match")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "reconsider_match",
+        "txn.reconsider_match",
+        &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
+    )
+    .pair("txn.dismiss_match")
     .hand(Handoff::Open),
     act(
         "txn",

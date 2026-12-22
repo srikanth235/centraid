@@ -164,3 +164,27 @@ final class LaunchHandoffTests: XCTestCase {
         XCTAssertFalse(LaunchHandoff(playing: false).hidesTarget)
     }
 }
+
+final class VaultLoadingTests: XCTestCase {
+    func testAQuickOpenNeverShowsAMessage() {
+        XCTAssertEqual(VaultLoading.stage(after: 0), .mark)
+        XCTAssertEqual(VaultLoading.stage(after: 0.99), .mark)
+    }
+
+    func testTheLoaderAndItsWordsComeAfterOneSecondAndTheExtraLineAfterTen() {
+        XCTAssertEqual(VaultLoading.stage(after: 1), .loader)
+        XCTAssertEqual(VaultLoading.stage(after: 9.99), .loader)
+        XCTAssertEqual(VaultLoading.stage(after: 10), .still)
+    }
+
+    func testOnlyADrawnScreenOrAProblemEndsTheWait() {
+        XCTAssertFalse(VaultLoading.ended(drawn: false, problem: false))
+        XCTAssertTrue(VaultLoading.ended(drawn: true, problem: false))
+        XCTAssertTrue(VaultLoading.ended(drawn: false, problem: true))
+    }
+
+    func testTheTitleSaysWhetherThereWasAVault() {
+        XCTAssertEqual(VaultLoading.title(hadVault: false), KitWords.VAULT_SETTING_UP_TITLE)
+        XCTAssertEqual(VaultLoading.title(hadVault: true), KitWords.VAULT_OPENING_TITLE)
+    }
+}

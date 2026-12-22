@@ -58,4 +58,16 @@ final class ClosedPageStackTests: XCTestCase {
         XCTAssertFalse(ShellModel.leaves(page, path: [.rust(page), .rust(other)], sheet: nil))
         XCTAssertFalse(ShellModel.leaves(page, path: [], sheet: other))
     }
+
+    func testOnlyTheBackupRootSelectsItsTab() {
+        func route(_ fill: (inout Centraid_Core_V1_BackupHomeRoute) -> Void) -> Centraid_Core_V1_Route {
+            var home = Centraid_Core_V1_BackupHomeRoute()
+            fill(&home)
+            return .with { $0.backupHome = home }
+        }
+        XCTAssertTrue(ShellModel.isBackupRoot(route { _ in }))
+        XCTAssertFalse(ShellModel.isBackupRoot(route { $0.gatewayID = "gateway" }))
+        XCTAssertFalse(ShellModel.isBackupRoot(route { $0.options = true }))
+        XCTAssertFalse(ShellModel.isBackupRoot(route { $0.guide = true }))
+    }
 }

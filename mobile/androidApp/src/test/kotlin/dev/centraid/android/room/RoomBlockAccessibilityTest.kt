@@ -1,5 +1,8 @@
 package dev.centraid.android.room
 
+import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextEquals
@@ -68,6 +71,10 @@ class RoomBlockAccessibilityTest {
         rule.onNodeWithTag("facts/copy-pin").assertContentDescriptionEquals("Copy Bank PIN")
         rule.onNodeWithTag("facts/reveal-pin").assertTextEquals("Reveal Bank PIN")
         rule.onNodeWithTag("trash/restore-draft").assertTextEquals("Restore")
-        rule.onNodeWithTag("trash/purge-draft").assertContentDescriptionEquals("Delete Old draft")
+        val spoken = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            .fetchSemanticsNodes()
+            .flatMap { it.config[SemanticsActions.CustomActions] }
+            .map { it.label }
+        assertEquals(listOf("Restore", "Delete forever"), spoken)
     }
 }

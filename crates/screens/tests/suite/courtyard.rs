@@ -1,5 +1,5 @@
 //! THE COURTYARD (owner rulings 2026-12-09 and 2026-12-10): Welcome's four rooms, Connect your apps,
-//! Home's courtyard mark and day-one card, the "Your courtyard" sheet, and the settings row that
+//! Home's courtyard mark and day-one card, the "Finish setting up" sheet, and the settings row that
 //! picks the app's icon.
 
 use std::sync::Arc;
@@ -56,10 +56,7 @@ fn welcome_is_four_rooms_of_one_courtyard_in_abcd_order() {
     let Some(wire::room_block::Kind::Intro(intro)) = ready.blocks[0].kind.clone() else {
         panic!("welcome is one intro");
     };
-    assert_eq!(
-        intro.body,
-        "Apps, Backups, Chat and your Data: four rooms of one courtyard, all yours."
-    );
+    assert_eq!(intro.body, "Your apps, backups, chat and data, all yours.");
     let points: Vec<(&str, u32)> = intro
         .points
         .iter()
@@ -121,7 +118,7 @@ fn get_started_asks_to_connect_the_apps_once_then_home_names_the_next_step() {
     let home = super::room_support::first(tap(&handle, connect.instance, "connect/continue"));
     assert_eq!(super::room_support::key_of(&home), "home");
     let card = setup_of(&home).expect("day one draws the card");
-    assert_eq!(card.title, "Your courtyard");
+    assert_eq!(card.title, "Finish setting up");
     assert_eq!(card.body, "Next: Connect your apps · 1 of 4");
     assert_eq!(card.selector_id, "setup/open");
     assert_eq!(
@@ -153,7 +150,7 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
     assert_eq!(super::room_support::key_of(&sheet), "courtyard");
     let rendered = text(&sheet);
     for said in [
-        "Your courtyard",
+        "Finish setting up",
         "Apps",
         "Backups",
         "Chat",
@@ -163,7 +160,9 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
         "Pair",
         "Not downloaded",
         "Download",
-        "Nothing imported yet",
+        "Import a file",
+        "Bring in what other apps hold, from a file.",
+        "Ask about your vault, on this phone.",
         "Import a statement",
         "Import a calendar file",
         "Import contacts",
@@ -179,7 +178,7 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
         .expect("the sheet's header");
     assert!(header.mark.is_some(), "the small mark leads the title");
     assert!(header.back.is_some(), "the sheet has a dismiss key");
-    assert_eq!(header.title, "Your courtyard");
+    assert_eq!(header.title, "Finish setting up");
     assert!(!rendered.contains("hero"), "{rendered}");
     let statement = tap(&handle, sheet.instance, "courtyard/import/statement");
     assert!(

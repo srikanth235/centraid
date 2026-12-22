@@ -399,10 +399,16 @@ internal fun PhotoGridCanvas(
                 is PhotoGridLayoutItem.Tiles -> item.row.sideDp.toDouble() + GRID_GAP.value.toDouble()
             }
             }.dp + footerHeight + 80.dp).coerceAtLeast(120.dp) }
+            val inPageHeight = remember(rows) {
+                rows.sumOf { item ->
+                    if (item is PhotoGridLayoutItem.Tiles) item.row.sideDp.toDouble() else 0.0
+                }.dp + GRID_GAP * (rows.size - 1).coerceAtLeast(0)
+            }
             val viewportHeight = if (grid.library && maxHeight != Dp.Infinity) maxHeight else LocalConfiguration.current.screenHeightDp.dp
             Box(Modifier.fillMaxWidth()) {
             LazyColumn(
             state = state,
+            userScrollEnabled = !grid.in_page,
             reverseLayout = grid.library,
             contentPadding = if (grid.library) {
                 PaddingValues(top = PHOTO_HEADER_INSET, bottom = footerInset + 8.dp)
@@ -411,7 +417,13 @@ internal fun PhotoGridCanvas(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (grid.library) viewportHeight else estimatedContentHeight.coerceAtMost(viewportHeight))
+                .height(
+                    when {
+                        grid.library -> viewportHeight
+                        grid.in_page -> inPageHeight
+                        else -> estimatedContentHeight.coerceAtMost(viewportHeight)
+                    },
+                )
                 .onGloballyPositioned { listOrigin = it.positionInRoot() }
                 .pointerInput(grid.zoom, grid.selecting) {
                     if (grid.selecting) return@pointerInput
@@ -691,6 +703,23 @@ private fun PhotoTileCell(
                         shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), 6f),
                     ),
                     color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (tile.badge.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Surface.card, CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    tile.badge,
+                    style = kitTextStyle(KitType.Badge).copy(fontWeight = FontWeight.SemiBold),
+                    color = Surface.ink,
                     maxLines = 1,
                 )
             }

@@ -17,6 +17,8 @@ final class LaunchHandoff: ObservableObject {
 
     @Published private(set) var phase: Phase
     @Published private(set) var screenReady = false
+    /// Read before the core opens: opening is what makes the first vault.
+    var hadVault = false
 
     init(playing: Bool = true) {
         phase = playing ? .landing : .done
@@ -36,6 +38,38 @@ final class LaunchHandoff: ObservableObject {
 
     func finish() {
         phase = .done
+    }
+}
+
+/// WHAT THE LAUNCH SHOWS WHILE THE VAULT OPENS, decided from plain values.
+enum VaultLoading {
+    enum Stage: Equatable {
+        case mark
+        case loader
+        case still
+    }
+
+    static let loaderAfter: Double = 1
+    static let stillAfter: Double = 10
+
+    static func stage(after seconds: Double) -> Stage {
+        if seconds >= stillAfter { return .still }
+        return seconds >= loaderAfter ? .loader : .mark
+    }
+
+    /// The wait ends only on a drawn screen or one that names a problem, never on the clock.
+    static func ended(drawn: Bool, problem: Bool) -> Bool { drawn || problem }
+
+    static func title(hadVault: Bool) -> String {
+        hadVault ? KitWords.VAULT_OPENING_TITLE : KitWords.VAULT_SETTING_UP_TITLE
+    }
+
+    /// One directory per vault under `directory`.
+    static func hasVault(in directory: String) -> Bool {
+        let files = FileManager.default
+        return (try? files.contentsOfDirectory(atPath: directory))?.contains {
+            files.fileExists(atPath: "\(directory)/\($0)/vault.db")
+        } ?? false
     }
 }
 
@@ -82,6 +116,7 @@ struct LaunchOverlay: View {
     @State private var began = Date()
     @State private var gliding = false
     @State private var ticked = false
+    @State private var stage = VaultLoading.Stage.mark
 
     private static let size: CGFloat = 128
 
@@ -89,32 +124,81 @@ struct LaunchOverlay: View {
         ZStack(alignment: .topLeading) {
             Surface.page
                 .opacity(gliding ? 0 : 1)
-            TimelineView(.animation(paused: launch.phase == .done)) { context in
-                let t = reduceMotion ? CourtyardChoreography.launchLanded : context.date.timeIntervalSince(began)
-                CourtyardMark(face: .whole, size: Self.size, poses: poses(at: t))
-                    .onChange(of: t >= CourtyardChoreography.launchLanded) { _, landed in
-                        if landed { tick() }
+            Group {
+                if stage != .mark, !gliding, !reduceMotion {
+                    CourtyardLoader(size: Self.size)
+                } else {
+                    TimelineView(.animation(paused: launch.phase == .done)) { context in
+                        let t = reduceMotion || stage != .mark
+                            ? CourtyardChoreography.launchLanded
+                            : context.date.timeIntervalSince(began)
+                        CourtyardMark(face: .whole, size: Self.size, poses: poses(at: t))
+                            .onChange(of: t >= CourtyardChoreography.launchLanded) { _, landed in
+                                if landed { tick() }
+                            }
                     }
+                }
             }
             .frame(width: Self.size, height: Self.size)
             .opacity(gliding && !targetIsMark ? 0 : 1)
             .animation(.easeIn(duration: CourtyardTiming.handoff * 0.4).delay(CourtyardTiming.handoff * 0.5), value: gliding)
             .scaleEffect(gliding ? scaleAtTarget : 1, anchor: .topLeading)
             .offset(x: gliding ? goal.x : centre.x, y: gliding ? goal.y : centre.y)
+            .accessibilityHidden(true)
+
+            if stage != .mark {
+                message
+                    .offset(y: centre.y + Self.size + 32)
+                    .opacity(gliding ? 0 : 1)
+                    .transition(.opacity)
+            }
         }
         .frame(width: screen.width, height: screen.height, alignment: .topLeading)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .allowsHitTesting(stage != .mark && !gliding)
         .onAppear {
             began = Date()
-            if launch.screenReady { glide() }
+            if VaultLoading.ended(drawn: launch.screenReady, problem: false) { glide() }
         }
         .onChange(of: launch.screenReady) { _, ready in if ready { glide() } }
         .task {
-            try? await Task.sleep(for: .seconds(6))
-            guard !Task.isCancelled else { return }
-            glide()
+            var passed = 0.0
+            for moment in [VaultLoading.loaderAfter, VaultLoading.stillAfter] {
+                try? await Task.sleep(for: .seconds(moment - passed))
+                passed = moment
+                guard !Task.isCancelled, launch.phase == .landing, !launch.screenReady else { return }
+                withAnimation(.easeIn(duration: CourtyardTiming.rise)) {
+                    stage = VaultLoading.stage(after: moment)
+                }
+                AccessibilityNotification.Announcement(
+                    stage == .still ? KitWords.VAULT_STILL_WORKING : VaultLoading.title(hadVault: launch.hadVault)
+                ).post()
+            }
         }
+    }
+
+    private var message: some View {
+        VStack(spacing: 6) {
+            Text(VaultLoading.title(hadVault: launch.hadVault))
+                .kitType(.row)
+                .fontWeight(.semibold)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("vault-loading-title")
+            Text(KitWords.VAULT_LOADING_LINE)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+            if stage == .still {
+                Text(KitWords.VAULT_STILL_WORKING)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .padding(.top, 14)
+                    .accessibilityIdentifier("vault-loading-still")
+            }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 32)
+        .frame(width: screen.width)
     }
 
     private var centre: CGPoint {

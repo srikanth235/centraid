@@ -949,6 +949,10 @@ message RoomRow {
   bool title_strong = 88;
   // The runs of `meta` drawn strong, in UTF-16 units: the matched words of a search result's reason ("Photo · In Lisbon").
   repeated RoomHighlight meta_highlights = 89;
+  // A plan bar under the row: how far along, in basis points of the plan (past 10000 draws full).
+  optional uint32 bar_bp = 90;
+  // Words after `trailing`, drawn as meta on its line ("of ₹23,200").
+  string trailing_rest = 91;
 }
 
 message RoomSection {
@@ -1030,6 +1034,10 @@ message RoomFact {
   string reveal_selector_id = 7;
   // A quiet line under the value (what an export's "What leaves" includes).
   string note = 8;
+  // The value's colour (a Due that has passed).
+  RoomTone tone = 9;
+  // Differs from the live record: the row is tinted and `note` says what it is now.
+  bool changed = 10;
 }
 
 message RoomFacts {
@@ -1077,6 +1085,8 @@ message RoomChoice {
   bool carded = 7;
   // The chosen segment reads in the app's tint rather than ink (the editor's crop ratio).
   bool tinted = 8;
+  // A segmented track whose `label` is only what a screen reader says.
+  bool label_hidden = 9;
 }
 
 enum RoomTextKind {
@@ -1260,6 +1270,8 @@ message RoomForm {
   }
   // The first `lead` fields stand before the repeats, the rest after them; 0 puts every field first.
   uint32 lead = 5;
+  // Every value stands under its small label, pickers and dates too, and an amount is the large figure.
+  bool stacked = 6;
 }
 
 message RoomFigure {
@@ -1336,6 +1348,8 @@ message RoomProse {
   bool strong = 10;
   // The line centred in a white card where a preview would be (a document not on this phone yet).
   bool carded = 11;
+  // With `quiet`: the small note under a section's heading.
+  bool small = 12;
 }
 
 enum RoomRichLineKind {
@@ -1597,7 +1611,7 @@ message RoomTrashRow {
 
 message RoomTrash {
   string heading = 1;
-  string retention = 2;
+  reserved 2;
   repeated RoomTrashRow rows = 3;
   RoomAction empty_trash = 4;
   string next_page_selector_id = 5;
@@ -1757,28 +1771,22 @@ message RoomCalendarDay {
 }
 
 message RoomCalendarGrid {
+  reserved 7, 11, 12, 15, 16, 18;
   RoomCalendarView view = 1;
   string anchor_day = 2;
   repeated RoomCalendarDay days = 3;
   uint32 now_minute = 4;
+  // One period back and on: a sideways swipe, and the screen reader's Previous and Next actions.
   string prev_selector_id = 5;
   string next_selector_id = 6;
-  string today_selector_id = 7;
   string create_selector_id = 8;
   // Finished weekday initials in column order: the Month grid's header row.
   repeated string weekday_header = 9;
   // The anchor's week, from the region's first weekday: Day's week strip. Week's own `days` carry their initials.
   repeated RoomCalendarDay strip = 10;
-  // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
-  string view_label = 11;
-  RoomMenu view_menu = 12;
   string prev_label = 13;
   string next_label = 14;
-  // List: where the window starts ("From today"), and the sentence when it holds nothing.
-  string range_label = 15;
-  string empty_line = 16;
   string all_day_label = 17;
-  string today_label = 18;
   // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
   string overdue_label = 19;
   repeated RoomCalendarItem overdue = 20;
@@ -1817,6 +1825,8 @@ message RoomPhotoTile {
   // A restore has brought this photo's preview back but not its original yet: a small down arrow
   // in a light circle at the tile's lower trailing corner.
   bool original_coming = 10;
+  // Dark words in a small white pill at the tile's lower trailing corner ("28 days" in Trash).
+  string badge = 11;
 }
 
 // One run of tiles in display order, the newest last. `heading` is the month ("November 2026") or
@@ -2014,6 +2024,8 @@ message RoomPhotoGrid {
   // the foot, pages older photos in as it scrolls up, and scrolls under the header. False on an album,
   // a place and a search shelf, which read from the top.
   bool library = 8;
+  // A few tiles inside a scrolling page, as tall as their rows, with what follows right under them.
+  bool in_page = 9;
 }
 
 // The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,
@@ -2267,7 +2279,8 @@ message RoomShown {
   Room room = 5;
   // Monotonic Locker session epoch. Shells reject secure payloads older than their local floor.
   uint64 secure_epoch = 6;
-  // Monotonic per-instance revision. Shells ignore responses older than the last applied one.
+  // Monotonic across every room. Shells ignore a snapshot older than the last applied one of its instance,
+  // and a reload older than the room above it never closes that room.
   uint64 revision = 7;
 }
 

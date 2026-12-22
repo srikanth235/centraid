@@ -200,3 +200,32 @@ fn a_video_the_phone_cannot_produce_says_so_under_the_photo() {
     let text = rendered(&said);
     assert!(text.contains("original_error"), "{text}");
 }
+
+#[test]
+fn a_trashed_photo_is_a_tile_with_its_days_left_and_opens_to_restore() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-trash-grid");
+    let id = add_photo(&handle, None, "photo");
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [&id] }),
+        "trash-photo",
+    );
+
+    let trash = open_on(&handle, "photos/trash", false, true);
+    let page = rendered(&trash);
+    assert!(page.contains("Kept for 30 days"), "{page}");
+    assert!(page.contains("photo_grid all in_page"), "{page}");
+    assert!(page.contains("badge=\"30 days\""), "{page}");
+    assert!(!page.contains("Delete forever"), "{page}");
+
+    let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+    let page = rendered(&opened);
+    for expected in ["30 days left", "Erases ", "Delete forever", "Restore"] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+
+    let back = last(send(&handle, &opened, tap("trash/restore")));
+    assert!(!rendered(&back).contains(&id), "{}", rendered(&back));
+}

@@ -3967,6 +3967,13 @@ final class RoomStore: ObservableObject {
                 stage = value
             } else if drawer?.instance == shown.instance {
                 drawer = value
+            } else if var stack = stacks[tab], let top = stack.last,
+                      top.instance != shown.instance, shown.revision < top.revision {
+                // Built before the room above it opened: it refreshes its own page and closes nothing.
+                if let index = stack.firstIndex(where: { $0.instance == shown.instance }) {
+                    stack[index] = value
+                    stacks[tab] = stack
+                }
             } else if var stack = stacks[tab],
                       stack.contains(where: { $0.instance == shown.instance }) || Int(shown.depth) <= stack.count + 1 {
                 let depth = max(Int(shown.depth), 1)

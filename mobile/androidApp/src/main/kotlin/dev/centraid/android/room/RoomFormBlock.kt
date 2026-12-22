@@ -110,6 +110,8 @@ private val LocalRowsCard = compositionLocalOf { false }
 internal val LocalLabelHidden = compositionLocalOf { false }
 
 internal val LocalBareField = compositionLocalOf { false }
+/** The form stands every value under its label and draws its amount large. */
+internal val LocalStackedFields = compositionLocalOf { false }
 
 /** The field is the last one of its form: its keyboard key is Done, and every field before it has Next. */
 internal val LocalLastField = compositionLocalOf { true }
@@ -132,7 +134,13 @@ internal fun RoomFormBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (capture) 11.dp else KitGeometry.GUTTER)
+            .padding(
+                horizontal = when {
+                    capture -> 11.dp
+                    LocalBlockInSection.current -> 0.dp
+                    else -> KitGeometry.GUTTER
+                },
+            )
             .testTag("block-form"),
         verticalArrangement = Arrangement.spacedBy(if (capture) 0.dp else 12.dp),
     ) {
@@ -140,6 +148,7 @@ internal fun RoomFormBlock(
             val field = form.fields[index]
             val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
             CompositionLocalProvider(
+                LocalStackedFields provides form.stacked,
                 LocalFlatFields provides (capture || cards || LocalRowsCard.current),
                 LocalLastField provides (form.repeats.isEmpty() && index == form.fields.lastIndex),
                 LocalPickedHue provides (form.fields.firstOrNull { it.preview != null }?.preview?.hue_key ?: ""),
@@ -343,8 +352,11 @@ private fun RoomMoneyField(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
-    var typed by remember(field.selector_id) { mutableStateOf(money.entry) }
+    val typing = LocalRoomTyping.current
+    val controller = remember(field.selector_id) {
+        typing?.field(field.selector_id, money.entry, 0L) ?: RoomTextState(money.entry)
+    }
+    var typed by remember(field.selector_id) { mutableStateOf(controller.value) }
     val focusRequester = remember(field.selector_id) { FocusRequester() }
     LaunchedEffect(field.selector_id, field.focused) {
         if (field.focused) {
@@ -372,19 +384,20 @@ private fun RoomMoneyField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KitText(symbol, KitType.Section, Surface.meta)
+            val large = LocalStackedFields.current
+            val figure = if (large) KitType.Title else KitType.Section
+            KitText(symbol, figure, if (large) Surface.ink else Surface.meta)
             BasicTextField(
                 value = typed,
                 onValueChange = { next ->
-                    if (next != typed) {
-                        typed = next
-                        seq += 1L
-                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = next))
+                    typed = next
+                    controller.onEdit(next)?.let { (text, seq) ->
+                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = text))
                     }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                textStyle = kitTextStyle(KitType.Section).copy(color = Surface.ink),
+                textStyle = kitTextStyle(figure).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
                 modifier = Modifier
                     .weight(1f)
@@ -413,7 +426,8 @@ private fun RoomMomentField(
     var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     val hiddenLabel = LocalLabelHidden.current
-    val inline = LocalFlatFields.current && !hiddenLabel && !moment.chips && field.label.isNotEmpty() &&
+    val stacked = LocalStackedFields.current
+    val inline = !stacked && LocalFlatFields.current && !hiddenLabel && !moment.chips && field.label.isNotEmpty() &&
         LocalDensity.current.fontScale < 1.5f
 
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -477,6 +491,7 @@ private fun RoomMomentField(
                     onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = ""))
                 }
             }
+            if (stacked) CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
         }
         if (field.error.isNotEmpty()) {
             KitText(field.error, KitType.Meta, StateColor.Red.text)
@@ -951,7 +966,7 @@ internal fun formRuns(fields: List<RoomField>, lines: List<Int>, split: Boolean)
     lines.forEach { index ->
         val carded = isCardable(fields[index])
         val last = runs.lastOrNull()
-        if (carded && !split && last != null && last.first) last.second.add(index) else runs.add(carded to mutableListOf(index))
+        if (carded && !split && !fields[index].starts_group && last != null && last.first) last.second.add(index) else runs.add(carded to mutableListOf(index))
     }
     return runs.map { FormRun(it.first, it.second) }
 }

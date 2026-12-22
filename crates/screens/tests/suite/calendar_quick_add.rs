@@ -1,0 +1,82 @@
+use centraid_domain::apps::calendar as calendar_reads;
+use centraid_domain::read::Args;
+
+use super::room_support::{change_text_seq, open, phone, reader, tap, text};
+
+fn events(handle: &centraid_core::Handle) -> Vec<String> {
+    reader(handle)
+        .run(
+            &calendar_reads::RANGE_SHORT,
+            &Args::new()
+                .text("low", "2026-01-01T00:00:00Z")
+                .text("high", "2027-12-31T00:00:00Z"),
+        )
+        .expect("events")
+        .rows
+        .into_iter()
+        .map(|event| format!("{} {}", event.title, event.starts))
+        .collect()
+}
+
+#[test]
+fn a_read_date_adds_and_an_unread_one_waits_for_a_chosen_date() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-quick");
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    assert!(text(&quick).contains("#quick/more"), "{}", text(&quick));
+
+    let typed = change_text_seq(
+        &handle,
+        quick.instance,
+        "field/quick",
+        1,
+        "Lunch with Ana next Friday 13:00",
+    );
+    let page = text(&typed.shown[0]);
+    assert!(page.contains("was not read as a date"), "{page}");
+    assert!(page.contains("Choose date"), "{page}");
+    tap(&handle, quick.instance, "quick/add");
+    assert!(events(&handle).is_empty(), "no date, nothing saved");
+
+    let typed = change_text_seq(
+        &handle,
+        quick.instance,
+        "field/quick",
+        2,
+        "Lunch with Ana tomorrow 13:00",
+    );
+    let page = text(&typed.shown[0]);
+    assert!(
+        page.contains("read as the date and time") && !page.contains("Choose date"),
+        "{page}"
+    );
+    tap(&handle, quick.instance, "quick/add");
+    let saved = events(&handle);
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].starts_with("Lunch with Ana "), "{saved:?}");
+}
+
+#[test]
+fn more_options_carries_what_was_read_into_the_full_editor() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-quick-more");
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    change_text_seq(
+        &handle,
+        quick.instance,
+        "field/quick",
+        1,
+        "Call the bank 2026-12-31 23:30",
+    );
+    let more = tap(&handle, quick.instance, "quick/more");
+    let page = text(more.shown.last().expect("the editor"));
+    for drawn in [
+        "Call the bank",
+        "2026-12-31T23:30",
+        "2027-01-01T00:30",
+        "More details",
+    ] {
+        assert!(page.contains(drawn), "{drawn}:\n{page}");
+    }
+    assert!(!page.contains("Second alert"), "{page}");
+}

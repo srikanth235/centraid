@@ -176,7 +176,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
     Ok(Loaded { entries, shown })
 }
 
-fn clock(door: &dyn Door, instant: &str) -> String {
+pub(super) fn clock(door: &dyn Door, instant: &str) -> String {
     let local = door
         .wall_time(instant)
         .unwrap_or_else(|| instant.to_owned());
@@ -191,12 +191,12 @@ fn local_day(door: &dyn Door, instant: &str) -> String {
         .to_owned()
 }
 
-fn day_heading(door: &dyn Door, instant: &str) -> String {
+pub(super) fn day_heading(door: &dyn Door, instant: &str) -> String {
     civil::relative_day(EN, &local_day(door, instant), &door.today())
 }
 
 /// `Today · 09:15`.
-fn page_title(door: &dyn Door, instant: &str) -> String {
+pub(super) fn page_title(door: &dyn Door, instant: &str) -> String {
     let day = local_day(door, instant);
     let today = door.today();
     let near = [0, 1, -1]

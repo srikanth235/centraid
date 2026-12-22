@@ -33,7 +33,7 @@ use super::doors::{self, Done};
 use super::key::KeyCustody;
 use super::reading::{self, Destination, Footing, Standing};
 use super::rule::{self, TransferRule};
-use super::{classes, line, routes, states};
+use super::{card, classes, line, routes, states};
 use crate::custody::secrets::{self, SeedWrite, VaultSecrets};
 use crate::kit::read::{Note, Page, Reading};
 use crate::pairing::discovery::Rediscovery;
@@ -53,6 +53,8 @@ pub const PROGRESS_TIMER_NAME: &str = "backup.progress";
 pub fn build(route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Screen>> {
     let mut screen = Backup::new(secrets.clone());
     if let Some(wire::route::Args::BackupHome(args)) = &route.args {
+        screen.options = args.options;
+        screen.guide = args.guide;
         screen.device = Some(args.gateway_id.clone()).filter(|id| !id.is_empty());
     }
     Some(Box::new(screen))
@@ -102,6 +104,10 @@ struct Backup {
     secrets: VaultSecrets,
     /// The backup device this instance is the page of; `None` is the Backup list.
     device: Option<String>,
+    /// This instance is Backup options.
+    options: bool,
+    /// This instance is the computer setup guide.
+    guide: bool,
     /// The latest reading, kept across a refresh that fails.
     standing: Option<Standing>,
     /// The first read did not come back.
@@ -146,6 +152,8 @@ impl Backup {
         Self {
             secrets,
             device: None,
+            options: false,
+            guide: false,
             standing: None,
             failed: false,
             refresh_failed: false,
@@ -683,6 +691,7 @@ impl Backup {
             .iter()
             .map(|rule| wire::BackupRuleChoice {
                 stored: rule.stored().to_owned(),
+                label: rule.label(locale),
                 sentence: rule.sentence(locale),
                 picked: *rule == self.rule,
             })
@@ -731,21 +740,6 @@ impl Backup {
         .flatten()
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
-        let finding_photos = destination.footing() == Footing::Current
-            && destination.last_ack_ms.is_some()
-            && self
-                .reading()
-                .is_some_and(|reading| reading.discovery_pending > 0);
-        let standing = if finding_photos {
-            words::backup_discovery_status(locale)
-        } else {
-            states::standing_words(locale, destination)
-        };
-        let held_and_standing = [held.as_str(), &standing]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" \u{b7} ");
         // THE NOTES under it, a field of their own: an old backup that cannot be read, a piece
         // sent again, deletes held for a week (#1191, B16).
         let undo_label = if states::can_undo(destination) {
@@ -761,7 +755,7 @@ impl Backup {
             String::new()
         };
         let notes = states::notes(locale, zone, destination);
-        let accessibility_label = [label.as_str(), &held_and_standing, &backed_up, &detail]
+        let accessibility_label = [label.as_str(), &held, &backed_up, &detail]
             .into_iter()
             .chain(notes.iter().map(String::as_str))
             .filter(|part| !part.is_empty())
@@ -782,7 +776,21 @@ impl Backup {
                     .is_none_or(|at| self.now_ms() - at > line::STALE_MS),
             open: Some(routes::device(&destination.gateway_id)),
             standing_warns: states::standing_warns(destination),
-            standing,
+            standing: String::new(),
+        }
+    }
+
+    /// How a device stands, for its own page.
+    fn standing_of(&self, locale: Locale, destination: &Destination) -> String {
+        if destination.footing() == Footing::Current
+            && destination.last_ack_ms.is_some()
+            && self
+                .reading()
+                .is_some_and(|reading| reading.discovery_pending > 0)
+        {
+            words::backup_discovery_status(locale)
+        } else {
+            states::standing_words(locale, destination)
         }
     }
 
@@ -798,6 +806,7 @@ impl Backup {
             .iter()
             .find(|destination| destination.gateway_id == gateway_id)?;
         let mut row = self.destination_row(locale, zone, destination);
+        row.standing = self.standing_of(locale, destination);
         if let Some(at) = destination.last_ack_ms {
             row.backed_up = fill(
                 &words::backup_dest_acked(locale),
@@ -822,186 +831,25 @@ impl Backup {
         })
     }
 
-    /// "Backing up — 380 MB to go" while bytes are still to move (#1144);
-    /// plain "Backing up…" when nothing is left to count.
-    fn progress(&self, locale: Locale) -> String {
-        if !self.backing_up_now {
-            return String::new();
-        }
-        match self.reading() {
-            Some(reading) if reading.pending_bytes > 0 => fill(
-                &words::backup_progress(locale),
-                &[("size", &bytes(reading.pending_bytes))],
-            ),
-            _ => words::backup_now_running(locale),
-        }
-    }
-
-    /// How much of the backup a gateway has acknowledged, while a run is going and the
-    /// phone can say what the whole is: `None` draws the spinner, never a bar stuck at zero.
-    fn progress_fraction(&self) -> Option<f32> {
-        if !self.backing_up_now {
-            return None;
-        }
-        let reading = self.reading()?;
-        if reading.total_bytes == 0 {
-            return None;
-        }
-        let done = reading.confirmed_bytes.min(reading.total_bytes);
-        // Whole thousandths, so the figure is the same on every phone.
-        let thousandths = u128::from(done) * 1000 / u128::from(reading.total_bytes);
-        Some(u16::try_from(thousandths).map_or(1.0, |t| f32::from(t) / 1000.0))
-    }
-
-    /// Where the backup stands, for the status card. Green ("up to date") is said only when the
-    /// line's own reading finds nothing to warn of and nothing waiting: the card and the line are
-    /// made from [`line::warns`], so one can never be calm beside the other's warning.
-    fn condition(&self) -> wire::BackupCondition {
-        use wire::BackupCondition as C;
-        let now = self.now_ms();
+    /// The status card, its button withheld while a pass cannot be asked.
+    fn status_card(&self, ctx: &Ctx) -> wire::BackupCard {
+        let locale = ctx.locale();
         let Some(reading) = self.reading() else {
-            return if self.frozen() { C::Moved } else { C::Unpaired };
+            return wire::BackupCard::default();
         };
-        if self.frozen() {
-            C::Moved
-        } else if self.destinations().is_empty() {
-            C::Unpaired
-        } else if self.backing_up_now {
-            C::Running
-        } else if !reading.damaged
-            && reading.restoring.as_ref().is_some_and(|r| {
-                r.previews_back < r.previews_total || r.originals_back < r.originals_total
-            })
-        {
-            C::CatchingUp
-        } else if line::unreached(reading, now) {
-            C::NotReached
-        } else if line::warns(reading, now, self.backing_up_now) {
-            C::Attention
-        } else if reading.unconfirmed() > 0 {
-            C::CatchingUp
-        } else {
-            C::UpToDate
+        let mut built = card::status(
+            locale,
+            ctx.zone(),
+            reading,
+            self.frozen(),
+            self.backing_up_now,
+            self.now_ms(),
+        );
+        if built.action() == wire::BackupCardAction::BackUpNow && !self.can_back_up_now() {
+            built.action = wire::BackupCardAction::None as i32;
         }
-    }
-
-    /// The status card's glyph (BackupBacklog, BackupBehindFull, BackupMovedOn): a clock where the
-    /// backup only waits, an alert where the member or the device's operator has to act.
-    fn mark(
-        &self,
-        condition: wire::BackupCondition,
-        status_line: &wire::BackupLine,
-    ) -> &'static str {
-        use crate::backup::reading::Footing as F;
-        use wire::BackupCondition as C;
-        match condition {
-            C::UpToDate => "Check",
-            C::Running | C::Unpaired => "Refresh",
-            C::Moved => "Smartphone",
-            C::CatchingUp | C::NotReached => "Clock",
-            C::Attention | C::Unspecified => {
-                let footing = self
-                    .reading()
-                    .and_then(|reading| {
-                        line::problem_device(reading)
-                            .filter(|_| line::names_a_device(reading, false))
-                    })
-                    .map(|device| device.footing());
-                if footing == Some(F::Paused) {
-                    "PauseCircle"
-                } else if status_line.tone() == wire::backup_line::Tone::Urgent
-                    || matches!(
-                        footing,
-                        Some(
-                            F::Full
-                                | F::TooLarge
-                                | F::Refusing
-                                | F::PairAgain
-                                | F::RolledBack
-                                | F::TooOld
-                        )
-                    )
-                {
-                    "AlertCircle"
-                } else {
-                    "Clock"
-                }
-            }
-        }
-    }
-
-    /// The status circle's colour: the app's own wash while a pass runs, grey while the phone only waits its turn, amber
-    /// for a backlog or anything the member has to act on, red for nothing backed up at all.
-    fn mark_tone(
-        &self,
-        condition: wire::BackupCondition,
-        status_line: &wire::BackupLine,
-    ) -> wire::BackupMarkTone {
-        use wire::BackupCondition as C;
-        use wire::BackupMarkTone as T;
-        let urgent = status_line.tone() == wire::backup_line::Tone::Urgent;
-        match condition {
-            C::UpToDate => T::Good,
-            C::Running => T::Working,
-            C::CatchingUp => T::Quiet,
-            C::NotReached => T::Attention,
-            C::Attention
-                if self.reading().is_some_and(|reading| {
-                    !line::needs_the_member(reading, self.now_ms(), self.backing_up_now)
-                }) =>
-            {
-                T::Quiet
-            }
-            C::Attention | C::Unpaired | C::Moved | C::Unspecified if urgent => T::Urgent,
-            C::Attention | C::Unpaired | C::Moved | C::Unspecified => T::Attention,
-        }
-    }
-
-    /// What waits, beside the run's bar: "37 waiting for Wi-Fi".
-    fn progress_waiting(&self, locale: Locale, status_line: &wire::BackupLine) -> String {
-        if !self.backing_up_now {
-            return String::new();
-        }
-        status_line
-            .waiting
-            .iter()
-            .map(|row| {
-                fill(
-                    &line::row_words(locale, row.reason),
-                    &[("count", &line::grouped(row.count))],
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    /// BEFORE PAIRING (BackupUnpaired): the card, the two steps and the footnote.
-    fn unpaired(locale: Locale) -> wire::BackupUnpaired {
-        let step = |sentence: String| {
-            // The command rides between curly quotes; the shell sets it in the mono face.
-            match (sentence.find('“'), sentence.find('”')) {
-                (Some(open), Some(close)) if open < close => wire::BackupPairStep {
-                    before: sentence[..open].to_owned(),
-                    command: sentence[open + '“'.len_utf8()..close].to_owned(),
-                    after: sentence[close + '”'.len_utf8()..].to_owned(),
-                },
-                _ => wire::BackupPairStep {
-                    before: sentence,
-                    ..wire::BackupPairStep::default()
-                },
-            }
-        };
-        wire::BackupUnpaired {
-            title: backup_home::unpaired_title(locale),
-            body: backup_home::unpaired_body(locale),
-            action_label: backup_home::unpaired_action(locale),
-            steps_heading: backup_home::unpaired_steps_heading(locale),
-            steps: vec![
-                step(backup_home::unpaired_step_one(locale)),
-                step(backup_home::unpaired_step_two(locale)),
-            ],
-            foot: backup_home::unpaired_foot(locale),
-        }
+        built.action_label = card::action_label(locale, built.action());
+        built
     }
 
     fn data(&self, ctx: &Ctx) -> wire::BackupHomeData {
@@ -1012,31 +860,12 @@ impl Backup {
         let stood = line::backlog_stood(self.reading(), frozen, now);
         let key = self.key(ctx);
         let notify_ask = self.notify_ask(ctx);
-        // EVERY DEVICE REFUSED THIS PHONE'S TOKEN (an upgrade, a gateway that lost it): "Back up now"
-        // cannot help, so the card's one action is the way back, pairing it again.
-        let all_pair_again = !destinations.is_empty() && destinations.iter().all(|d| d.pair_again);
-        let add_label = if frozen || !destinations.is_empty() {
-            String::new()
-        } else {
-            words::backup_add_destination(locale)
-        };
-        // THE STATUS CARD'S OWN WAY BACK (ruling 28): when any device no longer knows this phone,
-        // the card that says "Pair it again" carries the button.
-        let any_pair_again = !frozen && destinations.iter().any(|d| d.pair_again);
-        let back_up_now_label = if frozen
-            || destinations.is_empty()
-            || all_pair_again
-            || !self.a_device_takes_backups()
-        {
-            String::new()
-        } else {
-            words::backup_now(locale)
-        };
+        let unpaired = !frozen && destinations.is_empty();
         // THE KEY SECTION: nothing at all on a phone holding no key. A synchronised
         // key is the platform's own sentence; on this phone alone, a plain
         // sentence once the member said they saved a copy and a warning until then.
         let (key_heading, key_line, key_warning, key_show_label, key_sync_label) =
-            if self.settled && key.held {
+            if self.settled && key.held && !unpaired {
                 // THE SAME TEST AS THE PROMPT: a key the platform will not carry (no place) is on
                 // this phone alone, synchronised store or not. The sentence stays the platform's own,
                 // which says why.
@@ -1078,18 +907,6 @@ impl Backup {
                 &[("place", &key.place)],
             ),
         };
-        let ink = if key_warning && !key_show_label.is_empty() {
-            wire::BackupInk::ShowKey
-        } else if !add_label.is_empty() {
-            wire::BackupInk::AddDestination
-        } else if !back_up_now_label.is_empty() {
-            wire::BackupInk::BackUpNow
-        } else {
-            wire::BackupInk::None
-        };
-        // "IN THIS BACKUP": one row per class (#1209). What waits is inside its row, so there is no
-        // second list of what is not backed up.
-        let condition = self.condition();
         let class_rows = if frozen {
             Vec::new()
         } else {
@@ -1097,54 +914,6 @@ impl Backup {
                 .map(|reading| classes::rows(locale, reading, now))
                 .unwrap_or_default()
         };
-        let (last_good, reason) = match (condition, self.reading()) {
-            (wire::BackupCondition::NotReached, Some(reading)) => {
-                let name = reading
-                    .destinations
-                    .iter()
-                    .max_by_key(|d| d.last_seen_ms)
-                    .map_or_else(
-                        || words::backup_unnamed(locale),
-                        |d| {
-                            if d.label.trim().is_empty() {
-                                words::backup_unnamed(locale)
-                            } else {
-                                d.label.clone()
-                            }
-                        },
-                    );
-                (
-                    reading.last_ack_ms.map_or_else(String::new, |at| {
-                        fill(
-                            &words::backup_last_good(locale),
-                            &[("when", &line::ago(locale, at, now))],
-                        )
-                    }),
-                    fill(&words::backup_unreachable(locale), &[("name", &name)]),
-                )
-            }
-            // ONE DEVICE BEHIND, FULL OR HOLDING AN OLDER BACKUP names its reason (#1188, NB1).
-            (_, Some(reading))
-                if !frozen && !line::names_a_device(reading, self.backing_up_now) =>
-            {
-                (String::new(), String::new())
-            }
-            (_, Some(reading)) if !frozen => (
-                String::new(),
-                line::behind_reason(locale, ctx.zone(), reading, now).unwrap_or_default(),
-            ),
-            // ANOTHER PHONE TOOK OVER: what the member can do about a takeover that was not theirs
-            // (#1191, A). The person at the backup device has the last word.
-            (_, Some(_)) => (String::new(), backup_home::device_moved_reason(locale)),
-            _ => (String::new(), String::new()),
-        };
-        let class_rows: Vec<_> = class_rows
-            .into_iter()
-            .map(|row| wire::BackupAppRow {
-                attention: row.attention && reason.is_empty(),
-                ..row
-            })
-            .collect();
         let key_summary = if key_heading.is_empty() {
             String::new()
         } else if key.carried() {
@@ -1157,30 +926,43 @@ impl Backup {
         } else {
             words::backup_key_summary_phone(locale)
         };
-        let status_line = line::line(locale, self.reading(), frozen, self.backing_up_now, now);
-        let card_back_up_now = !back_up_now_label.is_empty()
-            && self.can_back_up_now()
-            && !any_pair_again
-            && !matches!(
-                condition,
-                wire::BackupCondition::UpToDate
-                    | wire::BackupCondition::Running
-                    | wire::BackupCondition::Unpaired
-                    | wire::BackupCondition::Moved
-            );
+        let card = self.status_card(ctx);
+        let has_options = !frozen && !destinations.is_empty();
         wire::BackupHomeData {
-            title: words::backup_title(locale),
+            title: if self.options {
+                backup_home::options_title(locale)
+            } else {
+                words::backup_title(locale)
+            },
             apps_heading: if class_rows.is_empty() {
                 String::new()
             } else {
                 words::backup_classes_heading(locale)
             },
             apps: class_rows,
-            mark: self.mark(condition, &status_line).to_owned(),
-            mark_tone: self.mark_tone(condition, &status_line) as i32,
-            progress_waiting: self.progress_waiting(locale, &status_line),
-            card_back_up_now,
-            line: Some(status_line),
+            card: Some(card),
+            setup: unpaired.then(|| wire::BackupSetupRow {
+                title: backup_home::setup_row(locale),
+                detail: backup_home::setup_row_detail(locale),
+                open: Some(routes::setup_guide()),
+            }),
+            options_label: if has_options {
+                backup_home::options_title(locale)
+            } else {
+                String::new()
+            },
+            options_detail: if has_options {
+                backup_home::options_detail(locale)
+            } else {
+                String::new()
+            },
+            options: has_options.then(routes::options),
+            options_page: self.options,
+            guide: self.guide.then(|| crate::pairing::guide(locale)),
+            rules_footnote: backup_home::options_footnote(locale),
+            include_videos_detail: words::backup_include_videos(locale),
+            storage_heading: backup_home::options_storage_heading(locale),
+            add_destination: (!frozen).then(routes::add_destination),
             devices_heading: if destinations.is_empty() {
                 String::new()
             } else {
@@ -1190,8 +972,6 @@ impl Backup {
                 .iter()
                 .map(|destination| self.destination_row(locale, ctx.zone(), destination))
                 .collect(),
-            add_destination: (!add_label.is_empty()).then(routes::add_destination),
-            add_destination_label: add_label,
             key_move: self
                 .key_move
                 .filter(|_| key.held && !key.place.is_empty())
@@ -1216,11 +996,6 @@ impl Backup {
                         warning: String::new(),
                     }
                 }),
-            use_phone_label: if frozen {
-                backup_home::use_phone_label(locale)
-            } else {
-                String::new()
-            },
             use_phone: self.use_phone.then(|| {
                 let device = self.destinations().first().map_or_else(
                     || backup_home::use_phone_device(locale),
@@ -1237,12 +1012,6 @@ impl Backup {
                     warning: String::new(),
                 }
             }),
-            pair_again_label: if any_pair_again {
-                words::backup_card_pair_again(locale)
-            } else {
-                String::new()
-            },
-            pair_again: any_pair_again.then(routes::add_destination),
             // NOR FORGOTTEN FROM HERE: the core refuses it, because the gateway's
             // row is where the moved mark lives (#1080, the sweep).
             forget_label: String::new(),
@@ -1255,13 +1024,8 @@ impl Backup {
             include_videos_label: if frozen {
                 String::new()
             } else {
-                words::backup_include_videos(locale)
+                backup_home::options_videos(locale)
             },
-            back_up_now_label,
-            back_up_now_enabled: self.can_back_up_now(),
-            progress: self.progress(locale),
-            progress_known: self.progress_fraction().is_some(),
-            progress_fraction: self.progress_fraction().unwrap_or_default(),
             battery_sentence: if stood {
                 words::backup_battery(locale)
             } else {
@@ -1290,12 +1054,6 @@ impl Backup {
             key_show_label,
             key_synced: key.synced,
             key_sync_label,
-            ink: ink as i32,
-            condition: condition as i32,
-            unpaired: (condition == wire::BackupCondition::Unpaired && self.settled)
-                .then(|| Self::unpaired(locale)),
-            last_good,
-            reason,
             travel_heading: words::backup_travel_heading(locale),
             recovery_heading: words::backup_recovery_heading(locale),
             device: self
@@ -1307,7 +1065,7 @@ impl Backup {
                 .as_deref()
                 .is_some_and(|id| !self.destinations().iter().any(|d| d.gateway_id == id)),
             key_summary,
-            restore_label: if frozen {
+            restore_label: if frozen || unpaired {
                 String::new()
             } else {
                 crate::strings::home::restore_first_action(locale)

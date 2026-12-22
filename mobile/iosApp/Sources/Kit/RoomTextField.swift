@@ -2,10 +2,36 @@ import SwiftUI
 
 struct RoomTextSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
+    /// The newest text the core was told or the field took from it.
+    private(set) var sent: String?
 
     mutating func nextSeq() -> UInt64 {
         lastSentSeq &+= 1
         return lastSentSeq
+    }
+
+    mutating func send(_ text: String) -> UInt64 {
+        sent = text
+        return nextSeq()
+    }
+
+    mutating func adopted(_ remote: String) {
+        sent = remote
+    }
+
+    /// What a field drawn on screen (again) takes from the core: nil while its own edits are unanswered, when
+    /// the core's value is an older one and would overwrite, then be sent back over, the newer typing.
+    mutating func appear(remoteValue: String, acceptedSeq: UInt64) -> String? {
+        guard acceptedSeq >= lastSentSeq else { return nil }
+        resume(after: acceptedSeq)
+        sent = remoteValue
+        return remoteValue
+    }
+
+    /// A keystroke the field shows but has not sent yet outranks any answer.
+    func shouldTake(remoteValue: String, acceptedSeq: UInt64, localText: String) -> Bool {
+        (sent == nil || localText == sent)
+            && shouldAdopt(remoteValue: remoteValue, acceptedSeq: acceptedSeq, localText: localText)
     }
 
     /// A field drawn again (a new view, the same field) carries on after the edits the core took,
@@ -30,6 +56,22 @@ struct RoomTextSync: Equatable, Sendable {
         masked: Bool
     ) -> Bool {
         !masked && shouldAdopt(remoteValue: remoteValue, acceptedSeq: acceptedSeq, localText: localText)
+    }
+}
+
+/// Each field's typing, held by the room so a view drawn anew carries on from what the member typed.
+final class RoomTyping {
+    var fields: [String: RoomTextSync] = [:]
+}
+
+private struct RoomTypingKey: EnvironmentKey {
+    static var defaultValue: RoomTyping? { nil }
+}
+
+extension EnvironmentValues {
+    var roomTyping: RoomTyping? {
+        get { self[RoomTypingKey.self] }
+        set { self[RoomTypingKey.self] = newValue }
     }
 }
 
@@ -60,7 +102,7 @@ struct RoomTextField: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var lastSent = ""
+    @Environment(\.roomTyping) private var typing
 
     private var wrapsLine: Bool {
         guard dynamicTypeSize >= Theme.reflowSize else { return false }
@@ -190,9 +232,13 @@ struct RoomTextField: View {
             }
         }
         .onAppear {
-            sync.resume(after: text.acceptedSeq)
-            typed = text.value
-            lastSent = text.value
+            if let held = typing?.fields[selectorID] { sync = held }
+            if let next = sync.appear(remoteValue: text.value, acceptedSeq: text.acceptedSeq) {
+                typed = next
+            } else if typed.isEmpty, let sent = sync.sent {
+                typed = sent
+            }
+            typing?.fields[selectorID] = sync
             if focusedOnAppear && !initialFocusConsumed {
                 initialFocusConsumed = true
                 isFocused = true
@@ -209,20 +255,16 @@ struct RoomTextField: View {
                 typed = limited
                 return
             }
-            if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) { return }
-            lastSent = limited
-            onEdit(sync.nextSeq(), limited)
-        }
-        .onChange(of: text.value) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) {
-                typed = remote
+            if limited == sync.sent { return }
+            if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) {
+                sync.adopted(limited)
+                typing?.fields[selectorID] = sync
+                return
             }
+            send(limited)
         }
-        .onChange(of: text.acceptedSeq) { _, _ in
-            if sync.shouldAdopt(remoteValue: text.value, acceptedSeq: text.acceptedSeq, localText: typed) {
-                typed = text.value
-            }
-        }
+        .onChange(of: text.value) { _, remote in take(remote) }
+        .onChange(of: text.acceptedSeq) { _, _ in take(text.value) }
         .onChange(of: focusedOnAppear) { _, now in
             if now {
                 initialFocusConsumed = true
@@ -242,9 +284,21 @@ struct RoomTextField: View {
     /// A key that acts on the text sends what the field shows first, so a keystroke whose change
     /// has not gone out yet is not left behind.
     private func sendShown() {
-        guard typed != lastSent, typed != text.value else { return }
-        lastSent = typed
-        onEdit(sync.nextSeq(), typed)
+        guard typed != sync.sent, typed != text.value else { return }
+        send(typed)
+    }
+
+    private func send(_ value: String) {
+        let seq = sync.send(value)
+        typing?.fields[selectorID] = sync
+        onEdit(seq, value)
+    }
+
+    private func take(_ remote: String) {
+        guard sync.shouldTake(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) else { return }
+        sync.adopted(remote)
+        typing?.fields[selectorID] = sync
+        typed = remote
     }
 
     @ViewBuilder
@@ -304,10 +358,11 @@ struct RoomMoneyField: View {
     let onEntry: (UInt64, String) -> Void
 
     @State private var typed = ""
-    @State private var lastSent = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomTyping) private var typing
+    @Environment(\.roomStacked) private var stacked
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard ? 0 : 6) {
@@ -319,13 +374,13 @@ struct RoomMoneyField: View {
             }
             HStack(spacing: 8) {
                 Text(symbol)
-                    .kitType(.section)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(stacked ? .title : .section)
+                    .foregroundStyle(stacked ? Surface.ink : Surface.meta)
                     .accessibilityHidden(true)
                 TextField("", text: $typed)
                     .keyboardType(.decimalPad)
                     .focused($isFocused)
-                    .kitType(.section)
+                    .kitType(stacked ? .title : .section)
                     .monospacedDigit()
                     .foregroundStyle(Surface.ink)
                     .accessibilityLabel(label.isEmpty ? money.currency : label)
@@ -353,14 +408,18 @@ struct RoomMoneyField: View {
             }
         }
         .onAppear {
-            typed = money.entry
-            lastSent = money.entry
+            if let held = typing?.fields[selectorID] { sync = held }
+            // The core counts no edits for an amount, so what was typed here is the newer of the two.
+            typed = sync.sent ?? money.entry
+            sync.adopted(typed)
+            typing?.fields[selectorID] = sync
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
-            guard next != lastSent else { return }
-            lastSent = next
-            onEntry(sync.nextSeq(), next)
+            guard next != sync.sent else { return }
+            let seq = sync.send(next)
+            typing?.fields[selectorID] = sync
+            onEntry(seq, next)
         }
     }
 

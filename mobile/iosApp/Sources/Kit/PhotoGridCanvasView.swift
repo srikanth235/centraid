@@ -291,13 +291,15 @@ struct PhotoGridCanvasView: View {
                     contentPaths: contentPaths,
                     slideshowSleep: slideshowSleep
                 )
+            } else if grid.inPage {
+                inlineGrid
             } else {
                 gridContent
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("photo-grid")
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: grid.inPage ? nil : .infinity)
         .task(id: contentLoadID) {
             let inViewer = grid.hasViewer
             guard let resolve = inViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
@@ -316,6 +318,35 @@ struct PhotoGridCanvasView: View {
             guard !Task.isCancelled else { return }
             contentPaths.merge(loaded) { _, new in new }
         }
+    }
+
+    private var inlineGrid: some View {
+        let columns = PhotoGridMath.columns(for: activeZoom)
+        let tiles = grid.sections.flatMap(\.tiles).count
+        let lines = max((tiles + columns - 1) / columns, 1)
+        return GeometryReader { geo in
+            VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {
+                ForEach(
+                    PhotoGridMath.buildSections(grid.sections, containerWidth: geo.size.width, zoom: activeZoom)
+                        .flatMap(\.rows)
+                ) { row in
+                    HStack(spacing: PhotoGridMath.tileGap) {
+                        ForEach(row.items) { item in
+                            PhotoTileView(
+                                item: item,
+                                imageLocation: imageLocation(for: item.tile.thumb.ref),
+                                reportsFrame: false,
+                                picker: false,
+                                onTap: callbacks.tap
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .aspectRatio(CGFloat(columns) / CGFloat(lines), contentMode: .fit)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("photo-grid")
     }
 
     private var photoReferences: [String] {
@@ -690,6 +721,16 @@ private struct PhotoTileView: View {
                             .kitStrong()
                             .foregroundStyle(Color.white)
                             .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                    }
+                    if !tile.badge.isEmpty {
+                        Text(tile.badge)
+                            .kitType(.badge)
+                            .kitHeld()
+                            .kitStrong()
+                            .foregroundStyle(Surface.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Surface.card, in: Capsule())
                     }
                     if tile.originalComing {
                         CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)

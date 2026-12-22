@@ -156,6 +156,23 @@ pub fn change_option(
     )
 }
 
+pub fn change_flag(
+    handle: &Handle,
+    instance: u64,
+    selector_id: &str,
+    on: bool,
+) -> wire::RoomResponse {
+    send(
+        handle,
+        instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: selector_id.to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(on)),
+        }),
+    )
+}
+
 pub fn lifecycle(handle: &Handle, phase: wire::room_lifecycle::Phase) -> wire::RoomResponse {
     room_call(
         handle,

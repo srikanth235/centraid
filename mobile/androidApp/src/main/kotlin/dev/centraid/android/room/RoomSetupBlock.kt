@@ -24,7 +24,7 @@ import dev.centraid.android.kit.kitTextStyle
 
 /**
  * HOME'S DAY-ONE CARD (`FirstHome`, `AndroidFirstHome`): the courtyard mark and the next step, drawn
- * only while day one lasts. Rust states every word; a tap opens the "Your courtyard" sheet.
+ * only while day one lasts. Rust states every word; a tap opens the "Finish setting up" sheet.
  */
 @Composable
 internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier: Modifier = Modifier) {

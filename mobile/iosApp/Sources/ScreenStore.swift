@@ -380,12 +380,12 @@ final class ScreenStore: ObservableObject {
             #if os(iOS)
             if case let .backupHome(home)? = view.kind,
                case let .data(data)? = home.body,
-               data.condition == .running,
-               data.progressKnown
+               data.card.running,
+               data.card.progressKnown
             {
                 BackgroundPasses.updateLongRunProgress(
-                    fraction: Double(data.progressFraction),
-                    subtitle: data.progress
+                    fraction: Double(data.card.progressFraction),
+                    subtitle: data.card.sentence
                 )
             }
             #endif

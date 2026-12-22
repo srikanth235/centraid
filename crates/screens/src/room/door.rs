@@ -46,6 +46,7 @@ pub struct ResolvedRoomMoment {
 /// Safe projection of one earlier Locker version. Sealed values are never present here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockerEarlierPreview {
+    pub added: Vec<String>,
     pub title: String,
     pub item_type: String,
     pub fields: Vec<LockerEarlierFieldPreview>,
@@ -200,8 +201,9 @@ pub trait Door {
         &self,
         item_id: &str,
         seq: i64,
+        against: Option<i64>,
     ) -> Result<LockerEarlierPreview, Refused> {
-        let _ = (item_id, seq);
+        let _ = (item_id, seq, against);
         Err(Refused("Locker is unavailable.".to_owned()))
     }
     fn locker_seal_field(

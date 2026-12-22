@@ -113,8 +113,8 @@ impl Rig {
     }
 }
 
-fn sentence(data: &wire::BackupHomeData) -> &str {
-    &data.line.as_ref().expect("a line").sentence
+fn card(data: &wire::BackupHomeData) -> &wire::BackupCard {
+    data.card.as_ref().expect("a card")
 }
 
 #[test]
@@ -124,8 +124,7 @@ fn a_healthy_gateway_is_backed_up_and_names_nothing() {
     rig.first_backup();
     rig.arm();
     let data = rig.page();
-    assert!(sentence(&data).starts_with("Backed up"), "{data:?}");
-    assert_eq!(data.condition, wire::BackupCondition::UpToDate as i32);
+    assert_eq!(card(&data).title, "Backed up", "{data:?}");
     assert_eq!(data.destinations[0].label, "Office Mac");
 }
 
@@ -136,12 +135,15 @@ fn a_gateway_that_was_never_updated_reads_as_needing_an_update() {
     rig.arm();
     rig.pass();
     let data = rig.page();
-    assert_eq!(sentence(&data), "Office Mac needs an update", "{data:?}");
     assert_eq!(
-        data.reason,
-        "Office Mac runs an older version than this phone. Update it, then back up again."
+        card(&data).title,
+        "Office Mac can’t take the backup",
+        "{data:?}"
     );
-    assert_eq!(data.destinations[0].standing, "Needs an update");
+    assert_eq!(
+        card(&data).sentence,
+        "Update Centraid on Office Mac, then back up again."
+    );
 }
 
 #[test]
@@ -152,12 +154,11 @@ fn a_gateway_that_refuses_an_upload_as_too_large_says_so() {
     rig.write("Tides");
     rig.pass();
     let data = rig.page();
-    assert_eq!(data.destinations[0].standing, "Refused a file as too large");
     assert_eq!(
-        data.reason,
-        "Office Mac refused a file as over its 4.1 MB limit. Update Centraid on this phone and on Office Mac, then back up again."
+        card(&data).sentence,
+        "New edits are waiting. A file is over its 4.1 MB limit. Update Centraid on this phone and on Office Mac."
     );
-    assert_eq!(data.condition, wire::BackupCondition::Attention as i32);
+    assert_eq!(card(&data).tone(), wire::BackupMarkTone::Attention);
 }
 
 #[test]
@@ -168,12 +169,11 @@ fn a_gateway_with_no_room_for_an_upload_reads_as_full() {
     rig.write("Tides");
     rig.pass();
     let data = rig.page();
-    assert_eq!(data.destinations[0].standing, "Full");
     assert_eq!(
-        data.reason,
-        "Office Mac has no room left. Free some space on it, then back up again."
+        card(&data).sentence,
+        "New edits are waiting. Its disk is full, so free some space on it, then back up again."
     );
-    assert_eq!(data.condition, wire::BackupCondition::Attention as i32);
+    assert_eq!(card(&data).tone(), wire::BackupMarkTone::Attention);
 }
 
 #[test]
@@ -183,16 +183,12 @@ fn a_gateway_that_went_dark_missed_the_last_backup() {
     rig.arm();
     rig.pass();
     let data = rig.page();
-    assert!(
-        data.reason
-            .starts_with("Office Mac didn’t take the last backup"),
-        "{data:?}"
-    );
+    assert_eq!(card(&data).title, "Can’t reach Office Mac", "{data:?}");
     let reading = Reading::from_wire(&status(&rig.core));
     let days_on =
         line::behind_reason(Locale::En, "UTC", &reading, now_ms() + 5 * DAY_MS).expect("a reason");
     assert!(
-        days_on.starts_with("Office Mac hasn’t answered since "),
+        days_on.starts_with("It hasn’t answered since "),
         "{days_on}"
     );
 }
@@ -224,16 +220,12 @@ fn another_phone_taking_the_vault_leaves_this_one_read_only() {
         "the pass is told the vault moved"
     );
     let data = rig.page();
-    assert!(sentence(&data) == "Moved to another phone", "{data:?}");
-    assert_eq!(
-        data.line.as_ref().map(|line| line.detail.as_str()),
-        Some("Read-only here.")
+    assert_eq!(card(&data).title, "Moved to another phone", "{data:?}");
+    assert!(
+        card(&data).sentence.contains("read-only"),
+        "{}",
+        card(&data).sentence
     );
-    assert_eq!(
-        data.reason,
-        "Not you? Ask whoever runs your backup device to pause it."
-    );
-    assert_eq!(data.destinations[0].standing, "Another phone took over");
 }
 
 const DAY_MS: i64 = 86_400_000;

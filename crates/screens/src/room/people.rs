@@ -1829,15 +1829,6 @@ impl RoomScreen for PersonDetail {
                     icon(
                         blocks::menu_item(
                             &mut b.sel,
-                            "here/catch_up",
-                            &words::here_catch_up(EN),
-                            Handler::Tag("catch_up".to_owned()),
-                        ),
-                        "Activity",
-                    ),
-                    icon(
-                        blocks::menu_item(
-                            &mut b.sel,
                             "here/note",
                             &words::here_note(EN),
                             Handler::Tag("here_note".to_owned()),
@@ -3469,6 +3460,7 @@ impl RoomScreen for PersonForm {
             } else {
                 form::moment(
                     &mut b.sel,
+                    b.door.hour_cycle(),
                     &date_field_name,
                     &words::field_date_value(EN),
                     wire::RoomMoment {
@@ -4639,13 +4631,6 @@ impl RoomScreen for PeopleTrash {
             }
         };
 
-        let count = u64::try_from(answer.rows.len()).unwrap_or(u64::MAX);
-        let heading = if answer.rows.is_empty() {
-            shared::trash_title(EN)
-        } else {
-            shared::trash_count(EN, count)
-        };
-
         let blocks_out = if answer.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Trash", ""),
@@ -4658,7 +4643,7 @@ impl RoomScreen for PeopleTrash {
                 .rows
                 .iter()
                 .map(|row| {
-                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
+                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
                     let title = if row.title.is_empty() {
                         shared::trash_untitled(EN)
                     } else {
@@ -4685,12 +4670,8 @@ impl RoomScreen for PeopleTrash {
                 "Trash",
                 Handler::Open("people/trash/empty".to_owned()),
             );
-            let mut trash = blocks::trash(
-                &heading,
-                blocks::glyph("User", "people"),
-                rows,
-                Some(empty_action),
-            );
+            let mut trash =
+                blocks::trash(blocks::glyph("User", "people"), rows, Some(empty_action));
             if answer.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel

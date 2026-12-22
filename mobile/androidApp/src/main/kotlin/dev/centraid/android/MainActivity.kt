@@ -16,10 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -38,6 +35,8 @@ import dev.centraid.android.kit.ClipboardDeadline
 import dev.centraid.android.kit.LaunchHandoff
 import dev.centraid.android.kit.LaunchOverlay
 import dev.centraid.android.kit.LaunchTick
+import dev.centraid.android.kit.VaultLoading
+import dev.centraid.android.session.ShellEffects.VaultIssue
 import dev.centraid.android.kit.LocalLaunchHandoff
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.OwnerPrompt
@@ -54,7 +53,6 @@ import dev.centraid.android.theme.centraidDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -132,6 +130,9 @@ public class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         val coldOpen = savedInstanceState == null && AppSession.current.value == null
         LaunchTick.arm(this, coldOpen)
+        // Read once per process, before the first open makes a vault; a recreation keeps the answer.
+        val hadVault = VaultLoading.hadVault ?: VaultLoading.hasVault(filesDir).also { VaultLoading.hadVault = it }
+        val stillOpening = AppSession.current.value == null
         // A secret copied before the app was killed is cleared once its deadline has passed.
         ClipboardDeadline.sweep(applicationContext)
         // A TAP ON A NOTIFICATION launched this: reported once the session is up (below).
@@ -175,6 +176,7 @@ public class MainActivity : FragmentActivity() {
                 // released in `finally`, so a fast rotation still gives its hold back.
                 val reopens by AppSession.reopens.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
                 val damaged by AppSession.damaged.collectAsStateWithLifecycle()
+                val unopened by AppSession.unopened.collectAsStateWithLifecycle()
                 val session by produceState<AppSession.Open?>(null, reopens) {
                     val opened = withContext(NonCancellable) { AppSession.acquire(applicationContext, devSeed) }
                     if (opened == null) return@produceState
@@ -207,7 +209,7 @@ public class MainActivity : FragmentActivity() {
                         isAppearanceLightNavigationBars = light
                     }
                 }
-                val handoff = remember { LaunchHandoff(playing = coldOpen) }
+                val handoff = remember { LaunchHandoff(playing = stillOpening) }
                 CompositionLocalProvider(LocalLaunchHandoff provides handoff) {
                 Box(Modifier.fillMaxSize()) {
                 Box(
@@ -230,17 +232,18 @@ public class MainActivity : FragmentActivity() {
                         rust.Content(phoneDark = phoneDark, prompt = prompt)
                     } else if (damaged) {
                         Box(Modifier.navigationFootPadding()) { VaultDamagedScreen(onRestore = AppSession::reopenForRestore) }
+                    } else if (unopened) {
+                        Box(Modifier.navigationFootPadding()) {
+                            VaultDamagedScreen(issue = VaultIssue.Unavailable, onRestore = AppSession::retryOpen)
+                        }
                     }
                 }
-                val drawn = rust.firstRoomDrawn()
-                var late by remember { mutableStateOf(false) }
-                LaunchedEffect(session != null) {
-                    if (session != null) {
-                        delay(FIRST_ROOM_WAIT_MS)
-                        late = true
-                    }
-                }
-                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || damaged || prompt != null)
+                val drawn = session != null && rust.firstRoomDrawn()
+                LaunchOverlay(
+                    handoff,
+                    ready = VaultLoading.ended(drawn = drawn, problem = damaged || unopened || prompt != null),
+                    hadVault = hadVault,
+                )
                 }
                 }
             }
@@ -278,9 +281,6 @@ public class MainActivity : FragmentActivity() {
         /** Launch extras a debug build hands to the core's stand-in model (`CENTRAID_MOCK_MODEL`, its pace). */
         const val MOCK_MODEL_EXTRA: String = "dev.centraid.MOCK_MODEL"
         const val MOCK_MODEL_PACE_EXTRA: String = "dev.centraid.MOCK_MODEL_PACE_MS"
-
-        /** How long the launch mark waits for the first room that is not loading, at most. */
-        const val FIRST_ROOM_WAIT_MS: Long = 1500
 
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"

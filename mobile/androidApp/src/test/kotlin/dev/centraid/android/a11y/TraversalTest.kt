@@ -80,12 +80,10 @@ class TraversalTest {
             "Pair with your backup device",
             "On your backup device, run:",
             "centraid-gateway pair",
-            "Then type the code it shows.",
             "Pairing code, Payload",
             "Notice",
             "Progress",
             "Pair",
-            "Scan a QR code instead",
         )
     }
 

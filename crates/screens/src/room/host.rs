@@ -534,10 +534,12 @@ impl Door for CtxDoor<'_> {
         &self,
         item_id: &str,
         seq: i64,
+        against: Option<i64>,
     ) -> std::result::Result<super::door::LockerEarlierPreview, Refused> {
         self.ctx
-            .locker_earlier_preview(item_id, seq)
+            .locker_earlier_preview(item_id, seq, against)
             .map(|preview| super::door::LockerEarlierPreview {
+                added: preview.added,
                 title: preview.title,
                 item_type: preview.item_type,
                 fields: preview

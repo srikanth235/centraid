@@ -7,6 +7,8 @@ import dev.centraid.android.kit.CentraidIcon
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
+import dev.centraid.android.screens.backup.SetupGuideView
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -105,6 +107,13 @@ internal fun PairLaptopPage(
 ) {
     LaunchedEffect(state.finished) { if (state.finished) onDone() }
     NoAutofill()
+    val guide = state.guide
+    if (guide != null) {
+        val close = { onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary())) }
+        BackHandler(onBack = close)
+        SetupGuideView(guide, state.secondary_label, close, Modifier.testTag("pair-guide")) { onEvent(PairLaptopEvent(primary = PairLaptopEvent.Primary())) }
+        return
+    }
     WordsPage(
         testTag = "pair-laptop",
         description = state.accessibility_label,
@@ -121,6 +130,11 @@ internal fun PairLaptopPage(
             if (state.scan_label.isNotEmpty()) {
                 WordsLink(state.scan_label, testTag = "pair-scan") {
                     onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
+                }
+            }
+            if (state.reject_label.isNotEmpty()) {
+                WordsLink(state.reject_label, testTag = "pair-mismatch") {
+                    onEvent(PairLaptopEvent(mismatched = PairLaptopEvent.Mismatched()))
                 }
             }
             if (state.words_label.isNotEmpty()) {
@@ -166,9 +180,6 @@ internal fun PairLaptopPage(
                     }
                 }
             }
-        }
-        if (state.after_command.isNotEmpty()) {
-            Text(state.after_command, style = kitTextStyle(KitType.Row), color = Surface.body, modifier = Modifier.testTag("pair-after-command"))
         }
         if (state.code_slots > 0) {
             PairCodeField(
@@ -228,6 +239,16 @@ internal fun PairLaptopPage(
                         textAlign = TextAlign.Center,
                     )
                 }
+            }
+        }
+        if (state.type_label.isNotEmpty()) {
+            WordsLink(state.type_label, testTag = "pair-type") {
+                onEvent(PairLaptopEvent(type_instead = PairLaptopEvent.TypeInstead()))
+            }
+        }
+        if (state.setup_label.isNotEmpty()) {
+            WordsLink(state.setup_label, testTag = "pair-setup") {
+                onEvent(PairLaptopEvent(setup = PairLaptopEvent.SetupTapped()))
             }
         }
         WordsNotice(state.notice)

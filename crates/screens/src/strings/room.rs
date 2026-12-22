@@ -54,7 +54,7 @@ catalog! {
     plain home_settings_tile = ("Settings", "Settings");
     plain home_backup_tile = ("Backup", "Backup");
     plain home_placeholder_title = ("Coming in this release", "Coming in this release");
-    plain home_placeholder_body = ("This app’s room lands next.", "This app’s room lands next.");
+    plain home_placeholder_body = ("This app lands next.", "This app lands next.");
     plain home_chat_title = ("Chat", "Chat");
     plain home_chat_body = ("Ask about anything in this vault.", "Ask about anything in this vault.");
     plain backup_not_ready = ("Backup isn’t ready yet.", "Backup isn’t ready yet.");

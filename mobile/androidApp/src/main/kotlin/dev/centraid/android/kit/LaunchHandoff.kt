@@ -1,5 +1,23 @@
 package dev.centraid.android.kit
 
+import android.os.SystemClock
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import dev.centraid.design.KitWords
+import java.io.File
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -30,8 +48,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * THE LAUNCH HAND-OFF (#1273). The system splash ends on the assembled mark, centred on the page
  * colour; while the core opens this draws that same mark in that same place, and the moment the
  * first screen is up it glides up and shrinks into that screen's lockup mark (Welcome's, or the
- * Home lockup's tile), the page colour fading away under it: no cut. It plays only on a cold open,
- * never blocks a touch and never holds the screen: a core that opens early ends it early.
+ * Home lockup's tile), the page colour fading away under it: no cut. It plays only on a cold open
+ * and never holds the screen for animation; a long open turns the mark into the loader with words.
  */
 @Stable
 internal class LaunchHandoff(playing: Boolean) {
@@ -45,6 +63,9 @@ internal class LaunchHandoff(playing: Boolean) {
     /** True while the target mark must stay unseen, the overlay standing in for it. */
     val hidesTarget: Boolean get() = playing
 
+    /** When this launch's overlay began waiting. */
+    val began: Long = SystemClock.elapsedRealtime()
+
     fun report(bounds: Rect) {
         target = bounds
     }
@@ -52,6 +73,33 @@ internal class LaunchHandoff(playing: Boolean) {
     fun finish() {
         playing = false
     }
+}
+
+/** What the launch shows while the vault opens, decided from plain values. */
+internal object VaultLoading {
+    enum class Stage { Mark, Loader, Still }
+
+    const val LOADER_AFTER_MS: Long = 1000
+    const val STILL_AFTER_MS: Long = 10_000
+
+    /** Whether this process found a vault before it first opened one. */
+    var hadVault: Boolean? = null
+
+    fun stage(afterMs: Long): Stage = when {
+        afterMs >= STILL_AFTER_MS -> Stage.Still
+        afterMs >= LOADER_AFTER_MS -> Stage.Loader
+        else -> Stage.Mark
+    }
+
+    /** The wait ends only on a drawn screen or one that names a problem, never on the clock. */
+    fun ended(drawn: Boolean, problem: Boolean): Boolean = drawn || problem
+
+    fun title(hadVault: Boolean): String =
+        if (hadVault) KitWords.VAULT_OPENING_TITLE else KitWords.VAULT_SETTING_UP_TITLE
+
+    /** One directory per vault under [shelf]. */
+    fun hasVault(shelf: File): Boolean =
+        shelf.listFiles().orEmpty().any { File(it, "vault.db").exists() }
 }
 
 internal val LocalLaunchHandoff = compositionLocalOf { LaunchHandoff(playing = false) }
@@ -75,8 +123,17 @@ internal fun Modifier.launchTarget(hidden: Boolean): Modifier {
  * under reduced motion.
  */
 @Composable
-internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean) {
+internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean, hadVault: Boolean) {
     if (!handoff.playing) return
+    var stage by remember { mutableStateOf(VaultLoading.Stage.Mark) }
+    LaunchedEffect(ready) {
+        if (ready) return@LaunchedEffect
+        for (moment in listOf(VaultLoading.LOADER_AFTER_MS, VaultLoading.STILL_AFTER_MS)) {
+            delay(moment - (SystemClock.elapsedRealtime() - handoff.began))
+            stage = VaultLoading.stage(moment)
+        }
+    }
+    val reduced = rememberReducedMotion()
     val glide = remember { Animatable(0f) }
     val spec = motion(tween<Float>(CourtyardTiming.HANDOFF_MS, easing = GLIDE))
     LaunchedEffect(ready) {
@@ -108,7 +165,59 @@ internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidMark(size = MARK_SIZE)
+        if (stage == VaultLoading.Stage.Mark || ready || reduced) {
+            CentraidMark(size = MARK_SIZE)
+        } else {
+            CourtyardLoader(size = MARK_SIZE)
+        }
+    }
+    if (stage != VaultLoading.Stage.Mark) {
+        VaultLoadingWords(stage, hadVault, Modifier.alpha(1f - glide.value))
+    }
+}
+
+/** The words under the mark, in the half of the screen it leaves free. */
+@Composable
+private fun VaultLoadingWords(stage: VaultLoading.Stage, hadVault: Boolean, modifier: Modifier) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = maxHeight / 2 + MARK_SIZE / 2 + 32.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                VaultLoading.title(hadVault),
+                style = kitTextStyle(KitType.Section),
+                color = Surface.ink,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("vault-loading-title"),
+            )
+            Text(
+                KitWords.VAULT_LOADING_LINE,
+                style = kitTextStyle(KitType.Meta),
+                color = Surface.meta,
+                textAlign = TextAlign.Center,
+            )
+            if (stage == VaultLoading.Stage.Still) {
+                Text(
+                    KitWords.VAULT_STILL_WORKING,
+                    style = kitTextStyle(KitType.Meta),
+                    color = Surface.meta,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(top = 14.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("vault-loading-still"),
+                )
+            }
+        }
     }
 }
 

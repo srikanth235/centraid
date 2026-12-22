@@ -1610,58 +1610,73 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 reach = "manual: the board is ahead of the app"
 
 [MoneyNewTransactionDetails]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a switch turned on, not a tap"
 
 [MoneyNewTransactionNoAccount]
-reach = "manual: the board is ahead of the app"
+room = "money/new"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyCategoriesRules]
-reach = "manual: the board is ahead of the app"
+room = "money/categories-rules"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyPlans]
-reach = "manual: the board is ahead of the app"
+room = "money/budgets"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyImportExport]
-reach = "manual: the board is ahead of the app"
+room = "money/import-export"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyReview]
-reach = "manual: the board is ahead of the app"
+room = "money/review"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyTransactionMenu]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [TrashRowMenu]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [TrashPhotoOpen]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [CalendarQuickAdd]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [CalendarQuickAddChoose]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [EventEditorMore]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a switch turned on, not a tap"
 
 [TaskEditorMore]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a switch turned on, not a tap"
 
 [EventVersion]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [VaultSettingUp]
-reach = "manual: the board is ahead of the app"
+reach = "manual: shown only while the core opens, not a launch room"
 
 [VaultOpening]
-reach = "manual: the board is ahead of the app"
+reach = "manual: shown only while the core opens, not a launch room"
 
 [VaultSettingUpLong]
-reach = "manual: the board is ahead of the app"
+reach = "manual: shown only while the core opens, not a launch room"
 
 [CalendarViewMenu]
-reach = "manual: the board is ahead of the app"
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [CalendarMonthAway]
-reach = "manual: the board is ahead of the app"
+reach = "manual: the view menu id does not change the view from a launch"

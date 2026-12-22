@@ -304,6 +304,12 @@ pub fn menu_item(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire
 }
 
 #[must_use]
+pub fn iconed_item(mut item: wire::RoomMenuItem, icon: &str) -> wire::RoomMenuItem {
+    icon.clone_into(&mut item.icon);
+    item
+}
+
+#[must_use]
 pub fn submenu(label: &str, items: Vec<wire::RoomMenuItem>) -> wire::RoomMenuItem {
     wire::RoomMenuItem {
         label: label.to_owned(),
@@ -693,6 +699,14 @@ impl Row {
         self.trailing(text, tone)
     }
 
+    /// An amount against its plan: "₹9,200 of ₹23,200" over a bar that far along.
+    #[must_use]
+    pub fn plan(mut self, rest: &str, bar_bp: u32) -> Self {
+        self.0.trailing_rest = rest.to_owned();
+        self.0.bar_bp = Some(bar_bp);
+        self
+    }
+
     #[must_use]
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         self.0.chips.push(chip);
@@ -926,6 +940,7 @@ pub fn choice(
         mark: None,
         carded: false,
         tinted: false,
+        label_hidden: false,
     }
 }
 
@@ -1012,6 +1027,17 @@ pub fn quiet(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),
         quiet: true,
+        ..Default::default()
+    }))
+}
+
+/// The small quiet note under a section's heading.
+#[must_use]
+pub fn footnote(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        quiet: true,
+        small: true,
         ..Default::default()
     }))
 }
@@ -1375,7 +1401,6 @@ pub fn trash_row(
 
 #[must_use]
 pub fn trash(
-    heading: &str,
     tile: wire::RoomGlyph,
     rows: Vec<wire::RoomTrashRow>,
     empty_trash: Option<wire::RoomAction>,
@@ -1395,8 +1420,7 @@ pub fn trash(
         })
         .collect();
     wire::RoomTrash {
-        heading: heading.to_owned(),
-        retention: String::new(),
+        heading: String::new(),
         rows,
         empty_trash: empty_trash.map(|action| wire::RoomAction {
             link: true,

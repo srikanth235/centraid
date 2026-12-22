@@ -39,16 +39,12 @@ pub fn date(locale: Locale, door: &dyn Door, instant: &str) -> String {
     }
 }
 
-/// A trashed row's line, the same in every app: `Deleted Mon 2 November · Erased Wed 2 December`.
+/// A trashed row's line, the same in every app: `Erases Wed 2 December`.
 #[must_use]
-pub fn trash_line(locale: Locale, door: &dyn Door, deleted_at: &str, purge_at: &str) -> String {
-    use crate::strings::shared;
-    format!(
-        "{} {} · {} {}",
-        shared::trash_deleted(locale),
-        date(locale, door, deleted_at),
-        shared::trash_erased(locale),
-        date(locale, door, purge_at)
+pub fn trash_line(locale: Locale, door: &dyn Door, purge_at: &str) -> String {
+    crate::strings::fill(
+        &crate::strings::shared::trash_erases(locale),
+        &[("date", &date(locale, door, purge_at))],
     )
 }
 

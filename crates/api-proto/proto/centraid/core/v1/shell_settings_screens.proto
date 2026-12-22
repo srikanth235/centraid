@@ -8,7 +8,6 @@ package centraid.core.v1;
 
 import "centraid/core/v1/kit_screens.proto";
 import "centraid/core/v1/route.proto";
-import "centraid/core/v1/shell_home_screens.proto";
 
 // One of the three appearances: System, Light, Dark.
 message SettingsChoice {
@@ -62,12 +61,8 @@ message SettingsRow {
   // something).
   string tile = 7;
   string initial = 8;
-  // The row's current value, drawn at the trailing edge before the chevron ("Wi-Fi only").
-  string value = 9;
-  // A row with no page behind it that is still pressed: the tap is `RowPressed` with this `id`,
-  // and the row draws its chevron as a row with a route does (the vault row, which opens
-  // Home's vault switcher).
-  bool pressable = 10;
+  reserved 9, 10;
+  reserved "value", "pressable";
 }
 
 message SettingsSection {
@@ -99,10 +94,8 @@ message SettingsState {
   }
   // The page handed its job to Home (the vault switcher is Home's sheet): the shell pops it.
   bool finished = 5;
-  // THE DOWNLOAD SETTINGS SHEET, set while it is open (the "Download settings" row): the
-  // member's one transfer rule, the same three choices Home's gear and the Backup page draw,
-  // from the same store.
-  optional HomeTransferSheet transfer_sheet = 6;
+  reserved 6;
+  reserved "transfer_sheet";
   // A write the page made was refused: one sentence ("Couldn't save your units. Try again."),
   // `refused` set, drawn as the kit's status line. Absent when there is nothing to say.
   optional StatusLine status = 7;
@@ -111,12 +104,10 @@ message SettingsState {
 }
 
 message SettingsEvent {
+  reserved 2, 3, 4;
+  reserved "row_pressed", "transfer_rule_chosen", "transfer_rules_closed";
   oneof kind {
     AppearancePicked appearance_picked = 1;
-    RowPressed row_pressed = 2;
-    // A choice in the sheet (`BackupRuleChoice.stored`): kept, the pass service told, the sheet closes.
-    TransferRuleChosen transfer_rule_chosen = 3;
-    TransferRulesClosed transfer_rules_closed = 4;
     UnitsPicked units_picked = 5;
     DetailsPicked details_picked = 6;
   }
@@ -128,17 +119,6 @@ message SettingsEvent {
 
   message UnitsPicked {
     // A `SettingsChoice.id` of the units row.
-    string id = 1;
-  }
-
-  message TransferRuleChosen {
-    string stored = 1;
-  }
-
-  message TransferRulesClosed {}
-
-  // A `SettingsRow.id` of a row with `pressable` set.
-  message RowPressed {
     string id = 1;
   }
 

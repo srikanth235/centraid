@@ -12,6 +12,7 @@ syntax = "proto3";
 package centraid.core.v1;
 
 import "centraid/core/v1/kit_screens.proto";
+import "centraid/core/v1/pair_screens.proto";
 import "centraid/core/v1/phone.proto";
 import "centraid/core/v1/route.proto";
 
@@ -195,20 +196,8 @@ message BackupRuleChoice {
   string stored = 1;
   string sentence = 2;
   bool picked = 3;
-}
-
-// THE PAGE'S ONE INK BUTTON (design/behaviour.md § Controls: at most one per view), named once for
-// both shells.
-enum BackupInk {
-  BACKUP_INK_UNSPECIFIED = 0;
-  // The state draws no button worth an Ink fill.
-  BACKUP_INK_NONE = 1;
-  // `key_show_label`, while `key_warning` stands.
-  BACKUP_INK_SHOW_KEY = 2;
-  // `add_destination_label`, with nothing paired.
-  BACKUP_INK_ADD_DESTINATION = 3;
-  // `back_up_now_label`.
-  BACKUP_INK_BACK_UP_NOW = 4;
+  // "Wi-Fi only", "Photos on cellular too", "Download when tapped".
+  string label = 4;
 }
 
 message BackupHomeState {
@@ -225,13 +214,9 @@ message BackupHomeState {
 
 message BackupHomeData {
   string title = 1;
-  BackupLine line = 2;
   // "Backup devices"; empty while none is paired.
   string devices_heading = 3;
   repeated BackupDestinationRow destinations = 4;
-  // "Add backup device": empty on a vault that moved (it comes back by a
-  // restore, which starts from the head).
-  string add_destination_label = 5;
   // Where it goes: the pairing page.
   Route add_destination = 6;
   // One label for every row's forget control; empty on a vault that moved (the
@@ -244,14 +229,9 @@ message BackupHomeData {
   repeated BackupRuleChoice rule_choices = 9;
   bool include_videos = 10;
   string include_videos_label = 11;
-  // "Back up now"; empty with nothing paired (a dead primary above "Add backup
-  // device" put the one useful act second).
-  string back_up_now_label = 12;
-  bool back_up_now_enabled = 13;
   // 14 was `backing_up_now`: nothing read it (#1152).
   reserved 14;
   reserved "backing_up_now";
-  string progress = 15;
   // Why battery saving can hold backups back, and the label of the control that
   // lets Centraid run. Empty until a backlog has stood for a day; a shell draws
   // them only where the platform says the app is held back (Android's battery
@@ -278,16 +258,10 @@ message BackupHomeData {
   // Keychain" while not. Empty where the platform will not synchronise.
   string key_sync_label = 25;
   bool key_synced = 26;
-  BackupInk ink = 27;
   // "In this backup" and one row per app (#1144); empty heading, no section.
   string apps_heading = 28;
   repeated BackupAppRow apps = 29;
 
-  // ---- THE SETTINGS-STYLE PAGE (#1173) ----
-  BackupCondition condition = 30;
-  // NOT_REACHED: "Last good backup 5 days ago" and what to check, in the member's words.
-  string last_good = 31;
-  string reason = 32;
   // 33 and 34 were the per-app "Not backed up yet" list (O-17: what waits is inside each class
   // row of `apps`); 36 and 37 the "Back up over" row the inline rules replaced.
   reserved 33, 34, 36, 37;
@@ -325,21 +299,6 @@ message BackupHomeData {
   // WHAT THE LAST CHECK READ, at the rate it reads at (#1191): "Each check reads 64 of the 1,216
   // stored pieces ...". Drawn under `check_status`; empty before a check ran.
   string check_rate = 51;
-  // A RUN'S BYTES, for the status card's bar under `progress` ("Backing up — 412
-  // MB to go"). Known only while a run is going and the phone can say how many
-  // bytes the backup covers; the fraction is what a gateway has acknowledged
-  // of that total, 0..1. Otherwise `progress` is drawn with a spinner.
-  bool progress_known = 40;
-  float progress_fraction = 41;
-  // BEFORE PAIRING (BackupUnpaired): no backup device is paired on a vault still on this phone, so the
-  // page is this card, the two steps and the footnote, and nothing else. Absent otherwise.
-  optional BackupUnpaired unpaired = 52;
-  // THE STATUS CARD'S ACTION when any backup device no longer knows this phone ("Pair again", ruling
-  // 28): empty otherwise. The shell draws it as the card's own button, beside the card's other
-  // action; the device's row keeps its own "Pair it again".
-  string pair_again_label = 53;
-  // Where it goes: the same pairing page as `add_destination`.
-  Route pair_again = 54;
   // MOVING THE RECOVERY KEY ASKS FIRST (owner, 2026-11-30, board BackupKeyMove): set while the
   // member has tapped the keychain link and not yet answered. "Move" sends `KeyMoveConfirmed`,
   // Cancel or a swipe away `KeyMoveCancelled`.
@@ -352,30 +311,60 @@ message BackupHomeData {
   optional BackupDevicePage device = 57;
   // The page was opened for a device that is no longer paired (forgotten): pop it.
   bool close = 58;
-  // The icon key of the status card's round badge: "Check" when whole, "Refresh" while a pass
-  // runs, "Clock" while the backup only waits (a backlog, a device behind or not answering, edits or
-  // photos being found), "AlertCircle" when someone has to act (a device full, refusing, older,
-  // needing an update or not knowing this phone; a damaged vault), "Smartphone" once another phone
-  // took over.
-  string mark = 59;
-  // THE STATUS CARD CARRIES "Back up now" as its own tonal pill (BackupBehind): set only when the
-  // backup needs the member (not up to date, not running, nothing to pair, no "Pair again" on the
-  // card) and a press is possible. A healthy or running card carries none; the page's full-width
-  // "Back up now" at its end is drawn in ink when `ink` is BACK_UP_NOW, tonal otherwise.
-  bool card_back_up_now = 60;
-  // THE MOVED PAGE'S WAY BACK (#1301, board BackupMovedOn): "Use this phone instead", empty unless
-  // another phone took the vault over. Pressing it sends `UsePhonePressed`.
-  string use_phone_label = 61;
   // The confirmation it asks (board BackupUsePhone): set while the member has pressed the label
   // and not yet answered. Continue sends `UsePhoneConfirmed` and opens the ordinary restore;
   // Cancel or a swipe away `UsePhoneCancelled`.
   optional Confirm use_phone = 62;
-  // THE STATUS CIRCLE'S TONE, decided in Rust: grey while the phone is simply waiting its turn,
-  // amber for a backlog or anything the member has to act on.
-  BackupMarkTone mark_tone = 63;
-  // WHAT WAITS, beside the run's bar: "37 waiting for Wi-Fi". Empty while nothing waits or no run
-  // is going.
-  string progress_waiting = 64;
+  reserved 2, 5, 12, 13, 15, 27, 30, 31, 32, 40, 41, 52, 53, 54, 59, 60, 61, 63, 64;
+  reserved "line", "add_destination_label", "back_up_now_label", "back_up_now_enabled", "progress", "ink", "condition", "last_good", "reason", "progress_known", "progress_fraction", "unpaired", "pair_again_label", "pair_again", "mark", "card_back_up_now", "use_phone_label", "mark_tone", "progress_waiting";
+  // THE ONE STATUS CARD (boards Backup*), the same shape in every state.
+  BackupCard card = 65;
+  // Before pairing: the row under the card that opens the setup guide.
+  optional BackupSetupRow setup = 66;
+  // The "Backup options" row; empty before pairing and on a moved vault.
+  string options_label = 67;
+  string options_detail = 68;
+  Route options = 69;
+  // Set on the options page (`BackupHomeRoute.options`): draw it, not the list.
+  bool options_page = 70;
+  string rules_footnote = 71;
+  string include_videos_detail = 72;
+  string storage_heading = 73;
+  // Set on the setup guide (`BackupHomeRoute.guide`): draw it, not the list.
+  optional SetupGuide guide = 74;
+}
+
+message BackupCard {
+  string title = 1;
+  // One sentence.
+  string sentence = 2;
+  // The icon key of the round badge.
+  string mark = 3;
+  BackupMarkTone tone = 4;
+  BackupCardAction action = 5;
+  // Empty with `BACKUP_CARD_ACTION_NONE`.
+  string action_label = 6;
+  // A run is going: draw a bar when `progress_known`, else a spinner.
+  bool running = 7;
+  bool progress_known = 8;
+  float progress_fraction = 9;
+}
+
+enum BackupCardAction {
+  BACKUP_CARD_ACTION_UNSPECIFIED = 0;
+  BACKUP_CARD_ACTION_NONE = 1;
+  BACKUP_CARD_ACTION_BACK_UP_NOW = 2;
+  // Both push `add_destination`.
+  BACKUP_CARD_ACTION_PAIR = 3;
+  BACKUP_CARD_ACTION_PAIR_AGAIN = 4;
+  // Sends `UsePhonePressed`.
+  BACKUP_CARD_ACTION_USE_PHONE = 5;
+}
+
+message BackupSetupRow {
+  string title = 1;
+  string detail = 2;
+  Route open = 3;
 }
 
 enum BackupMarkTone {
@@ -390,48 +379,6 @@ enum BackupMarkTone {
   BACKUP_MARK_TONE_URGENT = 4;
   // A run is going.
   BACKUP_MARK_TONE_WORKING = 5;
-}
-
-// "Not backed up yet", what it means, and how to pair.
-message BackupUnpaired {
-  string title = 1;
-  string body = 2;
-  // "Pair a backup device"; its route is the page's `add_destination`.
-  string action_label = 3;
-  // "To pair"; the shell sets it as a small heading.
-  string steps_heading = 4;
-  repeated BackupPairStep steps = 5;
-  // "The recovery key comes after the first backup."
-  string foot = 6;
-}
-
-// One step: the words around the command the member types (`command` is set in the mono face).
-message BackupPairStep {
-  string before = 1;
-  string command = 2;
-  string after = 3;
-}
-
-// WHERE THE BACKUP STANDS, in one word the page draws its status card from (#1173).
-enum BackupCondition {
-  BACKUP_CONDITION_UNSPECIFIED = 0;
-  // Everything a gateway was sent is acknowledged and nothing warns.
-  BACKUP_CONDITION_UP_TO_DATE = 1;
-  // A "Back up now" run is going.
-  BACKUP_CONDITION_RUNNING = 2;
-  // No backup device has answered for longer than a backup should go without
-  // (`line.STALE_MS`): the page says so and what to check.
-  BACKUP_CONDITION_NOT_REACHED = 3;
-  // No backup device is paired.
-  BACKUP_CONDITION_UNPAIRED = 4;
-  // The vault moved to another phone: read-only here.
-  BACKUP_CONDITION_MOVED = 5;
-  // Something stands that the line warns of (a device behind, full or holding an older backup,
-  // nothing acknowledged yet, a device to pair again, a backlog that has waited too long): the
-  // card is never green beside it.
-  BACKUP_CONDITION_ATTENTION = 6;
-  // Records are backed up and items still wait for a window, with nothing yet to warn of.
-  BACKUP_CONDITION_CATCHING_UP = 7;
 }
 
 // "Save your recovery key": shown once, dismissible, with no checkbox.

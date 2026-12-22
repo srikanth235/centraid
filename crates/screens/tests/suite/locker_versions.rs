@@ -66,24 +66,32 @@ fn blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
     &ready.blocks
 }
 
+fn facts(shown: &wire::RoomShown) -> Vec<&wire::RoomFact> {
+    fn walk<'a>(blocks: &'a [wire::RoomBlock], found: &mut Vec<&'a wire::RoomFact>) {
+        for block in blocks {
+            match &block.kind {
+                Some(wire::room_block::Kind::Facts(facts)) => found.extend(&facts.facts),
+                Some(wire::room_block::Kind::Section(section)) => walk(&section.blocks, found),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(blocks(shown), &mut found);
+    found
+}
+
 #[test]
 fn an_earlier_versions_secret_is_a_masked_line_never_an_empty_card() {
     let (_dir, handle) = seeded();
-    let versions = open(&handle, &format!("locker/item/{ITEM}/versions"), false);
-    let fact = blocks(&versions)
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Section(section)) => {
-                section.blocks.iter().find_map(|inner| match &inner.kind {
-                    Some(wire::room_block::Kind::Facts(facts)) => facts.facts.first(),
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
+    let preview = open(&handle, &format!("locker/item/{ITEM}/versions/1"), false);
+    let fact = facts(&preview)
+        .into_iter()
+        .find(|fact| fact.label == "Password")
         .expect("the earlier password's line");
-    assert_eq!(fact.label, "Password", "{}", text(&versions));
     assert!(fact.sealed && fact.value == "••••••••", "{fact:?}");
+    assert!(fact.changed && fact.note == "Changed since", "{fact:?}");
+    assert!(!fact.reveal_selector_id.is_empty(), "{fact:?}");
 }
 
 #[test]
@@ -106,24 +114,18 @@ fn an_earlier_version_previews_its_fields_in_the_items_order_and_masks_each_secr
         "{rendered}"
     );
     assert!(!rendered.contains("JBSWY3DPEHPK3PXP") && !rendered.contains("first-password"));
-    assert!(
-        blocks(&preview)
-            .iter()
-            .any(|block| matches!(&block.kind, Some(wire::room_block::Kind::Banner(_)))),
+    assert_eq!(
+        preview
+            .room
+            .as_ref()
+            .and_then(|room| room.header.as_ref())
+            .map(|header| header.subtitle.as_str()),
+        Some("Read only"),
         "{rendered}"
     );
-    let otp = blocks(&preview)
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Facts(facts)) => Some(facts),
-            _ => None,
-        })
-        .and_then(|facts| {
-            facts
-                .facts
-                .iter()
-                .find(|fact| fact.label == "One-time code")
-        })
+    let otp = facts(&preview)
+        .into_iter()
+        .find(|fact| fact.label == "One-time code")
         .expect("the one-time code fact");
     assert!(
         otp.sealed && !otp.value.is_empty(),
@@ -166,9 +168,14 @@ fn the_current_and_earlier_rows_read_strongly_and_the_earlier_one_restores() {
         "{}",
         text(&versions)
     );
-    assert_eq!(listed[0].trailing, "Current");
-    assert_eq!(listed[1].trailing, "Restore");
-    assert_eq!(listed[1].meta, "Password changed");
+    assert_eq!(listed[0].title, "Password changed");
+    assert_eq!(listed[0].meta, "Current version");
+    assert_eq!(listed[1].title, "Item added");
+    assert!(
+        listed.iter().all(|row| !row.trailing.contains("Restore")),
+        "{}",
+        text(&versions)
+    );
 }
 
 #[test]
@@ -176,6 +183,11 @@ fn an_earlier_versions_value_stays_masked_in_every_row_and_in_the_whole_page() {
     let (_dir, handle) = seeded();
     let versions = open(&handle, &format!("locker/item/{ITEM}/versions"), false);
     let rendered = format!("{versions:?}");
+    for secret in ["first-password", "second-password", "JBSWY3DPEHPK3PXP"] {
+        assert!(!rendered.contains(secret), "{secret} leaked");
+    }
+    let preview = open(&handle, &format!("locker/item/{ITEM}/versions/1"), false);
+    let rendered = format!("{preview:?}");
     for secret in ["first-password", "second-password", "JBSWY3DPEHPK3PXP"] {
         assert!(!rendered.contains(secret), "{secret} leaked");
     }
@@ -208,7 +220,7 @@ fn locked_the_versions_route_lands_on_the_wall_and_reads_nothing_of_the_item() {
 }
 
 #[test]
-fn the_earlier_version_page_closes_on_a_ruled_foot_with_close_beside_restore_this_version() {
+fn the_earlier_version_page_closes_on_a_ruled_foot_with_one_restore() {
     let (_dir, handle) = seeded();
     let preview = open(&handle, &format!("locker/item/{ITEM}/versions/1"), false);
     let room = preview.room.as_ref().expect("room");
@@ -224,7 +236,7 @@ fn the_earlier_version_page_closes_on_a_ruled_foot_with_close_beside_restore_thi
         })
         .expect("a pinned foot");
     assert!(foot.ruled, "a hairline above the foot");
-    let Some(wire::room_block::Kind::Actions(pills)) = foot.blocks[0].kind.as_ref() else {
+    let Some(wire::room_block::Kind::Actions(pills)) = foot.blocks[1].kind.as_ref() else {
         panic!("the foot holds the pills: {foot:?}");
     };
     let labels: Vec<(&str, bool)> = pills
@@ -232,11 +244,6 @@ fn the_earlier_version_page_closes_on_a_ruled_foot_with_close_beside_restore_thi
         .iter()
         .map(|action| (action.label.as_str(), action.primary))
         .collect();
-    assert_eq!(
-        labels,
-        [("Close", false), ("Restore this version", true)],
-        "{}",
-        text(&preview)
-    );
+    assert_eq!(labels, [("Restore", true)], "{}", text(&preview));
     assert!(!pills.stacked && !pills.keys);
 }

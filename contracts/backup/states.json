@@ -104,7 +104,7 @@
       },
       "standing": "Up to date",
       "notes": [
-        "3 old files go Friday 20 November"
+        "3 old files are removed on Friday 20 November"
       ],
       "undo": true
     },
@@ -119,7 +119,7 @@
       },
       "standing": "Up to date",
       "notes": [
-        "1 old file goes Friday 20 November"
+        "1 old file is removed on Friday 20 November"
       ],
       "undo": true
     },
@@ -165,7 +165,7 @@
       "notes": [
         "One old backup can’t be read",
         "A stored piece was damaged. Sending it again.",
-        "3 old files go Friday 20 November"
+        "3 old files are removed on Friday 20 November"
       ],
       "undo": true
     },
@@ -267,7 +267,7 @@
         ]
       },
       "sentence": "Home computer is paused",
-      "reason": "Home computer is paused by whoever runs it. Centraid asks again at the next backup.",
+      "reason": "It takes nothing new until you unpause it there.",
       "tone": "attention"
     },
     {
@@ -303,7 +303,7 @@
         ]
       },
       "sentence": "Home computer needs an update",
-      "reason": "Home computer runs an older version than this phone. Update it, then back up again.",
+      "reason": "Update Centraid on Home computer, then back up again.",
       "tone": "attention"
     },
     {
@@ -321,7 +321,7 @@
         ]
       },
       "sentence": "Another phone took over Home computer",
-      "reason": "Not you? Ask whoever runs your backup device to pause it.",
+      "reason": "This phone is read-only now; if that wasn’t you, pause Home computer.",
       "tone": "attention"
     },
     {

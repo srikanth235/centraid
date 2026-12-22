@@ -156,6 +156,7 @@ fn seeded() -> Vault {
     let rooms = [
         "calendar".to_owned(),
         format!("calendar/event/{across_noon}"),
+        format!("calendar/event/{across_noon}/edit"),
         format!("calendar/event/{across_noon}/versions"),
         "reminders/smart/today".to_owned(),
         format!("reminders/task/{task}"),
@@ -164,6 +165,7 @@ fn seeded() -> Vault {
         format!("notes/note/{note}"),
         format!("notes/note/{note}/versions"),
         format!("health/workout/{workout}"),
+        format!("health/workout/{workout}/edit"),
         format!("health/workout/{workout}/versions"),
         format!("photos/photo/{photo}"),
         "home".to_owned(),

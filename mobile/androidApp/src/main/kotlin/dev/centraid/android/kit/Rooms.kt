@@ -1115,7 +1115,7 @@ public fun PageHeaderRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = KitGeometry.HEADER_ROW_MIN)
-            .padding(start = 4.dp, end = 8.dp),
+            .padding(start = 4.dp, end = KitGeometry.GUTTER),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

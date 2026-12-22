@@ -118,15 +118,22 @@ pub fn money(
     )
 }
 
-pub fn moment(sel: &mut Sel, name: &str, label: &str, mut moment: wire::RoomMoment) -> Field {
+pub fn moment(
+    sel: &mut Sel,
+    cycle: crate::kit::civil::HourCycle,
+    name: &str,
+    label: &str,
+    mut moment: wire::RoomMoment,
+) -> Field {
     if moment.kind == wire::RoomMomentKind::DayTime as i32
         && moment.display == moment.value
         && let Some((day, time)) = moment.value.split_once('T')
         && let Some(time) = time.get(..5)
     {
         moment.display = format!(
-            "{} · {time}",
-            crate::kit::civil::short_day(crate::strings::Locale::En, day)
+            "{} · {}",
+            crate::kit::civil::short_day(crate::strings::Locale::En, day),
+            crate::kit::civil::time_for(crate::strings::Locale::En, time, cycle)
         );
     }
     field(sel, name, label, I::Moment(moment))
@@ -181,6 +188,7 @@ pub fn choice(
             mark: None,
             carded: false,
             tinted: false,
+            label_hidden: false,
         }),
     )
 }
@@ -341,6 +349,15 @@ impl Field {
     pub fn info_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
         self.0.info_selector_id = sel.on(id, handler);
         self.0.info_label = label.to_owned();
+        self
+    }
+
+    /// A segmented choice's label is only what a screen reader says.
+    #[must_use]
+    pub fn label_hidden(mut self) -> Self {
+        if let Some(I::Choice(choice)) = &mut self.0.input {
+            choice.label_hidden = true;
+        }
         self
     }
 
@@ -570,7 +587,17 @@ pub fn form(
             Save::Explicit(save) => Some(wire::room_form::Save::Explicit(save)),
         },
         lead: 0,
+        stacked: false,
     }))
+}
+
+/// The form with every value under its label and its amount drawn large.
+#[must_use]
+pub fn stacked(mut block: wire::RoomBlock) -> wire::RoomBlock {
+    if let Some(wire::room_block::Kind::Form(form)) = &mut block.kind {
+        form.stacked = true;
+    }
+    block
 }
 
 /// `form` with its first `lead` fields before the repeats.

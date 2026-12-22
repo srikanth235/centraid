@@ -12,7 +12,7 @@ extension EnvironmentValues {
 }
 
 /// HOME'S DAY-ONE CARD (`FirstHome`): the courtyard mark and the next step, drawn only while day one
-/// lasts. Rust states every word; a tap opens the "Your courtyard" sheet.
+/// lasts. Rust states every word; a tap opens the "Finish setting up" sheet.
 struct RoomSetupBlock: View {
     let setup: Centraid_Core_V1_RoomSetup
     let onTap: (String) -> Void

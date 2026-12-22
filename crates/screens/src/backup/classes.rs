@@ -38,6 +38,7 @@ fn theirs(device: &Destination, class: Class) -> Option<&ClassRow> {
 /// no longer knows this phone holds nothing this phone can count on.
 fn holds_whole(device: &Destination, class: Class, total: u64) -> bool {
     !device.pair_again
+        && !device.rolled_back
         && theirs(device, class).is_some_and(|row| {
             let whole = row.total.max(total);
             row.backed_up || (class != Class::Records && whole > 0 && row.held >= whole)
@@ -70,7 +71,9 @@ fn row(
         Class::Thumbnails => (words::backup_class_previews(locale), "Grid", "previews"),
         _ => (words::backup_class_originals(locale), "Image", "originals"),
     };
-    let detail = if !media {
+    let detail = if !media && fed.iter().any(|device| device.rolled_back) {
+        backup_home::class_older_copy(locale)
+    } else if !media {
         match reading.last_ack_ms {
             Some(at) => fill(
                 &words::backup_dest_acked(locale),
@@ -129,7 +132,12 @@ fn row(
     if class == Class::Records && reading.pending_writes > 0 {
         notes.push(words::backup_pending_edits_note(locale));
     }
-    let (status, attention) = if all {
+    let unconfirmed = fed
+        .iter()
+        .any(|device| device.rolled_back || (device.pair_again && class == Class::Records));
+    let (status, attention) = if unconfirmed {
+        (backup_home::class_not_confirmed(locale), true)
+    } else if all {
         (words::backup_class_backed_up(locale), false)
     } else if media && reading.discovery_pending > 0 {
         (words::backup_discovery_status(locale), false)

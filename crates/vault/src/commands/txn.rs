@@ -1157,6 +1157,19 @@ fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     Ok(json!({ "dismissed": dismissed }))
 }
 
+/// `txn.reconsider_match`: a dismissed pair may be proposed again.
+fn reconsider(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: ConfirmInput = ctx.parse_input()?;
+    let removed = ctx.connection().execute(
+        "DELETE FROM txn_match_dismissal WHERE hand_id = ?1 AND statement_id = ?2",
+        [
+            crate::id::parse_id_bytes(&input.hand_id)?,
+            crate::id::parse_id_bytes(&input.statement_id)?,
+        ],
+    )? > 0;
+    Ok(json!({ "reconsidered": removed }))
+}
+
 // ---------------------------------------------------------------------------
 // The registry
 // ---------------------------------------------------------------------------
@@ -1383,6 +1396,22 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             DISMISS,
             dismiss,
+        ),
+        CommandDefinition::plain(
+            "txn.reconsider_match",
+            "txn",
+            r#"{
+              "type": "object",
+              "required": ["hand_id", "statement_id"],
+              "additionalProperties": false,
+              "properties": {
+                "hand_id": { "type": "string", "minLength": 1 },
+                "statement_id": { "type": "string", "minLength": 1 }
+              }
+            }"#,
+            Idempotency::Idempotent,
+            &[],
+            reconsider,
         ),
         CommandDefinition::plain(
             "txn.link_transfer",

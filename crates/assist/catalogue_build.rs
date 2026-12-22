@@ -58,6 +58,7 @@ fn is_chat_reachable_action(decl: &ActionDecl, op: &str) -> bool {
             "restore_version"
                 | "confirm_match"
                 | "dismiss_match"
+                | "reconsider_match"
                 | "mark_gone"
                 | "keep_here"
                 | "set_avatar"

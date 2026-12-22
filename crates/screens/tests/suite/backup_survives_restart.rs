@@ -309,7 +309,7 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 body: Some(wire::backup_home_state::Body::Data(data)),
                 ..
-            })) => Look::Ready((data.pair_again_label.clone(), data.pair_again.clone())),
+            })) => Look::Ready(data.card.as_ref().map_or(0, |card| card.action)),
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 page:
                     Some(wire::PageState {
@@ -323,7 +323,11 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
             other => Look::Idle(format!("not the Backup screen: {other:?}")),
         })
     };
-    assert_eq!(card(&mut phone), (String::new(), None), "a healthy phone");
+    assert_ne!(
+        card(&mut phone),
+        wire::BackupCardAction::PairAgain as i32,
+        "a healthy phone"
+    );
 
     let mut shell = phone.shell.clone();
     shell.device.retain(|key, _| {
@@ -341,9 +345,7 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
         "{:?}",
         status(&core).destinations
     );
-    let (label, route) = card(&mut phone);
-    assert_eq!(label, "Pair again");
-    assert_eq!(route, Some(backup_routes::add_destination()));
+    assert_eq!(card(&mut phone), wire::BackupCardAction::PairAgain as i32);
 }
 
 #[test]

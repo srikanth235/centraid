@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
 import centraid.core.v1.BackupHomeEvent
+import centraid.core.v1.BackupHomeRoute
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -57,7 +58,9 @@ import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.room.roomGround
 import dev.centraid.android.kit.TransferScreen
 import dev.centraid.design.KitWords
+import dev.centraid.android.room.LocalRoomTyping
 import dev.centraid.android.room.RoomClient
+import dev.centraid.android.room.RoomTyping
 import dev.centraid.android.room.LocalRoomPhotoContentResolver
 import dev.centraid.android.room.LocalRoomPhotoGridStateHolder
 import dev.centraid.android.room.PhotoGridStateOwners
@@ -134,7 +137,7 @@ internal class RustRoot {
 
     fun push(route: Route) {
         // Backup is a band tab of its own; pushing it onto Home would lose the band.
-        if (route.backup_home != null && route.backup_home!!.gateway_id.isEmpty()) {
+        if (isBackupRoot(route)) {
             select(BACKUP_TAB)
             return
         }
@@ -385,7 +388,9 @@ internal class RustRoot {
                     }
                 }
             }
-            Box {
+            val typing = remember { RoomTyping() }
+            CompositionLocalProvider(LocalRoomTyping provides typing) {
+              Box {
                 RoomView(
                     room = room,
                     onTap = dispatch,
@@ -410,6 +415,7 @@ internal class RustRoot {
                         )
                     }
                 }
+              }
             }
         }
     }
@@ -517,3 +523,5 @@ internal fun shouldBackgroundOnStop(owner: androidx.lifecycle.LifecycleOwner): B
 
 internal fun tabHolding(tabs: List<centraid.core.v1.TabStack>, instance: Long): centraid.core.v1.TabStack? =
     tabs.firstOrNull { tab -> tab.entries.any { it.instance == instance } }
+
+internal fun isBackupRoot(route: Route): Boolean = route.backup_home == BackupHomeRoute()

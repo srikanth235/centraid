@@ -1,120 +1,26 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::money as reads;
 use centraid_domain::read::{Args, Read, Reader};
+use centraid_vault::commands::txn::MATCH_DAYS;
 
-use super::blocks;
+use super::blocks::{self, Confirm};
 use super::frame::room;
 use super::money;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
-use super::selector::{Act, Handler};
+use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, fill, money as words, shared};
 use serde_json::json;
 
 pub const RECURRING: &str = "money/recurring";
-pub const MATCH_ACCOUNTS: &str = "money/matches";
-const MATCH_HANDS: &str = "money/matches/account";
-const MATCH_CANDIDATES: &str = "money/matches/hand";
-const MATCH_CONFIRM: &str = "money/matches/confirm";
+pub const REVIEW: &str = "money/review";
+pub const DIFFERENT: &str = "money/review/different";
 const EN: Locale = Locale::En;
-
-#[derive(Default)]
-struct CursorPage {
-    after: Option<String>,
-    next: Option<String>,
-    previous: Vec<Option<String>>,
-}
-
-impl CursorPage {
-    fn args(&self, base: Args) -> Args {
-        self.after
-            .clone()
-            .map_or(base.clone(), |after| base.after(after))
-    }
-
-    fn set_next(&mut self, next: Option<String>) {
-        self.next = next;
-    }
-
-    fn next(&mut self) {
-        if let Some(next) = self.next.take() {
-            self.previous.push(self.after.clone());
-            self.after = Some(next);
-        }
-    }
-
-    fn previous(&mut self) {
-        if let Some(after) = self.previous.pop() {
-            self.after = after;
-        }
-    }
-}
-
-fn cursor_event(page: &mut CursorPage, tag: &str) {
-    if tag == "page:next" {
-        page.next();
-    } else if tag == "page:previous" {
-        page.previous();
-    }
-}
-
-fn page_keys(
-    mut frame: super::frame::Frame,
-    b: &mut Build<'_>,
-    page: &CursorPage,
-) -> super::frame::Frame {
-    if !page.previous.is_empty() {
-        frame = frame.key(
-            &mut b.sel,
-            "page/previous",
-            wire::RoomKeyRole::Tool,
-            "ChevronLeft",
-            &words::page_previous(EN),
-            Handler::Tag("page:previous".to_owned()),
-        );
-    }
-    if page.next.is_some() {
-        frame = frame.key(
-            &mut b.sel,
-            "page/next",
-            wire::RoomKeyRole::Tool,
-            "ChevronRight",
-            &words::page_next(EN),
-            Handler::Tag("page:next".to_owned()),
-        );
-    }
-    frame
-}
 
 pub(super) fn registry() -> Registry {
     Registry::new()
         .exact(RECURRING, || Box::new(RecurringRoom))
-        .exact(MATCH_ACCOUNTS, || {
-            Box::new(MatchAccountsRoom {
-                page: CursorPage::default(),
-            })
-        })
-        .with(Box::new(|key| {
-            if let Some(rest) = key.strip_prefix("money/matches/confirm/") {
-                let (hand, statement) = rest.split_once('/')?;
-                return Some(Box::new(MatchConfirmRoom {
-                    hand_id: hand.to_owned(),
-                    statement_id: statement.to_owned(),
-                }));
-            }
-            if let Some(hand) = key.strip_prefix("money/matches/hand/") {
-                return Some(Box::new(MatchCandidatesRoom {
-                    hand_id: hand.to_owned(),
-                    page: CursorPage::default(),
-                }));
-            }
-            if let Some(account) = key.strip_prefix("money/matches/account/") {
-                return Some(Box::new(MatchHandsRoom {
-                    account_id: account.to_owned(),
-                    page: CursorPage::default(),
-                }));
-            }
-            None
-        }))
+        .exact(REVIEW, || Box::new(ReviewRoom::default()))
+        .exact(DIFFERENT, || Box::new(DifferentRoom))
 }
 
 fn failed(
@@ -151,6 +57,36 @@ fn walk_pages<R: 'static>(
     }
 }
 
+/// Budgets and recurring are one page with two segments; picking the other swaps the room.
+pub(super) fn plans_switch(sel: &mut Sel, recurring: bool) -> wire::RoomBlock {
+    let selector_id = sel.on("plans/switch", Handler::Field("plans".to_owned()));
+    blocks::block(wire::room_block::Kind::Choice(wire::RoomChoice {
+        selector_id,
+        label: words::more_plans(EN),
+        label_hidden: true,
+        style: wire::RoomChoiceStyle::Segmented as i32,
+        options: vec![
+            blocks::option("budgets", &words::plans_budgets(EN), !recurring),
+            blocks::option("recurring", &words::plans_recurring(EN), recurring),
+        ],
+        ..wire::RoomChoice::default()
+    }))
+}
+
+pub(super) fn plans_swap(tag: &str, input: &Input, recurring: bool) -> Option<Outcome> {
+    let Input::Option(picked) = input else {
+        return None;
+    };
+    (tag == "plans" && (picked == "recurring") != recurring).then(|| Outcome {
+        nav: super::screen::Nav::Swap(if picked == "recurring" {
+            RECURRING.to_owned()
+        } else {
+            money::BUDGETS.to_owned()
+        }),
+        ..Outcome::default()
+    })
+}
+
 struct RecurringRoom;
 
 impl RoomScreen for RecurringRoom {
@@ -171,7 +107,7 @@ impl RoomScreen for RecurringRoom {
                     b,
                     wire::RoomKind::PushedPage,
                     RECURRING,
-                    &words::recurring_title(EN),
+                    &words::more_plans(EN),
                     &words::title(EN),
                 );
             }
@@ -207,7 +143,7 @@ impl RoomScreen for RecurringRoom {
                 b,
                 wire::RoomKind::PushedPage,
                 RECURRING,
-                &words::recurring_title(EN),
+                &words::more_plans(EN),
                 &words::title(EN),
             );
         }
@@ -263,15 +199,20 @@ impl RoomScreen for RecurringRoom {
                     .into_block(),
             ]
         };
+        let mut content = content;
+        content.insert(0, plans_switch(&mut b.sel, true));
+        content.insert(1, blocks::quiet(&words::recurring_basis(EN)));
         room(wire::RoomKind::PushedPage, RECURRING)
-            .title(&words::recurring_title(EN))
+            .title(&words::more_plans(EN))
             .back(&mut b.sel, &words::title(EN))
-            .subtitle(&words::recurring_basis(EN))
             .ready(content)
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = plans_swap(tag, input, true) {
+            return outcome;
+        }
         if let Some(outcome) = money::handle_band_nav(tag) {
             return outcome;
         }
@@ -279,457 +220,396 @@ impl RoomScreen for RecurringRoom {
     }
 }
 
-struct MatchAccountsRoom {
-    page: CursorPage,
+/// A hand line and the first statement line that may be the same payment.
+struct Pair {
+    hand: reads::MatchProposalRow,
+    account: String,
+    statement: reads::MatchCandidate,
 }
 
-impl RoomScreen for MatchAccountsRoom {
-    fn key(&self) -> String {
-        MATCH_ACCOUNTS.to_owned()
+/// Hand lines with at least one possible statement partner, across every account.
+fn proposals(b: &mut Build<'_>) -> Result<Vec<(String, reads::MatchProposalRow)>, String> {
+    let accounts = money::read_all_app_pages(b, &reads::ACCOUNTS).map_err(|refused| refused.0)?;
+    let mut found = Vec::new();
+    for account in accounts {
+        let args = Args::new()
+            .text("account", &account.id)
+            .int("days", MATCH_DAYS);
+        let rows =
+            money::read_all_pages(b, &reads::MATCH_PROPOSALS, args).map_err(|refused| refused.0)?;
+        found.extend(rows.into_iter().map(|row| (account.title.clone(), row)));
+    }
+    Ok(found)
+}
+
+/// What the Activity banner counts and To review lists.
+pub(super) fn review_count(b: &mut Build<'_>) -> Option<u64> {
+    let mut accounts = money::read_all_app_pages(b, &reads::ACCOUNTS).ok()?;
+    accounts.extend(money::read_all_app_pages(b, &reads::ACCOUNTS_ARCHIVED).ok()?);
+    let mut uncategorised = 0;
+    for account in accounts {
+        uncategorised += b
+            .run(
+                &reads::REVIEW_UNCATEGORISED_COUNT,
+                &Args::new().text("account", &account.id),
+            )
+            .ok()?
+            .rows
+            .first()
+            .map_or(0, |count| count.0);
+    }
+    let pairs = proposals(b).ok()?.len();
+    Some(u64::try_from(uncategorised).unwrap_or(0) + pairs as u64)
+}
+
+#[derive(Default)]
+struct ReviewRoom {
+    loaded: usize,
+    /// The pair whose Same is being asked about: hand line, statement line.
+    asking: Option<(String, String)>,
+}
+
+impl ReviewRoom {
+    fn page_size(&self) -> usize {
+        self.loaded.max(50)
     }
 
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let accounts = match b.run(&reads::ACCOUNTS, &self.page.args(Args::new())) {
-            Ok(answer) => answer,
-            Err(_) => {
-                return failed(
-                    b,
-                    wire::RoomKind::PushedPage,
-                    MATCH_ACCOUNTS,
-                    &words::match_accounts_title(EN),
-                    &words::title(EN),
-                );
-            }
-        };
-        self.page.set_next(accounts.next.clone());
-        let content = if accounts.rows.is_empty() {
-            vec![blocks::empty(
-                blocks::glyph("Coin", "app.money"),
-                &words::match_accounts_empty_title(EN),
-                &words::match_accounts_empty_body(EN),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "account/add",
-                    &words::more_accounts(EN),
-                    "Coin",
-                    Handler::Open(money::NEW_ACCOUNT.to_owned()),
-                )),
-            )]
-        } else {
-            let rows = accounts
+    fn content(&self, b: &mut Build<'_>) -> Result<Vec<wire::RoomBlock>, String> {
+        let lines = b
+            .reload(&reads::REVIEW_UNCATEGORISED, &Args::new(), self.page_size())
+            .map_err(|refused| refused.0)?;
+        let found = proposals(b)?;
+        let held = found.len();
+        let mut pairs = Vec::new();
+        for (account, hand) in found.into_iter().take(self.page_size()) {
+            let args = Args::new()
+                .text("hand", &hand.hand_id)
+                .int("days", MATCH_DAYS);
+            let statement = b
+                .run(&reads::MATCH_CANDIDATES, &args)
+                .map_err(|refused| refused.0)?
                 .rows
-                .iter()
-                .map(|account| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("account/{}", account.id),
-                        &account.title,
-                        Handler::Open(format!("{MATCH_HANDS}/{}", account.id)),
-                    )
-                    .trailing(&account.currency, wire::RoomTone::Neutral)
-                    .into_block()
-                })
-                .collect::<Vec<_>>();
-            let section = blocks::section(&mut b.sel, "section/accounts", "").blocks(rows);
-            vec![section.into_block()]
-        };
-        let frame = page_keys(
-            room(wire::RoomKind::PushedPage, MATCH_ACCOUNTS),
-            b,
-            &self.page,
-        )
-        .title(&words::match_accounts_title(EN))
-        .back(&mut b.sel, &words::title(EN));
-        frame.ready(content).build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(outcome) = money::handle_band_nav(tag) {
-            return outcome;
+                .into_iter()
+                .next();
+            if let Some(statement) = statement {
+                pairs.push(Pair {
+                    hand,
+                    account,
+                    statement,
+                });
+            }
         }
-        cursor_event(&mut self.page, tag);
-        Outcome::default()
-    }
-}
-
-struct MatchHandsRoom {
-    account_id: String,
-    page: CursorPage,
-}
-
-impl RoomScreen for MatchHandsRoom {
-    fn key(&self) -> String {
-        format!("{MATCH_HANDS}/{}", self.account_id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let account = match b.run(
-            &reads::ACCOUNT_BY_ID,
-            &Args::new().text("id", &self.account_id),
-        ) {
-            Ok(answer) => match answer.rows.into_iter().next() {
-                Some(account) => account,
-                None => {
-                    return failed(
-                        b,
-                        wire::RoomKind::PushedPage,
-                        &self.key(),
-                        &words::match_title(EN),
-                        &words::match_accounts_title(EN),
-                    );
-                }
-            },
-            Err(_) => {
-                return failed(
-                    b,
-                    wire::RoomKind::PushedPage,
-                    &self.key(),
-                    &words::match_title(EN),
-                    &words::match_accounts_title(EN),
-                );
-            }
-        };
-        let proposals = match b.run(
-            &reads::MATCH_PROPOSALS,
-            &self.page.args(
-                Args::new()
-                    .text("account", &self.account_id)
-                    .int("days", centraid_vault::commands::txn::MATCH_DAYS),
-            ),
-        ) {
-            Ok(answer) => answer,
-            Err(_) => {
-                return failed(
-                    b,
-                    wire::RoomKind::PushedPage,
-                    &self.key(),
-                    &words::match_title(EN),
-                    &words::match_accounts_title(EN),
-                );
-            }
-        };
-        self.page.set_next(proposals.next.clone());
-        let content = if proposals.rows.is_empty() {
-            vec![blocks::empty(
-                blocks::glyph("Repeat", "app.money"),
-                &words::match_empty_title(EN),
-                &words::match_empty_body(EN),
-                None,
-            )]
-        } else {
-            let rows = proposals
+        let dismissed = money::read_all_app_pages(b, &reads::MATCH_DISMISSALS)
+            .map_err(|refused| refused.0)?
+            .len();
+        let mut content = Vec::new();
+        let more_lines = lines.next.is_some();
+        if !lines.rows.is_empty() {
+            let rows: Vec<wire::RoomBlock> = lines
                 .rows
                 .iter()
-                .map(|proposal| {
-                    let meta = fill(
-                        &words::match_hand_meta(EN),
-                        &[(
-                            "day",
-                            &crate::kit::civil::short_date(EN, &proposal.hand_day),
-                        )],
+                .map(|line| {
+                    let meta = format!(
+                        "{} · {}",
+                        crate::kit::civil::short_day(EN, &line.posted_on),
+                        money::fmt_minor_signed(line.amount_minor, &line.currency)
                     );
                     blocks::row(
                         &mut b.sel,
-                        &format!("hand/{}", proposal.hand_id),
-                        &proposal.hand_title,
-                        Handler::Open(format!("{MATCH_CANDIDATES}/{}", proposal.hand_id)),
+                        &format!("review/line/{}", line.id),
+                        &line.title,
+                        Handler::Open(format!("money/txn/{}", line.id)),
                     )
                     .meta(&meta)
-                    .amount(
-                        &money::fmt_minor(proposal.amount_minor, &proposal.currency),
-                        wire::RoomTone::Neutral,
+                    .trailing_key(
+                        &mut b.sel,
+                        &format!("review/category/{}", line.id),
+                        &words::review_choose_category(EN),
+                        Handler::Open(format!("money/txn/{}/category", line.id)),
                     )
                     .into_block()
                 })
-                .collect::<Vec<_>>();
-            let section = blocks::section(&mut b.sel, "section/proposals", "").blocks(rows);
-            vec![section.into_block()]
-        };
-        let frame = page_keys(room(wire::RoomKind::PushedPage, &self.key()), b, &self.page)
-            .title(&words::match_title(EN))
-            .subtitle(&account.title)
-            .back(&mut b.sel, &words::match_accounts_title(EN));
-        frame.ready(content).build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        cursor_event(&mut self.page, tag);
-        Outcome::default()
+                .collect();
+            let mut section = blocks::section(
+                &mut b.sel,
+                "section/review/category",
+                &words::review_need_category(EN),
+            )
+            .blocks(rows);
+            if more_lines {
+                section = section.next_page(&mut b.sel, "section/review/category/next");
+            }
+            content.push(section.into_block());
+        }
+        if !pairs.is_empty() {
+            let mut heading = blocks::section(
+                &mut b.sel,
+                "section/review/same",
+                &words::review_same_payment(EN),
+            )
+            .blocks(vec![blocks::footnote(&words::review_same_note(EN))]);
+            if held > self.page_size() {
+                heading = heading.next_page(&mut b.sel, "section/review/same/next");
+            }
+            content.push(heading.into_block());
+            for pair in &pairs {
+                content.push(pair_card(b, pair));
+            }
+        }
+        if content.is_empty() && dismissed == 0 {
+            content.push(blocks::empty(
+                blocks::glyph("Coin", "app.money"),
+                &words::review_empty_title(EN),
+                "",
+                None,
+            ));
+        }
+        if dismissed > 0 {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "review/different",
+                    &fill(
+                        &words::review_different_row(EN),
+                        &[("n", &dismissed.to_string())],
+                    ),
+                    Handler::Open(DIFFERENT.to_owned()),
+                )
+                .chevron()
+                .into_block(),
+            );
+        }
+        Ok(content)
     }
 }
 
-struct MatchCandidatesRoom {
-    hand_id: String,
-    page: CursorPage,
+fn pair_card(b: &mut Build<'_>, pair: &Pair) -> wire::RoomBlock {
+    let hand = &pair.hand;
+    let statement = &pair.statement;
+    let id = format!("{}/{}", hand.hand_id, statement.statement_id);
+    let entered = fill(
+        &words::review_entered(EN),
+        &[
+            ("day", &crate::kit::civil::short_day(EN, &hand.hand_day)),
+            ("account", &pair.account),
+        ],
+    );
+    let hand_row = blocks::still_row(&mut b.sel, &format!("review/hand/{id}"), &hand.hand_title)
+        .meta(&entered)
+        .amount(
+            &money::fmt_minor(hand.amount_minor, &hand.currency),
+            wire::RoomTone::Neutral,
+        )
+        .into_block();
+    let stated = fill(
+        &words::review_statement(EN),
+        &[(
+            "day",
+            &crate::kit::civil::short_day(EN, &statement.statement_day),
+        )],
+    );
+    let statement_row = blocks::still_row(
+        &mut b.sel,
+        &format!("review/statement/{id}"),
+        &statement.statement_title,
+    )
+    .meta(&stated)
+    .amount(
+        &money::fmt_minor(statement.statement_amount_minor, &hand.currency),
+        wire::RoomTone::Neutral,
+    )
+    .into_block();
+    let verbs = blocks::action_pills(vec![
+        wire::RoomAction {
+            primary: true,
+            ..blocks::action(
+                &mut b.sel,
+                &format!("review/same/{id}"),
+                &words::review_same(EN),
+                "",
+                Handler::Tag(format!("review:same:{id}")),
+            )
+        },
+        blocks::action(
+            &mut b.sel,
+            &format!("review/different/{id}"),
+            &words::review_different(EN),
+            "",
+            Handler::Tag(format!("review:different:{id}")),
+        ),
+    ]);
+    blocks::section(&mut b.sel, &format!("section/pair/{id}"), "")
+        .style(wire::RoomSectionStyle::Card)
+        .blocks(vec![hand_row, statement_row, verbs])
+        .into_block()
 }
 
-impl RoomScreen for MatchCandidatesRoom {
+impl RoomScreen for ReviewRoom {
     fn key(&self) -> String {
-        format!("{MATCH_CANDIDATES}/{}", self.hand_id)
+        REVIEW.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let hand = match b.run(&reads::TXN_BY_ID, &Args::new().text("id", &self.hand_id)) {
-            Ok(answer) => match answer.rows.into_iter().next() {
-                Some(hand) if hand.entered == "hand" => hand,
-                _ => {
-                    return failed(
-                        b,
-                        wire::RoomKind::PushedPage,
-                        &self.key(),
-                        &words::match_candidates_title(EN),
-                        &words::match_title(EN),
-                    );
-                }
-            },
-            Err(_) => {
-                return failed(
-                    b,
-                    wire::RoomKind::PushedPage,
-                    &self.key(),
-                    &words::match_candidates_title(EN),
-                    &words::match_title(EN),
-                );
-            }
-        };
-        let candidates = match b.run(
-            &reads::MATCH_CANDIDATES,
-            &self.page.args(
-                Args::new()
-                    .text("hand", &self.hand_id)
-                    .int("days", centraid_vault::commands::txn::MATCH_DAYS),
+        if self.asking.is_some() {
+            let sheet = blocks::confirm(
+                &mut b.sel,
+                Confirm {
+                    class: wire::RoomConfirmClass::Outlined,
+                    title: &words::review_same_title(EN),
+                    body: &words::review_same_body(EN),
+                    warning: "",
+                    confirm_label: &words::review_same(EN),
+                    confirm: Handler::Tag("review:confirm".to_owned()),
+                    cancel_label: &shared::kit_cancel(EN),
+                    cancel: Handler::Tag("review:keep".to_owned()),
+                },
+            );
+            return room(wire::RoomKind::Sheet, REVIEW)
+                .title(&words::review_same_title(EN))
+                .ready(vec![sheet])
+                .build();
+        }
+        match self.content(b) {
+            Ok(content) => room(wire::RoomKind::PushedPage, REVIEW)
+                .title(&words::review_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .ready(content)
+                .build(),
+            Err(_) => failed(
+                b,
+                wire::RoomKind::PushedPage,
+                REVIEW,
+                &words::review_title(EN),
+                &words::title(EN),
             ),
-        ) {
-            Ok(answer) => answer,
+        }
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.page_size().saturating_add(50);
+            return Outcome::default();
+        }
+        let (command, sentence, hand, statement) = if let Some((hand, statement)) = tag
+            .strip_prefix("review:same:")
+            .and_then(|rest| rest.split_once('/'))
+        {
+            self.asking = Some((hand.to_owned(), statement.to_owned()));
+            return Outcome::default();
+        } else if let Some((hand, statement)) = tag
+            .strip_prefix("review:different:")
+            .and_then(|rest| rest.split_once('/'))
+        {
+            (
+                "txn.dismiss_match",
+                words::match_dismissed(EN),
+                hand.to_owned(),
+                statement.to_owned(),
+            )
+        } else if tag == "review:keep" {
+            self.asking = None;
+            return Outcome::default();
+        } else if tag == "review:confirm"
+            && let Some((hand, statement)) = self.asking.take()
+        {
+            (
+                "txn.confirm_match",
+                words::match_confirmed(EN),
+                hand,
+                statement,
+            )
+        } else {
+            return Outcome::default();
+        };
+        let action = Act::new(command, json!({"hand_id": hand, "statement_id": statement}));
+        match e.door.act(&action) {
+            Ok(done) => Outcome::done(&sentence, done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+/// The pairs the member said are different payments, each one reversible.
+struct DifferentRoom;
+
+impl RoomScreen for DifferentRoom {
+    fn key(&self) -> String {
+        DIFFERENT.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let back = words::review_title(EN);
+        let pairs = match money::read_all_app_pages(b, &reads::MATCH_DISMISSALS) {
+            Ok(rows) => rows,
             Err(_) => {
                 return failed(
                     b,
                     wire::RoomKind::PushedPage,
-                    &self.key(),
-                    &words::match_candidates_title(EN),
-                    &words::match_title(EN),
+                    DIFFERENT,
+                    &words::dismissals_title(EN),
+                    &back,
                 );
             }
         };
-        self.page.set_next(candidates.next.clone());
-        let content = if candidates.rows.is_empty() {
+        let content = if pairs.is_empty() {
             vec![blocks::empty(
-                blocks::glyph("Repeat", "app.money"),
-                &words::match_candidates_empty_title(EN),
-                &words::match_candidates_empty_body(EN),
+                blocks::glyph("Link", "app.money"),
+                &words::dismissals_empty_title(EN),
+                &words::dismissals_empty_body(EN),
                 None,
             )]
         } else {
-            let hand_meta = fill(
-                &words::match_hand_meta(EN),
-                &[("day", &crate::kit::civil::short_date(EN, &hand.posted_on))],
-            );
-            let hand_card = blocks::section(&mut b.sel, "section/hand", "")
-                .blocks(vec![
-                    blocks::still_row(&mut b.sel, "hand", &hand.title)
-                        .meta(&hand_meta)
-                        .amount(
-                            &money::fmt_minor_signed(hand.amount_minor, &hand.currency),
-                            wire::RoomTone::Neutral,
-                        )
-                        .into_block(),
-                ])
-                .into_block();
-            let rows = candidates.rows.iter().map(|candidate| {
-                let meta = fill(
-                    &words::match_statement_meta(EN),
-                    &[(
-                        "day",
-                        &crate::kit::civil::short_date(EN, &candidate.statement_day),
-                    )],
-                );
-                blocks::row(
-                    &mut b.sel,
-                    &format!("candidate/{}", candidate.statement_id),
-                    &candidate.statement_title,
-                    Handler::Open(format!(
-                        "{MATCH_CONFIRM}/{}/{}",
-                        self.hand_id, candidate.statement_id
-                    )),
-                )
-                .meta(&meta)
-                .amount(
-                    &money::fmt_minor_signed(candidate.statement_amount_minor, &hand.currency),
-                    wire::RoomTone::Neutral,
-                )
-                .into_block()
-            });
-            let rows = rows.collect::<Vec<_>>();
-            let section = blocks::section(&mut b.sel, "section/candidates", "").blocks(rows);
-            vec![hand_card, section.into_block()]
-        };
-        let frame = page_keys(room(wire::RoomKind::PushedPage, &self.key()), b, &self.page)
-            .title(&words::match_candidates_title(EN))
-            .back(&mut b.sel, &words::match_title(EN));
-        frame.ready(content).build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        cursor_event(&mut self.page, tag);
-        Outcome::default()
-    }
-}
-
-struct MatchConfirmRoom {
-    hand_id: String,
-    statement_id: String,
-}
-
-impl MatchConfirmRoom {
-    fn pair(&self, b: &mut Build<'_>) -> Result<(reads::TxnDetail, reads::TxnDetail), ()> {
-        let hand = b
-            .run(&reads::TXN_BY_ID, &Args::new().text("id", &self.hand_id))
-            .map_err(|_| ())?
-            .rows
-            .into_iter()
-            .next()
-            .filter(|row| row.entered == "hand")
-            .ok_or(())?;
-        let statement = b
-            .run(
-                &reads::TXN_BY_ID,
-                &Args::new().text("id", &self.statement_id),
-            )
-            .map_err(|_| ())?
-            .rows
-            .into_iter()
-            .next()
-            .filter(|row| row.entered == "statement")
-            .ok_or(())?;
-        if hand.account_id != statement.account_id
-            || hand.currency != statement.currency
-            || hand.amount_minor != statement.amount_minor
-        {
-            return Err(());
-        }
-        b.read(&reads::MATCH_CANDIDATES.decl);
-        let reader = b.reader().map_err(|_| ())?;
-        let mut found = false;
-        walk_pages(
-            reader,
-            &reads::MATCH_CANDIDATES,
-            Args::new()
-                .text("hand", &self.hand_id)
-                .int("days", centraid_vault::commands::txn::MATCH_DAYS),
-            |rows| {
-                found |= rows.iter().any(|row| row.statement_id == self.statement_id);
-                Ok(())
-            },
-        )
-        .map_err(|_| ())?;
-        if !found {
-            return Err(());
-        }
-        Ok((hand, statement))
-    }
-}
-
-impl RoomScreen for MatchConfirmRoom {
-    fn key(&self) -> String {
-        format!("{MATCH_CONFIRM}/{}/{}", self.hand_id, self.statement_id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let (hand, statement) = match self.pair(b) {
-            Ok(pair) => pair,
-            Err(()) => {
-                return failed(
-                    b,
-                    wire::RoomKind::PushedPage,
-                    &self.key(),
-                    &words::match_review_title(EN),
-                    &words::match_candidates_title(EN),
-                );
-            }
-        };
-        let hand_meta = fill(
-            &words::match_hand_meta(EN),
-            &[("day", &crate::kit::civil::short_date(EN, &hand.posted_on))],
-        );
-        let statement_meta = fill(
-            &words::match_statement_meta(EN),
-            &[(
-                "day",
-                &crate::kit::civil::short_date(EN, &statement.posted_on),
-            )],
-        );
-        let details = vec![
-            blocks::still_row(&mut b.sel, "hand", &hand.title)
-                .meta(&hand_meta)
-                .amount(
-                    &money::fmt_minor_signed(hand.amount_minor, &hand.currency),
-                    wire::RoomTone::Neutral,
-                )
-                .into_block(),
-            blocks::still_row(&mut b.sel, "statement", &statement.title)
-                .meta(&statement_meta)
-                .amount(
-                    &money::fmt_minor_signed(statement.amount_minor, &statement.currency),
-                    wire::RoomTone::Neutral,
-                )
-                .into_block(),
-        ];
-        let verbs = blocks::action_stack(vec![
-            wire::RoomAction {
-                primary: true,
-                ..blocks::action(
-                    &mut b.sel,
-                    "match/confirm",
-                    &words::match_confirm(EN),
-                    "",
-                    Handler::Tag("match:confirm".to_owned()),
-                )
-            },
-            wire::RoomAction {
-                quiet: true,
-                ..blocks::action(
-                    &mut b.sel,
-                    "match/dismiss",
-                    &words::match_dismiss(EN),
-                    "",
-                    Handler::Tag("match:dismiss".to_owned()),
-                )
-            },
-        ]);
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::match_review_title(EN))
-            .back(&mut b.sel, &words::match_candidates_title(EN))
-            .ready(vec![
-                blocks::section(&mut b.sel, "section/pair", "")
-                    .blocks(details)
+            let rows: Vec<wire::RoomBlock> = pairs
+                .iter()
+                .map(|pair| {
+                    let id = format!("{}/{}", pair.hand_id, pair.statement_id);
+                    let meta = format!(
+                        "{} · {} · {}",
+                        crate::kit::civil::short_date(EN, &pair.hand_day),
+                        crate::kit::civil::short_date(EN, &pair.statement_day),
+                        money::fmt_minor(pair.amount_minor, &pair.currency)
+                    );
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("different/{id}"),
+                        &format!("{} ≠ {}", pair.hand_title, pair.statement_title),
+                    )
+                    .meta(&meta)
+                    .trailing_key(
+                        &mut b.sel,
+                        &format!("different/{id}/back"),
+                        &words::dismissals_put_back(EN),
+                        Handler::Tag(format!("different:back:{id}")),
+                    )
+                    .into_block()
+                })
+                .collect();
+            vec![
+                blocks::section(&mut b.sel, "section/different", "")
+                    .blocks(rows)
                     .into_block(),
-                blocks::quiet(&words::match_review_body(EN)),
-                verbs,
-            ])
+            ]
+        };
+        room(wire::RoomKind::PushedPage, DIFFERENT)
+            .title(&words::dismissals_title(EN))
+            .back(&mut b.sel, &back)
+            .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        let (command, sentence) = match tag {
-            "match:confirm" => ("txn.confirm_match", words::match_confirmed(EN)),
-            "match:dismiss" => ("txn.dismiss_match", words::match_dismissed(EN)),
-            _ => return Outcome::default(),
+        let Some((hand, statement)) = tag
+            .strip_prefix("different:back:")
+            .and_then(|rest| rest.split_once('/'))
+        else {
+            return Outcome::default();
         };
         let action = Act::new(
-            command,
-            json!({"hand_id": self.hand_id, "statement_id": self.statement_id}),
+            "txn.reconsider_match",
+            json!({"hand_id": hand, "statement_id": statement}),
         );
         match e.door.act(&action) {
-            Ok(done) => Outcome {
-                nav: super::screen::Nav::Pop,
-                status: Some(super::screen::Status {
-                    sentence,
-                    undo: done.undo,
-                    refused: false,
-                    seq: 0,
-                }),
-                ..Outcome::default()
-            },
+            Ok(done) => Outcome::done(&words::dismissals_returned(EN), done.undo),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }

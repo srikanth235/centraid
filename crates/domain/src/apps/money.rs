@@ -678,6 +678,27 @@ impl EntityRef {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewLine {
+    pub id: String,
+    pub title: String,
+    pub currency: String,
+    pub posted_on: String,
+    pub amount_minor: i64,
+}
+
+impl ReviewLine {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            currency: row.get("currency")?,
+            posted_on: row.get("posted_on")?,
+            amount_minor: row.get("amount_minor")?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count(pub i64);
 
@@ -714,6 +735,7 @@ const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
     param("category_id", ParamTy::OptId),
     param("pending_only", ParamTy::Int),
     param("uncategorized_only", ParamTy::Int),
+    param("transfers_only", ParamTy::Int),
 ];
 const BUDGET_CONFLICT_PARAMS: &[Param] = &[
     param("source", ParamTy::Id),
@@ -806,6 +828,68 @@ pub const MATCH_CANDIDATES: Read<MatchCandidate> = read(
         ],
     },
     MatchCandidate::of,
+);
+
+/// The category of the payee's latest categorised transaction.
+pub const PAYEE_CATEGORY: Read<Option<String>> = read(
+    ReadDecl {
+        name: "money.payee_category",
+        shape: Shape::Aggregate,
+        sql: "SELECT s.category_id AS category_id, max(t.posted_on) AS latest \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              CROSS JOIN txn t ON t.id = e.id \
+              CROSS JOIN txn_split s ON s.txn_id = t.id \
+              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL",
+        params: &[param("payee", ParamTy::Text)],
+        reads: &["txn", "txn_split"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| opt_id(row, "category_id"),
+);
+
+pub const REVIEW_UNCATEGORISED_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "money.review_uncategorised_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM txn t INDEXED BY txn_by_account_day \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.account_id = :account AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id)",
+        params: ACCOUNT_PARAM,
+        reads: &["txn", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
+pub const REVIEW_UNCATEGORISED: Read<ReviewLine> = read(
+    ReadDecl {
+        name: "money.review_uncategorised",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, e.title AS title, a.currency AS currency, t.posted_on AS posted_on, \
+                    t.amount_minor AS amount_minor \
+             FROM txn t INDEXED BY txn_by_day \
+             CROSS JOIN entity e ON e.id = t.id \
+             CROSS JOIN account a ON a.id = t.account_id \
+             WHERE e.deleted_at IS NULL \
+               AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+               AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
+               AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id) \
+               AND (t.posted_on, t.id) < (:after_day, :after_id) \
+             ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
+        params: &[],
+        reads: &["txn", "txn_split", "transfer"],
+        across: &["entity", "account"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
+    },
+    ReviewLine::of,
 );
 
 pub const ACCOUNT_LINES: Read<Held> = read(
@@ -1107,6 +1191,9 @@ macro_rules! activity_filter {
                     WHERE s.txn_id = t.id AND s.category_id = :category_id \
                 )) \
                 AND (:pending_only = 0 OR t.status = 'pending') \
+                AND (:transfers_only = 0 OR EXISTS ( \
+                    SELECT 1 FROM transfer o WHERE o.outflow_id = t.id \
+                ) OR EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id)) \
                 AND (:uncategorized_only = 0 OR NOT EXISTS ( \
                     SELECT 1 FROM txn_split s WHERE s.txn_id = t.id \
                 )) \
@@ -1674,31 +1761,6 @@ pub const CHECKPOINTS: Read<CheckpointRow> = read(
     CheckpointRow::of,
 );
 
-pub const TRANSFERS: Read<TransferPair> = read(
-    ReadDecl {
-        name: "money.transfers",
-        shape: Shape::PagedList,
-        sql: "SELECT ta.id AS a_id, tb.id AS b_id, \
-                     ea.title AS a_title, eb.title AS b_title, \
-                     ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
-                     aa.currency AS a_currency, ab.currency AS b_currency, \
-                     ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM transfer tr \
-              CROSS JOIN txn ta ON ta.id = tr.outflow_id \
-              CROSS JOIN txn tb ON tb.id = tr.inflow_id \
-              CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
-              CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
-              WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL AND tr.outflow_id < :after_id \
-              ORDER BY tr.outflow_id DESC LIMIT :n",
-        params: &[],
-        reads: &["transfer", "txn", "account"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_id("a_id", "after_id")],
-    },
-    TransferPair::of,
-);
-
 pub const MATCH_DISMISSALS: Read<MatchDismissalRow> = read(
     ReadDecl {
         name: "money.match_dismissals",
@@ -1792,6 +1854,9 @@ pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
 
 pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
+    PAYEE_CATEGORY.decl,
+    REVIEW_UNCATEGORISED_COUNT.decl,
+    REVIEW_UNCATEGORISED.decl,
     VAULT_CURRENCY.decl,
     CURRENCY_OF.decl,
     BUDGET_STATE.decl,
@@ -1826,7 +1891,6 @@ pub const READS: &[ReadDecl] = &[
     RULES_BY_SCOPE.decl,
     RULE_BY_ID.decl,
     CHECKPOINTS.decl,
-    TRANSFERS.decl,
     MATCH_PROPOSALS.decl,
     RECURRING_OBSERVATIONS.decl,
     MATCH_DISMISSALS.decl,

@@ -478,7 +478,7 @@ impl Courtyard {
             }
             (Some(_), _) => String::new(),
             (None, true) => words::courtyard_data_restored_detail(EN),
-            (None, false) => words::first_launch_data_body(EN),
+            (None, false) => words::courtyard_data_none_detail(EN),
         };
         let mut rows = vec![Self::status_row(b, 3, state, &detail, None)];
         let choices = [
@@ -543,11 +543,7 @@ impl RoomScreen for Courtyard {
             )),
         );
         let backups = Self::section(b, 1, &state, vec![backup_row]);
-        let chat_detail = if state.assistant {
-            words::courtyard_chat_done_detail(EN)
-        } else {
-            words::first_launch_chat_body(EN)
-        };
+        let chat_detail = words::courtyard_chat_detail(EN);
         let chat_row = Self::status_row(
             b,
             2,
@@ -560,8 +556,13 @@ impl RoomScreen for Courtyard {
         );
         let chat = Self::section(b, 2, &state, vec![chat_row]);
         let data = Self::data(b, &state);
+        let title = if state.looks().iter().all(|look| *look == Look::Done) {
+            words::courtyard_done_title(EN)
+        } else {
+            words::courtyard_title(EN)
+        };
         room(wire::RoomKind::Sheet, COURTYARD)
-            .title(&words::courtyard_title(EN))
+            .title(&title)
             .mark(state.mark())
             .back(&mut b.sel, &shared::kit_dismiss(EN))
             .ready(vec![apps, backups, chat, data])

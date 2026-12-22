@@ -65,7 +65,8 @@ fn the_subtask_row_on_a_details_page_pins_its_keys_at_the_page_not_in_the_subtas
         .as_str()
         .expect("an id")
         .to_owned();
-    let shown = push(&handle, &format!("reminders/task/{task}"));
+    let shown = push(&handle, &format!("reminders/task/{task}/edit"));
+    let shown = expanded(&handle, &shown);
     let shown = last(send(&handle, &shown, tap("subtasks/add")));
     let top: Vec<&wire::RoomSection> = blocks(&shown).iter().filter_map(section).collect();
     assert_eq!(top.iter().filter(|s| s.pinned).count(), 1);
@@ -460,7 +461,7 @@ fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
 }
 
 #[test]
-fn the_add_tag_chip_on_a_reminders_details_opens_the_tag_field() {
+fn the_editors_more_details_holds_the_tag_field_and_details_only_reads() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "details-tag");
     let id = command(&handle, "task.add", json!({ "title": "Pay rent" }), "rent")["id"]
@@ -468,11 +469,72 @@ fn the_add_tag_chip_on_a_reminders_details_opens_the_tag_field() {
         .expect("an id")
         .to_owned();
     let shown = open(&handle, &format!("reminders/task/{id}"));
-    assert!(rendered(&shown).contains("Add a tag"));
+    let page = rendered(&shown);
+    assert!(!page.contains("Add a tag"), "{page}");
+    assert!(page.contains("#key/edit"), "{page}");
+    let shown = open(&handle, &format!("reminders/task/{id}/edit"));
+    let shown = expanded(&handle, &shown);
     let shown = tapped(&handle, &shown, "tag-field/open");
     assert!(
         rendered(&shown).contains("Find or create a tag"),
         "{}",
         rendered(&shown)
     );
+}
+
+fn expanded(handle: &centraid_core::Handle, shown: &wire::RoomShown) -> wire::RoomShown {
+    last(send_all(
+        handle,
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/more".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(true)),
+        }),
+    ))
+}
+
+#[test]
+fn details_reads_the_facts_and_the_editor_saves_the_star_and_two_alerts() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "details-read");
+    let id = command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2020-01-03T09:00", "reminders": [1440] }),
+        "rent",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let page = rendered(&open(&handle, &format!("reminders/task/{id}")));
+    for drawn in ["Due", "Repeat", "Alert", "1 day before", "Priority"] {
+        assert!(page.contains(drawn), "{drawn}:\n{page}");
+    }
+    assert!(!page.contains("Second alert"), "{page}");
+
+    let editor = open(&handle, &format!("reminders/task/{id}/edit"));
+    let shown = last(send_all(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/star".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(true)),
+        }),
+    ));
+    let shown = last(send_all(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/alert2/choice".to_owned(),
+            seq: 2,
+            value: Some(wire::room_change::Value::Option("60".to_owned())),
+        }),
+    ));
+    tapped(&handle, &shown, "form/save");
+
+    let page = rendered(&open(&handle, &format!("reminders/task/{id}")));
+    assert!(page.contains("Second alert"), "{page}");
+    assert!(page.contains("starred"), "{page}");
 }

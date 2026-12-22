@@ -86,20 +86,6 @@ internal fun SettingsScreen(
             onRetry = null,
         ) { state.data_?.let { data -> SettingsBody(data, onEvent, onOpen) } }
     }
-    state.transfer_sheet?.let { rules ->
-        dev.centraid.android.kit.OptionSheet(
-            title = rules.title,
-            options = rules.choices.map { choice ->
-                dev.centraid.android.kit.SheetOption(
-                    key = choice.stored,
-                    label = choice.sentence,
-                    selected = choice.picked,
-                )
-            },
-            onPick = { stored -> onEvent(SettingsEvent(transfer_rule_chosen = SettingsEvent.TransferRuleChosen(stored = stored))) },
-            onDismiss = { onEvent(SettingsEvent(transfer_rules_closed = SettingsEvent.TransferRulesClosed())) },
-        )
-    }
 }
 
 @Composable
@@ -184,7 +170,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
                     GroupHead(section.title)
                     Column(Modifier.kitCard().testTag("settings-section-${section.key}")) {
                         section.rows.forEach { row ->
-                            SettingsRowView(row, onOpen) { onEvent(SettingsEvent(row_pressed = SettingsEvent.RowPressed(id = row.id))) }
+                            SettingsRowView(row, onOpen)
                         }
                     }
                 }
@@ -222,10 +208,8 @@ private fun GroupHead(title: String) {
 }
 
 @Composable
-private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: () -> Unit) {
+private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit) {
     val route = row.route
-    // A row with no page behind it is still pressed (`pressable`): Rust is told which.
-    val tappable = route != null || row.pressable
     val stackValue = rememberLargestText()
     Column {
         Row(
@@ -235,7 +219,6 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
                 .then(
                     when {
                         route != null -> Modifier.clickable { onOpen(route) }
-                        row.pressable -> Modifier.clickable(onClick = onPress)
                         else -> Modifier
                     },
                 )
@@ -243,7 +226,7 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
                 .testTag("settings-row-${row.id}")
                 .clearAndSetSemantics {
                     contentDescription = row.accessibility_label
-                    if (tappable) role = Role.Button
+                    if (route != null) role = Role.Button
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -270,15 +253,9 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
             Column(Modifier.weight(1f)) {
                 KitText(row.title, KitType.Row, if (row.tile == "add") appAccent("").text else Surface.ink)
                 if (row.meta.isNotEmpty()) Text(row.meta, style = kitTextStyle(KitType.Meta), color = Surface.meta)
-                // THE VALUE UNDER THE TITLE AT THE LARGEST TEXT (#1202): beside it, the title was left
-                // a column a few letters wide and broke mid-word ("Downl/oad").
-                if (stackValue && row.value_.isNotEmpty()) KitText(row.value_, KitType.Row, Surface.meta)
-            }
-            if (!stackValue && row.value_.isNotEmpty()) {
-                KitText(row.value_, KitType.Row, Surface.meta, Modifier.padding(start = 8.dp))
             }
             // A row that MAKES something draws no chevron (the board's Make a vault).
-            if (tappable && row.tile != "add") {
+            if (route != null && row.tile != "add") {
                 CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp, modifier = Modifier.padding(start = 8.dp))
             }
         }

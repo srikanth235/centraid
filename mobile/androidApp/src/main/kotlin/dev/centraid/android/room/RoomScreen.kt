@@ -573,20 +573,6 @@ private fun RoomStandardLayout(
                         .padding(bottom = 48.dp),
                 ) { Box(Modifier.statusBarsPadding()) { headerContent() } }
             }
-            // Over the page rather than in the canvas, so the band can never cover it.
-            readyBlocks.firstNotNullOfOrNull { it.calendar_grid }
-                ?.takeIf { it.view_label.isEmpty() && it.today_selector_id.isNotEmpty() }
-                ?.let { grid ->
-                    CalendarRoundKey(
-                        label = grid.today_label.ifEmpty { KitWords.TODAY },
-                        icon = "",
-                        selectorId = grid.today_selector_id,
-                        onTap = onTap,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = KitGeometry.GUTTER, bottom = with(density) { footerHeightPx.toDp() } + 12.dp),
-                    )
-                }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -815,7 +801,7 @@ internal fun RoomSheetBody(
                 Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).semantics { heading() },
             )
         }
-        val scroll = if (blocks.any { it.photo_grid != null || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
+        val scroll = if (blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
         Column(
             Modifier.weight(1f, fill = false).then(scroll),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -877,13 +863,15 @@ internal fun RoomHeaderSlot(
     var titleWraps by remember(header.title) { mutableStateOf(false) }
     var lineWraps by remember(header.subtitle, header.crumbs_caption) { mutableStateOf(false) }
     val titleLines = if (overMedia) 1 else if (rememberLargestText()) Int.MAX_VALUE else TITLE_MAX_LINES
+    // AT THE LARGEST TEXT a worded key stands under the title's lines, so the title keeps its width.
+    val wordsBelow = kind == RoomKind.ROOM_KIND_APP_PLACE && rememberLargestText()
     Row(
         modifier
             .fillMaxWidth()
             .readableColumn()
             .padding(
                 start = if (inline && header.back != null) 4.dp else KitGeometry.GUTTER,
-                end = 8.dp,
+                end = KitGeometry.GUTTER,
             )
             .heightIn(
                 min = if (header.subtitle.isEmpty() && header.lead == null && !titleBeside && header.lockup == null) HEADER_ROW_COMPACT else KitGeometry.HEADER_ROW_MIN,
@@ -993,6 +981,9 @@ internal fun RoomHeaderSlot(
                     }
                 }
             }
+            if (wordsBelow) {
+                header.keys.filter { it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD }.forEach { RoomKeyButton(it, onTap) }
+            }
         }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1002,7 +993,7 @@ internal fun RoomHeaderSlot(
             header.filter?.let { filter ->
                 RoomFilterSlot(filter, onTap)
             }
-            header.keys.forEach { key ->
+            header.keys.filterNot { wordsBelow && it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD }.forEach { key ->
                 RoomKeyButton(key, onTap)
             }
         }

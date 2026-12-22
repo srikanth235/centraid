@@ -16,7 +16,6 @@
 //! line, the old value stays selected, and the next pick or visit clears it.
 //!
 //! The pages the rows open are Backup's (`backup.home`, `words.show`); the words are theirs too.
-//! "Download settings" opens its own sheet, the transfer rule Home's gear draws, from the same store.
 //! Home's entry point to this page is [`super::routes::settings`].
 
 use centraid_api_proto::core_v1 as wire;
@@ -27,12 +26,8 @@ use crate::backup::{self, key::KeyCustody, line, reading};
 use crate::custody::secrets::{self as secrets, VaultSecrets};
 use crate::kit::quantity::{self, UnitsPref};
 use crate::kit::read::Reading;
-use crate::passes::{Rules, TransferRule, rule};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{home as home_words, settings as words};
-
-/// The id of the row that opens the download settings sheet.
-const DOWNLOAD_ROW: &str = "download-settings";
 
 /// The Keychain key for the appearance choice.
 /// The units choice that stores nothing, so the phone's region decides.
@@ -94,8 +89,6 @@ impl Appearance {
 /// wildcard, so a new writing row cannot be added without its sentence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row {
-    /// The transfer rule: the pass service is told when it stuck.
-    Rule,
     /// The units: every other open screen draws again when it stuck.
     Units,
     /// The appearance choice kept in the Keychain.
@@ -105,12 +98,11 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Self; 4] = [Self::Rule, Self::Units, Self::Appearance, Self::Details];
+    pub const ALL: [Self; 3] = [Self::Units, Self::Appearance, Self::Details];
 
     /// What the member is told when this row's save was refused.
     pub fn refused(self, locale: crate::strings::Locale) -> String {
         match self {
-            Self::Rule => words::settings_rule_refused(locale),
             Self::Units => words::settings_units_refused(locale),
             Self::Appearance => words::settings_appearance_refused(locale),
             Self::Details => words::settings_details_refused(locale),
@@ -124,8 +116,6 @@ struct Settings {
     appearance: Option<Appearance>,
     standing: Option<reading::Standing>,
     synced: Option<wire::SyncedSecretsStatus>,
-    /// THE DOWNLOAD SETTINGS SHEET is open.
-    transfer_open: bool,
     /// The writes to the device store that are out, oldest first: the answers come back in the
     /// same order, and each says what to do when it lands.
     keeping: std::collections::VecDeque<(Row, Vec<wire::SecretOp>)>,
@@ -146,7 +136,6 @@ impl Settings {
             appearance: None,
             standing: None,
             synced: None,
-            transfer_open: false,
             keeping: std::collections::VecDeque::new(),
             keeping_appearance: std::collections::VecDeque::new(),
             asking_appearance: None,
@@ -161,9 +150,7 @@ impl Settings {
         }
     }
 
-    /// The device store answered the rule's write. THE PASS SERVICE READS THE SAME CACHE, so the
-    /// answer is folded in before it is told: a rule that stuck is a new constraint on every window
-    /// the OS holds (Home's gear and the Backup page do the same).
+    /// The device store answered a write.
     fn write_kept(&mut self, batched: &wire::SecretBatched, ctx: &Ctx) {
         let Some((kept, ops)) = self.keeping.pop_front() else {
             return;
@@ -175,10 +162,6 @@ impl Settings {
             self.refuse(kept, ctx);
         } else {
             match kept {
-                Row::Rule => self
-                    .secrets
-                    .conductor()
-                    .ask(ctx, wire::pass_asked::Ask::RuleChanged),
                 Row::Units | Row::Details => ctx.redraw_all(),
                 // Appearance goes through the Keychain, not a secret batch.
                 Row::Appearance => {}
@@ -264,27 +247,6 @@ impl Settings {
         }
     }
 
-    /// The sheet behind the Download settings row, while it is open: the rule as the device store
-    /// holds it, in the order the Backup page lists the choices.
-    fn transfer_sheet(&self, locale: crate::strings::Locale) -> Option<wire::HomeTransferSheet> {
-        if !self.transfer_open {
-            return None;
-        }
-        let kept = Rules::read(&self.secrets).rule;
-        Some(wire::HomeTransferSheet {
-            title: rule::title(locale),
-            subtitle: rule::subtitle(locale),
-            choices: TransferRule::ALL
-                .iter()
-                .map(|choice| wire::BackupRuleChoice {
-                    stored: choice.stored().to_owned(),
-                    sentence: choice.sentence(locale),
-                    picked: *choice == kept,
-                })
-                .collect(),
-        })
-    }
-
     fn backup_meta(&self, ctx: &Ctx) -> String {
         self.standing.as_ref().map_or_else(String::new, |standing| {
             line::line(
@@ -306,8 +268,7 @@ impl Settings {
                    meta: String,
                    icon: &str,
                    route: Option<wire::Route>,
-                   tile: &str,
-                   value: String| {
+                   tile: &str| {
             let spoken = if meta.is_empty() {
                 title.clone()
             } else {
@@ -315,7 +276,6 @@ impl Settings {
             };
             wire::SettingsRow {
                 id: id.to_owned(),
-                pressable: false,
                 title,
                 meta,
                 icon_key: icon.to_owned(),
@@ -323,14 +283,8 @@ impl Settings {
                 accessibility_label: spoken,
                 tile: tile.to_owned(),
                 initial: String::new(),
-                value,
             }
         };
-        let rule = crate::backup::rule::TransferRule::of(
-            self.secrets
-                .device_value(crate::backup::rule::RULE_KEY)
-                .as_deref(),
-        );
         wire::SettingsData {
             appearance: Some(wire::SettingsAppearance {
                 title: words::settings_appearance(locale),
@@ -362,25 +316,7 @@ impl Settings {
                             "Backup",
                             Some(backup::routes::home()),
                             "",
-                            String::new(),
                         ),
-                        // THE ONE TRANSFER RULE, read from the store the Backup page and Home's
-                        // gear write; the sheet this row opens changes it.
-                        {
-                            // A SHEET OF ITS OWN: the row asks Rust to open it, and the chevron says
-                            // it is a row that goes somewhere.
-                            let mut download = row(
-                                DOWNLOAD_ROW,
-                                words::settings_download_settings(locale),
-                                String::new(),
-                                "Download",
-                                None,
-                                "neutral",
-                                rule.short(locale),
-                            );
-                            download.pressable = true;
-                            download
-                        },
                         // EVERYTHING BUT LOCKER as one archive: the kit's export page, behind the owner
                         // check (#1185).
                         row(
@@ -390,7 +326,6 @@ impl Settings {
                             "Upload",
                             Some(super::routes::export()),
                             "neutral",
-                            String::new(),
                         ),
                     ],
                 },
@@ -404,7 +339,6 @@ impl Settings {
                         "Key",
                         Some(backup::routes::show_key()),
                         "amber",
-                        String::new(),
                     )],
                 },
             ],
@@ -465,28 +399,7 @@ impl Screen for Settings {
                 _ => {}
             },
             Some(E::Settings(settings)) => {
-                if let Some(S::RowPressed(pressed)) = &settings.kind {
-                    if pressed.id == DOWNLOAD_ROW {
-                        self.transfer_open = true;
-                        return Vec::new();
-                    }
-                    return Vec::new();
-                }
                 match &settings.kind {
-                    Some(S::TransferRulesClosed(_)) => {
-                        self.transfer_open = false;
-                        return Vec::new();
-                    }
-                    Some(S::TransferRuleChosen(chosen)) => {
-                        // THE BACKUP PAGE'S WRITE, not a second one: the rule goes to the phone's
-                        // device store as a `SecretBatch`, and its answer is what tells the pass
-                        // service (`rule_kept`).
-                        self.transfer_open = false;
-                        self.refused = None;
-                        let ops = vec![Rules::write_rule(TransferRule::of(Some(&chosen.stored)))];
-                        self.keeping.push_back((Row::Rule, ops.clone()));
-                        return vec![secrets::effect(ops)];
-                    }
                     Some(S::UnitsPicked(picked)) => {
                         // ONE SWITCH, written to the phone's device store; the answer is folded in
                         // (`write_kept`) and only then do the other screens draw again.
@@ -572,7 +485,6 @@ impl Screen for Settings {
                 content,
                 page: Some(page),
                 finished: false,
-                transfer_sheet: self.transfer_sheet(locale),
                 status: self.refused.clone().map(|sentence| wire::StatusLine {
                     sentence,
                     action_label: String::new(),

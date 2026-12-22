@@ -405,7 +405,8 @@ internal fun RoomHeroBlock(
     modifier: Modifier = Modifier,
 ) {
     val round = hero.mark?.initials?.round == true
-    val beside = hero.carded && !hero.leading && hero.mark != null
+    val checkMarked = hero.mark?.check != null
+    val beside = hero.mark != null && (checkMarked || (hero.carded && !hero.leading))
     Row(
         modifier
             .fillMaxWidth()
@@ -413,7 +414,7 @@ internal fun RoomHeroBlock(
             .testTag("block-hero"),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (beside) hero.mark?.let { RoomMarkView(it, onTap, size = 48.dp) }
+        if (beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (checkMarked) 28.dp else 48.dp, description = hero.title) }
         Column(
             Modifier.weight(1f),
             horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
@@ -426,7 +427,7 @@ internal fun RoomHeroBlock(
                     hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
                 }
             }
-            val titleRung = if (beside) KitType.Key else KitType.Hero
+            val titleRung = if (beside && !checkMarked) KitType.Key else KitType.Hero
             if (hero.starred.isEmpty()) {
                 KitText(hero.title, titleRung, Surface.ink, Modifier.semantics { heading() })
             } else {
@@ -894,6 +895,8 @@ internal fun RoomRowBlock(
                 onTrailing = row.trailing_selector_id.takeIf(String::isNotEmpty)?.let { { onTap(it) } },
                 metaGlyph = if (row.repeats) "Repeat" else "",
                 trailingFigure = row.trailing_figure,
+                trailingRest = row.trailing_rest,
+                barBp = row.bar_bp,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
                 chipsInline = row.chips_inline,
@@ -1206,9 +1209,11 @@ internal fun RoomFactsBlock(
                 if (index < facts.facts.lastIndex) RoomHairline(startIndent = 14.dp)
                 return@forEachIndexed
             }
+            val tint = if (fact.changed) appAccent().wash(centraidDark()) else Color.Transparent
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .background(tint)
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1227,9 +1232,15 @@ internal fun RoomFactsBlock(
                         style = kitTextStyle(KitType.Row).copy(
                             fontFamily = if (mono) FontFamily.Monospace else kitTextStyle(KitType.Row).fontFamily,
                         ),
-                        color = if (beside) Surface.meta else Surface.ink,
+                        color = when {
+                            fact.tone != RoomTone.ROOM_TONE_UNSPECIFIED -> roomToneColor(fact.tone)
+                            beside -> Surface.meta
+                            else -> Surface.ink
+                        },
                     )
-                    if (fact.note.isNotEmpty()) KitText(fact.note, KitType.Meta, Surface.meta)
+                    if (fact.note.isNotEmpty()) {
+                        KitText(fact.note, KitType.Meta, if (fact.changed) Surface.ink else Surface.meta)
+                    }
                 }
                 if (fact.reveal_selector_id.isNotEmpty()) {
                     val actionLabel = fact.label.ifBlank { KitWords.DETAILS }
@@ -1351,7 +1362,7 @@ internal fun RoomChoiceBlock(
             .testTag(choice.selector_id.ifEmpty { "block-choice" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (choice.label.isNotEmpty() &&
+        if (choice.label.isNotEmpty() && !choice.label_hidden &&
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU &&
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK
         ) {
@@ -1369,8 +1380,10 @@ internal fun RoomChoiceBlock(
         when (choice.style) {
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED -> {
                 val selected = choice.options.firstOrNull { it.selected }?.id.orEmpty()
+                val spoken = if (choice.label_hidden) Modifier.semantics { contentDescription = choice.label } else Modifier
                 if (rememberLargestText()) {
                     KitSegmented(
+                        modifier = spoken,
                         segments = choice.options.map { option ->
                             KitSegment(id = option.id, label = option.label, selected = option.selected)
                         },
@@ -1384,6 +1397,7 @@ internal fun RoomChoiceBlock(
                         options = choice.options.map { it.id to it.label },
                         selected = selected,
                         onSelect = pick,
+                        modifier = spoken,
                         tinted = choice.tinted,
                     )
                 }
@@ -1496,7 +1510,7 @@ internal fun RoomChoiceBlock(
                     val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
                     val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Row)).size.width
                     val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
-                    val stackValue = requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
+                    val stackValue = LocalStackedFields.current || requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
                     if (stackValue) {
                         Column(
                             Modifier
@@ -1862,7 +1876,8 @@ internal fun RoomProseBlock(
         return
     }
     if (prose.quiet) {
-        KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag))
+        val rung = if (prose.small) KitType.Meta else KitType.Row
+        KitText(prose.text, rung, Surface.meta, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = if (prose.small) 4.dp else 8.dp).testTag(tag))
         return
     }
     if (prose.carded) {
@@ -2338,9 +2353,6 @@ internal fun RoomTrashBlock(
         if (trash.heading.isNotEmpty()) {
             KitText(trash.heading, KitType.Meta, Surface.meta, Modifier.semantics { heading() })
         }
-        if (trash.retention.isNotEmpty()) {
-            KitText(trash.retention, KitType.Meta, Surface.meta)
-        }
         if (trash.rows.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().kitCard()) {
                 trash.rows.forEachIndexed { index, row ->
@@ -2352,22 +2364,24 @@ internal fun RoomTrashBlock(
                                 modifier = Modifier.testTag(row.restore_selector_id),
                             )
                         }
-                        if (row.purge_selector_id.isNotEmpty()) {
-                            IconKey(
-                                "Trash",
-                                KitWords.deleteItem(row.title),
-                                row.purge_selector_id,
-                                bordered = false,
-                                tint = StateColor.Red.text,
-                            ) {
-                                onTap(row.purge_selector_id)
-                            }
-                        }
                     }
                     val words: @Composable ColumnScope.() -> Unit = {
                         KitText(row.title, KitType.Row, Surface.ink, maxLines = if (largest) Int.MAX_VALUE else 2)
                         if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
                     }
+                    val menu = buildList {
+                        if (row.restore_selector_id.isNotEmpty()) {
+                            add(KitRowAction("restore", KitWords.TRASH_RESTORE, menuOnly = true) { onTap(row.restore_selector_id) })
+                        }
+                        if (row.purge_selector_id.isNotEmpty()) {
+                            add(
+                                KitRowAction("purge", KitWords.TRASH_PURGE, KitRowAction.Tone.Red, icon = "Trash") {
+                                    onTap(row.purge_selector_id)
+                                },
+                            )
+                        }
+                    }
+                    KitSwipeRow(menu) {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -2392,6 +2406,7 @@ internal fun RoomTrashBlock(
                                 content = actions,
                             )
                         }
+                    }
                     }
                     if (index < trash.rows.lastIndex) RoomHairline()
                 }

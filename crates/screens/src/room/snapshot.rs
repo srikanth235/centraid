@@ -623,6 +623,11 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ),
             ("meta", q_highlighted(&row.meta, &row.meta_highlights)),
             ("trailing", trailing),
+            ("trailing_rest", q(&row.trailing_rest)),
+            (
+                "bar_bp",
+                row.bar_bp.map(|bp| bp.to_string()).unwrap_or_default(),
+            ),
             (
                 "toggle",
                 row.toggle
@@ -841,6 +846,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             .unwrap_or_default(),
                     ),
                     ("", sel(&prose.edit_selector_id)),
+                    ("small", set(prose.small)),
                 ],
             );
             for span in &prose.spans {
@@ -1108,7 +1114,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 "trash",
                 &[
                     ("", q(&trash.heading)),
-                    ("retention", q(&trash.retention)),
                     ("next", sel(&trash.next_page_selector_id)),
                 ],
             );
@@ -1448,17 +1453,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("now", num(grid.now_minute)),
                     ("prev", sel(&grid.prev_selector_id)),
                     ("next", sel(&grid.next_selector_id)),
-                    ("today", sel(&grid.today_selector_id)),
                     ("create", sel(&grid.create_selector_id)),
-                    ("pill", q(&grid.view_label)),
-                    ("range", q(&grid.range_label)),
-                    ("empty", q(&grid.empty_line)),
                     ("weekdays", q(&grid.weekday_header.concat())),
                 ],
             );
-            if let Some(menu) = &grid.view_menu {
-                menu_of(out, depth + 1, menu);
-            }
             if !grid.overdue_label.is_empty() {
                 out.line(depth + 1, "overdue", &[("", q(&grid.overdue_label))]);
             }
@@ -1557,8 +1555,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             out.line(
                 depth,
                 &format!(
-                    "photo_grid {zoom}{}",
-                    if grid.selecting { " selecting" } else { "" }
+                    "photo_grid {zoom}{}{}",
+                    if grid.selecting { " selecting" } else { "" },
+                    if grid.in_page { " in_page" } else { "" }
                 ),
                 &[("next", sel(&grid.next_page_selector_id))],
             );
@@ -1585,6 +1584,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ),
                             ("a11y", q(&tile.a11y_label)),
                             ("duration", q(&tile.duration_label)),
+                            ("badge", q(&tile.badge)),
                             ("starred", flag(tile.starred)),
                             ("selected", flag(tile.selected)),
                             ("original_coming", set(tile.original_coming)),
@@ -2049,7 +2049,7 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
 }
 
 fn form_of(out: &mut Out, depth: usize, form: &wire::RoomForm) {
-    out.line(depth, "form", &[]);
+    out.line(depth, "form", &[("stacked", flag(form.stacked))]);
     for field in &form.fields {
         field_of(out, depth + 1, field);
     }

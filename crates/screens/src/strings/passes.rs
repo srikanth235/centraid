@@ -9,11 +9,6 @@
 //! they can act on.
 
 catalog! {
-    plain transfer_title = ("Downloads", "Downloads");
-    plain transfer_subtitle = (
-        "Set per phone, not per vault; photo previews download on any network.",
-        "Set per phone, not per vault; photo previews download on any network."
-    );
     // THE DEFAULT. Its failure mode is a late photograph, not a bill.
     plain rule_wifi_only = (
         "Full-size photos and videos back up and download on Wi-Fi only.",

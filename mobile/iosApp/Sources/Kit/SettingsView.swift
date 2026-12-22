@@ -69,11 +69,7 @@ struct SettingsView: View {
                                 // THE ROWS ARE ONE CARD; the last hairline falls outside the clip.
                                 VStack(spacing: 0) {
                                     ForEach(section.rows, id: \.id) { row in
-                                        SettingsRowView(row: row, open: open) {
-                                            var event = Centraid_Core_V1_SettingsEvent()
-                                            event.kind = .rowPressed(.with { $0.id = row.id })
-                                            send(event)
-                                        }
+                                        SettingsRowView(row: row, open: open)
                                     }
                                 }
                                 .padding(.bottom, -1)
@@ -111,22 +107,6 @@ struct SettingsView: View {
         // A PAGE THAT HANDS ITS JOB ELSEWHERE (`finished`) steps aside.
         .onChange(of: state.finished) { _, finished in
             if finished { onBack() }
-        }
-        // DOWNLOAD SETTINGS is a sheet of its own (Rust's `transfer_sheet`): the member's one
-        // transfer rule, the same three choices Home's gear draws. Dismissing it tells Rust.
-        .sheet(
-            isPresented: Binding(
-                get: { state.hasTransferSheet },
-                set: { open in
-                    if !open { send(Self.event { $0.kind = .transferRulesClosed(.init()) }) }
-                }
-            )
-        ) {
-            TransferRulesSheet(
-                sheet: state.transferSheet,
-                onPick: { stored in send(Self.event { $0.kind = .transferRuleChosen(.with { $0.stored = stored }) }) },
-                onClose: { send(Self.event { $0.kind = .transferRulesClosed(.init()) }) }
-            )
         }
     }
 
@@ -208,8 +188,6 @@ private struct SettingsSegmented: View {
 private struct SettingsRowView: View {
     let row: Centraid_Core_V1_SettingsRow
     let open: (Centraid_Core_V1_Route) -> Void
-    /// A row with no page behind it is still pressed (`pressable`): Rust is told which.
-    let press: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric private var addSide: CGFloat = 32
@@ -251,18 +229,10 @@ private struct SettingsRowView: View {
                 if !row.meta.isEmpty {
                     Text(row.meta).kitType(.meta).foregroundStyle(Surface.meta)
                 }
-                // THE VALUE UNDER THE TITLE AT ACCESSIBILITY SIZES (#1202): beside it, "Download
-                // settings" broke as "Downl/oad/settin/gs" with "Wi-Fi only" squeezed next to it.
-                if dynamicTypeSize.isAccessibilitySize, !row.value.isEmpty {
-                    Text(row.value).kitType(.row).foregroundStyle(Surface.meta)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !dynamicTypeSize.isAccessibilitySize, !row.value.isEmpty {
-                Text(row.value).kitType(.row).foregroundStyle(Surface.meta)
-            }
             // A row that MAKES something draws no chevron (the board's Make a vault).
-            if (row.hasRoute || row.pressable) && row.tile != "add" {
+            if row.hasRoute && row.tile != "add" {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
             }
         }
@@ -276,15 +246,13 @@ private struct SettingsRowView: View {
         Group {
             if row.hasRoute {
                 Button { open(row.route) } label: { content }.buttonStyle(.plain)
-            } else if row.pressable {
-                Button(action: press) { content }.buttonStyle(.plain)
             } else {
                 content
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
-        .accessibilityAddTraits(row.hasRoute || row.pressable ? .isButton : [])
+        .accessibilityAddTraits(row.hasRoute ? .isButton : [])
         .accessibilityIdentifier("settings-row-\(row.id)")
     }
 }

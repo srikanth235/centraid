@@ -3375,12 +3375,6 @@ impl RoomScreen for NotesTrash {
                     .build();
             }
         };
-        let count = answer.rows.len() as u64;
-        let heading = if count == 0 {
-            shared::trash_title(EN)
-        } else {
-            shared::trash_count(EN, count)
-        };
         let mut content = Vec::new();
         if answer.rows.is_empty() {
             content.push(blocks::empty(
@@ -3399,7 +3393,7 @@ impl RoomScreen for NotesTrash {
                     } else {
                         row.title.clone()
                     };
-                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
+                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -3417,12 +3411,8 @@ impl RoomScreen for NotesTrash {
                 "Trash",
                 Handler::Open("notes/trash/empty".to_owned()),
             );
-            let mut trash = blocks::trash(
-                &heading,
-                blocks::glyph("FileText", "notes"),
-                rows,
-                Some(empty_btn),
-            );
+            let mut trash =
+                blocks::trash(blocks::glyph("FileText", "notes"), rows, Some(empty_btn));
             if answer.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel

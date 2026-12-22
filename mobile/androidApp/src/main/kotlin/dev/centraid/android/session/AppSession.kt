@@ -188,6 +188,16 @@ internal object AppSession {
      */
     val damaged: StateFlow<Boolean> = damagedFlag.asStateFlow()
 
+    private val unopenedFlag = MutableStateFlow(false)
+
+    /** The core did not open for any reason but damage: composition says so and offers to try again. */
+    val unopened: StateFlow<Boolean> = unopenedFlag.asStateFlow()
+
+    fun retryOpen() {
+        unopenedFlag.value = false
+        reopenCount.value += 1
+    }
+
     private val reopenCount = MutableStateFlow(0)
 
     /** Bumped by [reopenForRestore]; the activity opens again each time it moves. */
@@ -375,10 +385,12 @@ internal object AppSession {
             is CoreOutcome.Failed -> {
                 Log.w("Centraid", "the core did not open: ${opened.failure}")
                 damagedFlag.value = opened.failure is CoreFailure.VaultDamaged
+                unopenedFlag.value = opened.failure !is CoreFailure.VaultDamaged
                 return null
             }
         }
         damagedFlag.value = false
+        unopenedFlag.value = false
         if (restoring) restoreAskedFlag.value = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         core.startReader()

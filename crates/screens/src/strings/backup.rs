@@ -17,7 +17,7 @@ catalog! {
     plain backup_ago_minute = ("1 minute ago", "1 minute ago");
     plain backup_ago_minutes = ("{n} minutes ago", "{n} minutes ago");
     plain backup_ago_now = ("just now", "just now");
-    plain backup_classes_heading = ("In this backup", "In this backup");
+    plain backup_classes_heading = ("What’s backed up", "What’s backed up");
     counted backup_photos_wifi = ("{count} photo waiting for Wi-Fi", "{count} photos waiting for Wi-Fi");
     counted backup_photos_charger = ("{count} photo waiting for a charger", "{count} photos waiting for a charger");
     counted backup_photos_gateway = ("{count} photo waiting for your backup device", "{count} photos waiting for your backup device");
@@ -52,7 +52,6 @@ catalog! {
     plain backup_key_summary_phone = ("Only on this phone", "Only on this phone");
     plain backup_key_summary_saved = ("Saved elsewhere", "Saved elsewhere");
     plain backup_key_summary_synced = ("Saved in {place}", "Saved in {place}");
-    plain backup_last_good = ("Last good backup {when}", "Last good backup {when}");
     plain backup_unreachable = ("{name} hasn’t answered. Check it’s awake and on the same network as this phone.", "{name} hasn’t answered. Check it’s awake and on the same network as this phone.");
     plain backup_travel_heading = ("Wi-Fi and cellular", "Wi-Fi and cellular");
     plain backup_recovery_heading = ("Recovery", "Recovery");
@@ -82,6 +81,10 @@ catalog! {
     plain backup_detail_damaged = ("The backups already on your backup devices are untouched.", "The backups already on your backup devices are untouched.");
     plain key_missing_title = ("Vault locked", "Vault locked");
     plain key_missing_line = ("This phone can’t find the key for your vault. Restore a separate copy from your backup.", "This phone can’t find the key for your vault. Restore a separate copy from your backup.");
+    plain vault_setting_up_title = ("Setting up your vault", "Setting up your vault");
+    plain vault_opening_title = ("Opening your vault", "Opening your vault");
+    plain vault_lives_here = ("It lives on this phone.", "It lives on this phone.");
+    plain vault_still_working = ("Still working. Keep Centraid open.", "Still working. Keep Centraid open.");
     plain storage_unavailable_title = ("Vault unavailable", "Vault unavailable");
     plain partial_damage_line = ("A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.", "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.");
     plain partial_unavailable_line = ("A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.", "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.");

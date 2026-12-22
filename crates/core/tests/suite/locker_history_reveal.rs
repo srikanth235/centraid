@@ -171,7 +171,7 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
 
     let preview = sample
         .handle
-        .locker_earlier_preview(ITEM, seq)
+        .locker_earlier_preview(ITEM, seq, None)
         .expect("Core returns safe historical metadata");
     assert_eq!(preview.title, "History mailbox");
     let preview_password = preview
@@ -243,7 +243,12 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
             .locker_reveal_earlier_field(ITEM, seq, FIELD)
             .is_err()
     );
-    assert!(sample.handle.locker_earlier_preview(ITEM, seq).is_err());
+    assert!(
+        sample
+            .handle
+            .locker_earlier_preview(ITEM, seq, None)
+            .is_err()
+    );
     sample
         .handle
         .locker_unlock()
@@ -380,7 +385,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     let seq = earlier_seq_with_fields(&sample, ITEM, &[(CUSTOM, &custom_ciphertext)]);
     let preview = sample
         .handle
-        .locker_earlier_preview(ITEM, seq)
+        .locker_earlier_preview(ITEM, seq, None)
         .expect("passkey preview exposes only safe metadata");
     assert_eq!(preview.passkeys.len(), 1);
     assert_eq!(preview.passkeys[0].rp_id, "example.test");
@@ -404,7 +409,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     );
     let preview = sample
         .handle
-        .locker_earlier_preview(ITEM, seq)
+        .locker_earlier_preview(ITEM, seq, None)
         .expect("historical passkey version remains safe to preview");
     assert!(!format!("{preview:?}").contains(custom_secret));
     assert!(!format!("{preview:?}").contains("PRIVATE-KEY-MUST-NEVER-REVEAL-HERE"));

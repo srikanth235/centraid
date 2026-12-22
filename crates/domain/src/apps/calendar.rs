@@ -313,6 +313,21 @@ pub const TRASHED_CALENDAR_EVENTS: Read<i64> = read(
     |row| row.get("count"),
 );
 
+/// Whether an imported file's event was already taken in, by its retry key.
+pub const ICS_SEEN: Read<i64> = read(
+    ReadDecl {
+        name: "calendar.ics_seen",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM action_key WHERE key = :key",
+        params: &[param("key", ParamTy::Text)],
+        reads: &["action_key"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
 pub const EVENT_START: Read<String> = read(
     ReadDecl {
         name: "calendar.event_start",
@@ -698,6 +713,7 @@ pub const READS: &[ReadDecl] = &[
     EVENT_START.decl,
     TRASH.decl,
     TRASHED_CALENDAR_EVENTS.decl,
+    ICS_SEEN.decl,
     TODAY_SHORT.decl,
     TODAY_LONG.decl,
     RANGE_SHORT.decl,

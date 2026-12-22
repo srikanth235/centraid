@@ -3,7 +3,7 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::room_support::{
-    change_option, change_text, command, first, open, phone, reader, tap, text,
+    change_flag, change_option, change_text, command, first, open, phone, reader, tap, text,
 };
 
 #[test]
@@ -44,7 +44,8 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
                 .text("account_id", "")
                 .text("category_id", "")
                 .int("pending_only", 0)
-                .int("uncategorized_only", 0),
+                .int("uncategorized_only", 0)
+                .int("transfers_only", 0),
         )
         .expect("daily transaction read")
         .rows;
@@ -132,6 +133,7 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
         }
         if route == "money/new" {
             change_option(&handle, id, "field/account/choice", account);
+            change_flag(&handle, id, "field/more", true);
             tap(&handle, id, "repeat/splits/add");
             change_text(&handle, id, "field/amount", "20");
         }
@@ -179,6 +181,7 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
         "cash",
     );
     let id = open(&handle, "money/new", false).instance;
+    change_flag(&handle, id, "field/more", true);
     tap(&handle, id, "repeat/splits/add");
     tap(&handle, id, "repeat/splits/add");
     change_text(&handle, id, "field/split_amt_1", "1x2");

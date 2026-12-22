@@ -447,7 +447,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
     let device = problem_device(reading)?;
     let name = device_name(locale, device);
     Some(match device.footing() {
-        Footing::RolledBack => words_home::device_older_reason(locale),
+        Footing::RolledBack => fill(&words_home::device_older_reason(locale), &[("name", &name)]),
         Footing::Paused => fill(
             &words_home::device_paused_reason(locale),
             &[("name", &name)],
@@ -456,7 +456,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &words_home::device_too_old_reason(locale),
             &[("name", &name)],
         ),
-        Footing::Moved => words_home::device_moved_reason(locale),
+        Footing::Moved => fill(&words_home::device_moved_reason(locale), &[("name", &name)]),
         Footing::Full => fill(&words_home::device_full_reason(locale), &[("name", &name)]),
         Footing::TooLarge => fill(
             &words_home::device_too_large_reason(locale),
@@ -489,7 +489,7 @@ fn same_day(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> bool {
 }
 
 /// "Friday" within the week, else "Friday 30 October".
-fn since(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> String {
+pub(super) fn since(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> String {
     let day = super::stale::since_day(locale, zone, at_ms);
     if now_ms - at_ms < 6 * DAY_MS {
         day.split(' ').next().unwrap_or_default().to_owned()

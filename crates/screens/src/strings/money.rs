@@ -13,8 +13,6 @@ catalog! {
     plain overview_in = ("In", "In");
     plain overview_out = ("Out", "Out");
     plain overview_net = ("Net", "Net");
-    plain need_category = ("Need a category\u{a0}·\u{a0}{amount}", "Need a category\u{a0}·\u{a0}{amount}");
-    plain need_category_review = ("Review", "Review");
     plain no_category_chip = ("No category", "No category");
     plain transfer_meta = ("Transfer · not counted as spending", "Transfer · not counted as spending");
     plain month_choice = ("Month", "Month");
@@ -25,28 +23,22 @@ catalog! {
     plain txn_not_found = ("This transaction isn’t here.", "This transaction isn’t here.");
 
     plain more_accounts = ("Accounts", "Accounts");
-    plain more_budgets = ("Budgets", "Budgets");
+    plain more_categories_rules = ("Categories and rules", "Categories and rules");
+    plain more_categories_rules_meta = ("How payments are filed", "How payments are filed");
+    plain more_plans = ("Budgets and recurring", "Budgets and recurring");
+    plain more_plans_meta = ("Monthly plans and repeats", "Monthly plans and repeats");
+    plain more_import_export = ("Import and export", "Import and export");
+    plain more_import_export_meta = ("Statements in, spreadsheet out", "Statements in, spreadsheet out");
     plain more_rules = ("Rules", "Rules");
     plain more_categories = ("Categories", "Categories");
-    plain more_transfers = ("Transfers", "Transfers");
-    plain more_dismissals = ("Match dismissals", "Match dismissals");
-    plain more_recurring = ("Recurring", "Recurring");
-    plain more_match_lines = ("Match lines", "Match lines");
     plain more_import_csv = ("Import statement", "Import statement");
     plain more_accounts_meta = ("Balances and statement checks", "Balances and statement checks");
     plain more_categories_meta = ("Groups and categories", "Groups and categories");
-    plain more_rules_meta = ("Name and file rows", "Name and file rows");
-    plain more_budgets_meta = ("Monthly plans by category", "Monthly plans by category");
-    plain more_recurring_meta = ("Bills and income that repeat", "Bills and income that repeat");
-    plain more_transfers_meta = ("Moves between your accounts", "Moves between your accounts");
-    plain more_add_txn_meta = ("Enter one by hand", "Enter one by hand");
-    plain more_match_lines_meta = ("Pair statement lines with entries", "Pair statement lines with entries");
-    plain more_dismissals_meta = ("Pairs you turned down", "Pairs you turned down");
+    plain more_rules_meta = ("Name and file payments", "Name and file payments");
     plain more_import_meta = ("CSV, OFX or QFX", "CSV, OFX or QFX");
     plain more_export_meta = ("Transactions as a spreadsheet", "Transactions as a spreadsheet");
     plain more_export = ("Export", "Export");
 
-    plain recurring_title = ("Recurring", "Recurring");
     plain recurring_basis = ("Patterns from statement lines in the last 90 days.", "Patterns from statement lines in the last 90 days.");
     plain recurring_empty_title = ("No recurring patterns found", "No recurring patterns found");
     plain recurring_empty_body = ("No repeating statement charges were found in the last 90 days.", "No repeating statement charges were found in the last 90 days.");
@@ -55,26 +47,8 @@ catalog! {
     counted recurring_payments = ("1 payment", "{n} payments");
     plain recurring_meta = ("{cadence} · {payments} · {account}", "{cadence} · {payments} · {account}");
 
-    plain match_accounts_title = ("Choose an account", "Choose an account");
-    plain match_accounts_empty_title = ("No accounts", "No accounts");
-    plain match_accounts_empty_body = ("Add an account before reviewing transaction matches.", "Add an account before reviewing transaction matches.");
-    plain match_title = ("Match lines", "Match lines");
-    plain match_empty_title = ("No possible matches", "No possible matches");
-    plain match_empty_body = ("No hand entries match statement lines in this account.", "No hand entries match statement lines in this account.");
-    plain match_hand_meta = ("Hand entered · {day}", "Hand entered · {day}");
-    plain match_candidates_title = ("Possible matches", "Possible matches");
-    plain match_candidates_empty_title = ("No possible matches", "No possible matches");
-    plain match_candidates_empty_body = ("These possible matches are no longer available.", "These possible matches are no longer available.");
-    plain match_statement_meta = ("Statement line · {day}", "Statement line · {day}");
-    plain match_review_title = ("Review match", "Review match");
-    plain match_review_body = ("The statement line will replace the hand entry after you confirm.", "The statement line will replace the hand entry after you confirm.");
-    plain match_confirm = ("Confirm match", "Confirm match");
-    plain match_dismiss = ("Dismiss pair", "Dismiss pair");
-    plain match_confirmed = ("Transaction matched", "Transaction matched");
-    plain match_dismissed = ("Match dismissed", "Match dismissed");
-    plain page_previous = ("Previous page", "Previous page");
-    plain page_next = ("Next page", "Next page");
-    plain match_stale = ("This possible match is no longer available.", "This possible match is no longer available.");
+    plain match_confirmed = ("Kept the statement line", "Kept the statement line");
+    plain match_dismissed = ("Marked different", "Marked different");
 
     plain filter_section_account = ("Account", "Account");
     plain filter_section_category = ("Category", "Category");
@@ -111,11 +85,7 @@ catalog! {
     plain menu_unarchive = ("Unarchive", "Unarchive");
     plain menu_currency = ("Change currency", "Change currency");
     plain menu_checkpoint = ("Record checkpoint", "Record checkpoint");
-    plain menu_rename = ("Rename", "Rename");
-    plain set_category = ("Set a category", "Set a category");
-    plain set_with = ("Set who it was with", "Set who it was with");
     plain category_sheet_title = ("Category", "Category");
-    plain txn_renamed = ("Renamed", "Renamed");
     plain category_set = ("Category set", "Category set");
     plain money_out = ("Money out", "Money out");
     plain money_in = ("Money in", "Money in");
@@ -137,6 +107,12 @@ catalog! {
     plain field_account = ("Account", "Account");
     plain field_date = ("Date", "Date");
     plain field_title = ("Title", "Title");
+    plain field_payee = ("Payee", "Payee");
+    plain field_payee_hint = ("Who was paid", "Who was paid");
+    plain field_more_details = ("More details", "More details");
+    plain field_none = ("None", "None");
+    plain value_date_same = ("Same as date", "Same as date");
+    plain import_instead = ("Import a statement instead", "Import a statement instead");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
     plain field_memo_hint = ("Add a note", "Add a note");
@@ -149,8 +125,7 @@ catalog! {
     plain field_amount_invalid = ("Enter a valid amount with correctly grouped digits.", "Enter a valid amount with correctly grouped digits.");
     plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
     plain field_account_required = ("Choose an account", "Choose an account");
-    plain transaction_account_setup = ("Add an account", "Add an account");
-    plain transaction_account_required = ("An account is required to save a transaction", "An account is required to save a transaction");
+    plain add_account_row = ("Add an account", "Add an account");
     plain field_splits_mismatch = ("Split parts must sum to the amount.", "Split parts must sum to the amount.");
 
     plain repeat_splits = ("Splits", "Splits");
@@ -163,7 +138,7 @@ catalog! {
     plain says_take = ("Use statement", "Use statement");
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
-    plain footer_versions = ("Earlier versions", "Earlier versions");
+    plain footer_versions = ("History", "History");
     plain origin_csv = ("Imported from CSV", "Imported from CSV");
     plain origin_csv_file = ("Imported from {file}", "Imported from {file}");
     plain origin_statement = ("From statement", "From statement");
@@ -257,20 +232,15 @@ catalog! {
     plain csv_bad_rows = ("Could not read date or amount with this layout.", "Could not read date or amount with this layout.");
     plain csv_no_rows = ("Paste or choose a CSV file with a header row.", "Paste or choose a CSV file with a header row.");
     counted csv_imported = ("1 transaction imported", "{n} transactions imported");
-    plain csv_import_no_changes = ("No transactions changed", "No transactions changed");
-    plain csv_import_up_to_date = ("This statement is already up to date.", "This statement is already up to date.");
-    plain csv_rows_in = ("Your rows are in.", "Your rows are in.");
     plain csv_done = ("Done", "Done");
+    counted csv_done_added = ("1 row added to {account}.", "{n} rows added to {account}.");
+    counted csv_done_updated = ("1 row updated in {account}.", "{n} rows updated in {account}.");
+    plain csv_done_duplicate = ("No new rows. Everything in {file} is already in {account}.", "No new rows. Everything in {file} is already in {account}.");
+    plain csv_done_unchanged = ("Nothing changed. {account} is already up to date.", "Nothing changed. {account} is already up to date.");
+    plain csv_undo_import = ("Undo import", "Undo import");
+    plain csv_undone = ("Import undone", "Import undone");
+    plain csv_undo_gone = ("This import can no longer be undone.", "This import can no longer be undone.");
     counted csv_imported_rows = ("Imported 1 row", "Imported {n} rows");
-    counted csv_new_rows = ("1 new row", "{n} new rows");
-    plain csv_added = ("Added", "Added");
-    plain csv_matched = ("Matched", "Matched");
-    plain csv_updated = ("Updated", "Updated");
-    plain csv_unchanged = ("Unchanged", "Unchanged");
-    plain csv_import_summary = (
-        "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged",
-        "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged"
-    );
 
     plain accounts_title = ("Accounts", "Accounts");
     plain accounts_on_budget = ("On budget", "On budget");
@@ -315,7 +285,6 @@ catalog! {
     plain trash_account_title = ("Move {name} to trash?", "Move {name} to trash?");
     counted trash_account_body = ("{name} and its 1 transaction move to trash. Restoring brings both back.", "{name} and its {n} transactions move to trash. Restoring brings all back.");
 
-    plain budgets_title = ("Budgets", "Budgets");
     plain budgets_empty_title = ("No budgets for {month}", "No budgets for {month}");
     plain budgets_empty_body = ("Set a monthly amount for a category below.", "Set a monthly amount for a category below.");
     plain budget_saved = ("Budget saved", "Budget saved");
@@ -369,33 +338,45 @@ catalog! {
     plain category_merge_confirm_body = ("Transactions, budgets and rules move to {into}. {from} is removed.", "Transactions, budgets and rules move to {into}. {from} is removed.");
     plain category_merge_done = ("Categories merged", "Categories merged");
     plain category_merge_budget_scope = ("Monthly budgets · {currency}", "Monthly budgets · {currency}");
-    plain category_merge_budget_title = ("Choose budget changes", "Choose budget changes");
-    plain category_merge_explain = ("{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.", "{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.");
-    plain category_merge_source = ("{name} · source", "{name} · source");
-    plain category_merge_destination = ("{name} · destination", "{name} · destination");
     plain category_merge_budget_choice = ("For {month}", "For {month}");
-    plain category_merge_keep_source = ("Keep source · {amount}", "Keep source · {amount}");
-    plain category_merge_keep_destination = ("Keep destination · {amount}", "Keep destination · {amount}");
     plain category_merge_combine = ("Combine as {amount}", "Combine as {amount}");
     plain category_merge_carry_choice = ("Carry forward", "Carry forward");
     plain category_merge_carry_off = ("Off", "Off");
     plain category_merge_carry_on = ("On", "On");
+    plain category_merge_budget_title = ("Merge {from} into {into}", "Merge {from} into {into}");
+    plain category_merge_explain = ("Both have monthly budgets. Choose for each month, even when the amounts match.", "Both have monthly budgets. Choose for each month, even when the amounts match.");
+    plain category_merge_keep = ("Keep {name} {amount}", "Keep {name} {amount}");
+    plain category_merge_carry_sentence = ("If you combine, carry unused money? {does} does, {not} doesn’t.", "If you combine, carry unused money? {does} does, {not} doesn’t.");
+    plain category_merge_button = ("Merge categories", "Merge categories");
+    plain category_merge_unresolved_note = ("This merge cannot be undone. No budgets change until every month is chosen.", "This merge cannot be undone. No budgets change until every month is chosen.");
     plain category_merge_unresolved = ("Resolve all choices to continue", "Resolve all choices to continue");
-    plain category_merge_budget_chip = ("Monthly budget", "Monthly budget");
-    plain category_merge_carry_sentence = ("If you combine, choose carry forward: source is {source} · destination is {destination}", "If you combine, choose carry forward: source is {source} · destination is {destination}");
-    plain category_merge_state_on = ("on", "on");
-    plain category_merge_state_off = ("off", "off");
-    plain category_merge_unresolved_note = ("No budgets change until every month is resolved.", "No budgets change until every month is resolved.");
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 
-    plain transfers_title = ("Transfers", "Transfers");
-    plain transfers_empty_title = ("No transfers yet", "No transfers yet");
-    plain transfers_empty_body = ("Link two opposite lines across accounts as a transfer.", "Link two opposite lines across accounts as a transfer.");
 
-    plain dismissals_title = ("Match dismissals", "Match dismissals");
     plain dismissals_empty_title = ("No dismissed matches", "No dismissed matches");
     plain dismissals_empty_body = ("Dismissed statement matches appear here.", "Dismissed statement matches appear here.");
 
+    plain dismissals_title = ("Marked different", "Marked different");
+    plain dismissals_put_back = ("Put back", "Put back");
+    plain dismissals_returned = ("Back in To review", "Back in To review");
+    plain plans_budgets = ("Budgets", "Budgets");
+    plain plans_recurring = ("Recurring", "Recurring");
+    plain review_title = ("To review", "To review");
+    plain review_banner = ("{n} to review", "{n} to review");
+    plain review_banner_key = ("Review", "Review");
+    plain review_need_category = ("Need a category", "Need a category");
+    plain review_choose_category = ("Choose category", "Choose category");
+    plain review_same_payment = ("Same payment?", "Same payment?");
+    plain review_same_note = ("Same keeps the statement line in place of your entry.", "Same keeps the statement line in place of your entry.");
+    plain review_same = ("Same", "Same");
+    plain review_same_title = ("Same payment?", "Same payment?");
+    plain review_same_body = ("The statement line replaces your entry. This cannot be undone.", "The statement line replaces your entry. This cannot be undone.");
+    plain review_different = ("Different", "Different");
+    plain review_different_row = ("Marked different · {n}", "Marked different · {n}");
+    plain review_entered = ("Entered by hand · {day} · {account}", "Entered by hand · {day} · {account}");
+    plain review_statement = ("Statement line · {day}", "Statement line · {day}");
+    plain review_empty_title = ("Nothing to review", "Nothing to review");
+    plain filter_transfers = ("Transfers", "Transfers");
     plain discard_title = ("Discard changes?", "Discard changes?");
     plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
     plain discard_confirm = ("Discard", "Discard");

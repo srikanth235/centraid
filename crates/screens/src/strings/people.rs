@@ -86,7 +86,6 @@ catalog! {
     plain menu_remove_member = ("Remove from list", "Remove from list");
     plain menu_delete_list = ("Move to trash", "Move to trash");
 
-    plain here_catch_up = ("Log a touch", "Log a touch");
     plain here_note = ("New note", "New note");
     plain here_event = ("New event", "New event");
 
@@ -114,7 +113,7 @@ catalog! {
     plain shared = ("Ready to share", "Ready to share");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_versions = ("Earlier versions", "Earlier versions");
+    plain footer_versions = ("History", "History");
 
     plain field_name = ("Name", "Name");
     plain field_full_name = ("Full name", "Full name");

@@ -174,13 +174,13 @@ fn known_csv_rows_stay_actionable_update_matches_and_keep_the_saved_layout() {
         repeated_text.contains("Remember this CSV layout"),
         "the layout option stays available on a repeat: {repeated_text}"
     );
-    assert!(import(&handle, &repeated).contains("1 unchanged"));
+    assert!(import(&handle, &repeated).contains("Everything in"));
 
     let changed = csv_preview(&handle, &csv("008", ""));
     let changed_text = rendered(&changed);
     assert_eq!(explicit_save(&changed).save_label, "Check for changes");
     assert!(explicit_save(&changed).save_enabled, "{changed_text}");
-    assert!(import(&handle, &changed).contains("1 updated"));
+    assert!(import(&handle, &changed).contains("1 row updated in"));
 
     let transactions = read(
         &handle,
@@ -243,10 +243,7 @@ fn mixed_csv_preview_counts_new_rows_and_explains_existing_matches() {
         "{text}"
     );
     let receipt = import(&handle, &mixed);
-    assert!(
-        receipt.contains("1 added") && receipt.contains("1 updated"),
-        "{receipt}"
-    );
+    assert!(receipt.contains("1 row added to"), "{receipt}");
 
     let transactions = read(
         &handle,
@@ -286,7 +283,7 @@ fn known_ofx_rows_remain_actionable_for_a_changed_checkpoint() {
         foot_note(&repeated).contains("No new rows. Existing matches will be checked for changes."),
         "{text}"
     );
-    assert!(import(&handle, &repeated).contains("1 updated"));
+    assert!(import(&handle, &repeated).contains("1 row updated in"));
 
     let checkpoints = read(
         &handle,
@@ -444,14 +441,6 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
     assert!(!explicit_save(&unknown).save_enabled, "{text}");
 }
 
-fn foot_caption(shown: &wire::RoomShown) -> String {
-    shown
-        .room
-        .as_ref()
-        .map(|room| room.foot_caption.clone())
-        .unwrap_or_default()
-}
-
 fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wire::RoomShown {
     let save = explicit_save(preview);
     last(send_all(
@@ -462,19 +451,30 @@ fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wi
 }
 
 #[test]
-fn an_import_that_added_rows_pins_done_with_the_count() {
+fn an_import_says_one_sentence_and_undo_takes_the_rows_back() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-csv-done");
-    account(&handle, None);
+    let account_id = account(&handle, None);
     let done = after_import(&handle, &csv_preview(&handle, &csv("004", "")));
     let text = rendered(&done);
-    assert!(text.contains("Your rows are in."), "{text}");
-    assert_eq!(explicit_save(&done).save_label, "Done");
-    assert_eq!(foot_caption(&done), "Imported 1 row");
+    assert!(text.contains("1 row added to"), "{text}");
+    assert!(
+        text.contains("#csv/done") && text.contains("#csv/undo"),
+        "{text}"
+    );
+    last(send_all(&handle, done.instance, tap("csv/undo")));
+    assert!(
+        read(
+            &handle,
+            &money_reads::TXN_BY_ACCOUNT,
+            &Args::new().text("account", &account_id),
+        )
+        .is_empty()
+    );
 }
 
 #[test]
-fn the_same_file_twice_says_no_new_rows_and_then_no_changes() {
+fn the_same_file_twice_says_no_new_rows_and_offers_no_undo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-csv-twice");
     account(&handle, None);
@@ -488,13 +488,8 @@ fn the_same_file_twice_says_no_new_rows_and_then_no_changes() {
 
     let unchanged = after_import(&handle, &again);
     let text = rendered(&unchanged);
-    assert!(text.contains("No transactions changed"), "{text}");
-    assert!(
-        text.contains("0 added, 0 matched, 0 updated, 1 unchanged"),
-        "{text}"
-    );
-    assert_eq!(explicit_save(&unchanged).save_label, "Done");
-    assert_eq!(foot_caption(&unchanged), "");
+    assert!(text.contains("No new rows. Everything in"), "{text}");
+    assert!(!text.contains("#csv/undo"), "{text}");
 }
 
 #[test]

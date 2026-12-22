@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,6 +117,20 @@ internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     }
 }
 
+/**
+ * Each field's typing, held by the room. A field scrolled away and back is composed anew, and one rebuilt
+ * from the room it last drew would take an older value and count its edits from before the ones in flight.
+ */
+internal class RoomTyping {
+    private val fields = mutableMapOf<String, RoomTextState>()
+
+    fun field(selectorId: String, value: String, acceptedSeq: Long): RoomTextState =
+        fields.getOrPut(selectorId) { RoomTextState(value, acceptedSeq) }
+            .also { it.onRustUpdate(value, acceptedSeq) }
+}
+
+internal val LocalRoomTyping = compositionLocalOf<RoomTyping?> { null }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomTextField(
@@ -126,9 +141,12 @@ internal fun RoomTextField(
     modifier: Modifier = Modifier,
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
-    val controller = remember(field.selector_id) { RoomTextState(text.value_, text.accepted_seq) }
+    val typing = LocalRoomTyping.current
+    val controller = remember(field.selector_id) {
+        typing?.field(field.selector_id, text.value_, text.accepted_seq) ?: RoomTextState(text.value_, text.accepted_seq)
+    }
     var fieldValue by remember(field.selector_id) {
-        mutableStateOf(TextFieldValue(text = text.value_, selection = TextRange(text.value_.length)))
+        mutableStateOf(TextFieldValue(text = controller.value, selection = TextRange(controller.value.length)))
     }
     LaunchedEffect(text.value_, text.accepted_seq) {
         if (controller.onRustUpdate(text.value_, text.accepted_seq)) {

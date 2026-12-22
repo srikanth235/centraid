@@ -7,6 +7,7 @@
 //! | [`home`] | the screen `backup.home`: the line, the gateways, the controls, the key |
 //! | [`check`] | the page `backup.check`, "Check my backup": each device's backup opened in a spare copy |
 //! | [`classes`] | "In this backup": one row per class (records, photo previews, photos and files) |
+//! | [`card`] | the page's one status card: a title, one sentence, at most one button |
 //! | [`line`] | the one honest line Home draws too: never more than a gateway acknowledged |
 //! | [`reading`] | the ledger's reading, and the `backup-status` query behind it |
 //! | [`states`] | what a device says about itself when it is not just behind, a check's stated rate, the restore ask |
@@ -28,6 +29,7 @@ use crate::Registry;
 use crate::custody::secrets::VaultSecrets;
 
 pub mod alerts;
+pub mod card;
 pub mod check;
 pub mod claim;
 pub mod classes;
@@ -75,6 +77,8 @@ pub mod routes {
             screen: HOME.to_owned(),
             args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
                 gateway_id: String::new(),
+                options: false,
+                guide: false,
             })),
         }
     }
@@ -87,6 +91,36 @@ pub mod routes {
             screen: HOME.to_owned(),
             args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
                 gateway_id: gateway_id.to_owned(),
+                options: false,
+                guide: false,
+            })),
+        }
+    }
+
+    /// Backup options: the Wi-Fi rule, videos and key storage.
+    #[must_use]
+    pub fn options() -> wire::Route {
+        wire::Route {
+            sheet: false,
+            screen: HOME.to_owned(),
+            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
+                gateway_id: String::new(),
+                options: true,
+                guide: false,
+            })),
+        }
+    }
+
+    /// The computer setup guide, before pairing.
+    #[must_use]
+    pub fn setup_guide() -> wire::Route {
+        wire::Route {
+            sheet: false,
+            screen: HOME.to_owned(),
+            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
+                gateway_id: String::new(),
+                options: false,
+                guide: true,
             })),
         }
     }

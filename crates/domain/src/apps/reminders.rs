@@ -208,22 +208,6 @@ pub const LIST_OPEN_COUNT: Read<i64> = read(
     |row| row.get("count"),
 );
 
-pub const TRASH_COUNT: Read<i64> = read(
-    ReadDecl {
-        name: "reminders.trash_count",
-        shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM entity \
-              WHERE deleted_at IS NOT NULL AND trashed_by IS NULL \
-                AND kind IN ('task', 'task_list')",
-        params: &[],
-        reads: &["entity"],
-        across: &[],
-        bound: 1,
-        cursor: &[],
-    },
-    |row| row.get("count"),
-);
-
 impl TaskListRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -708,7 +692,6 @@ pub const READS: &[ReadDecl] = &[
     INBOX.decl,
     SMART_COUNTS.decl,
     LIST_OPEN_COUNT.decl,
-    TRASH_COUNT.decl,
     COMPLETED.decl,
     STARRED.decl,
     IN_LIST.decl,

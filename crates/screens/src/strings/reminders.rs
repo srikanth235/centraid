@@ -29,7 +29,7 @@ catalog! {
     counted alert_minutes_before = ("{n} min before", "{n} min before");
     plain section_series = ("Series", "Series");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
-    plain earlier_versions_label = ("Earlier versions", "Earlier versions");
+    plain earlier_versions_label = ("History", "History");
     plain search_placeholder = ("Search reminders", "Search reminders");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No reminder matches “{term}”.", "No reminder matches “{term}”.");
@@ -86,7 +86,6 @@ catalog! {
     plain field_list_name = ("Name", "Name");
     plain field_list_name_hint = ("List name", "List name");
     plain priority_none = ("None", "None");
-    plain version_no_priority = ("No priority", "No priority");
     plain date_none = ("None", "None");
     plain priority_low = ("Low", "Low");
     plain priority_medium = ("Medium", "Medium");
@@ -105,6 +104,7 @@ catalog! {
     plain action_star = ("Star", "Star");
     plain action_unstar = ("Unstar", "Unstar");
     plain action_snooze = ("Snooze", "Snooze");
+    plain task_shared = ("Ready to share", "Ready to share");
     plain status_task_created = ("Reminder added", "Reminder added");
     plain status_task_saved = ("Reminder saved", "Reminder saved");
     plain status_list_created = ("List added", "List added");
@@ -126,7 +126,6 @@ catalog! {
     plain chip_starred = ("Starred", "Starred");
     plain origin_labeled = ("From {label}", "From {label}");
     plain status_open = ("Open", "Open");
-    plain status_done = ("Completed", "Completed");
     plain status_cancelled = ("Canceled", "Canceled");
     counted completed_count = ("1 completed", "{n} completed");
     counted done_count = ("1 done", "{n} done");
@@ -190,15 +189,9 @@ catalog! {
     plain alert_none = ("None", "None");
     plain alert_1_hour = ("1 hour before", "1 hour before");
     plain alert_1_day = ("1 day before", "1 day before");
-    plain section_date_time = ("Date & time", "Date & time");
-    plain section_organisation = ("Organization", "Organization");
     plain row_tags = ("Tags", "Tags");
     plain section_linked = ("Linked in your vault", "Linked in your vault");
-    plain row_date = ("Date", "Date");
-    plain row_time = ("Time", "Time");
-    plain row_early = ("Early reminder", "Early reminder");
     plain row_star = ("Star", "Star");
-    plain date_overdue = ("{date} · overdue", "{date} · overdue");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");

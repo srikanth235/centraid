@@ -115,6 +115,7 @@ struct RoomView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var restoredAnchor = ""
+    @State private var typing = RoomTyping()
     @State private var moreMenuPresented = false
     @StateObject private var photoScroll = PhotoScrollState()
     @State private var photoHeaderInset = PhotoGridMath.headerInset
@@ -318,6 +319,7 @@ struct RoomView: View {
         }
         .privacySensitive(room.secure)
         .appAccent(room.hueKey)
+        .environment(\.roomTyping, typing)
         .environment(\.roomPhotoPaths, callbacks.photoPaths)
         .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.photoScroll, photoScroll)
@@ -904,7 +906,9 @@ private struct RoomReadyContent: View {
                 return grid.view != .list
             case .chart(let chart)?:
                 return !chart.bare
-            case .photoGrid?, .noteEditor?, .photoCrop?, .chatThread?:
+            case .photoGrid(let grid)?:
+                return !grid.inPage
+            case .noteEditor?, .photoCrop?, .chatThread?:
                 return true
             default:
                 return false
@@ -979,7 +983,8 @@ private struct RoomReadyContent: View {
         if let head { head }
         if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
         ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-            let anchor = blockAnchor(block)
+            // Two blocks sharing one id make the lazy column rebuild a field under the member's typing.
+            let anchor = blockAnchor(block).isEmpty ? "block-\(index)" : blockAnchor(block)
             if isPinned(block) || (isFacts(block) && index > 0 && isCardedHead(blocks[index - 1])) {
                 EmptyView()
             } else if isCardedHead(block) {
@@ -1252,13 +1257,24 @@ struct RoomTrailingKeys: ToolbarContent {
     @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
-        slot(0)
-        gap(1)
-        slot(1)
-        gap(2)
-        slot(2)
-        gap(3)
-        slot(3)
+        if keys.count > 2, !overMedia {
+            // Three separate items beside a large title do not fit, and the bar folds them into its own "…".
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 10) {
+                    ForEach(keys, id: \.id) { face($0) }
+                }
+                .fixedSize()
+            }
+            .withoutSharedGlass()
+        } else {
+            slot(0)
+            gap(1)
+            slot(1)
+            gap(2)
+            slot(2)
+            gap(3)
+            slot(3)
+        }
     }
 
     @ToolbarContentBuilder

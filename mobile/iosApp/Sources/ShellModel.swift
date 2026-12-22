@@ -56,6 +56,8 @@ final class ShellModel: ObservableObject {
     /// THE VAULT FILE IS DAMAGED (`CENTRAID_VAULT_DAMAGED` at open): no core exists, so the root
     /// draws `VaultDamagedView` in place of bare paper. Set once, at launch.
     @Published private(set) var vaultDamaged = false
+    /// The core did not open for any other reason: the root says so and offers to try again.
+    @Published private(set) var vaultUnopened = false
     /// A restore reopen succeeded and Home has yet to be told to enter the restore entry.
     private var restoreAsked = false
     /// The instance Rust opened for each Rust entry on `path`, by entry token.
@@ -130,6 +132,28 @@ final class ShellModel: ObservableObject {
         }
     }
 
+    func openCore() {
+        let directory = Self.vaultDirectory
+        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        vaultUnopened = false
+        Task.detached(priority: .userInitiated) {
+            do {
+                NotificationStartupTrace.mark(.coreOpenStarted)
+                let core = try Core.open(configuration)
+                NotificationStartupTrace.mark(.coreOpenCompleted)
+                VaultFileProtection.secure(directory: directory)
+                await MainActor.run { ShellModel.shared.attach(core) }
+            } catch Core.Failure.vaultDamaged {
+                NSLog("centraid: the vault is damaged")
+                await MainActor.run { ShellModel.shared.vaultDamaged = true }
+            } catch {
+                NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
+                NSLog("centraid: the core did not open: %@", String(describing: error))
+                await MainActor.run { ShellModel.shared.vaultUnopened = true }
+            }
+        }
+    }
+
     /// THE LINK AND THE CHARGER, reported to the pass scheduler (`PassFacts.swift`).
     private let links = LinkReporter()
     private var enteredBackground: NotificationObservation?
@@ -147,23 +171,8 @@ final class ShellModel: ObservableObject {
         // (`VaultFileProtection` names every one, R-1029-8).
         let directory = Self.vaultDirectory
         VaultFileProtection.secure(directory: directory)
-        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
-        Task.detached(priority: .userInitiated) {
-            do {
-                NotificationStartupTrace.mark(.coreOpenStarted)
-                let core = try Core.open(configuration)
-                NotificationStartupTrace.mark(.coreOpenCompleted)
-                VaultFileProtection.secure(directory: directory)
-                await MainActor.run { ShellModel.shared.attach(core) }
-            } catch Core.Failure.vaultDamaged {
-                NSLog("centraid: the vault is damaged")
-                await MainActor.run { ShellModel.shared.vaultDamaged = true }
-            } catch {
-                NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
-                // The screen stays on its ground; nothing here can word it.
-                NSLog("centraid: the core did not open: %@", String(describing: error))
-            }
-        }
+        LaunchHandoff.shared.hadVault = VaultLoading.hasVault(in: directory)
+        openCore()
         enteredBackground = NotificationObservation(NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
@@ -388,9 +397,14 @@ final class ShellModel: ObservableObject {
         return value
     }
 
+    static func isBackupRoot(_ route: Centraid_Core_V1_Route) -> Bool {
+        guard case .backupHome(let home)? = route.args else { return false }
+        return home == Centraid_Core_V1_BackupHomeRoute()
+    }
+
     /// Push a route Rust built onto the shell's stack (a row's `route`).
     func open(_ route: Centraid_Core_V1_Route) {
-        if case .backupHome(let home)? = route.args, home.gatewayID.isEmpty {
+        if Self.isBackupRoot(route) {
             screens?.selectTab(RustScreens.backupTab)
             return
         }

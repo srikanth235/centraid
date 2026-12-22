@@ -215,24 +215,9 @@ fn settings_has_no_vault_section_and_only_the_download_row_is_pressed() {
             .sections
             .iter()
             .flat_map(|s| &s.rows)
-            .all(|row| {
-                !matches!(row.id.as_str(), "vaults" | "make-vault")
-                    && row.pressable == (row.id == "download-settings")
-            }),
-        "only the download row is pressed rather than pushed"
+            .all(|row| { !matches!(row.id.as_str(), "vaults" | "make-vault") }),
+        "no vault rows"
     );
-    // A row that is not pressed does nothing here.
-    d.send(
-        i,
-        E::Settings(wire::SettingsEvent {
-            kind: Some(wire::settings_event::Kind::RowPressed(
-                wire::settings_event::RowPressed {
-                    id: "backup".into(),
-                },
-            )),
-        }),
-    );
-    assert!(!state(&d, i).finished);
 }
 
 #[test]
@@ -258,72 +243,10 @@ fn the_board_rows_name_the_download_rule_and_offer_no_second_vault() {
             .flat_map(|section| &section.rows)
             .all(|row| row.title != "Make a vault")
     );
-    // Download settings shows the one rule (the default until the store is read) and opens its
-    // own sheet, not the Backup page.
-    let download = &data.sections[0].rows[1];
-    assert_eq!(download.title, "Download settings");
-    assert_eq!(download.value, "Wi-Fi only");
-    assert_eq!(download.tile, "neutral");
-    assert!(download.route.is_none() && download.pressable);
 }
 
 fn sheet_event(d: &mut Driver, i: u64, kind: wire::settings_event::Kind) {
     d.send(i, E::Settings(wire::SettingsEvent { kind: Some(kind) }));
-}
-
-#[test]
-fn download_settings_opens_a_sheet_of_the_one_rule_and_a_pick_keeps_it() {
-    use wire::settings_event::{Kind as S, RowPressed, TransferRuleChosen, TransferRulesClosed};
-    let (mut d, _home, i) = started();
-    answer(&mut d, i, keychain_get, stored(""));
-    assert!(state(&d, i).transfer_sheet.is_none());
-
-    sheet_event(
-        &mut d,
-        i,
-        S::RowPressed(RowPressed {
-            id: "download-settings".into(),
-        }),
-    );
-    let sheet = state(&d, i).transfer_sheet.expect("the sheet is open");
-    assert_eq!(sheet.title, "Downloads");
-    let picked: Vec<&str> = sheet
-        .choices
-        .iter()
-        .filter(|choice| choice.picked)
-        .map(|choice| choice.stored.as_str())
-        .collect();
-    assert_eq!(picked, ["wifi-only"], "the default until the store says");
-    assert_eq!(sheet.choices.len(), 3);
-
-    // CLOSING WRITES NOTHING.
-    sheet_event(&mut d, i, S::TransferRulesClosed(TransferRulesClosed {}));
-    assert!(state(&d, i).transfer_sheet.is_none());
-
-    // A PICK IS ONE WRITE TO THE DEVICE STORE, and the sheet closes behind it.
-    sheet_event(
-        &mut d,
-        i,
-        S::RowPressed(RowPressed {
-            id: "download-settings".into(),
-        }),
-    );
-    let before = d.effects.len();
-    sheet_event(
-        &mut d,
-        i,
-        S::TransferRuleChosen(TransferRuleChosen {
-            stored: "manual".into(),
-        }),
-    );
-    assert!(state(&d, i).transfer_sheet.is_none());
-    assert!(
-        d.effects[before..].iter().any(|request| matches!(
-            request.effect.as_ref().and_then(|e| e.kind.as_ref()),
-            Some(wire::effect::Kind::Secrets(batch)) if batch.ops.iter().any(|op| op.key == "transfer-rule" && op.value == b"manual")
-        )),
-        "the rule is written to the device store"
-    );
 }
 
 #[test]
@@ -502,72 +425,20 @@ fn a_refused_units_write_keeps_the_old_choice() {
     assert!(state(&d, i).status.is_none());
 }
 
-fn rule_write(kind: &wire::effect::Kind) -> bool {
-    matches!(kind, wire::effect::Kind::Secrets(batch) if batch.ops.iter().any(|op| op.key == "transfer-rule"))
-}
-
-fn picked_rule(d: &mut Driver, i: u64) -> String {
-    use wire::settings_event::{Kind as S, RowPressed, TransferRulesClosed};
-    sheet_event(
-        d,
-        i,
-        S::RowPressed(RowPressed {
-            id: "download-settings".into(),
-        }),
-    );
-    let sheet = state(d, i).transfer_sheet.expect("the sheet is open");
-    sheet_event(d, i, S::TransferRulesClosed(TransferRulesClosed {}));
-    sheet
-        .choices
-        .iter()
-        .find(|c| c.picked)
-        .expect("one picked")
-        .stored
-        .clone()
-}
-
 /// NO REFUSED SAVE IN SETTINGS IS SILENT: for every row that writes, a refused write shows that
 /// row's sentence on the status line, and the old value stays selected. The `match` has no
 /// wildcard, so a new writing row in `Row` fails to compile here until it is given its case.
 #[test]
 fn every_writing_row_says_so_when_its_save_is_refused() {
     use centraid_screens::shell::settings::Row;
-    use wire::settings_event::{
-        AppearancePicked, DetailsPicked, Kind as S, RowPressed, TransferRuleChosen, UnitsPicked,
-    };
+    use wire::settings_event::{AppearancePicked, DetailsPicked, Kind as S, UnitsPicked};
     for row in Row::ALL {
         let (mut d, _home, i) = started();
         units_environment(&mut d, "en-US");
         answer(&mut d, i, keychain_get, stored(""));
         let appearance = selected(&data(&d, i));
         let units = units_choices(&data(&d, i));
-        let rule = picked_rule(&mut d, i);
         let sentence = match row {
-            Row::Rule => {
-                sheet_event(
-                    &mut d,
-                    i,
-                    S::RowPressed(RowPressed {
-                        id: "download-settings".into(),
-                    }),
-                );
-                let other = state(&d, i)
-                    .transfer_sheet
-                    .expect("the sheet is open")
-                    .choices
-                    .into_iter()
-                    .find(|c| !c.picked)
-                    .expect("another rule");
-                sheet_event(
-                    &mut d,
-                    i,
-                    S::TransferRuleChosen(TransferRuleChosen {
-                        stored: other.stored,
-                    }),
-                );
-                answer(&mut d, i, rule_write, units_answer(false));
-                "Couldn’t save your download settings. Try again."
-            }
             Row::Units => {
                 sheet_event(
                     &mut d,
@@ -615,7 +486,6 @@ fn every_writing_row_says_so_when_its_save_is_refused() {
         assert!(line.refused && line.action_label.is_empty(), "{row:?}");
         assert_eq!(selected(&data(&d, i)), appearance, "{row:?}: appearance");
         assert_eq!(units_choices(&data(&d, i)), units, "{row:?}: units");
-        assert_eq!(picked_rule(&mut d, i), rule, "{row:?}: rule");
     }
 }
 

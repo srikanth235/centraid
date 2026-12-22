@@ -33,43 +33,31 @@ fn lines_under<'a>(rendered: &'a str, header: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn a_transaction_keeps_its_verbs_in_the_action_bar_and_the_menu_ends_with_trash() {
+fn a_transaction_wears_more_and_edit_with_its_verbs_inside() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-detail-bar");
     let id = seeded_transaction(&handle);
-    let rendered = text(&open(&handle, &format!("money/txn/{id}"), false));
+    let shown = open(&handle, &format!("money/txn/{id}"), false);
+    let rendered = text(&shown);
 
-    let bar = lines_under(&rendered, "action_bar");
-    let ids: Vec<&str> = bar
+    let keys: Vec<String> = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("header")
+        .keys
         .iter()
-        .filter_map(|line| line.split('#').nth(1))
-        .filter_map(|id| id.split_whitespace().next())
+        .map(|key| key.selector_id.clone())
         .collect();
-    assert_eq!(
-        ids,
-        ["bar/share", "bar/star", "bar/category", "bar/trash"],
-        "{rendered}"
-    );
-    assert!(
-        bar.last().is_some_and(|line| line.contains("destructive")),
-        "{rendered}"
-    );
-    assert!(!rendered.contains("actions stacked"), "{rendered}");
+    assert_eq!(keys, ["key/menu", "key/edit"], "{rendered}");
+    assert!(!rendered.contains("action_bar"), "{rendered}");
 
     let menu: Vec<&str> = rendered
         .lines()
-        .filter(|line| line.contains("#menu/"))
+        .filter_map(|line| line.split("#menu/").nth(1))
+        .filter_map(|id| id.split_whitespace().next())
         .collect();
-    assert!(
-        menu.last().is_some_and(|line| line.contains("#menu/trash")),
-        "{rendered}"
-    );
-    for kept in ["#menu/rename", "#menu/with"] {
-        assert!(
-            menu.iter().any(|line| line.contains(kept)),
-            "{kept} is in the menu:\n{rendered}"
-        );
-    }
+    assert_eq!(menu, ["share", "star", "tag", "trash"], "{rendered}");
 }
 
 #[test]

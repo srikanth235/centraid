@@ -242,11 +242,14 @@ impl Fields {
         self.by_name.get_mut(name)
     }
 
-    /// Replaces a field's zeroizing value and sequence state, for a new input identity.
+    /// Replaces a field's value and drops its picks. The sequence carries on: a shell takes a value
+    /// only when it answers its newest edit, so one counted from zero again would never be shown.
     pub fn reset(&mut self, name: &str, initial: impl Into<String>) {
         self.pins.remove(name);
         self.by_name
-            .insert(name.to_owned(), TextField::new(initial));
+            .entry(name.to_owned())
+            .or_default()
+            .set(initial);
     }
 
     #[must_use]
@@ -346,12 +349,14 @@ mod tests {
     }
 
     #[test]
-    fn reset_drops_the_prior_value_and_starts_a_new_input_sequence() {
+    fn reset_replaces_the_value_and_answers_the_newest_edit() {
         let mut fields = Fields::default();
-        fields.change("value", 1, "synthetic-private-value");
+        fields.change("value", 7, "synthetic-private-value");
         fields.reset("value", "");
         assert_eq!(fields.value("value"), Some(""));
-        assert_eq!(fields.change("value", 1, "new value"), Taken::Applied);
+        assert_eq!(fields.get("value").map(TextField::seq), Some(7));
+        assert_eq!(fields.change("value", 7, "late"), Taken::Stale);
+        assert_eq!(fields.change("value", 8, "new value"), Taken::Applied);
         assert_eq!(fields.value("value"), Some("new value"));
     }
 

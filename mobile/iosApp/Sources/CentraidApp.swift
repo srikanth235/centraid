@@ -144,6 +144,9 @@ private struct ShellRoot: View {
         } else if shell.vaultDamaged {
             VaultDamagedView()
                 .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
+        } else if shell.vaultUnopened {
+            VaultDamagedView(issue: .unavailable, proceed: shell.openCore)
+                .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
         } else {
             BarePaper()
         }

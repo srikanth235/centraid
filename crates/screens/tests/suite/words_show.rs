@@ -143,7 +143,7 @@ fn verified_reads_the_store_the_words_show_on_a_secure_screen_and_saved_drops_th
     assert_eq!(state.words[23].word, "art");
     assert_eq!(
         state.body,
-        "Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault."
+        "Write these words down, in order. Anyone with them can open your vault."
     );
     let shown: Vec<(u32, &str, Vec<u32>)> = state
         .groups

@@ -653,6 +653,10 @@ internal class RoomClient internal constructor(
                 }
                 return
             }
+            // Built before the room on screen opened: it must not close it.
+            if (shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD && current != null &&
+                current.instance != shown.instance && shown.revision < current.revision
+            ) return
             if (shown.room?.kind == RoomKind.ROOM_KIND_CHAT) chatBelow[tab] = shown
             val beneath = when {
                 shown.room?.kind == RoomKind.ROOM_KIND_DRAWER && current?.room?.kind != RoomKind.ROOM_KIND_CHAT -> chatBelow[tab]

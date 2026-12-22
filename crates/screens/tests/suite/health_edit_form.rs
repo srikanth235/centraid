@@ -74,6 +74,8 @@ fn editing_a_workout_opens_with_its_stored_values_and_an_untouched_save_changes_
     assert!(detail.contains("Afternoon run"), "{detail}");
     let versions = rendered(&open(&handle, &format!("health/workout/{id}/versions")));
     assert!(versions.contains("back \"Afternoon run\""), "{versions}");
-    assert!(versions.contains("meta=\"5.2 km · 34:00\""), "{versions}");
-    assert!(versions.contains("meta=\"5.3 km · 34:00\""), "{versions}");
+    assert!(
+        versions.contains("Distance changed to 5.2 km"),
+        "{versions}"
+    );
 }

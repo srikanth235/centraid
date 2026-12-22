@@ -14,12 +14,11 @@ use super::reminders;
 use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
 use super::selector::{Act, Handler};
 use crate::kit::civil;
-use crate::strings::{Locale, fill, money as money_words, reminders as words, shared};
+use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
 
-/// The values a version's summary line and preview show, at most.
-const SUMMARY_VALUES: usize = 3;
+const CURRENT: &str = "current";
 
 pub fn page(key: &str, id: &str, parent_title: &str) -> Box<dyn RoomScreen> {
     Box::new(VersionPage {
@@ -34,8 +33,12 @@ pub fn resolve(prefix: &str, rest: &str, parent_title: &str) -> Option<Box<dyn R
     if let Some(id) = rest.strip_suffix("/versions") {
         return Some(page(&format!("{prefix}/{id}/versions"), id, parent_title));
     }
-    let (id, seq) = rest.split_once("/versions/")?;
-    let seq = seq.parse::<i64>().ok()?;
+    let (id, tail) = rest.split_once("/versions/")?;
+    let seq = if tail == CURRENT {
+        None
+    } else {
+        Some(tail.parse::<i64>().ok()?)
+    };
     Some(Box::new(VersionPreview {
         list_key: format!("{prefix}/{id}/versions"),
         id: id.to_owned(),
@@ -49,182 +52,378 @@ struct VersionPage {
     parent_title: String,
 }
 
-/// `Mon 2 November · 08:30`, in the vault's own time zone.
-/// [`when`] for a list: `Today · 07:55`.
-fn listed(door: &dyn Door, instant: &str) -> String {
-    let full = when(door, instant);
-    match full.split_once(" · ") {
-        Some((_, time)) => fill(
-            &shared::version_when(EN),
-            &[
-                ("day", &super::said::day(EN, door, instant)),
-                ("time", time),
-            ],
-        ),
-        None => full,
+/// A wall time with no zone (a floating due), worded as it is.
+fn moment(door: &dyn Door, value: &str, zoned: bool) -> String {
+    let local = if zoned {
+        door.wall_time(value).unwrap_or_else(|| value.to_owned())
+    } else {
+        value.to_owned()
+    };
+    let Some(day) = local.get(..10) else {
+        return value.to_owned();
+    };
+    let time = door.clock_at(&local);
+    let day = civil::short_day(EN, day);
+    if time.is_empty() {
+        day
+    } else {
+        fill(&shared::version_when(EN), &[("day", &day), ("time", &time)])
     }
 }
 
-pub(super) fn when(door: &dyn Door, instant: &str) -> String {
-    let local = door
-        .wall_time(instant)
-        .unwrap_or_else(|| instant.to_owned());
-    let Some(day) = local.get(..10) else {
-        return instant.to_owned();
-    };
-    let time = door.clock_at(&local);
-    if time.is_empty() {
-        return civil::day_month(EN, day);
+/// One thing a version holds, in the member's words.
+#[derive(Clone, PartialEq, Eq)]
+struct Field {
+    key: Key,
+    label: String,
+    value: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Starts,
+    Ends,
+    Due,
+    Reach,
+    Date,
+    Category,
+    Other,
+}
+
+fn field(key: Key, label: String, value: String) -> Option<Field> {
+    (!value.trim().is_empty()).then_some(Field { key, label, value })
+}
+
+fn text_of<'a>(row: &'a Value, column: &str) -> &'a str {
+    row.get(column).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn capitalised(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+        .unwrap_or_default()
+        .replace('_', " ")
+}
+
+fn rows_of<'a>(state: &'a Value, table: &str) -> impl Iterator<Item = &'a Value> {
+    state
+        .get(table)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn fields(b: &mut Build<'_>, key: &str, state: &Value, currency: &str) -> Vec<Field> {
+    let mut out: Vec<Option<Field>> = Vec::new();
+    if let Some(row) = state.get("event") {
+        let zoned = text_of(row, "timing") == "zoned";
+        for (key, column, label) in [
+            (Key::Starts, "starts", shared::history_starts(EN)),
+            (Key::Ends, "ends", shared::history_ends(EN)),
+        ] {
+            let value = text_of(row, column);
+            if !value.is_empty() {
+                out.push(field(key, label, moment(b.door, value, zoned)));
+            }
+        }
+        out.push(field(
+            Key::Other,
+            shared::history_location(EN),
+            text_of(row, "location").to_owned(),
+        ));
+    } else if let Some(row) = state.get("task") {
+        let due = text_of(row, "due");
+        if !due.is_empty() {
+            let value = moment(b.door, due, text_of(row, "due_timing") == "zoned");
+            out.push(field(Key::Due, shared::history_due(EN), value));
+        }
+        let priority = row.get("priority").and_then(Value::as_i64).unwrap_or(0);
+        if priority != 0 {
+            out.push(field(
+                Key::Other,
+                shared::history_priority(EN),
+                reminders::priority_label(priority),
+            ));
+        }
+        let rule = text_of(row, "rule");
+        if !rule.is_empty() {
+            out.push(field(
+                Key::Other,
+                shared::history_repeat(EN),
+                super::schedule_words::repeat(EN, rule),
+            ));
+        }
+        let day_only = text_of(row, "due_timing") == "all-day";
+        let alerts: Vec<String> = rows_of(state, "reminder")
+            .filter_map(|lead| lead.get("offset_min")?.as_i64())
+            .map(|minutes| reminders::alert_label(minutes, day_only, b.door.hour_cycle()))
+            .collect();
+        out.push(field(
+            Key::Other,
+            shared::history_alert(EN),
+            alerts.join(", "),
+        ));
+    } else if let Some(row) = state.get("person") {
+        for point in rows_of(state, "contact_point") {
+            let label = match text_of(point, "label") {
+                "" => text_of(point, "kind"),
+                label => label,
+            };
+            out.push(field(
+                Key::Reach,
+                capitalised(label),
+                text_of(point, "value").to_owned(),
+            ));
+        }
+        for date in rows_of(state, "person_date") {
+            let label = match text_of(date, "label") {
+                "" => text_of(date, "kind"),
+                label => label,
+            };
+            out.push(field(
+                Key::Date,
+                capitalised(label),
+                person_date(text_of(date, "date")),
+            ));
+        }
+        for (column, label) in [
+            ("nickname", shared::history_nickname(EN)),
+            ("role", shared::history_role(EN)),
+            ("department", shared::history_department(EN)),
+            ("org", shared::history_org(EN)),
+            ("met", shared::history_met(EN)),
+            ("notes", shared::history_notes(EN)),
+        ] {
+            out.push(field(Key::Other, label, text_of(row, column).to_owned()));
+        }
+    } else if key.starts_with("money/txn/") {
+        let row = state.get("txn");
+        if let Some(amount) = row.and_then(|row| row.get("amount_minor")?.as_i64()) {
+            out.push(field(
+                Key::Other,
+                shared::history_amount(EN),
+                super::money::fmt_minor_signed(amount, currency),
+            ));
+        }
+        if let Some(row) = row {
+            let posted = text_of(row, "posted_on");
+            if !posted.is_empty() {
+                out.push(field(
+                    Key::Other,
+                    shared::history_date(EN),
+                    civil::short_day(EN, posted),
+                ));
+            }
+        }
+        out.push(
+            category_of(b, state)
+                .and_then(|name| field(Key::Category, shared::history_category(EN), name)),
+        );
+        if let Some(row) = row {
+            out.push(field(
+                Key::Other,
+                shared::history_note(EN),
+                text_of(row, "memo").to_owned(),
+            ));
+        }
+    } else if let Some(row) = state.get("activity") {
+        if let Some(metres) = row.get("distance_m").and_then(Value::as_f64) {
+            out.push(field(
+                Key::Other,
+                shared::history_distance(EN),
+                super::health::distance_words(b.door, metres),
+            ));
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "whole seconds of one workout"
+        )]
+        if let Some(seconds) = row.get("moving_s").and_then(Value::as_f64) {
+            out.push(field(
+                Key::Other,
+                shared::history_time(EN),
+                crate::kit::quantity::stopwatch(seconds as i64),
+            ));
+        }
     }
-    fill(
-        &shared::version_when(EN),
-        &[("day", &civil::day_month(EN, day)), ("time", &time)],
+    out.into_iter().flatten().collect()
+}
+
+/// `10 December`, with the year when the date has one.
+fn person_date(date: &str) -> String {
+    match date.strip_prefix("--") {
+        Some(rest) => civil::day_month(EN, &format!("2000-{rest}")),
+        None => civil::long_day(EN, date),
+    }
+}
+
+fn noun(key: &str) -> String {
+    if key.starts_with("calendar/") {
+        shared::history_noun_event(EN)
+    } else if key.starts_with("reminders/") {
+        shared::history_noun_reminder(EN)
+    } else if key.starts_with("person/") {
+        shared::history_noun_person(EN)
+    } else if key.starts_with("money/") {
+        shared::history_noun_transaction(EN)
+    } else if key.starts_with("health/") {
+        shared::history_noun_workout(EN)
+    } else {
+        shared::history_noun_photo(EN)
+    }
+}
+
+/// One version's own reading: its name and what it holds.
+struct Entry {
+    seq: Option<i64>,
+    since: String,
+    title: String,
+    fields: Vec<Field>,
+    body: Option<String>,
+}
+
+/// What made `newer` out of `older`, in one line. Both are the stored versions, never a guess.
+fn change_line(key: &str, newer: &Entry, older: Option<&Entry>) -> String {
+    let Some(older) = older else {
+        return fill(&shared::history_added(EN), &[("noun", &noun(key))]);
+    };
+    let mut phrases = Vec::new();
+    let photo = key.starts_with("photos/");
+    if newer.title != older.title {
+        phrases.push(if !photo {
+            fill(&shared::history_renamed(EN), &[("title", &older.title)])
+        } else if older.title.is_empty() {
+            shared::history_caption_added(EN)
+        } else if newer.title.is_empty() {
+            shared::history_caption_removed(EN)
+        } else {
+            fill(
+                &shared::history_caption_changed(EN),
+                &[("title", &newer.title)],
+            )
+        });
+    }
+    let moved = |key: Key| {
+        newer.fields.iter().find(|field| field.key == key)
+            != older.fields.iter().find(|field| field.key == key)
+    };
+    let started_later = moved(Key::Starts);
+    for now in &newer.fields {
+        let before = older.fields.iter().find(|before| before.label == now.label);
+        match before {
+            Some(before) if before.value == now.value => {}
+            Some(before) => match now.key {
+                Key::Starts => {
+                    let (day, time) = now.value.split_once(" · ").unwrap_or((&now.value, ""));
+                    let same_day = before.value.split(" · ").next() == Some(day);
+                    phrases.push(if same_day && !time.is_empty() {
+                        fill(&shared::history_time_moved(EN), &[("value", time)])
+                    } else {
+                        fill(&shared::history_date_moved(EN), &[("value", day)])
+                    });
+                }
+                Key::Ends if started_later => {}
+                Key::Due => phrases.push(fill(
+                    &shared::history_due_moved(EN),
+                    &[("value", &now.value)],
+                )),
+                Key::Reach => {
+                    phrases.push(fill(&shared::history_changed(EN), &[("label", &now.label)]))
+                }
+                _ => phrases.push(fill(
+                    &shared::history_changed_to(EN),
+                    &[("label", &now.label), ("value", &now.value)],
+                )),
+            },
+            None => phrases.push(match now.key {
+                Key::Reach | Key::Date => {
+                    fill(&shared::history_field_added(EN), &[("label", &now.label)])
+                }
+                _ => fill(
+                    &shared::history_set_to(EN),
+                    &[("label", &now.label), ("value", &now.value)],
+                ),
+            }),
+        }
+    }
+    for before in &older.fields {
+        if !newer.fields.iter().any(|now| now.label == before.label) {
+            phrases.push(fill(
+                &shared::history_removed(EN),
+                &[("label", &before.label)],
+            ));
+        }
+    }
+    joined_changes(&phrases)
+}
+
+/// The first two changes of a version, and how many more.
+pub(super) fn joined_changes(phrases: &[String]) -> String {
+    match phrases.len() {
+        0 => shared::history_edited(EN),
+        1 | 2 => phrases.join(", "),
+        more => fill(
+            &shared::history_and_more(EN, (more - 2) as u64),
+            &[
+                ("summary", &phrases[..2].join(", ")),
+                ("n", &(more - 2).to_string()),
+            ],
+        ),
+    }
+}
+
+/// When the state `at` places back from the live one (0) began.
+pub(super) fn began_at(versions: &[EarlierVersionRow], at: usize, created: Option<&str>) -> String {
+    versions.get(at).map_or_else(
+        || created.unwrap_or_default().to_owned(),
+        |older| older.touched_at.clone().unwrap_or_else(|| older.at.clone()),
     )
 }
 
-/// A wall time with no zone (a floating due), worded as it is.
-fn wall(door: &dyn Door, local: &str) -> String {
-    let day = civil::day_month(EN, &local[..10]);
-    let time = door.clock_at(local);
-    fill(&shared::version_when(EN), &[("day", &day), ("time", &time)])
+pub(super) fn title_in(state: &str) -> String {
+    title_of(&serde_json::from_str(state).unwrap_or_default())
 }
 
-/// The record's own row in a version: its kind row, the one object beside `entity`.
-fn kind_row(state: &Value) -> Option<&serde_json::Map<String, Value>> {
-    state
-        .as_object()?
-        .iter()
-        .find(|(key, value)| key.as_str() != "entity" && value.is_object())
-        .and_then(|(_, value)| value.as_object())
-}
-
-/// What a member can read of one value: never an id, a stamp or a flag.
-fn readable(door: &dyn Door, column: &str, value: &Value) -> Option<String> {
-    if column == "id"
-        || column.ends_with("_id")
-        || column.ends_with("_at")
-        || column.ends_with("_ref")
-        || matches!(
-            column,
-            "position" | "zone" | "rule" | "timing" | "n" | "blob" | "media_type" | "body"
+/// The live record in a version's shape, then every stored one, newest first.
+fn entries(
+    b: &mut Build<'_>,
+    id: &str,
+    key: &str,
+    versions: &[EarlierVersionRow],
+    created: Option<&str>,
+) -> Vec<Entry> {
+    let current = current_state(b, id, key).unwrap_or_default();
+    let currency = if key.starts_with("money/txn/") {
+        b.run(&money_reads::TXN_BY_ID, &Args::new().text("id", id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map(|row| row.currency)
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let states = std::iter::once((None, current, None)).chain(versions.iter().map(|version| {
+        (
+            Some(version.seq),
+            serde_json::from_str(&version.state).unwrap_or_default(),
+            version.body.clone(),
         )
-    {
-        return None;
-    }
-    match value {
-        Value::String(text) if text.trim().is_empty() => None,
-        Value::String(text) if text.len() >= 16 && text.as_bytes().get(10) == Some(&b'T') => {
-            if text.ends_with('Z') || text.get(19..).is_some_and(|tail| tail.contains(['+', '-'])) {
-                Some(when(door, text))
-            } else {
-                Some(wall(door, text))
-            }
-        }
-        // A code the vault keeps (`scheduled`, `floating`, `run`) is not a word for a member.
-        Value::String(text)
-            if text
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_') =>
-        {
-            None
-        }
-        Value::String(text) if civil::epoch_day_of(text).is_some() && text.len() == 10 => {
-            Some(civil::short_day(EN, text))
-        }
-        Value::String(text) => Some(text.clone()),
-        // A bare number carries no unit or currency here (minor units, seconds, metres), so the
-        // generic preview leaves it out rather than show a figure that reads wrong.
-        _ => None,
-    }
-}
-
-/// The version's values in its own column order, the title first.
-fn values(door: &dyn Door, state: &Value) -> Vec<String> {
-    kind_row(state)
-        .into_iter()
-        .flatten()
-        .filter_map(|(column, value)| readable(door, column, value))
+    }));
+    states
+        .enumerate()
+        .map(|(at, (seq, state, body))| Entry {
+            seq,
+            since: began_at(versions, at, created),
+            title: title_of(&state),
+            fields: fields(b, key, &state, &currency),
+            body,
+        })
         .collect()
 }
 
-/// `Wed 4 Nov, 14:00 – 15:00` from a stored start, its end and its timing.
-fn span(door: &dyn Door, starts: &str, ends: &str, timing: &str) -> String {
-    let local = |value: &str| {
-        if timing == "zoned" {
-            door.wall_time(value).unwrap_or_else(|| value.to_owned())
-        } else {
-            value.to_owned()
-        }
-    };
-    let from = local(starts);
-    let Some(day) = from.get(..10) else {
-        return String::new();
-    };
-    let day = civil::short_day(EN, day);
-    let times = door.span_at(&from, &local(ends), false);
-    if times.is_empty() {
-        day
-    } else {
-        format!("{day}, {times}")
-    }
-}
-
-/// An event or a reminder says when it was, not its columns; the title shows only where it
-/// differs from today's.
-fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Option<String> {
-    let text = |row: &serde_json::Map<String, Value>, column: &str| {
-        row.get(column)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let title = title_of(state);
-    let title = (title != current_title).then_some(title);
-    let parts: Vec<String> = if let Some(row) = state.get("event").and_then(Value::as_object) {
-        vec![
-            span(
-                door,
-                &text(row, "starts"),
-                &text(row, "ends"),
-                &text(row, "timing"),
-            ),
-            text(row, "location"),
-        ]
-    } else if let Some(row) = state.get("task").and_then(Value::as_object) {
-        let rule = text(row, "rule");
-        let day_only = text(row, "due_timing") == "all-day";
-        let priority = row.get("priority").and_then(Value::as_i64).unwrap_or(0);
-        let leads = state.get("reminder").and_then(Value::as_array);
-        let mut parts = vec![
-            span(door, &text(row, "due"), "", &text(row, "due_timing")),
-            if priority == 0 {
-                words::version_no_priority(EN)
-            } else {
-                reminders::priority_label(priority)
-            },
-        ];
-        parts.extend(leads.into_iter().flatten().filter_map(|lead| {
-            let minutes = lead.get("offset_min")?.as_i64()?;
-            Some(reminders::alert_label(minutes, day_only, door.hour_cycle()))
-        }));
-        if !rule.is_empty() {
-            parts.push(super::schedule_words::repeat(EN, &rule));
-        }
-        parts
-    } else {
-        return None;
-    };
-    Some(
-        title
-            .into_iter()
-            .chain(parts)
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · "),
-    )
-}
-
-/// The live record in a version's shape, so Current reads like the rows under it.
+/// The live record in a version's shape, so it compares with the stored ones.
 fn current_state(b: &mut Build<'_>, id: &str, key: &str) -> Option<Value> {
     let args = Args::new().text("id", id);
     if key.starts_with("calendar/event/") {
@@ -247,7 +446,24 @@ fn current_state(b: &mut Build<'_>, id: &str, key: &str) -> Option<Value> {
             .rows
             .into_iter()
             .next()?;
+        let person = Args::new().text("person", id);
+        let points: Vec<Value> = b
+            .run(&people_reads::CONTACT_POINTS, &person)
+            .ok()?
+            .rows
+            .into_iter()
+            .map(|point| json!({ "kind": point.kind, "label": point.label, "value": point.value }))
+            .collect();
+        let dates: Vec<Value> = b
+            .run(&people_reads::DATES, &person)
+            .ok()?
+            .rows
+            .into_iter()
+            .map(|date| json!({ "kind": date.kind, "label": date.label, "date": date.date }))
+            .collect();
         return Some(json!({
+            "contact_point": points,
+            "person_date": dates,
             "entity": { "title": row.title },
             "person": { "prefix": row.prefix, "given": row.given, "middle": row.middle,
                         "family": row.family, "suffix": row.suffix, "nickname": row.nickname,
@@ -281,7 +497,12 @@ fn current_state(b: &mut Build<'_>, id: &str, key: &str) -> Option<Value> {
             .into_iter()
             .map(|split| json!({ "category_id": split.category_id }))
             .collect();
-        return Some(json!({ "entity": { "title": row.title }, "txn_split": splits }));
+        return Some(json!({
+            "entity": { "title": row.title },
+            "txn": { "amount_minor": row.amount_minor, "posted_on": row.posted_on,
+                     "memo": row.memo },
+            "txn_split": splits,
+        }));
     }
     if !key.starts_with("reminders/task/") {
         let meta = b
@@ -311,47 +532,6 @@ fn current_state(b: &mut Build<'_>, id: &str, key: &str) -> Option<Value> {
                   "priority": row.priority },
         "reminder": leads,
     }))
-}
-
-/// What tells one version of a record from another, in its app's own terms.
-fn summary(b: &mut Build<'_>, key: &str, state: &Value, current_title: &str) -> String {
-    let title = title_of(state);
-    let row = kind_row(state);
-    let number = |column: &str| row.and_then(|row| row.get(column)).and_then(Value::as_f64);
-    let parts: Vec<String> = if key.starts_with("photos/photo/") {
-        vec![if title.is_empty() {
-            shared::version_no_caption(EN)
-        } else {
-            fill(&shared::version_caption(EN), &[("caption", &title)])
-        }]
-    } else if key.starts_with("health/workout/") {
-        let distance =
-            number("distance_m").map(|metres| super::health::distance_words(b.door, metres));
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "whole seconds of one workout"
-        )]
-        let time = number("moving_s").map(|secs| crate::kit::quantity::stopwatch(secs as i64));
-        std::iter::once((title != current_title).then_some(title))
-            .chain([distance, time])
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect()
-    } else if key.starts_with("money/txn/") {
-        std::iter::once(Some(title))
-            .chain([Some(
-                category_of(b, state).unwrap_or_else(|| money_words::no_category_chip(EN)),
-            )])
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect()
-    } else {
-        values(b.door, state)
-            .into_iter()
-            .take(SUMMARY_VALUES)
-            .collect()
-    };
-    parts.join(" · ")
 }
 
 /// The name of the first category a version of a transaction was filed under.
@@ -394,19 +574,6 @@ pub(super) fn read_versions(
     Ok((versions, created))
 }
 
-/// When version `at` of `versions` (newest first) began: the moment the one before it was
-/// replaced, else the record's birth.
-pub(super) fn began(
-    versions: &[EarlierVersionRow],
-    at: usize,
-    created: Option<&str>,
-) -> Option<String> {
-    versions
-        .get(at + 1)
-        .map(|older| older.at.clone())
-        .or_else(|| created.map(str::to_owned))
-}
-
 impl RoomScreen for VersionPage {
     fn key(&self) -> String {
         self.key.clone()
@@ -417,7 +584,7 @@ impl RoomScreen for VersionPage {
             Ok(read) => read,
             Err(error) => {
                 return room(wire::RoomKind::PushedPage, &self.key)
-                    .title(&shared::versions_title(EN))
+                    .title(&shared::history_title(EN))
                     .back(&mut b.sel, &self.parent_title)
                     .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                     .build();
@@ -431,59 +598,43 @@ impl RoomScreen for VersionPage {
                 None,
             )]
         } else {
-            let current_since = versions[0].at.clone();
-            let current = current_state(b, &self.id, &self.key);
-            let current_title = current.as_ref().map(title_of).unwrap_or_default();
-            let current_line = current.as_ref().map_or_else(String::new, |state| {
-                scheduled_summary(b.door, state, &current_title)
-                    .unwrap_or_else(|| summary(b, &self.key, state, &current_title))
-            });
-            let mut rows = vec![
-                blocks::still_row(
+            let entries = entries(b, &self.id, &self.key, &versions, created.as_deref());
+            let mut days: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+            for (at, entry) in entries.iter().enumerate() {
+                let heading = super::timeline::day_heading(b.door, &entry.since);
+                let tail = entry
+                    .seq
+                    .map_or_else(|| CURRENT.to_owned(), |seq| seq.to_string());
+                let mut row = blocks::row(
                     &mut b.sel,
-                    "version/current",
-                    &listed(b.door, &current_since),
+                    &format!("version/{tail}"),
+                    &change_line(&self.key, entry, entries.get(at + 1)),
+                    Handler::Open(format!("{}/{tail}", self.key)),
                 )
-                .meta(&current_line)
+                .trailing(
+                    &super::timeline::clock(b.door, &entry.since),
+                    wire::RoomTone::Neutral,
+                )
                 .strong_title()
-                .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
-                .into_block(),
-            ];
-            for (at, version) in versions.iter().enumerate() {
-                let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
-                let since = began(&versions, at, created.as_deref()).map_or_else(
-                    || listed(b.door, &version.at),
-                    |since| listed(b.door, &since),
-                );
-                let summary = scheduled_summary(b.door, &state, &current_title)
-                    .unwrap_or_else(|| summary(b, &self.key, &state, &current_title));
-                let seq = version.seq;
-                rows.push(
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("version/{seq}"),
-                        &since,
-                        Handler::Open(format!("{}/{seq}", self.key)),
-                    )
-                    .meta(&summary)
-                    .strong_title()
-                    .trailing_key(
-                        &mut b.sel,
-                        &format!("version/{seq}/restore"),
-                        &shared::restore_version(EN),
-                        Handler::Act(Act::new(
-                            "history.restore_version",
-                            json!({ "id": self.id, "seq": seq }),
-                        )),
-                    )
-                    .into_block(),
-                );
+                .chevron();
+                if entry.seq.is_none() {
+                    row = row.meta(&shared::history_current(EN));
+                }
+                let row = row.into_block();
+                match days.last_mut() {
+                    Some((day, rows)) if *day == heading => rows.push(row),
+                    _ => days.push((heading, vec![row])),
+                }
             }
-            vec![
-                blocks::section(&mut b.sel, "section/versions", "")
-                    .blocks(rows)
-                    .into_block(),
-            ]
+            days.into_iter()
+                .enumerate()
+                .map(|(at, (heading, rows))| {
+                    blocks::section(&mut b.sel, &format!("section/day/{at}"), &heading)
+                        .style(wire::RoomSectionStyle::Eyebrow)
+                        .blocks(rows)
+                        .into_block()
+                })
+                .collect()
         };
         // Opened from the item's own page, so the back key names the item.
         let parent = if self.key.starts_with("health/workout/") {
@@ -497,7 +648,7 @@ impl RoomScreen for VersionPage {
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| self.parent_title.clone());
         room(wire::RoomKind::PushedPage, &self.key)
-            .title(&shared::versions_title(EN))
+            .title(&shared::history_title(EN))
             .back(&mut b.sel, &parent)
             .ready(content)
             .build()
@@ -508,124 +659,121 @@ impl RoomScreen for VersionPage {
     }
 }
 
-/// One earlier version, read only, until the member restores it.
+/// One version, read only, its differences from today marked.
 struct VersionPreview {
     list_key: String,
     id: String,
-    seq: i64,
+    seq: Option<i64>,
 }
 
 impl RoomScreen for VersionPreview {
     fn key(&self) -> String {
-        format!("{}/{}", self.list_key, self.seq)
+        let tail = self
+            .seq
+            .map_or_else(|| CURRENT.to_owned(), |seq| seq.to_string());
+        format!("{}/{tail}", self.list_key)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let read = read_versions(b, &self.id).and_then(|(versions, created)| {
-            let at = versions
+            let entries = entries(b, &self.id, &self.list_key, &versions, created.as_deref());
+            let at = entries
                 .iter()
-                .position(|version| version.seq == self.seq)
+                .position(|entry| entry.seq == self.seq)
                 .ok_or_else(|| shared::read_failed(EN))?;
-            Ok((versions, created, at))
+            Ok((entries, at))
         });
-        let (versions, created, at) = match read {
+        let (entries, at) = match read {
             Ok(read) => read,
             Err(error) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&shared::version_title(EN))
-                    .back(&mut b.sel, &shared::versions_title(EN))
+                    .title(&shared::history_title(EN))
+                    .back(&mut b.sel, &shared::history_title(EN))
                     .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                     .build();
             }
         };
-        let version = &versions[at];
-        let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
-        let since = began(&versions, at, created.as_deref()).unwrap_or_else(|| version.at.clone());
-        let next = match at.checked_sub(1) {
-            Some(newer) => serde_json::from_str::<Value>(&versions[newer].state).ok(),
-            None => current_state(b, &self.id, &self.list_key),
-        };
-        let next = next.map_or_else(String::new, |next| {
-            scheduled_summary(b.door, &next, "")
-                .unwrap_or_else(|| summary(b, &self.list_key, &next, ""))
-        });
-        let changed = if next.is_empty() {
-            fill(
-                &shared::version_changed_on(EN),
-                &[("when", &when(b.door, &version.at))],
-            )
-        } else {
-            fill(
-                &shared::version_changed_to(EN),
-                &[("when", &when(b.door, &version.at)), ("values", &next)],
-            )
-        };
-        let mut content = vec![
-            blocks::section(
+        let (entry, current) = (&entries[at], &entries[0]);
+        let mut content = Vec::new();
+        if self.list_key.starts_with("photos/photo/") {
+            content.push(blocks::media_block(blocks::media(
                 &mut b.sel,
-                "version/banner",
-                &fill(
-                    &shared::version_as_it_was(EN),
-                    &[("when", &when(b.door, &since))],
-                ),
-            )
-            .block(blocks::prose(&changed))
-            .block(blocks::prose(&shared::version_read_only(EN)))
-            .into_block(),
-        ];
-        let name = title_of(&state);
-        if !name.is_empty() {
-            content.push(blocks::prose(&name));
+                "version/photo",
+                wire::RoomMediaKind::Image,
+                wire::RoomThumb {
+                    r#ref: self.id.clone(),
+                    alt: entry.title.clone(),
+                    ..Default::default()
+                },
+                Handler::Tag("photo".to_owned()),
+            )));
         }
-        let facts: Vec<wire::RoomFact> = values(b.door, &state)
+        let facts: Vec<wire::RoomFact> = entry
+            .fields
             .iter()
-            .map(|value| blocks::fact("", value, wire::RoomFactKind::Text))
+            .map(|field| {
+                let mut fact = blocks::fact(&field.label, &field.value, wire::RoomFactKind::Text);
+                let now = current
+                    .fields
+                    .iter()
+                    .find(|now| now.label == field.label)
+                    .map(|now| now.value.as_str());
+                if at != 0 && now != Some(field.value.as_str()) {
+                    fact.changed = true;
+                    fact.note = now.map_or_else(
+                        || shared::history_gone(EN),
+                        |now| fill(&shared::history_now(EN), &[("value", now)]),
+                    );
+                }
+                fact
+            })
             .collect();
+        let name = if entry.title.is_empty() && self.list_key.starts_with("photos/") {
+            shared::version_no_caption(EN)
+        } else {
+            entry.title.clone()
+        };
+        let mut section = blocks::section(&mut b.sel, "section/version", &name);
         if !facts.is_empty() {
-            content.push(blocks::facts(facts));
+            section = section.block(blocks::facts(facts));
         }
-        if let Some(body) = version
-            .body
-            .as_deref()
-            .filter(|body| !body.trim().is_empty())
-        {
-            content.push(blocks::prose(body));
+        if let Some(body) = entry.body.as_deref().filter(|body| !body.trim().is_empty()) {
+            section = section.block(blocks::prose(body));
+        }
+        content.push(section.into_block());
+        if self.seq.is_some() {
+            let mut restore = blocks::action(
+                &mut b.sel,
+                "version/restore",
+                &shared::restore_version(EN),
+                "",
+                Handler::Tag("restore".to_owned()),
+            );
+            restore.primary = true;
+            content.push(
+                blocks::section(&mut b.sel, "section/version-foot", "")
+                    .pinned()
+                    .ruled()
+                    .block(blocks::footer(&shared::history_restore_line(EN)))
+                    .block(blocks::action_pills(vec![restore]))
+                    .into_block(),
+            );
         }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&shared::version_title(EN))
-            .back(&mut b.sel, &shared::versions_title(EN))
-            .action_bar(
-                &mut b.sel,
-                vec![
-                    (
-                        "version/close",
-                        "X",
-                        &shared::version_close(EN),
-                        false,
-                        false,
-                        Handler::Back,
-                    ),
-                    (
-                        "version/restore",
-                        "History",
-                        &shared::version_restore_this(EN),
-                        false,
-                        false,
-                        Handler::Tag("restore".to_owned()),
-                    ),
-                ],
-            )
+            .title(&super::timeline::page_title(b.door, &entry.since))
+            .subtitle(&shared::history_read_only(EN))
+            .back(&mut b.sel, &shared::history_title(EN))
             .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "restore" {
+        let Some(seq) = self.seq.filter(|_| tag == "restore") else {
             return Outcome::default();
-        }
+        };
         let act = Act::new(
             "history.restore_version",
-            json!({ "id": self.id, "seq": self.seq }),
+            json!({ "id": self.id, "seq": seq }),
         );
         match e.door.act(&act) {
             Ok(done) => Outcome {

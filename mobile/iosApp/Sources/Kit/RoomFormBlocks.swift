@@ -23,6 +23,7 @@ struct RoomFormBlock: View {
             }
         } else {
             formBody
+                .environment(\.roomStacked, form.stacked)
                 .environment(\.roomPickedHue, form.fields.first(where: \.hasPreview)?.preview.hueKey ?? "")
         }
     }
@@ -115,7 +116,7 @@ struct RoomFormBlock: View {
         var runs: [Run] = []
         for index in fields.indices.prefix(count) where index == 0 || !fields[index].inlineWithPrevious {
             let carded = isCardable(fields[index])
-            if carded, !split, let last = runs.last, last.carded {
+            if carded, !split, !fields[index].startsGroup, let last = runs.last, last.carded {
                 runs[runs.count - 1].indices.append(index)
             } else {
                 runs.append(Run(carded: carded, indices: [index]))
@@ -180,8 +181,20 @@ private struct RoomLabelHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct RoomStackedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct RoomPickedHueKey: EnvironmentKey {
     static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    /// The form stands every value under its label and draws its amount large.
+    var roomStacked: Bool {
+        get { self[RoomStackedKey.self] }
+        set { self[RoomStackedKey.self] = newValue }
+    }
 }
 
 extension EnvironmentValues {
@@ -478,6 +491,7 @@ private struct RoomMomentField: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var date = Date()
     @State private var sync = RoomTextSync()
+    @Environment(\.roomStacked) private var stacked
 
     private var components: DatePickerComponents {
         switch moment.kind {
@@ -543,9 +557,35 @@ private struct RoomMomentField: View {
             .accessibilityIdentifier(selectorID)
     }
 
+    /// The board's row: the label over the value, the system's picker under the words.
+    private var stackedRow: some View {
+        HStack(spacing: 8) {
+            RoomStackedValue(label: label, value: moment.display)
+                .accessibilityHidden(true)
+                .overlay(alignment: .leading) {
+                    DatePicker("", selection: selection, displayedComponents: components)
+                        .labelsHidden()
+                        .colorMultiply(.clear)
+                        .accessibilityLabel("\(label), \(moment.display)")
+                        .accessibilityIdentifier(selectorID)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            clearButton
+            CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if moment.value.isEmpty {
+            if moment.value.isEmpty, stacked, !moment.chips {
+                stackedRow
+                    .onTapGesture {
+                        date = Date()
+                        onChange(sync.nextSeq(), RoomMomentCodec.encode(date, kind: moment.kind, zone: moment.zone))
+                    }
+            } else if moment.value.isEmpty {
                 Button {
                     let now = Date()
                     date = now
@@ -568,6 +608,8 @@ private struct RoomMomentField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(selectorID)
+            } else if stacked, !moment.chips {
+                stackedRow
             } else if moment.chips {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(label)
@@ -634,6 +676,22 @@ private struct RoomMomentField: View {
                     date = parsed
                 }
             }
+        }
+    }
+}
+
+struct RoomStackedValue: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+            Text(value)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
         }
     }
 }
@@ -792,8 +850,9 @@ private struct RoomSecretField: View {
             }
         }
         .onAppear {
-            sync.resume(after: secret.acceptedSeq)
-            typed = secret.masked ? "" : secret.value
+            if sync.appear(remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) != nil {
+                typed = secret.masked ? "" : secret.value
+            }
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in

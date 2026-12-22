@@ -35,13 +35,14 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     );
 
     let detail = rendered(&open(&handle, &format!("money/txn/{txn}")));
-    assert!(detail.contains("Earlier versions"), "{detail}");
+    assert!(detail.contains("History"), "{detail}");
 
     let page = rendered(&push(&handle, &format!("money/txn/{txn}/versions")));
     assert!(!page.contains("Couldn’t read this"), "{page}");
     assert!(page.contains("Espresso"), "{page}");
     assert!(
-        page.contains("#version/current \"") && page.contains("meta=\"Third Wave Coffee"),
+        page.contains("#version/current \"Renamed from “Espresso”\"")
+            && page.contains("Transaction added"),
         "{page}"
     );
 
@@ -53,6 +54,18 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     .seq;
     let preview = rendered(&push(&handle, &format!("money/txn/{txn}/versions/{seq}")));
     assert!(!preview.contains("Couldn’t read this"), "{preview}");
+    assert!(
+        preview.contains("Read only") && preview.contains("Espresso"),
+        "{preview}"
+    );
+
+    let shown = push(&handle, &format!("money/txn/{txn}/versions/{seq}"));
+    send(&handle, &shown, tap("version/restore"));
+    let after = rendered(&open(&handle, &format!("money/txn/{txn}/versions")));
+    assert!(
+        after.contains("Renamed from “Third Wave Coffee”"),
+        "{after}"
+    );
 }
 
 fn rows(shown: &wire::RoomShown) -> Vec<&wire::RoomRow> {
@@ -164,6 +177,15 @@ fn a_budget_row_and_a_transaction_category_row_open_their_pages() {
     );
 
     let budgets = open(&handle, "money/budgets");
+    let page = super::room_support::text(&budgets);
+    for drawn in [
+        "November 2026",
+        "trailing=\"$12.50\"",
+        "trailing_rest=\"of $123.45\"",
+        "bar_bp=1012",
+    ] {
+        assert!(page.contains(drawn), "{drawn}:\n{page}");
+    }
     let target = last(send(&handle, &budgets, tap(&format!("budget/{category}"))));
     assert_eq!(
         target.room.as_ref().expect("room").key,
@@ -205,7 +227,7 @@ fn the_totals_note_sits_above_the_review_banner_on_iphone_and_below_it_on_androi
     );
     let order = |text: &str| {
         let note = text.find("Monthly totals count").expect("the note shows");
-        let banner = text.find("Need a category").expect("the banner shows");
+        let banner = text.find("to review").expect("the banner shows");
         note < banner
     };
     assert!(order(&root_text(&handle, "ios")));

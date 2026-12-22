@@ -31,20 +31,13 @@ fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
         "monthly",
     );
     let page = rendered(&push(&handle, &format!("reminders/task/{task}/versions")));
-    assert!(
-        page.contains("meta=\"Tue 3 Nov, 09:00 · No priority · Monthly\" trailing=\"Current\""),
-        "{page}"
-    );
-    assert!(
-        page.contains("#version/2 \"Today · 10:00\" meta=\"Tue 3 Nov, 09:00 · No priority\""),
-        "{page}"
-    );
-    assert!(
-        page.contains(
-            "#version/1 \"Today · 10:00\" meta=\"Tue 3 Nov, 09:00 · Medium · 1 day before\""
-        ),
-        "{page}"
-    );
+    for line in [
+        "#version/current \"Repeat set to Monthly\"",
+        "#version/2 \"Priority removed, Alert removed\"",
+        "#version/1 \"Reminder added\"",
+    ] {
+        assert!(page.contains(line), "{line}: {page}");
+    }
 }
 
 #[test]

@@ -228,7 +228,6 @@ fn app_first_page(key: &str) -> Option<String> {
 
 struct Entry {
     id: u64,
-    revision: AtomicU64,
     depth: usize,
     hue_key: String,
     parent: Option<String>,
@@ -259,6 +258,7 @@ pub struct Rooms {
     registry: Registry,
     stacks: BTreeMap<String, Vec<Entry>>,
     next: u64,
+    revisions: AtomicU64,
     transitions: Vec<Shown>,
     cold_home_draft_checked: bool,
     active_tab: Option<String>,
@@ -287,6 +287,7 @@ impl Rooms {
             registry,
             stacks: BTreeMap::new(),
             next: 1,
+            revisions: AtomicU64::new(0),
             transitions: Vec::new(),
             cold_home_draft_checked: false,
             active_tab: None,
@@ -396,7 +397,6 @@ impl Rooms {
         }
         let mut entry = Entry {
             id,
-            revision: AtomicU64::new(0),
             depth: if replace { 1 } else { held + 1 },
             hue_key,
             parent,
@@ -487,8 +487,8 @@ impl Rooms {
             instance: entry.id,
             depth: u32::try_from(at + 1).unwrap_or(u32::MAX),
             movement,
-            revision: entry
-                .revision
+            revision: self
+                .revisions
                 .fetch_add(1, Ordering::Relaxed)
                 .saturating_add(1),
             room: entry.last.clone().unwrap_or_default(),
@@ -2099,12 +2099,7 @@ mod hue_tests {
         );
         assert_eq!(updated.len(), 1);
         assert_eq!(updated[0].instance, second.instance);
-        assert_eq!(
-            rooms.stacks["first"][0]
-                .revision
-                .load(std::sync::atomic::Ordering::Relaxed),
-            first.revision
-        );
+        assert!(updated[0].revision > second.revision && second.revision > first.revision);
         assert!(
             rooms
                 .changed(

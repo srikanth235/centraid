@@ -1,5 +1,7 @@
 package dev.centraid.android.kit
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.CircleShape
 import dev.centraid.android.R
 import androidx.compose.foundation.background
 import dev.centraid.android.theme.centraidDark
@@ -75,6 +77,10 @@ public fun CentraidRow(
     trailing: String = "",
     trailingFigure: Boolean = false,
     trailingNote: String = "",
+    /** Words on the figure's line, in meta ("of ₹23,200"). */
+    trailingRest: String = "",
+    /** A plan bar under the row, in basis points of the plan. */
+    barBp: Int? = null,
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     chips: List<RoomChip> = emptyList(),
     chipsInline: Boolean = false,
@@ -130,7 +136,12 @@ public fun CentraidRow(
             val word = !trailingFigure && (trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED || trailingTone == RoomTone.ROOM_TONE_NEUTRAL)
             val figureInk = if (dimmed) titleInk else if (word) softInk else toneInk(trailingTone, neutral = "text")
             Text(
-                trailing,
+                buildAnnotatedString {
+                    append(trailing)
+                    if (trailingRest.isNotEmpty()) {
+                        withStyle(SpanStyle(color = softInk, fontWeight = FontWeight.Normal)) { append(" $trailingRest") }
+                    }
+                },
                 // A tally in the app's colour ("2 of 5 done") is a note beside the title, not its rival.
                 style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure && LocalRowGround.current == null)) KitType.Meta else KitType.Row)
                     .copy(fontWeight = if (word) FontWeight.Normal else FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
@@ -254,6 +265,21 @@ public fun CentraidRow(
                 }
             }
             accessory?.invoke(this)
+        }
+        if (barBp != null) {
+            val accent = appAccent()
+            val track = accent.tint ?: accent.wash(centraidDark())
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KitGeometry.GUTTER)
+                    .padding(bottom = 12.dp)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(track),
+            ) {
+                Box(Modifier.fillMaxWidth(barBp.coerceIn(0, 10_000) / 10_000f).fillMaxHeight().background(accent.fill))
+            }
         }
         // THE HAIRLINE starts at the text, not at the edge.
         if (hairline) {

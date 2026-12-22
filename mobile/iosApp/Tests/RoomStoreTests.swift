@@ -168,6 +168,21 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(redrawn.isEcho("Sim-pass", remoteValue: "Sim-pa", acceptedSeq: 8))
     }
 
+    func testAFieldDrawnAgainMidTypingKeepsTheNewerText() {
+        var sync = RoomTextSync()
+        XCTAssertEqual(sync.appear(remoteValue: "", acceptedSeq: 0), "")
+        _ = sync.send("Friday")
+        _ = sync.send("Friday 1pm")
+
+        XCTAssertNil(sync.appear(remoteValue: "Friday", acceptedSeq: 1), "an older value must not replace typing in flight")
+        XCTAssertEqual(sync.sent, "Friday 1pm")
+        XCTAssertEqual(sync.nextSeq(), 3)
+
+        _ = sync.send("Friday 1pm!")
+        XCTAssertFalse(sync.shouldTake(remoteValue: "Friday 1pm!", acceptedSeq: 4, localText: "Friday 1pm!?"), "a keystroke not yet sent outranks the echo")
+        XCTAssertTrue(sync.shouldTake(remoteValue: "", acceptedSeq: 4, localText: "Friday 1pm!"))
+    }
+
     func testParseAppearance() {
         XCTAssertEqual(RoomStore.parseAppearance(#"{"v":1,"value":"light"}"#), .light)
         XCTAssertEqual(RoomStore.parseAppearance(#"{"v":1,"value":"dark"}"#), .dark)
@@ -1215,6 +1230,21 @@ final class RoomStoreTests: XCTestCase {
         store.apply(room(1, "photos", depth: 1, .pop, revision: 2))
         store.apply(room(2, "photos/photo/a", depth: 2, .reload, revision: 2))
         XCTAssertEqual(store.currentStack.map(\.room.key), ["photos"])
+    }
+
+    func testALateReloadOfACoveredRoomKeepsTheRoomAboveIt() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        func room(_ instance: UInt64, _ key: String, depth: UInt32, _ transition: Centraid_Core_V1_RoomTransition, revision: UInt64) -> Centraid_Core_V1_RoomShown {
+            var value = shown(instance: instance, depth: depth, key: key, secure: false, transition: transition)
+            value.revision = revision
+            return value
+        }
+        store.apply(room(1, "home", depth: 1, .replace, revision: 1))
+        store.apply(room(2, "calendar", depth: 2, .push, revision: 3))
+        store.apply(room(1, "home/late", depth: 1, .reload, revision: 2))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["home/late", "calendar"])
+        store.apply(room(1, "home/after", depth: 1, .reload, revision: 4))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["home/after"])
     }
 
     func testBackgroundMasksLockerDataAndRetainsNonSecureRoom() {

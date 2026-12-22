@@ -82,7 +82,7 @@ catalog! {
     // THE RESTORE IS RUNNING: first the key is checked (RestoreWorking), then the records come back (RestoreRecords).
     plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
     plain restoring_records_title = ("Restoring your vault", "Restoring your vault");
-    plain restoring_records_body = ("Your courtyard is coming back, room by room. Keep the app open.", "Your courtyard is coming back, room by room. Keep the app open.");
+    plain restoring_records_body = ("Your vault is coming back. Keep the app open.", "Your vault is coming back. Keep the app open.");
     plain restoring_records_footer = ("Your vault opens when your records are back. Photos come after.", "Your vault opens when your records are back. Photos come after.");
     plain restore_key_label = ("Recovery key", "Recovery key");
     plain restore_key_opened = ("Opened", "Opened");
@@ -109,7 +109,7 @@ catalog! {
     plain save_subject = ("Centraid recovery key", "Centraid recovery key");
     plain show_a11y = ("Your recovery key, 24 words. Save it or write it down.", "Your recovery key, 24 words. Save it or write it down.");
     plain show_again_ask_body = ("Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.", "Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.");
-    plain show_again_body = ("Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.", "Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.");
+    plain show_again_body = ("Write these words down, in order. Anyone with them can open your vault.", "Write these words down, in order. Anyone with them can open your vault.");
     plain show_again_no_passcode = ("Set a passcode on this phone to see your recovery key.", "Set a passcode on this phone to see your recovery key.");
     plain show_again_none = ("This phone has no recovery key yet. Make a vault or restore one first.", "This phone has no recovery key yet. Make a vault or restore one first.");
     plain show_again_none_synced = ("Your keychain gave this phone the key without its words. They’re on the phone that made it, or wherever you saved them.", "Your keychain gave this phone the key without its words. They’re on the phone that made it, or wherever you saved them.");
@@ -120,7 +120,7 @@ catalog! {
     plain show_again_saved = ("I’ve saved it", "I’ve saved it");
     plain show_again_title = ("Your recovery key", "Your recovery key");
     plain show_again_verify_failed = ("Couldn’t confirm it’s you, so your recovery key stays hidden.", "Couldn’t confirm it’s you, so your recovery key stays hidden.");
-    plain show_body = ("Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.", "Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.");
+    plain show_body = ("Write these words down, in order. Anyone with them can open your vault.", "Write these words down, in order. Anyone with them can open your vault.");
     plain show_own_body = ("This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.", "This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.");
     plain show_own_title = ("Recovery key for {name}", "Recovery key for {name}");
     plain show_primary = ("I’ve saved it", "I’ve saved it");

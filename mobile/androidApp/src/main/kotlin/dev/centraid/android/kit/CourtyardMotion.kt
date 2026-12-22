@@ -32,7 +32,7 @@ internal object CourtyardTiming {
     const val FILL_IN_MS: Int = 500
 
     /** The courtyard loader: one trip round the four rooms. */
-    const val LOADER_CYCLE_MS: Int = 600
+    const val LOADER_CYCLE_MS: Int = 1600
 
     /** Home's pull-to-turn: the full turn, and the snap back on release. */
     const val PULL_TURN_DEGREES: Float = 90f
@@ -43,7 +43,7 @@ internal object CourtyardTiming {
 
     val all: List<Int> = listOf(
         LAUNCH_TOTAL_MS, HANDOFF_MS, FILL_IN_MS,
-        LOADER_CYCLE_MS, PULL_SNAP_MS,
+        PULL_SNAP_MS,
     )
 
     /** How lit room [room] is at [phase] (0..1 round one cycle) while the loader runs: a bright head that travels A to D, its trail fading behind. */
@@ -64,7 +64,7 @@ internal object CourtyardTiming {
 private const val STILL_ROOM: Int = 0
 
 /**
- * THE COURTYARD LOADER (#1273) for a LONG wait only (a restore, a model download, an import): the
+ * THE COURTYARD LOADER (#1273) for a LONG wait only (a restore, a model download, an import, a vault opening): the
  * rooms light one at a time going round, one trip in [CourtyardTiming.LOADER_CYCLE_MS]. Reduced motion
  * draws the still mark with one room lit. A short wait keeps the system spinner.
  */

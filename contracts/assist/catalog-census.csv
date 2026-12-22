@@ -19,7 +19,8 @@ txn.split,txn,split,,txn.split,one,,restore,none,direct:edit:split
 txn.link_transfer,txn,link_transfer,,txn.link_transfer,one,,pair:txn.unlink_transfer,none,handoff:open
 txn.unlink_transfer,txn,unlink_transfer,,txn.unlink_transfer,one,,pair:txn.link_transfer,none,direct:unlink:transfer
 txn.confirm_match,txn,confirm_match,,txn.confirm_match,one,,restore,none,handoff:open
-txn.dismiss_match,txn,dismiss_match,,txn.dismiss_match,one,,restore,none,handoff:open
+txn.dismiss_match,txn,dismiss_match,,txn.dismiss_match,one,,pair:txn.reconsider_match,none,handoff:open
+txn.reconsider_match,txn,reconsider_match,,txn.reconsider_match,one,,pair:txn.dismiss_match,none,handoff:open
 txn.export_csv,txn,export_csv,,txn.export_csv,one,,none,owner,handoff:owner_check
 txn.export_json,txn,export_json,,txn.export_json,one,,none,owner,handoff:owner_check
 container.create,container,create,,container.create,one,home,pair:entity.trash,none,direct:create

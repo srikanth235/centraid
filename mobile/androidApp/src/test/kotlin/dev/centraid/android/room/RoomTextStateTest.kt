@@ -60,4 +60,17 @@ class RoomTextStateTest {
 
         assertEquals("Milk" to 1L, edit)
     }
+
+    @Test
+    fun aFieldComposedAgainMidTypingKeepsTheNewerText() {
+        val typing = RoomTyping()
+        val field = typing.field("quick", "", 0L)
+        field.onEdit("Friday")
+        field.onEdit("Friday 1pm")
+
+        val again = typing.field("quick", "Friday", 1L)
+        assertEquals("Friday 1pm", again.value)
+        assertEquals("Friday 1pm!" to 3L, again.onEdit("Friday 1pm!"))
+        assertEquals("", typing.field("quick", "", 3L).value)
+    }
 }

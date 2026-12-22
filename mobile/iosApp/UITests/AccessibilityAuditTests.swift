@@ -721,7 +721,7 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
         try open(app, tile: nil, id: "tab/backup")
-        XCTAssertTrue(app.el("backup-add-destination").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("backup-card-action").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
             ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^To pair$"],

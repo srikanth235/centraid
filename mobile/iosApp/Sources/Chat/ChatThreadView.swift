@@ -87,7 +87,7 @@ struct RoomChatThreadBlock: View {
         }
         .onChange(of: dictation.listening) { _, listening in if listening { reader.stop() } }
         .onAppear {
-            draft = ChatDraft.appear(remote: thread.composer.draft.value, acceptedSeq: thread.composer.draft.acceptedSeq, sync: &sync)
+            draft = ChatDraft.appear(remote: thread.composer.draft.value, acceptedSeq: thread.composer.draft.acceptedSeq, sync: &sync, local: draft)
         }
         .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
         .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }

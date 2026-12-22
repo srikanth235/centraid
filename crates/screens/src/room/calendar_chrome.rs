@@ -76,28 +76,42 @@ pub fn week_days(anchor: &str, first_weekday: u32) -> Vec<String> {
         .collect()
 }
 
-/// Day and Week wear the month line under the title and the layout key instead of the view pill.
+/// The period under the title and the way one level up from it: Day, Week and List to Month, Month
+/// to Year. Year has nowhere to go and says its year as a plain subtitle.
 #[must_use]
-pub fn has_calendar_header(lens: &str) -> bool {
-    matches!(lens, "day" | "week" | "list")
-}
-
-/// "December 2026": the month Day, Week or List sit in, and the way up to it.
-#[must_use]
-pub fn month_line(sel: &mut Sel, locale: Locale, anchor: &str) -> wire::RoomKey {
-    let period = format!(
-        "{} {}",
-        civil::month_of(locale, anchor),
-        anchor.get(..4).unwrap_or_default()
-    );
+pub fn period_line(sel: &mut Sel, locale: Locale, lens: &str, anchor: &str) -> wire::RoomKey {
+    let year = anchor.get(..4).unwrap_or_default();
+    let period = format!("{} {year}", civil::month_of(locale, anchor));
+    let (up, spoken) = if lens == "month" {
+        (
+            "view:year",
+            fill(&words::show_year(locale), &[("period", year)]),
+        )
+    } else {
+        (
+            "view:month",
+            fill(&words::show_month(locale), &[("period", &period)]),
+        )
+    };
     wire::RoomKey {
-        selector_id: sel.on("header/month", Handler::Tag("view:month".to_owned())),
+        selector_id: sel.on("header/period", Handler::Tag(up.to_owned())),
         role: wire::RoomKeyRole::Verb as i32,
         icon: "ChevronDown".to_owned(),
-        a11y_label: fill(&words::show_month(locale), &[("period", &period)]),
+        a11y_label: spoken,
         label: period,
         enabled: true,
         menu: None,
+    }
+}
+
+/// What a sideways swipe, or its screen-reader actions, say: one step back and one on.
+#[must_use]
+pub fn step_labels(locale: Locale, lens: &str) -> (String, String) {
+    match lens {
+        "week" => (words::previous_week(locale), words::next_week(locale)),
+        "month" => (words::previous_month(locale), words::next_month(locale)),
+        "year" => (words::previous_year(locale), words::next_year(locale)),
+        _ => (words::previous_day(locale), words::next_day(locale)),
     }
 }
 
@@ -131,58 +145,6 @@ pub fn view_menu(sel: &mut Sel, locale: Locale, id: &str, lens: &str) -> wire::R
         vec![blocks::menu_section(&words::view_label(locale), views)],
         sel,
     )
-}
-
-/// The view pill's word, its stepper's words and, for List, where the window starts.
-pub struct Period {
-    pub view_label: String,
-    pub prev_label: String,
-    pub next_label: String,
-    pub range_label: String,
-    pub scope: String,
-}
-
-#[must_use]
-pub fn period(locale: Locale, lens: &str, anchor: &str, today: &str, events: u64) -> Period {
-    let year = anchor.get(..4).unwrap_or_default().to_owned();
-    let month_year = format!("{} {year}", civil::month_of(locale, anchor));
-    let (prev_label, next_label, range_label, period) = match lens {
-        "year" => (
-            words::previous_year(locale),
-            words::next_year(locale),
-            words::year_hint(locale),
-            year,
-        ),
-        "list" => {
-            let range = if anchor == today {
-                words::from_today(locale)
-            } else {
-                fill(
-                    &words::from_day(locale),
-                    &[("day", &civil::short_day(locale, anchor))],
-                )
-            };
-            (
-                words::previous_weeks(locale),
-                words::next_weeks(locale),
-                range,
-                month_year,
-            )
-        }
-        _ => (
-            words::previous_month(locale),
-            words::next_month(locale),
-            String::new(),
-            month_year,
-        ),
-    };
-    Period {
-        view_label: view_label(locale, lens),
-        prev_label,
-        next_label,
-        range_label,
-        scope: fill(&words::month_scope(locale, events), &[("period", &period)]),
-    }
 }
 
 #[cfg(test)]

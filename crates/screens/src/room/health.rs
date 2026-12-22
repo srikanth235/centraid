@@ -2647,49 +2647,44 @@ impl RoomScreen for WorkoutDetailRoom {
                 json!({ "flag": "starred", "ids": [self.id] }),
             )
         };
-        let verbs = blocks::action_pills(vec![
-            blocks::action(
+        let mut trash = blocks::iconed_item(
+            blocks::menu_item(
                 &mut b.sel,
-                "footer/share",
-                &words::workout_share(EN),
-                "",
-                Handler::Tag("share".to_owned()),
-            ),
-            blocks::destructive(
-                &mut b.sel,
-                "footer/trash",
+                "menu/trash",
                 &shared::trash_move(EN),
-                "",
                 Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
             ),
-        ]);
-        blocks_out.push(
-            blocks::section(&mut b.sel, "section/verbs", "")
-                .pinned()
-                .block(verbs)
-                .into_block(),
+            "Trash",
         );
+        trash.destructive = true;
         let menu = blocks::menu(
             "header/menu",
             vec![blocks::menu_section(
                 "",
                 vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/edit",
-                        &words::workout_menu_edit(EN),
-                        Handler::Open(format!("health/workout/{}/edit", self.id)),
+                    blocks::iconed_item(
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "menu/share",
+                            &words::workout_share(EN),
+                            Handler::Tag("share".to_owned()),
+                        ),
+                        "Share",
                     ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/star",
-                        &if starred {
-                            words::workout_menu_unstar(EN)
-                        } else {
-                            words::workout_menu_star(EN)
-                        },
-                        Handler::Act(star_act),
+                    blocks::iconed_item(
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "menu/star",
+                            &if starred {
+                                words::workout_menu_unstar(EN)
+                            } else {
+                                words::workout_menu_star(EN)
+                            },
+                            Handler::Act(star_act),
+                        ),
+                        "Star",
                     ),
+                    trash,
                 ],
             )],
             &mut b.sel,
@@ -2697,7 +2692,15 @@ impl RoomScreen for WorkoutDetailRoom {
 
         room(wire::RoomKind::PushedPage, &self.key())
             .back(&mut b.sel, &words::workouts_title(EN))
-            .menu_key(&mut b.sel, "key/menu", &words::workout_details(EN), menu)
+            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
+            .key(
+                &mut b.sel,
+                "key/edit",
+                wire::RoomKeyRole::Word,
+                "",
+                &words::workout_menu_edit(EN),
+                Handler::Open(format!("health/workout/{}/edit", self.id)),
+            )
             .ready(blocks_out)
             .build()
     }
@@ -3000,6 +3003,7 @@ impl RoomScreen for WorkoutForm {
                     .map_or_else(|| starts.clone(), |at| super::said::moment(EN, b.door, &at));
                 form::moment(
                     &mut b.sel,
+                    b.door.hour_cycle(),
                     "starts",
                     &words::workout_starts_label(EN),
                     wire::RoomMoment {
@@ -3786,6 +3790,7 @@ impl RoomScreen for ReadingForm {
                 );
             form::moment(
                 &mut b.sel,
+                b.door.hour_cycle(),
                 "at",
                 &words::reading_at_label(EN),
                 wire::RoomMoment {
@@ -4266,12 +4271,6 @@ impl RoomScreen for HealthTrash {
                     .build();
             }
         };
-        let count = page.rows.len() as u64;
-        let heading = if count == 0 {
-            shared::trash_title(EN)
-        } else {
-            shared::trash_count(EN, count)
-        };
         let blocks_out = if page.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Trash", ""),
@@ -4294,8 +4293,7 @@ impl RoomScreen for HealthTrash {
                             item.title.clone()
                         }
                     });
-                    let meta =
-                        super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
+                    let meta = super::said::trash_line(EN, b.door, &item.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", item.id),
@@ -4313,8 +4311,7 @@ impl RoomScreen for HealthTrash {
                 "Trash",
                 Handler::Open("health/trash/empty".to_owned()),
             ));
-            let mut trash =
-                blocks::trash(&heading, blocks::glyph("Gym", "health"), rows, empty_action);
+            let mut trash = blocks::trash(blocks::glyph("Gym", "health"), rows, empty_action);
             if page.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel

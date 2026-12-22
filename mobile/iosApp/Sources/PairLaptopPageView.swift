@@ -18,7 +18,7 @@ enum PairLaptopEvents {
     }
 }
 
-/// `Centraid_Core_V1_PairLaptopState`: the pairing-code field and the scan link while WAITING or FAILED, a spinner while PAIRING, the safety number to
+/// `Centraid_Core_V1_PairLaptopState`: scan first, the code field once asked for, a spinner while PAIRING, the safety number to
 /// compare once PAIRED, and the door to the words while NEEDS_WORDS.
 struct PairLaptopPageView: View {
     let state: Centraid_Core_V1_PairLaptopState
@@ -44,6 +44,24 @@ struct PairLaptopPageView: View {
     }
 
     var body: some View {
+        if state.hasGuide {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    KitLink(label: state.secondaryLabel, tint: AppAccent.shell.text, identifier: "pair-guide-close") {
+                        send(PairLaptopEvents.make { $0.secondary = .init() })
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                SetupGuideView(guide: state.guide) { send(PairLaptopEvents.make { $0.primary = .init() }) }
+            }
+            .background(Surface.page.ignoresSafeArea())
+        } else {
+            pairing
+        }
+    }
+
+    private var pairing: some View {
         // THE LOOK (PairDevice, PairDevicePaired): the words pages' frame, a round X to leave, a left-aligned
         // head, the command, the code as the hero field, and the answers pinned at the foot, the ink over a quiet scan link.
         WordsFrame(
@@ -99,14 +117,6 @@ struct PairLaptopPageView: View {
                 .accessibilityIdentifier("pair-command")
             }
 
-            if !state.afterCommand.isEmpty {
-                Text(state.afterCommand)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.body)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("pair-after-command")
-            }
-
             if state.codeSlots > 0 {
                 PairCodeField(value: state.payload, slots: Int(state.codeSlots), label: state.payloadLabel) { text in
                     send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
@@ -155,6 +165,20 @@ struct PairLaptopPageView: View {
                 .accessibilityIdentifier("pair-safety-number")
             }
 
+            if !state.typeLabel.isEmpty {
+                KitLink(label: state.typeLabel, tint: AppAccent.shell.text, identifier: "pair-type") {
+                    send(PairLaptopEvents.make { $0.typeInstead = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
+
+            if !state.setupLabel.isEmpty {
+                KitLink(label: state.setupLabel, tint: AppAccent.shell.text, identifier: "pair-setup") {
+                    send(PairLaptopEvents.make { $0.setup = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
+
             WordsNotice(notice: state.notice)
 
             if !state.progress.isEmpty {
@@ -170,6 +194,12 @@ struct PairLaptopPageView: View {
             if !state.scanLabel.isEmpty {
                 KitLink(label: state.scanLabel, tint: AppAccent.shell.text, identifier: "pair-scan") {
                     send(PairLaptopEvents.make { $0.scan = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
+            if !state.rejectLabel.isEmpty {
+                KitLink(label: state.rejectLabel, tint: AppAccent.shell.text, identifier: "pair-mismatch") {
+                    send(PairLaptopEvents.make { $0.mismatched = .init() })
                 }
                 .frame(maxWidth: .infinity)
             }

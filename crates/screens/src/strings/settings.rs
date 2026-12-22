@@ -39,18 +39,10 @@ catalog! {
     );
     plain settings_locker_lock_refused = ("Couldn’t save your Locker setting. Try again.", "Couldn’t save your Locker setting. Try again.");
     plain settings_units_refused = ("Couldn’t save your units. Try again.", "Couldn’t save your units. Try again.");
-    plain settings_rule_refused = ("Couldn’t save your download settings. Try again.", "Couldn’t save your download settings. Try again.");
     plain settings_appearance_refused = ("Couldn’t save your appearance. Try again.", "Couldn’t save your appearance. Try again.");
     plain settings_units_metric = ("Metric", "Metric");
     plain settings_units_imperial = ("Imperial", "Imperial");
     plain settings_units_note = ("Distances, weights and temperatures. System follows your region.", "Distances, weights and temperatures. System follows your region.");
-    plain settings_download_settings = ("Download settings", "Download settings");
-    plain settings_downloads = ("Downloads", "Downloads");
-    plain settings_downloads_note = (
-        "Set per phone, not per vault; photo previews download on any network.",
-        "Set per phone, not per vault; photo previews download on any network."
-    );
-    plain settings_downloads_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
     plain settings_recovery_only_here = (
         "Your recovery key is only on this phone. Save a copy.",
         "Your recovery key is only on this phone. Save a copy."

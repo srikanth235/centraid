@@ -1568,9 +1568,10 @@ impl crate::rooms::RoomCtx for HandleState {
         &self,
         item_id: &str,
         seq: i64,
+        against: Option<i64>,
     ) -> Result<crate::rooms::LockerEarlierPreview> {
         if let Some(front) = self.foreground_if_shelved() {
-            return crate::rooms::RoomCtx::locker_earlier_preview(&*front, item_id, seq);
+            return crate::rooms::RoomCtx::locker_earlier_preview(&*front, item_id, seq, against);
         }
         use centraid_domain::read::Args;
         use serde_json::Value;
@@ -1619,7 +1620,12 @@ impl crate::rooms::RoomCtx for HandleState {
             .read(|connection| {
                 Ok((
                     centraid_vault::history::version_state(connection, item_id, seq)?,
-                    centraid_vault::history::current_state(connection, item_id)?,
+                    match against {
+                        Some(against) => {
+                            centraid_vault::history::version_state(connection, item_id, against)?
+                        }
+                        None => centraid_vault::history::current_state(connection, item_id)?,
+                    },
                 ))
             })
             .map_err(|error| crate::error::CoreError::InvalidRequest {
@@ -1746,7 +1752,17 @@ impl crate::rooms::RoomCtx for HandleState {
                 detail: "Locker locked before the earlier version could be shown".to_owned(),
             });
         }
+        let added = current_fields
+            .iter()
+            .filter(|now| {
+                !historical_fields
+                    .iter()
+                    .any(|then| text(then, "id") == text(now, "id"))
+            })
+            .filter_map(|now| text(now, "label"))
+            .collect();
         Ok(crate::rooms::LockerEarlierPreview {
+            added,
             title: title.to_owned(),
             item_type: item_type.to_owned(),
             fields,

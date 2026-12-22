@@ -271,6 +271,13 @@ pub fn registry() -> Registry {
                     ids: ids.split(',').map(str::to_owned).collect(),
                 }));
             }
+            if let Some(rest) = key.strip_prefix(OPEN_TRASHED) {
+                let (id, purge_at) = rest.split_once('/')?;
+                return Some(Box::new(TrashedOpen {
+                    id: id.to_owned(),
+                    purge_at: purge_at.to_owned(),
+                }));
+            }
             if let Some(id) = key.strip_prefix("photos/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -813,6 +820,7 @@ fn build_photo_sections(
             a11y_label: label,
             existing: false,
             original_coming: false,
+            badge: String::new(),
         });
     }
     let mut sections: Vec<wire::RoomPhotoSection> = grouped
@@ -878,6 +886,7 @@ fn detail_tile(
         a11y_label: label,
         existing: false,
         original_coming: false,
+        badge: String::new(),
     }
 }
 
@@ -1463,6 +1472,7 @@ impl RoomScreen for LibraryPage {
                 scrubber,
                 selecting,
                 library: true,
+                in_page: false,
             }));
         }
 
@@ -2823,6 +2833,7 @@ impl RoomScreen for AddPhotosToAlbum {
                     a11y_label: a11y,
                     existing: already,
                     original_coming: false,
+                    badge: String::new(),
                 });
             }
             let next_page_selector_id = if library.next.is_some() {
@@ -4633,12 +4644,6 @@ impl RoomScreen for PhotosTrash {
                     .build();
             }
         };
-        let count = answer.rows.len() as u64;
-        let heading = if count == 0 {
-            shared::trash_title(EN)
-        } else {
-            shared::trash_count(EN, count)
-        };
         let mut content = Vec::new();
         if answer.rows.is_empty() {
             content.push(blocks::empty(
@@ -4648,26 +4653,60 @@ impl RoomScreen for PhotosTrash {
                 None,
             ));
         } else {
+            let photos: Vec<wire::RoomPhotoTile> = answer
+                .rows
+                .iter()
+                .filter(|row| row.kind == "photo")
+                .map(|row| {
+                    let title = titled(&row.title);
+                    let left = fill(
+                        &shared::days_count(EN, days_left(b.door, &row.purge_at)),
+                        &[("n", &days_left(b.door, &row.purge_at).to_string())],
+                    );
+                    let erases = super::said::trash_line(EN, b.door, &row.purge_at);
+                    wire::RoomPhotoTile {
+                        selector_id: b.sel.on(
+                            format!("trash/{}", row.id),
+                            Handler::Open(format!("{OPEN_TRASHED}{}/{}", row.id, row.purge_at)),
+                        ),
+                        kind: wire::RoomPhotoTileKind::Photo as i32,
+                        thumb: Some(wire::RoomThumb {
+                            r#ref: row.id.clone(),
+                            alt: title.clone(),
+                            ..Default::default()
+                        }),
+                        badge: left,
+                        a11y_label: format!("{title}. {erases}"),
+                        ..Default::default()
+                    }
+                })
+                .collect();
+            if !photos.is_empty() {
+                content.push(blocks::photo_grid(wire::RoomPhotoGrid {
+                    zoom: wire::RoomPhotoZoom::All as i32,
+                    sections: vec![wire::RoomPhotoSection {
+                        tiles: photos,
+                        ..Default::default()
+                    }],
+                    in_page: true,
+                    ..Default::default()
+                }));
+            }
+            // ALBUMS AND PLACES have no picture, so they keep the row.
             let rows: Vec<_> = answer
                 .rows
                 .iter()
+                .filter(|row| row.kind != "photo")
                 .map(|row| {
-                    let title = if row.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
-                    let mut trashed = blocks::trash_row(
+                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
+                    blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
-                        &title,
+                        &titled(&row.title),
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
                         Handler::Open(format!("photos/trash/purge/{}", row.id)),
-                    );
-                    trashed.mark = Some(blocks::thumb_mark(&row.id, &title, "photos"));
-                    trashed
+                    )
                 })
                 .collect();
             let empty_btn = blocks::destructive(
@@ -4677,12 +4716,7 @@ impl RoomScreen for PhotosTrash {
                 "Trash",
                 Handler::Open("photos/trash/empty".to_owned()),
             );
-            let mut trash = blocks::trash(
-                &heading,
-                blocks::glyph("Image", "photos"),
-                rows,
-                Some(empty_btn),
-            );
+            let mut trash = blocks::trash(blocks::glyph("Image", "photos"), rows, Some(empty_btn));
             if answer.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel
@@ -4701,6 +4735,87 @@ impl RoomScreen for PhotosTrash {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
+        Outcome::default()
+    }
+}
+
+const OPEN_TRASHED: &str = "photos/trash/open/";
+
+fn titled(title: &str) -> String {
+    if title.is_empty() {
+        shared::trash_untitled(EN)
+    } else {
+        title.to_owned()
+    }
+}
+
+fn days_left(door: &dyn super::door::Door, purge_at: &str) -> u64 {
+    let local = door
+        .wall_time(purge_at)
+        .unwrap_or_else(|| purge_at.to_owned());
+    let until = local.get(..10).and_then(civil::epoch_day_of);
+    let today = civil::epoch_day_of(&door.today());
+    until.zip(today).map_or(0, |(until, today)| {
+        u64::try_from(until - today).unwrap_or(0)
+    })
+}
+
+/// One trashed photo, large, with the two things that can be done to it.
+struct TrashedOpen {
+    id: String,
+    purge_at: String,
+}
+
+impl RoomScreen for TrashedOpen {
+    fn key(&self) -> String {
+        format!("{OPEN_TRASHED}{}/{}", self.id, self.purge_at)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let left = days_left(b.door, &self.purge_at);
+        let title = fill(
+            &shared::days_left_count(EN, left),
+            &[("n", &left.to_string())],
+        );
+        let media = blocks::media(
+            &mut b.sel,
+            "trash/photo",
+            wire::RoomMediaKind::Image,
+            wire::RoomThumb {
+                r#ref: self.id.clone(),
+                alt: shared::trash_noun_photo(EN),
+                ..Default::default()
+            },
+            Handler::Tag("photo".to_owned()),
+        );
+        let purge = blocks::destructive(
+            &mut b.sel,
+            "trash/purge",
+            &shared::trash_purge(EN),
+            "",
+            Handler::Open(format!("photos/trash/purge/{}", self.id)),
+        );
+        let mut restore = blocks::action(
+            &mut b.sel,
+            "trash/restore",
+            &shared::trash_restore(EN),
+            "",
+            Handler::Act(Act::new("entity.restore", json!({ "ids": [&self.id] })).then_back()),
+        );
+        restore.primary = true;
+        let erases = super::said::trash_line(EN, b.door, &self.purge_at);
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&title)
+            .subtitle(&erases)
+            .back(&mut b.sel, &shared::trash_title(EN))
+            .ready(vec![
+                blocks::media_block(media),
+                blocks::key_row(vec![purge, restore]),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, _tag: &str, _input: &Input) -> Outcome {
         Outcome::default()
     }
 }

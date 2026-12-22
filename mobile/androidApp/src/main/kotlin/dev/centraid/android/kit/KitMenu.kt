@@ -1,5 +1,6 @@
 package dev.centraid.android.kit
 
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,21 +19,15 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import dev.centraid.design.CentraidScale
 
 /** The menu row's height: the 44 of the boards inside Android's 48 dp hit area. */
@@ -55,7 +50,7 @@ internal fun KitMenu(
     containerColor: Color = Surface.card,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (expanded) MenuScrim(onDismissRequest)
+    if (expanded) MenuScrim()
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -70,25 +65,14 @@ internal fun KitMenu(
     )
 }
 
-private object WindowOrigin : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset = IntOffset.Zero
-}
-
 @Composable
-private fun MenuScrim(onDismissRequest: () -> Unit) {
-    val scrim = sheetScrim
-    Popup(popupPositionProvider = WindowOrigin, properties = PopupProperties(clippingEnabled = false)) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(scrim)
-                .clickable(interactionSource = null, indication = null, onClick = onDismissRequest),
-        )
+private fun MenuScrim() {
+    val scrim = sheetScrim.toArgb()
+    val window = LocalView.current.rootView
+    DisposableEffect(window, scrim) {
+        val dim = ColorDrawable(scrim).apply { setBounds(0, 0, window.width, window.height) }
+        window.overlay.add(dim)
+        onDispose { window.overlay.remove(dim) }
     }
 }
 

@@ -154,6 +154,7 @@ txn.export_csv
 txn.export_json
 txn.import
 txn.link_transfer
+txn.reconsider_match
 txn.split
 txn.unlink_transfer
 vault.export_all

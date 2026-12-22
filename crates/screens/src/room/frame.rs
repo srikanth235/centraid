@@ -470,6 +470,12 @@ impl Frame {
 
     #[must_use]
     pub fn ready(mut self, blocks: Vec<wire::RoomBlock>) -> Self {
+        let trash = blocks
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Trash(_))));
+        if trash {
+            self.header().subtitle = crate::strings::shared::trash_kept(crate::strings::Locale::En);
+        }
         self.0.state = Some(wire::room::State::Ready(wire::RoomReady { blocks }));
         self
     }

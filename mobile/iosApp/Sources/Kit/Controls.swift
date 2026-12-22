@@ -225,6 +225,8 @@ struct KitSegmented<Key: Hashable>: View {
     var identifier: String = ""
     var fills = false
     var tinted = false
+    /// What a screen reader calls the track.
+    var groupLabel = ""
     /// The id a segment carries after the track's own: the label, lower-cased, unless the caller
     /// has a stabler word (a machine key).
     var segmentID: (Key, String) -> String = { _, label in label.lowercased() }
@@ -255,6 +257,7 @@ struct KitSegmented<Key: Hashable>: View {
         .padding(3)
         .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(groupLabel)
         .accessibilityIdentifier(identifier)
     }
 
@@ -458,6 +461,8 @@ struct ToolbarVerb: View {
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
                 .headerKeyPlate(words: true)
+                // The bar offers a custom item one key's width; a word takes its own, or "Today" reads "T…".
+                .fixedSize()
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)

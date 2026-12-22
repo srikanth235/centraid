@@ -1,5 +1,9 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -142,15 +146,22 @@ internal fun CalendarGridCanvas(
         }
     }
 
-    Box(modifier.fillMaxWidth()) {
+    val stepActions = buildList {
+        if (grid.prev_selector_id.isNotEmpty()) {
+            add(CustomAccessibilityAction(grid.prev_label) { onTap(grid.prev_selector_id); true })
+        }
+        if (grid.next_selector_id.isNotEmpty()) {
+            add(CustomAccessibilityAction(grid.next_label) { onTap(grid.next_selector_id); true })
+        }
+    }
+    CompositionLocalProvider(LocalStepActions provides stepActions) {
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .stepSwipe(grid, onTap)
             .testTag("canvas-calendar-grid"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CalendarControlStrip(grid = grid, onTap = onTap)
-
         when (grid.view) {
             RoomCalendarView.ROOM_CALENDAR_VIEW_DAY -> CalendarDayView(
                 grid = grid,
@@ -169,11 +180,7 @@ internal fun CalendarGridCanvas(
                 onPickDay = onPickDay,
                 onCreateAt = onCreateAt,
             )
-            RoomCalendarView.ROOM_CALENDAR_VIEW_LIST -> CalendarListView(
-                grid = grid,
-                onTap = onTap,
-                onPickDay = onPickDay,
-            )
+            RoomCalendarView.ROOM_CALENDAR_VIEW_LIST -> Unit
             RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR -> CalendarYearView(
                 grid = grid,
                 onPickDay = onPickDay,
@@ -188,129 +195,7 @@ internal fun CalendarGridCanvas(
     }
 }
 
-@Composable
-private fun CalendarControlStrip(
-    grid: RoomCalendarGrid,
-    onTap: (String) -> Unit,
-) {
-    if (grid.view_label.isEmpty()) return
-    val largest = rememberLargestText()
-    var menuOpen by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .testTag("calendar-controls"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val year = grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR
-        if (year) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
-                Text(
-                    grid.days.firstOrNull()?.day.orEmpty().take(4),
-                    style = kitTextStyle(KitType.Title),
-                    color = Surface.ink,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box {
-                val shape = RoundedCornerShape(percent = 50)
-                Row(
-                    Modifier
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(shape)
-                        .background(Surface.card)
-                        .border(KitGeometry.HAIRLINE, Surface.border, shape)
-                        .clickable { menuOpen = true }
-                        .padding(horizontal = 14.dp)
-                        .testTag(grid.view_menu?.selector_id?.ifEmpty { "calendar-view" } ?: "calendar-view")
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            contentDescription = grid.view_label
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    KitText(grid.view_label, KitType.Row, Surface.ink, maxLines = 1)
-                    CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
-                }
-                grid.view_menu?.let { menu ->
-                    RoomDropdownMenu(
-                        menu = menu,
-                        expanded = menuOpen,
-                        onDismiss = { menuOpen = false },
-                        onTap = { id ->
-                            menuOpen = false
-                            onTap(id)
-                        },
-                    )
-                }
-            }
-            // The year's hint ("Tap a month to open it") sits beside the view control.
-            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty() && !largest) {
-                KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1)
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (grid.today_selector_id.isNotEmpty()) {
-                CalendarRoundKey(grid.today_label.ifEmpty { KitWords.TODAY }, "", grid.today_selector_id, onTap)
-            }
-            if (!year) {
-                CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
-                CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
-            }
-        }
-        if (grid.range_label.isNotEmpty() && (grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR || largest)) {
-            KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = if (largest) Int.MAX_VALUE else 1)
-        }
-        if (grid.days.isEmpty() && grid.empty_line.isNotEmpty()) {
-            KitText(grid.empty_line, KitType.Row, Surface.meta, Modifier.padding(vertical = 16.dp))
-        }
-    }
-}
-
-@Composable
-internal fun CalendarRoundKey(
-    label: String,
-    icon: String,
-    selectorId: String,
-    onTap: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (selectorId.isEmpty()) return
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .widthIn(min = KitGeometry.ROW_MIN)
-            .clip(shape)
-            .background(Surface.card)
-            .border(KitGeometry.HAIRLINE, Surface.border, shape)
-            .clickable { onTap(selectorId) }
-            .padding(horizontal = if (icon.isEmpty()) 16.dp else 0.dp)
-            .testTag(selectorId)
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = label
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (icon.isEmpty()) {
-            KitText(label, KitType.Row, Surface.ink, maxLines = 1)
-        } else {
-            CentraidIcon(icon, tint = Surface.ink, size = 16.dp)
-        }
-    }
-}
+private val LocalStepActions = compositionLocalOf<List<CustomAccessibilityAction>> { emptyList() }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -338,7 +223,7 @@ private fun CalendarDayView(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (grid.strip.isNotEmpty()) {
-            CalendarDayStrip(days = grid.strip, onPickDay = onPickDay, modifier = Modifier.stepSwipe(grid, onTap))
+            CalendarDayStrip(days = grid.strip, onPickDay = onPickDay)
             RoomHairline()
         } else if (activeDay.label.isNotEmpty()) {
             KitText(
@@ -480,6 +365,7 @@ private fun CalendarDayStrip(
     onPickDay: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val steps = LocalStepActions.current
     val accent = appAccent("calendar")
     HoldGridText {
         Row(
@@ -498,6 +384,7 @@ private fun CalendarDayStrip(
                         .padding(vertical = 4.dp)
                         .testTag("calendar-day-${day.day}")
                         .semantics(mergeDescendants = true) {
+                            customActions = steps
                             role = Role.Button
                             selected = day.selected
                             contentDescription = day.label.ifEmpty { day.day }
@@ -680,7 +567,7 @@ private fun CalendarWeekView(
             .testTag("calendar-view-week"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 38.dp, end = 8.dp).stepSwipe(grid, onTap)) {
+        Row(Modifier.fillMaxWidth().padding(start = 38.dp, end = 8.dp)) {
             CalendarDayStrip(days = days, onPickDay = onPickDay)
         }
 
@@ -814,6 +701,7 @@ private fun CalendarMonthView(
     onPickDay: (String) -> Unit,
     onCreateAt: (String, Int, Boolean) -> Unit,
 ) {
+    val steps = LocalStepActions.current
     val accent = appAccent("calendar")
     val orderedDays = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
     val weeks = calendarWeeks(orderedDays, grid.first_weekday)
@@ -862,6 +750,7 @@ private fun CalendarMonthView(
                                 )
                                 .testTag("calendar-day-${day.day}")
                                 .semantics(mergeDescendants = true) {
+                                    customActions = steps
                                     role = Role.Button
                                     selected = day.selected
                                     contentDescription = calendarDayDescription(day)
@@ -919,51 +808,11 @@ private fun CalendarMonthView(
 }
 
 @Composable
-private fun CalendarListView(
-    grid: RoomCalendarGrid,
-    onTap: (String) -> Unit,
-    onPickDay: (String) -> Unit,
-) {
-    val accent = appAccent("calendar")
-    val visibleDays = grid.days.filter { it.items.isNotEmpty() || it.today || it.selected }
-        .ifEmpty { grid.days }
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .testTag("calendar-view-list"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        visibleDays.forEach { day ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                KitText(
-                    text = day.label.ifEmpty { day.day },
-                    rung = KitType.Group,
-                    color = if (day.today) accent.text else Surface.meta,
-                    modifier = Modifier
-                        .clickable { onPickDay(day.day) }
-                        .testTag("calendar-day-${day.day}")
-                        .semantics { heading() },
-                )
-                if (day.items.isNotEmpty()) {
-                    Column(Modifier.fillMaxWidth().kitCard().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        day.items.forEachIndexed { idx, item ->
-                            CalendarItemRow(item = item, onTap = onTap)
-                            if (idx < day.items.lastIndex) RoomHairline()
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun CalendarYearView(
     grid: RoomCalendarGrid,
     onPickDay: (String) -> Unit,
 ) {
+    val steps = LocalStepActions.current
     val monthsPerRow = if (rememberLargestText()) 1 else 3
     val months = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
         .groupBy { runCatching { LocalDate.parse(it.day).withDayOfMonth(1) }.getOrNull() }
@@ -996,6 +845,7 @@ private fun CalendarYearView(
                                 .clickable { onPickDay(firstDay.day) }
                                 .testTag("calendar-month-${firstDay.day}")
                                 .semantics(mergeDescendants = true) {
+                                    customActions = steps
                                     role = Role.Button
                                     selected = monthDays.any { it.selected }
                                     contentDescription = monthTitle
@@ -1057,6 +907,7 @@ private fun CalendarTimedBlock(
     vertical: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val steps = LocalStepActions.current
     val itemColor = resolveCalendarItemColor(item)
     val isTask = item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK
     val shape = RoundedCornerShape(8.dp)
@@ -1087,6 +938,7 @@ private fun CalendarTimedBlock(
             .clickable(enabled = item.selector_id.isNotEmpty()) { onTap(item.selector_id) }
             .testTag(item.selector_id.ifEmpty { "calendar-item-${item.title}" })
             .semantics(mergeDescendants = true) {
+                customActions = steps
                 role = Role.Button
                 if (item.a11y_label.isNotEmpty()) contentDescription = item.a11y_label
             },
@@ -1597,15 +1449,16 @@ internal fun resolveCanvasHueColor(hueKey: String, fallback: Color): Color = lis
     else -> fallback
 }
 
-/** A horizontal swipe on the week strip steps to the previous or next period, as the board's strip does. */
+/** A sideways swipe steps one period back or on; vertical drags stay with the scrolling around it. */
 private fun Modifier.stepSwipe(grid: RoomCalendarGrid, onTap: (String) -> Unit): Modifier =
     pointerInput(grid.prev_selector_id, grid.next_selector_id) {
+        val reach = 56.dp.toPx()
         var travelled = 0f
         detectHorizontalDragGestures(
             onDragStart = { travelled = 0f },
             onDragEnd = {
-                if (travelled < -120f && grid.next_selector_id.isNotEmpty()) onTap(grid.next_selector_id)
-                if (travelled > 120f && grid.prev_selector_id.isNotEmpty()) onTap(grid.prev_selector_id)
+                if (travelled < -reach && grid.next_selector_id.isNotEmpty()) onTap(grid.next_selector_id)
+                if (travelled > reach && grid.prev_selector_id.isNotEmpty()) onTap(grid.prev_selector_id)
             },
         ) { _, amount -> travelled += amount }
     }

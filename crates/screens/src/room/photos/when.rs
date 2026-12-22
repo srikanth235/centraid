@@ -85,6 +85,7 @@ impl RoomScreen for AdjustWhen {
         let value = b.ui.fields.value(FIELD).unwrap_or_default().to_owned();
         let mut field = form::moment(
             &mut b.sel,
+            b.door.hour_cycle(),
             FIELD,
             &words::when_field(EN),
             wire::RoomMoment {

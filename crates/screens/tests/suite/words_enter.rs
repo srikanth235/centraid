@@ -99,10 +99,7 @@ fn a_running_restore_lists_the_key_records_previews_and_photos_with_the_records_
     phone.serve();
     let shown = phone.enter();
     assert_eq!(shown.title, "Restoring your vault");
-    assert_eq!(
-        shown.body,
-        "Your courtyard is coming back, room by room. Keep the app open."
-    );
+    assert_eq!(shown.body, "Your vault is coming back. Keep the app open.");
     assert_eq!(
         shown.footer,
         "Your vault opens when your records are back. Photos come after."

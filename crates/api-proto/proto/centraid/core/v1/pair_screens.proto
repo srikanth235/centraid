@@ -80,11 +80,18 @@ message PairLaptopState {
   CourtyardMark joined = 25;
   // PAIRED: the device named on the tile.
   string joined_device = 26;
-  // WAITING and FAILED: the sentence under the command block ("Then type the code it shows."); `body`
-  // is the one above it.
-  string after_command = 27;
+  reserved 27;
+  reserved "after_command";
   // WAITING and FAILED: how many characters the code has (8), so the shell draws that many cells.
   uint32 code_slots = 28;
+  // WAITING and FAILED: "Need to set up the computer?", the intent `SetupTapped`.
+  string setup_label = 29;
+  // The setup guide, drawn instead of the pairing page; primary and secondary close it.
+  optional SetupGuide guide = 30;
+  // WAITING with no code field yet: "Type the code instead" (`TypeInstead`); primary scans.
+  string type_label = 31;
+  // PAIRED: "They don’t match" (`Mismatched`); primary is "They match".
+  string reject_label = 32;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -96,6 +103,8 @@ message PairLaptopState {
     // This vault opens without its words, so it has no identity to pair with:
     // `body` sends the member to the words first.
     PHASE_NEEDS_WORDS = 5;
+    // The member said the safety numbers differ and this phone forgot the device.
+    PHASE_MISMATCH = 6;
   }
 }
 
@@ -110,6 +119,9 @@ message PairLaptopEvent {
     // INTENT: the words screen opens for a re-key in pairing's terms. Rust
     // finishes this screen and asks the shell to push the route (`OpenRoute`).
     WordsTapped words = 5;
+    SetupTapped setup = 8;
+    TypeInstead type_instead = 9;
+    Mismatched mismatched = 10;
   }
 
   reserved 6, 7;
@@ -126,6 +138,24 @@ message PairLaptopEvent {
 
   message WordsTapped {}
 
+  message SetupTapped {}
+
+  message TypeInstead {}
+
+  message Mismatched {}
+}
+
+// "Set up your computer": the steps before a phone can pair.
+message SetupGuide {
+  string title = 1;
+  repeated SetupStep steps = 2;
+  // "I’m ready to pair".
+  string ready_label = 3;
+}
+
+message SetupStep {
+  string title = 1;
+  string detail = 2;
 }
 
 // ---------------------------------------------------------------------------

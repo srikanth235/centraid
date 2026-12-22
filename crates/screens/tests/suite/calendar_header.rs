@@ -1,0 +1,160 @@
+use centraid_api_proto::core_v1 as wire;
+
+use super::room_support::{command, open, phone, room_call, tap, text};
+
+fn pick(handle: &centraid_core::Handle, instance: u64, day: &str) -> wire::RoomShown {
+    let response = room_call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+                    selector_id: "cal/grid".to_owned(),
+                    kind: Some(wire::room_canvas_event::Kind::CalendarDay(
+                        wire::RoomCalendarPickDay {
+                            day: day.to_owned(),
+                        },
+                    )),
+                })),
+            }),
+        }),
+    );
+    response.shown.last().expect("shown").clone()
+}
+
+fn then(handle: &centraid_core::Handle, instance: u64, selector: &str) -> wire::RoomShown {
+    tap(handle, instance, selector)
+        .shown
+        .last()
+        .expect("shown")
+        .clone()
+}
+
+fn header(shown: &wire::RoomShown) -> wire::RoomHeader {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.clone())
+        .expect("header")
+}
+
+fn keys(shown: &wire::RoomShown) -> Vec<String> {
+    header(shown)
+        .keys
+        .into_iter()
+        .map(|key| key.selector_id)
+        .collect()
+}
+
+fn period(shown: &wire::RoomShown) -> String {
+    let header = header(shown);
+    header
+        .lead
+        .map_or(header.subtitle, |lead| format!("{} v", lead.label))
+}
+
+fn anchor(shown: &wire::RoomShown) -> String {
+    let page = text(shown);
+    let from = page.find("calendar_grid").expect("grid");
+    let from = from + page[from..].find("anchor=\"").expect("anchor") + 8;
+    page[from..from + 10].to_owned()
+}
+
+fn calendar(name: &str, dir: &std::path::Path) -> (centraid_core::Handle, wire::RoomShown) {
+    let handle = phone(dir, name);
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "title": "Dentist",
+            "starts": "2026-11-27T09:00",
+            "ends": "2026-11-27T10:00",
+            "timing": "floating",
+        }),
+        "event",
+    );
+    let shown = open(&handle, "calendar", true);
+    (handle, shown)
+}
+
+#[test]
+fn every_view_wears_one_header_and_the_period_goes_up_a_level() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (handle, first) = calendar("calendar-header", dir.path());
+    let instance = first.instance;
+    for view in ["day", "week", "month", "list", "year"] {
+        let shown = then(&handle, instance, &format!("key/view/menu/{view}"));
+        assert_eq!(header(&shown).title, "Calendar", "{view}");
+        assert_eq!(keys(&shown), ["key/view", "key/add"], "{view}");
+        let expected = if view == "year" {
+            "2026"
+        } else {
+            "November 2026 v"
+        };
+        assert_eq!(period(&shown), expected, "{view}");
+    }
+    let day = then(&handle, instance, "key/view/menu/day");
+    assert_eq!(
+        header(&day).lead.expect("lead").selector_id,
+        "header/period"
+    );
+    let month = then(&handle, instance, "header/period");
+    assert!(text(&month).contains("calendar_grid month"));
+    let year = then(&handle, instance, "header/period");
+    assert!(text(&year).contains("calendar_grid year"));
+    assert!(header(&year).lead.is_none());
+}
+
+#[test]
+fn a_step_moves_one_period_and_today_shows_only_away_from_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (handle, first) = calendar("calendar-steps", dir.path());
+    let instance = first.instance;
+    for (view, next, spoken) in [
+        ("day", "2026-11-27", "Next day"),
+        ("week", "2026-12-03", "Next week"),
+        ("month", "2026-12-26", "Next month"),
+        ("year", "2027-11-26", "Next year"),
+    ] {
+        let shown = then(&handle, instance, &format!("key/view/menu/{view}"));
+        assert_eq!(anchor(&shown), "2026-11-26", "{view}");
+        assert!(text(&shown).contains("calendar_grid"));
+        let moved = then(&handle, instance, "cal/next");
+        assert_eq!(anchor(&moved), next, "{view} {spoken}");
+        assert_eq!(keys(&moved)[0], "key/today", "{view}");
+        let back = then(&handle, instance, "key/today");
+        assert_eq!(anchor(&back), "2026-11-26", "{view}");
+        assert_eq!(keys(&back), ["key/view", "key/add"], "{view}");
+    }
+}
+
+#[test]
+fn the_chosen_day_is_carried_across_views_and_over_month_and_year_ends() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (handle, first) = calendar("calendar-edges", dir.path());
+    let instance = first.instance;
+    then(&handle, instance, "key/view/menu/month");
+    let day = pick(&handle, instance, "2026-12-31");
+    assert!(text(&day).contains("calendar_grid day"));
+    assert_eq!(anchor(&day), "2026-12-31");
+
+    let next = then(&handle, instance, "cal/next");
+    assert_eq!(anchor(&next), "2027-01-01");
+    assert_eq!(period(&next), "January 2027 v");
+    let back = then(&handle, instance, "cal/prev");
+    assert_eq!(anchor(&back), "2026-12-31");
+
+    then(&handle, instance, "key/view/menu/month");
+    then(&handle, instance, "cal/next");
+    let february = then(&handle, instance, "cal/next");
+    assert_eq!(anchor(&february), "2027-02-28");
+    let march = then(&handle, instance, "cal/next");
+    assert_eq!(anchor(&march), "2027-03-31");
+    let week = then(&handle, instance, "key/view/menu/week");
+    assert_eq!(anchor(&week), "2027-03-31");
+
+    then(&handle, instance, "key/view/menu/year");
+    let picked = pick(&handle, instance, "2027-04-01");
+    assert!(text(&picked).contains("calendar_grid month"));
+    assert_eq!(anchor(&picked), "2027-04-30");
+}

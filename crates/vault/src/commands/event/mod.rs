@@ -73,6 +73,7 @@ pub(crate) use follow::{
 };
 pub use guests::{GUEST_ADDRESS_KIND, GUESTS, GuestIn, address_key, guests_of, person_of_address};
 pub(crate) use guests::{guests_canon, guests_items, guests_merge, guests_read, guests_take};
+pub use import_ics::uid_key as ics_uid_key;
 
 /// One link attached to an event (`event_attachment`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]

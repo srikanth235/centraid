@@ -8,6 +8,7 @@ import centraid.core.v1.RoomOpen
 import centraid.core.v1.RoomRequest
 import centraid.core.v1.RoomResponse
 import centraid.core.v1.RoomShown
+import centraid.core.v1.RoomTransition
 import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
@@ -49,5 +50,29 @@ class RoomClientRevisionTest {
 
         assertEquals("current", client.tabs.value["home"]?.room?.key)
         assertEquals(listOf(77L), performed.map { it.effect_id })
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun aLateReloadOfTheRoomBeneathKeepsTheRoomOnScreen() = runTest {
+        val client = RoomClient({ request ->
+            val shown = when (request.request?.room?.open_?.key) {
+                "calendar" -> RoomShown(
+                    tab = "home", instance = 2, revision = 3, room = Room(key = "calendar"),
+                    transition = RoomTransition.ROOM_TRANSITION_PUSH,
+                )
+                else -> RoomShown(
+                    tab = "home", instance = 1, revision = 2, room = Room(key = "home"),
+                    transition = RoomTransition.ROOM_TRANSITION_RELOAD,
+                )
+            }
+            CoreOutcome.Answered(Envelope(response = Response(room = RoomResponse(shown = listOf(shown)))))
+        }, this)
+
+        client.open("calendar")
+        client.open("home")
+        advanceUntilIdle()
+
+        assertEquals("calendar", client.tabs.value["home"]?.room?.key)
     }
 }

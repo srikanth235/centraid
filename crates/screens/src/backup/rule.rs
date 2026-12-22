@@ -71,23 +71,23 @@ impl TransferRule {
             .unwrap_or_default()
     }
 
-    /// The sentence a member reads: plain, and never a label plus a footnote.
+    /// The rule's short name on Backup options.
+    #[must_use]
+    pub fn label(self, locale: Locale) -> String {
+        match self {
+            Self::WifiOnly => words::rule_label_wifi_only(locale),
+            Self::WifiAndCellularPhotos => words::rule_label_wifi_and_cellular_photos(locale),
+            Self::Manual => words::rule_label_manual(locale),
+        }
+    }
+
+    /// The sentence under the name.
     #[must_use]
     pub fn sentence(self, locale: Locale) -> String {
         match self {
             Self::WifiOnly => words::rule_wifi_only(locale),
             Self::WifiAndCellularPhotos => words::rule_wifi_and_cellular_photos(locale),
             Self::Manual => words::rule_manual(locale),
-        }
-    }
-
-    /// The short word the "Back up over" row shows.
-    #[must_use]
-    pub fn short(self, locale: Locale) -> String {
-        match self {
-            Self::WifiOnly => words::rule_short_wifi_only(locale),
-            Self::WifiAndCellularPhotos => words::rule_short_wifi_and_cellular_photos(locale),
-            Self::Manual => words::rule_short_manual(locale),
         }
     }
 

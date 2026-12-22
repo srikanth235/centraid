@@ -333,7 +333,7 @@ struct ChatEditField: View {
         .background(Surface.plainPage, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Surface.ink, lineWidth: 1.5))
         .onAppear {
-            text = edit.draft.value
+            text = sync.appear(remoteValue: edit.draft.value, acceptedSeq: edit.draft.acceptedSeq) ?? text
             focused = true
         }
         .onChange(of: text) { _, next in

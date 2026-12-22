@@ -10,6 +10,8 @@ use crate::error::Result;
 /// Safe historical Locker metadata projected by Core. Sealed values never appear here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockerEarlierPreview {
+    /// Labels of the fields the compared version holds and this one does not.
+    pub added: Vec<String>,
     pub title: String,
     pub item_type: String,
     pub fields: Vec<LockerEarlierFieldPreview>,
@@ -43,7 +45,7 @@ pub struct LockerEarlierFieldPreview {
     /// Whether this historical sealed cell has ciphertext and a key id to reveal. A one-time-code
     /// seed never is.
     pub revealable: bool,
-    /// Whether this historical field differs from the current live field.
+    /// Whether this field differs from the version it was read against, the live item when none.
     pub changed: bool,
 }
 
@@ -205,7 +207,12 @@ pub trait RoomCtx {
 
     /// A masked, typed preview of a historical Locker item. It contains no sealed ciphertext,
     /// OTP seed or passkey private key and grants no reveal capability.
-    fn locker_earlier_preview(&self, item_id: &str, seq: i64) -> Result<LockerEarlierPreview>;
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+        against: Option<i64>,
+    ) -> Result<LockerEarlierPreview>;
 
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)>;
 

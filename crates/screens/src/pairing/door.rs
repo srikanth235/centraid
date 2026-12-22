@@ -36,6 +36,7 @@ pub enum Refusal {
 /// screen hands to the device store (#1191 E12). It has no `Debug`.
 #[derive(Clone, Default, PartialEq)]
 pub struct Answer {
+    pub gateway_id: String,
     pub safety_number: String,
     pub label: String,
     pub address: String,
@@ -94,6 +95,7 @@ pub fn verdict(done: &wire::OffThreadDone) -> Verdict {
     }
     let destination = paired.destination.unwrap_or_default();
     Verdict::Paired(Answer {
+        gateway_id: destination.gateway_id,
         safety_number: paired.safety_number,
         label: destination.label,
         address: destination.addrs.into_iter().next().unwrap_or_default(),
@@ -171,4 +173,37 @@ pub fn refreshed(done: &wire::OffThreadDone) -> bool {
         response_of(done).and_then(|response| response.kind),
         Some(wire::response::Kind::RefreshDestination(answer)) if answer.refreshed
     )
+}
+
+/// What forgetting a device the member did not recognise came to.
+pub struct Forgot {
+    pub forgotten: bool,
+    pub revoked: bool,
+    pub forget_token: Option<(String, String)>,
+}
+
+/// Forget this pairing on the phone, and revoke its token on the device when it answers. Answered
+/// as `OffThreadDone` under [`super::laptop::FORGET_TAG`].
+pub fn forget(ctx: &Ctx, gateway_id: &str) {
+    ctx.vault_async(
+        super::laptop::FORGET_TAG,
+        VaultRequest::ForgetDestination(wire::ForgetDestinationRequest {
+            gateway_id: gateway_id.to_owned(),
+        }),
+    );
+}
+
+/// No answer, or a refusal, is not forgotten.
+pub fn forgot(done: &wire::OffThreadDone) -> Forgot {
+    let answer = response_of(done).and_then(|response| match response.kind {
+        Some(wire::response::Kind::ForgetDestination(answer)) => Some(answer),
+        _ => None,
+    });
+    Forgot {
+        forgotten: answer.as_ref().is_some_and(|a| a.forgotten),
+        revoked: answer.as_ref().is_some_and(|a| a.revoked),
+        forget_token: answer
+            .and_then(|a| a.forget_token)
+            .map(|token| (token.vault_id, token.gateway_id)),
+    }
 }

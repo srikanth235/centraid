@@ -140,9 +140,9 @@ catalog! {
     plain workout_climb_label = ("Climb", "Climb");
     plain workout_notes_label = ("Notes", "Notes");
     plain workout_menu_edit = ("Edit", "Edit");
+    plain workout_details = ("Details", "Details");
     plain workout_menu_star = ("Star", "Star");
     plain workout_menu_unstar = ("Unstar", "Unstar");
-    plain workout_details = ("Details", "Details");
     plain workout_name_morning = ("Morning {kind}", "Morning {kind}");
     plain workout_name_afternoon = ("Afternoon {kind}", "Afternoon {kind}");
     plain workout_name_evening = ("Evening {kind}", "Evening {kind}");

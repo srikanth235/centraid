@@ -342,10 +342,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     // 5. Money: a new transaction offers account setup before the vault has an account.
     open_root(&handle, "money");
     let empty_transaction = open_detail(&handle, "money/new", "money");
-    assert!(
-        assert_ready(&empty_transaction, "empty transaction")
-            .contains("An account is required to save a transaction")
-    );
+    assert!(assert_ready(&empty_transaction, "empty transaction").contains("Add an account"));
 
     // Money: account + transaction.
     let acct_id = cmd(
