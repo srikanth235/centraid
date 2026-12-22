@@ -12,6 +12,7 @@ use centraid_assist::turn::QueryResult;
 use centraid_domain::apps::{calendar, docs, entity, health, money, reminders};
 use centraid_domain::chat::ChatKind;
 use centraid_domain::chat_query::{self as compile, Aggregate, AggregateShape, Bind};
+use centraid_domain::chat_related::{Covers, related_to};
 use centraid_domain::read::{Args, Read, door::run_on};
 
 use centraid_vault::rusqlite::{Connection, params_from_iter, types::Value};
@@ -258,7 +259,8 @@ fn metric_unit_name(metric: &str) -> Option<&'static str> {
         "sleep_min" => Some("min"),
         "steps" => Some("steps"),
         "resting_hr_bpm" => Some("bpm"),
-        "active_cal" => Some("kcal"),
+        "active_energy_kcal" => Some("kcal"),
+        "exercise_min" => Some("min"),
         "weight_kg" => Some("kg"),
         _ => None,
     }
@@ -372,6 +374,7 @@ fn parse_sort(q: &ReadPlan) -> Option<compile::Sort> {
         "distance_asc" => Some(compile::Sort::DistanceAsc),
         "due_asc" => Some(compile::Sort::DueAsc),
         "due_desc" => Some(compile::Sort::DueDesc),
+        "priority" => Some(compile::Sort::PriorityFirst),
         _ => None,
     })
 }
@@ -397,6 +400,7 @@ fn is_ranked_sort(sort: compile::Sort) -> bool {
             | compile::Sort::DistanceAsc
             | compile::Sort::DueAsc
             | compile::Sort::DueDesc
+            | compile::Sort::PriorityFirst
     )
 }
 
@@ -432,6 +436,144 @@ fn collect_per_row_totals(
     Ok(totals)
 }
 
+fn per_account_totals(
+    conn: &Connection,
+    stmt: &mut centraid_vault::rusqlite::CachedStatement<'_>,
+    args: &[Value],
+    accounts: &compile::Compiled,
+) -> Result<BTreeMap<String, (i64, i64)>, String> {
+    let mut stmt_accounts = conn
+        .prepare_cached(&accounts.sql)
+        .map_err(|e| e.to_string())?;
+    let listed: Vec<(Vec<u8>, String)> = stmt_accounts
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for (account, code) in listed {
+        let mut with = args.to_vec();
+        with.push(Value::Blob(account));
+        let (sum, rows): (Option<i64>, i64) = stmt
+            .query_row(params_from_iter(&with), |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        if let Some(sum) = sum {
+            let entry = totals.entry(code).or_default();
+            entry.0 = entry.0.saturating_add(sum);
+            entry.1 += rows;
+        }
+    }
+    Ok(totals)
+}
+
+fn single_currency(
+    totals: BTreeMap<String, (i64, i64)>,
+    mean: bool,
+    is_outflow: bool,
+) -> Result<Option<(Quantity, String)>, String> {
+    let entries: Vec<(String, i64, i64)> = totals
+        .into_iter()
+        .filter(|(_, (_, rows))| *rows > 0)
+        .map(|(c, (s, r))| (c, s, r))
+        .collect();
+    match entries.len() {
+        0 => Ok(None),
+        1 => {
+            let (code, mut sum, count) = entries[0].clone();
+            if is_outflow && sum < 0 {
+                sum = sum.saturating_abs();
+            }
+            let exp = u32::from(centraid_domain::money::minor_units(&code));
+            let sum_dec = Decimal::from_minor(sum, exp);
+            let amount = if mean {
+                sum_dec
+                    .checked_div(Decimal::from_i64(count))
+                    .ok_or("Average division failed.")?
+            } else {
+                sum_dec
+            };
+            let qty = Quantity::Money {
+                amount,
+                currency: code,
+            };
+            Ok(Some((qty.clone(), qty.format_human())))
+        }
+        _ => Err("Cannot combine multiple currencies in a single formula binding.".into()),
+    }
+}
+
+fn count_of(conn: &Connection, matched: &compile::Matched) -> Result<u64, String> {
+    let query = matched.count(WORKING_SET_ID_CAP + 1);
+    let count: i64 = conn
+        .query_row(&query.sql, params_from_iter(values(&query.binds)), |row| {
+            row.get(0)
+        })
+        .map_err(|e| e.to_string())?;
+    u64::try_from(count).map_err(|e| e.to_string())
+}
+
+struct Widened {
+    pred: Predicate,
+    matched: compile::Matched,
+    total: u64,
+    note: Option<String>,
+}
+
+fn widen_empty_money_search(
+    conn: &Connection,
+    pred: &Predicate,
+) -> Result<Option<Widened>, String> {
+    if pred.kind != "transaction" {
+        return Ok(None);
+    }
+    let retry = |pred: Predicate, note: Option<String>| -> Result<Option<Widened>, String> {
+        let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+        let total = count_of(conn, &matched)?;
+        Ok((total > 0).then_some(Widened {
+            pred,
+            matched,
+            total,
+            note,
+        }))
+    };
+    let named = |name: &str| pred.fields.iter().position(|f| f.name == name);
+    if let (Some(at), None) = (named("category"), named("query"))
+        && unknown_taxonomy_summary(conn, "transaction", pred).is_some()
+    {
+        let mut titled = pred.clone();
+        titled.fields[at].name = "query".to_owned();
+        if let Some(found) = retry(titled, None)? {
+            return Ok(Some(found));
+        }
+    }
+    let Some(at) = named("query").or_else(|| named("category")) else {
+        return Ok(None);
+    };
+    let term = pred.fields[at].value.trim().to_owned();
+    let Some(related) = related_to(&term) else {
+        return Ok(None);
+    };
+    let covered = match related.covers {
+        Covers::Category(slug) => {
+            let Some(category) = one(conn, &entity::NAMEABLE, &Args::new().text("id", slug))?
+            else {
+                return Ok(None);
+            };
+            format!("the {} category", category.title)
+        }
+        Covers::Titles { said, .. } => said.to_owned(),
+    };
+    let mut wider = pred.clone();
+    wider.fields[at].name = "related".to_owned();
+    wider.fields[at].value = related.id.to_owned();
+    retry(
+        wider,
+        Some(format!(
+            "Nothing matches \"{term}\" by name, so this covers {covered}."
+        )),
+    )
+}
+
 fn eval_binding_tx(
     conn: &Connection,
     q: &ReadPlan,
@@ -444,9 +586,35 @@ fn eval_binding_tx(
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
-    let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
-    let metric_unit = metric_unit_for(&pred);
-    let is_outflow = is_outflow_pred(kind, &pred);
+    let mut matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+    let mut note = None;
+    if kind.id == "transaction"
+        && count_of(conn, &matched)? == 0
+        && let Some(wider) = widen_empty_money_search(conn, &pred)?
+    {
+        pred = wider.pred;
+        matched = wider.matched;
+        note = wider.note;
+    }
+    let bound = bound_value(conn, q, select_col, &pred, &matched, tz, now_ms)?;
+    Ok(bound.map(|(qty, receipt)| match note {
+        Some(note) => (qty, format!("{receipt}. {note}")),
+        None => (qty, receipt),
+    }))
+}
+
+fn bound_value(
+    conn: &Connection,
+    q: &ReadPlan,
+    select_col: Option<&str>,
+    pred: &Predicate,
+    matched: &compile::Matched,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<(Quantity, String)>, String> {
+    let kind = matched.kind();
+    let metric_unit = metric_unit_for(pred);
+    let is_outflow = is_outflow_pred(kind, pred);
 
     if let Some(op) = q.aggregate.as_deref() {
         if op == "count" {
@@ -515,38 +683,13 @@ fn eval_binding_tx(
                 }
             }
             AggregateShape::PerRow { mean } => {
-                let entries: Vec<(String, i64, i64)> = collect_per_row_totals(&mut stmt, &args)?
-                    .into_iter()
-                    .filter(|(_, (_, rows))| *rows > 0)
-                    .map(|(c, (s, r))| (c, s, r))
-                    .collect();
-                match entries.len() {
-                    0 => Ok(None),
-                    1 => {
-                        let (code, mut sum, count) = entries[0].clone();
-                        if is_outflow && sum < 0 {
-                            sum = sum.saturating_abs();
-                        }
-                        let exp = u32::from(centraid_domain::money::minor_units(&code));
-                        let sum_dec = Decimal::from_minor(sum, exp);
-                        let amount = if mean {
-                            sum_dec
-                                .checked_div(Decimal::from_i64(count))
-                                .ok_or("Average division failed.")?
-                        } else {
-                            sum_dec
-                        };
-                        let qty = Quantity::Money {
-                            amount,
-                            currency: code,
-                        };
-                        Ok(Some((qty.clone(), qty.format_human())))
-                    }
-                    _ => Err(
-                        "Cannot combine multiple currencies in a single formula binding.".into(),
-                    ),
-                }
+                single_currency(collect_per_row_totals(&mut stmt, &args)?, mean, is_outflow)
             }
+            AggregateShape::PerAccount { accounts, mean } => single_currency(
+                per_account_totals(conn, &mut stmt, &args, &accounts)?,
+                mean,
+                is_outflow,
+            ),
             AggregateShape::Total { unit } => {
                 let val: Option<f64> = stmt
                     .query_row(params_from_iter(&args), |r| r.get(0))
@@ -599,7 +742,6 @@ fn eval_binding_tx(
                 };
                 Ok(Some((qty, receipt)))
             }
-            AggregateShape::PerAccount { .. } => Ok(None),
         };
     }
 
@@ -859,27 +1001,7 @@ fn read_totals(
             ))
         }
         AggregateShape::PerAccount { accounts, mean } => {
-            let mut stmt_accounts = conn
-                .prepare_cached(&accounts.sql)
-                .map_err(|e| e.to_string())?;
-            let listed: Vec<(Vec<u8>, String)> = stmt_accounts
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(|e| e.to_string())?
-                .collect::<Result<_, _>>()
-                .map_err(|e| e.to_string())?;
-            let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-            for (account, code) in listed {
-                let mut with = args.clone();
-                with.push(Value::Blob(account));
-                let (sum, rows): (Option<i64>, i64) = stmt
-                    .query_row(params_from_iter(&with), |r| Ok((r.get(0)?, r.get(1)?)))
-                    .map_err(|e| e.to_string())?;
-                if let Some(sum) = sum {
-                    let entry = totals.entry(code).or_default();
-                    entry.0 = entry.0.saturating_add(sum);
-                    entry.1 += rows;
-                }
-            }
+            let totals = per_account_totals(conn, &mut stmt, &args, &accounts)?;
             Ok((sum_per_currency(totals, mean, is_outflow), None))
         }
         AggregateShape::PerRow { mean } => {
@@ -972,7 +1094,8 @@ fn read_totals(
                 None
             };
             let display_title = if kind.id == "daily_figure" {
-                said.and_then(|s| s.day_label(&title)).unwrap_or(title)
+                said.and_then(|s| s.day_label(s.local_iso(&title)?.get(..10)?))
+                    .unwrap_or(title)
             } else {
                 title
             };
@@ -1097,13 +1220,7 @@ fn query_rows(
         });
     }
     let mut matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
-    let count = matched.count(WORKING_SET_ID_CAP + 1);
-    let count: i64 = conn
-        .query_row(&count.sql, params_from_iter(values(&count.binds)), |row| {
-            row.get(0)
-        })
-        .map_err(|e| e.to_string())?;
-    let mut total = u64::try_from(count).map_err(|e| e.to_string())?;
+    let mut total = count_of(conn, &matched)?;
     let mut set = WorkingSet {
         handle: String::new(),
         kind: kind.id.into(),
@@ -1118,38 +1235,22 @@ fn query_rows(
     } else {
         None
     };
+    let mut widened_note = None;
     if total == 0
-        && empty_filter_summary.is_some()
-        && kind.id == "transaction"
-        && pred.fields.iter().any(|f| f.name == "category")
-        && !pred.fields.iter().any(|f| f.name == "query")
+        && let Some(wider) = widen_empty_money_search(conn, &pred)?
     {
-        let mut fallback_pred = pred.clone();
-        for f in &mut fallback_pred.fields {
-            if f.name == "category" {
-                f.name = "query".to_owned();
-            }
-        }
-        if let Ok(compiled) = fallback_pred.compiled()
-            && let Ok(fb_matched) = compile::matched(&compiled)
-        {
-            let fb_count_q = fb_matched.count(WORKING_SET_ID_CAP + 1);
-            if let Ok(fb_count) = conn.query_row(
-                &fb_count_q.sql,
-                params_from_iter(values(&fb_count_q.binds)),
-                |row| row.get::<_, i64>(0),
-            ) && let Ok(fb_total) = u64::try_from(fb_count)
-                && fb_total > 0
-            {
-                pred = fallback_pred;
-                matched = fb_matched;
-                total = fb_total;
-                set.predicate = serde_json::to_string(&pred).map_err(|e| e.to_string())?;
-                set.total_count = total;
-                empty_filter_summary = None;
-            }
-        }
+        pred = wider.pred;
+        matched = wider.matched;
+        total = wider.total;
+        widened_note = wider.note;
+        set.predicate = serde_json::to_string(&pred).map_err(|e| e.to_string())?;
+        set.total_count = total;
+        empty_filter_summary = None;
     }
+    let with_note = |summary: String| match &widened_note {
+        Some(note) => format!("{summary}\n{note}"),
+        None => summary,
+    };
     if let Some(op) = &q.aggregate {
         if kind.id == "account" && op != "count" {
             let (summary, cards) = aggregate_account_balances(conn, &matched, op)?;
@@ -1208,7 +1309,7 @@ fn query_rows(
                 cards: Vec::new(),
                 has_more: false,
                 next_page_count: None,
-                summary: Some(summary),
+                summary: Some(with_note(summary)),
             });
         }
         if let Some(group_col) = q.group_by.as_deref()
@@ -1298,7 +1399,7 @@ fn query_rows(
             cards,
             has_more,
             next_page_count,
-            summary: Some(summary),
+            summary: Some(with_note(summary)),
         });
     }
     let paging = q.kind == "page";
@@ -1365,7 +1466,7 @@ fn query_rows(
         cards,
         has_more,
         next_page_count,
-        summary: empty_filter_summary,
+        summary: empty_filter_summary.or(widened_note),
     })
 }
 
@@ -3432,5 +3533,177 @@ mod tests {
             .unwrap()
             .expect("steps min binding");
         assert_eq!(steps_qty.format_human(), "4,300 steps");
+    }
+
+    #[test]
+    fn everyday_words_employers_and_weight_are_found() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let run = |action: &str, input: serde_json::Value, key: &str| {
+            handle.command(action, &input, key).unwrap().output["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let account = run(
+            "account.add",
+            serde_json::json!({"title": "Everyday", "type": "checking", "currency": "INR"}),
+            "acc",
+        );
+        for (title, minor, category) in [
+            ("Highway Stop", -340_000, "category:transport.fuel"),
+            ("Corner Shop", -20_000, "category:food.groceries"),
+            ("Apollo Pharmacy", -87_000, "category:health.care"),
+            ("Gym", -199_900, "category:health.care"),
+        ] {
+            run(
+                "txn.add",
+                serde_json::json!({
+                    "title": title, "amount_minor": minor, "posted_on": "2026-11-12",
+                    "account_id": account, "category_id": category
+                }),
+                title,
+            );
+        }
+        run(
+            "person.add",
+            serde_json::json!({"title": "Bea Okafor", "role": "Colleague", "org": "Brightwater"}),
+            "bea",
+        );
+        for (at, value) in [
+            ("2026-03-01T08:00:00Z", 73.1),
+            ("2026-03-20T20:00:00Z", 72.4),
+        ] {
+            run(
+                "reading.add",
+                serde_json::json!({"metric": "weight_kg", "at": at, "value": value}),
+                at,
+            );
+        }
+
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+        let ask = |kind: &str, filters: &[(&str, &str)], aggregate: Option<(&str, &str)>| {
+            door.execute_scoped_query(
+                &ReadPlan {
+                    kind: kind.to_owned(),
+                    filters: filters
+                        .iter()
+                        .map(|(k, v)| ((*k).to_owned(), SlotValue::Text((*v).to_owned())))
+                        .collect(),
+                    aggregate: aggregate.map(|(op, _)| op.to_owned()),
+                    agg_field: aggregate.map(|(_, field)| field.to_owned()),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap()
+        };
+        let spent = |term: &str| {
+            ask(
+                "transaction",
+                &[
+                    ("query", term),
+                    ("flow", "outflow"),
+                    ("posted", "2026-11-01..2026-11-30"),
+                ],
+                Some(("sum", "amount")),
+            )
+            .summary
+            .unwrap()
+        };
+
+        let petrol = spent("Petrol");
+        assert!(petrol.contains("3,400"), "{petrol}");
+        assert!(petrol.contains("covers the Fuel category"), "{petrol}");
+        let grocery = spent("Grocery Bill");
+        assert!(grocery.contains("200"), "{grocery}");
+        let medicine = spent("Medicine");
+        assert!(medicine.contains("870"), "{medicine}");
+        assert!(medicine.contains("covers pharmacies"), "{medicine}");
+        let by_name = spent("Highway");
+        assert!(!by_name.contains("Nothing matches"), "{by_name}");
+        assert_eq!(spent("Decathlon"), "No matching amounts.");
+
+        let listed = ask("transaction", &[("query", "petrol")], None);
+        assert_eq!(listed.cards.len(), 1);
+        assert_eq!(listed.cards[0].title, "Highway Stop");
+        assert!(listed.summary.unwrap().contains("Fuel category"));
+
+        let (bound, receipt) = door
+            .eval_binding(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    filters: BTreeMap::from([
+                        ("query".to_owned(), SlotValue::Text("petrol".to_owned())),
+                        (
+                            "posted".to_owned(),
+                            SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
+                        ),
+                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                    ]),
+                    aggregate: Some("sum".to_owned()),
+                    agg_field: Some("amount".to_owned()),
+                    ..Default::default()
+                },
+                None,
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap()
+            .expect("a petrol total");
+        assert!(bound.format_human().contains("3,400"), "{receipt}");
+        assert!(receipt.contains("Fuel category"), "{receipt}");
+
+        let colleagues = ask("person", &[("query", "Brightwater")], None);
+        assert_eq!(colleagues.cards.len(), 1);
+        assert_eq!(colleagues.cards[0].title, "Bea Okafor");
+
+        for op in ["sum", "min"] {
+            let weight = ask(
+                "daily_figure",
+                &[("metric", "weight_kg")],
+                Some((op, "value")),
+            );
+            let said = weight.summary.unwrap();
+            assert!(said.contains("72.4 kg"), "{op}: {said}");
+            assert!(said.contains("21 Mar"), "{op}: {said}");
+        }
+        let early = ask(
+            "daily_figure",
+            &[("metric", "weight_kg"), ("day", "2026-03-01..2026-03-07")],
+            Some(("sum", "value")),
+        );
+        assert!(early.summary.unwrap().contains("73.1 kg"));
+        for (title, priority) in [("Water plants", 0), ("File taxes", 5), ("Renew visa", 1)] {
+            run(
+                "task.add",
+                serde_json::json!({"title": title, "priority": priority}),
+                title,
+            );
+        }
+        let ranked = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "task".to_owned(),
+                    sort: Some("priority".to_owned()),
+                    limit: Some(3),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let titles: Vec<_> = ranked.cards.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Renew visa", "File taxes", "Water plants"]);
+
+        let shown = ask("daily_figure", &[("metric", "weight_kg")], None);
+        assert_eq!(shown.cards.len(), 2);
+        assert!(shown.cards[0].meta.contains("72.4 kg"), "{:?}", shown.cards);
     }
 }

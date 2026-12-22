@@ -107,10 +107,12 @@ pub(crate) fn collect_unproven_filter_numbers(
             collect_unproven_filter_numbers(r, lexed, bad);
         }
         BoolExpr::Cmp {
+            column,
             value: PredValue::Number(n),
             ..
         } => {
-            if !lexed.contains_number(n) {
+            let named_level = column == "priority" && lexed.names_priority;
+            if !named_level && !lexed.contains_number(n) {
                 bad.push(n.clone());
             }
         }

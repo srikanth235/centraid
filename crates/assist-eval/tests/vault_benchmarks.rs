@@ -287,15 +287,15 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
     assert_eq!(cand_report.anchor_date, DEFAULT_ANCHOR_DATE);
     assert_eq!(cand_report.locker_leak_count, 0);
 
-    let mut known_baseline_misses = BTreeSet::new();
+    let mut misses = BTreeSet::new();
     for o in &cand_report.outcomes {
         if !o.passed {
-            known_baseline_misses.insert(o.id.as_str());
+            misses.insert(o.id.as_str());
         }
     }
     assert_eq!(
-        known_baseline_misses,
-        BTreeSet::from(["reg_024"]),
+        misses,
+        BTreeSet::new(),
         "unexpected failures: {:?}",
         cand_report
             .outcomes

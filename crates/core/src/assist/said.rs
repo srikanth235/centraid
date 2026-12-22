@@ -303,7 +303,7 @@ impl Said {
             "steps" => "Steps".to_owned(),
             "sleep_min" => "Sleep".to_owned(),
             "resting_hr_bpm" => "Resting heart rate".to_owned(),
-            "active_kcal" => "Active calories".to_owned(),
+            "active_energy_kcal" => "Active calories".to_owned(),
             "weight_kg" => "Weight".to_owned(),
             other => {
                 let spaced = other.replace('_', " ");
@@ -355,7 +355,7 @@ impl Said {
                 .unwrap_or_else(|| "0 min".to_owned()),
             "steps" => format!("{} steps", Self::format_number_clean(v)),
             "resting_hr_bpm" => format!("{} bpm", Self::format_number_clean(v)),
-            "active_kcal" => format!("{} kcal", Self::format_number_clean(v)),
+            "active_energy_kcal" => format!("{} kcal", Self::format_number_clean(v)),
             "weight_kg" => format!("{} kg", Self::format_number_clean(v)),
             _ => Self::format_number_clean(v),
         });

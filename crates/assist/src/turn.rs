@@ -2042,7 +2042,10 @@ impl TurnEngine {
                         sum_plan.aggregate = Some("sum".to_owned());
                         sum_plan.agg_field = Some("amount".to_owned());
                         if let Ok(sum_res) = door.execute_scoped_query(&sum_plan, state, tz)
-                            && let Some(total_str) = sum_res.summary
+                            && let Some(total_str) = sum_res
+                                .summary
+                                .as_deref()
+                                .and_then(|summary| summary.lines().next())
                         {
                             base = format!("Total: {total_str}\n{base}");
                         }
@@ -2474,6 +2477,7 @@ fn compile_table_select(
             ("distance", SortDir::Desc) => "distance_desc",
             ("distance", SortDir::Asc) => "distance_asc",
             ("due", SortDir::Asc) => "due_asc",
+            ("priority", _) => "priority",
             ("due", SortDir::Desc) => "due_desc",
             ("starts" | "taken_at" | "posted_on" | "day", SortDir::Desc) => "newest",
             ("starts" | "taken_at" | "posted_on" | "day", SortDir::Asc) => "oldest",
@@ -2639,6 +2643,14 @@ impl FilterContext<'_> {
             && parsed > now.date()
         {
             return format!("{raw} {}", now.date().year() - 1);
+        }
+        if matches!(
+            table.kind_id.as_str(),
+            "photo" | "transaction" | "daily_figure" | "workout"
+        ) && let Ok(TemporalSpec::DayOfMonth(day)) = TemporalSpec::parse(raw)
+            && let Some(date) = latest_day_of_month(now.date(), day)
+        {
+            return date.to_string();
         }
         if table.kind_id == "daily_figure" && is_bare_weekday(raw) {
             return format!("last {}", raw.trim().to_ascii_lowercase());
@@ -2922,6 +2934,19 @@ impl FilterContext<'_> {
         }
         Ok(())
     }
+}
+
+fn latest_day_of_month(today: jiff::civil::Date, day: i8) -> Option<jiff::civil::Date> {
+    let mut month = today.first_of_month();
+    for _ in 0..3 {
+        if let Ok(date) = jiff::civil::Date::new(month.year(), month.month(), day)
+            && date <= today
+        {
+            return Some(date);
+        }
+        month = month.yesterday().ok()?.first_of_month();
+    }
+    None
 }
 
 fn clean_money_number(raw: &str) -> String {

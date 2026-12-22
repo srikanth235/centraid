@@ -3,6 +3,7 @@
 //! and reads the rows. Every statement it can build is checked against the query plan in
 //! `tests/chat_query_plans.rs`.
 use crate::chat::{ChatKind, KINDS};
+use crate::chat_related::{Covers, related};
 use centraid_vault::time::zone::{FireZone, add_wall_days, parse_wall_iso};
 
 /// One bound value.
@@ -87,6 +88,7 @@ pub enum Sort {
     ValueAsc,
     DueAsc,
     DueDesc,
+    PriorityFirst,
     MovingDesc,
     MovingAsc,
     DistanceDesc,
@@ -157,7 +159,10 @@ struct Source {
     title: &'static str,
     facts: &'static str,
     entity: bool,
+    readings: bool,
 }
+
+const READING_METRICS: &[&str] = &["weight_kg"];
 
 impl Source {
     fn of(kind: &ChatKind) -> Self {
@@ -177,19 +182,57 @@ impl Source {
             }
             "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
             "person" => {
-                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
+                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || nullif(t.org,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
             }
             "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
             "account" => "t.currency || ' · ' || t.type",
             _ => "''",
         };
         match kind.id {
-            "daily_figure" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false },
-            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false },
-            "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false },
-            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:"e.title",facts,entity:true },
+            "daily_figure" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false,readings:false },
+            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false,readings:false },
+            "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false,readings:false },
+            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:"e.title",facts,entity:true,readings:false },
         }
     }
+
+    fn readings() -> Self {
+        Self {
+            from: "vault own CROSS JOIN reading t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.id AND owner.deleted_at IS NULL".into(),
+            key: "CAST(hex(t.id) || ':' || t.metric AS BLOB)",
+            stamp: "t.at",
+            tie: "t.id",
+            title: "t.metric",
+            facts: "t.at || ' · ' || t.value",
+            entity: false,
+            readings: true,
+        }
+    }
+
+    fn reads(predicate: &Predicate, kind: &ChatKind) -> Self {
+        let by_reading = kind.id == "daily_figure"
+            && predicate
+                .fields
+                .iter()
+                .any(|f| f.name == "metric" && READING_METRICS.contains(&f.value.as_str()));
+        if by_reading {
+            Self::readings()
+        } else {
+            Self::of(kind)
+        }
+    }
+}
+
+fn reading_id(key: &[u8]) -> Option<Vec<u8>> {
+    let (id, _) = std::str::from_utf8(key).ok()?.split_once(':')?;
+    (id.len() == 32)
+        .then(|| {
+            (0..32)
+                .step_by(2)
+                .map(|at| u8::from_str_radix(id.get(at..at + 2)?, 16).ok())
+                .collect()
+        })
+        .flatten()
 }
 
 /// The chat kind a model's word names. Locker is never one.
@@ -225,6 +268,9 @@ fn tie_of(kind: &ChatKind, key: &[u8]) -> Result<Bind> {
     let bad = || QueryError::from("Invalid saved cursor");
     match kind.id {
         "daily_figure" => {
+            if let Some(id) = reading_id(key) {
+                return Ok(Bind::Blob(id));
+            }
             let text = std::str::from_utf8(key).map_err(|_| bad())?;
             let (_, metric) = text.split_once(':').ok_or_else(bad)?;
             Ok(Bind::Text(metric.to_owned()))
@@ -278,6 +324,10 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
                     "coalesce({},'') || ' ' || coalesce({CATEGORY_WORDS},'')",
                     source.title
                 ),
+                "person" => format!(
+                    "coalesce({},'') || ' ' || coalesce(t.nickname,'') || ' ' || coalesce(t.role,'') || ' ' || coalesce(t.org,'') || ' ' || coalesce(t.department,'')",
+                    source.title
+                ),
                 _ => source.title.to_owned(),
             }
         };
@@ -290,6 +340,13 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     if key == "updated" && source.entity {
         return Ok(Field {
             expr: "e.updated_at".to_owned(),
+            ty: "epoch",
+            unit: None,
+        });
+    }
+    if source.readings && matches!(key, "day" | "date") {
+        return Ok(Field {
+            expr: "t.at".to_owned(),
             ty: "epoch",
             unit: None,
         });
@@ -524,7 +581,7 @@ pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
             return "steps".to_owned();
         }
         if lower.contains("calor") || lower.contains("kcal") {
-            return "active_kcal".to_owned();
+            return "active_energy_kcal".to_owned();
         }
         if lower.contains("weight") {
             return "weight_kg".to_owned();
@@ -655,6 +712,29 @@ fn predicate_sql(
             }
             continue;
         }
+        if name == "related" && kind.id == "transaction" {
+            let found = related(val).ok_or_else(|| format!("Unknown related term {val}"))?;
+            clauses.push(match &found.covers {
+                Covers::Category(slug) => {
+                    let id = centraid_vault::id::derive_id_bytes(slug).to_vec();
+                    let p = bind(values, Bind::Blob(id));
+                    format!(
+                        "EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id AND s.category_id={p})"
+                    )
+                }
+                Covers::Titles { words, .. } => {
+                    let any: Vec<String> = words
+                        .iter()
+                        .map(|word| {
+                            let p = bind(values, Bind::Text((*word).to_owned()));
+                            format!("instr(lower(e.title),{p})>0")
+                        })
+                        .collect();
+                    format!("({})", any.join(" OR "))
+                }
+            });
+            continue;
+        }
         if name == "due_reconnect" && kind.id == "person" {
             match val.to_ascii_lowercase().as_str() {
                 "true" | "1" => clauses.push("(t.cadence_days>0)".into()),
@@ -672,6 +752,19 @@ fn predicate_sql(
                 .filter(|s| s.len() == 10)
                 .take(14)
                 .collect();
+            if source.readings && !days.is_empty() {
+                let spans = days
+                    .into_iter()
+                    .map(|day| {
+                        let (lo, hi) = day_bounds(day, zone)?;
+                        let lo = bind(values, Bind::Int(lo));
+                        let hi = bind(values, Bind::Int(hi));
+                        Ok(format!("(t.at>={lo} AND t.at<{hi})"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                clauses.push(format!("({})", spans.join(" OR ")));
+                continue;
+            }
             if !days.is_empty() {
                 let slots: Vec<String> = days
                     .into_iter()
@@ -1016,7 +1109,7 @@ pub struct Matched {
 /// The sentence for an unknown kind or filter, a malformed value, or a search too complex.
 pub fn matched(predicate: &Predicate) -> Result<Matched> {
     let kind = kind(&predicate.kind)?;
-    let mut source = Source::of(kind);
+    let mut source = Source::reads(predicate, kind);
     let named = |name: &str| predicate.fields.iter().any(|f| f.name == name);
     let by_due = kind.id == "task" && named("status") && named("due_before");
     let by_start = kind.id == "event"
@@ -1145,6 +1238,9 @@ impl Matched {
             ("daily_figure", Sort::ValueAsc) => "t.value ASC, t.day DESC",
             ("task", Sort::DueAsc) => "(t.due IS NULL) ASC, t.due ASC",
             ("task", Sort::DueDesc) => "(t.due IS NULL) ASC, t.due DESC",
+            ("task", Sort::PriorityFirst) => {
+                "(t.priority=0) ASC, t.priority ASC, (t.due IS NULL) ASC, t.due ASC"
+            }
             ("workout", Sort::MovingDesc) => "COALESCE(t.moving_s, 0) DESC, t.starts DESC",
             ("workout", Sort::MovingAsc) => "COALESCE(t.moving_s, 0) ASC, t.starts DESC",
             ("workout", Sort::DistanceDesc) => "COALESCE(t.distance_m, 0) DESC, t.starts DESC",
@@ -1230,6 +1326,8 @@ impl Matched {
         if !matches!(f.ty, "money" | "number") {
             return Err(format!("{name} is not numeric.").into());
         }
+        let latest = self.source.readings && matches!(op, Aggregate::Sum(_));
+        let extreme_dir = if latest { Some("DESC") } else { extreme_dir };
         let mut binds = self.binds.clone();
         let mut from = self.from.clone();
         let mut window = None;
@@ -1278,7 +1376,9 @@ impl Matched {
                     window,
                 });
             }
-            let extreme_title = if self.kind.id == "daily_figure" {
+            let extreme_title = if src.readings {
+                "CAST(t.at AS TEXT)"
+            } else if self.kind.id == "daily_figure" {
                 "t.day"
             } else {
                 src.title
@@ -1286,8 +1386,12 @@ impl Matched {
             return Ok(AggregateQuery {
                 compiled: Compiled {
                     sql: format!(
-                        "SELECT {}, {}, '', {} {} ORDER BY ({}) {dir} LIMIT 1",
-                        src.key, extreme_title, f.expr, from, f.expr
+                        "SELECT {}, {}, '', {} {} ORDER BY {} {dir} LIMIT 1",
+                        src.key,
+                        extreme_title,
+                        f.expr,
+                        from,
+                        if latest { src.stamp } else { &f.expr }
                     ),
                     binds,
                 },
@@ -1362,7 +1466,11 @@ impl Matched {
 /// The sentence for an unknown kind.
 pub fn card(name: &str, key: Vec<u8>) -> Result<(&'static ChatKind, Compiled)> {
     let kind = kind(name)?;
-    let src = Source::of(kind);
+    let src = if kind.id == "daily_figure" && reading_id(&key).is_some() {
+        Source::readings()
+    } else {
+        Source::of(kind)
+    };
     let mut binds = vec![Bind::Blob(key)];
     let mut sql = format!(
         "SELECT {},{} FROM {} WHERE {}=?1",

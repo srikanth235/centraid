@@ -43,6 +43,7 @@ pub mod census;
 pub mod chat;
 pub mod chat_dialect;
 pub mod chat_query;
+pub mod chat_related;
 pub mod civil;
 pub mod denial;
 pub mod error;

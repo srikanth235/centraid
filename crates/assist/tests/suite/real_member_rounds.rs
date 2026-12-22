@@ -3525,3 +3525,50 @@ fn a_locker_guide_the_text_does_not_ground_is_answered_as_chat() {
         "{photographed:?}"
     );
 }
+
+#[test]
+fn a_bare_day_of_spending_is_the_latest_one_and_of_plans_the_next() {
+    for (table, key, day, expected) in [
+        ("transactions", "posted", 14, "2026-12-14"),
+        ("transactions", "posted", 17, "2026-12-17"),
+        ("transactions", "posted", 24, "2026-11-24"),
+        ("transactions", "posted", 31, "2026-10-31"),
+        ("workouts", "start", 9, "2026-12-09"),
+        ("events", "start", 14, "2027-01-14"),
+        ("tasks", "due", 24, "2026-12-24"),
+    ] {
+        let turn = run_stmt(
+            &format!("what about the {day}th"),
+            select_where("*", table, &format!("during('day {day}')")),
+        );
+        assert_eq!(
+            text_filter(&turn.queries[0], key),
+            expected,
+            "{table} day {day}"
+        );
+    }
+}
+
+#[test]
+fn a_named_priority_needs_no_typed_number_and_an_unnamed_one_does() {
+    let stmt = || select_where("*", "tasks", "status = 'open' AND priority = 1");
+    for prompt in ["show my urgent reminders", "which tasks are top priority"] {
+        let turn = run_stmt(prompt, stmt());
+        assert_ne!(turn.status, "number_provenance", "{prompt}");
+        assert_eq!(text_filter(&turn.queries[0], "priority"), "1", "{prompt}");
+    }
+    for order in ["ASC", "DESC"] {
+        let turn = run_stmt(
+            "rank my reminders by priority",
+            select_cols("*", &format!("tasks ORDER BY priority {order}")),
+        );
+        assert_eq!(turn.queries[0].sort.as_deref(), Some("priority"), "{order}");
+    }
+    let turn = run_stmt("show my open reminders", stmt());
+    assert_eq!(turn.status, "number_provenance");
+    let budget = run_stmt(
+        "is my most important budget blown",
+        select_where("*", "budgets", "amount <= 1"),
+    );
+    assert_eq!(budget.status, "number_provenance");
+}

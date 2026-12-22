@@ -12,6 +12,7 @@ pub struct LexedTurn {
     pub month_days: Vec<u8>,
     pub month_years: Vec<u16>,
     pub other_time_words: bool,
+    pub names_priority: bool,
 }
 
 impl LexedTurn {
@@ -54,6 +55,9 @@ impl LexedTurn {
             month_days: month_days.into_iter().collect(),
             month_years: month_years.into_iter().collect(),
             other_time_words: words.iter().any(|w| is_other_time_word(w)),
+            names_priority: words
+                .iter()
+                .any(|w| matches!(w.as_str(), "priority" | "important" | "urgent" | "critical")),
         }
     }
 

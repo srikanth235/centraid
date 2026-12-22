@@ -72,6 +72,18 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
             ),
         ));
     }
+    if kind.id == "transaction" {
+        out.push(("related category".into(), filter(kind, "related", "fuel")));
+        out.push(("related titles".into(), filter(kind, "related", "pharmacy")));
+    }
+    if kind.id == "daily_figure" {
+        let mut weighed = filter(kind, "metric", "weight_kg");
+        out.push(("reading".into(), weighed.clone()));
+        weighed
+            .fields
+            .extend(filter(kind, "day", "2026-11-04").fields);
+        out.push(("reading on a day".into(), weighed));
+    }
     if kind.id == "task" {
         let mut due = filter(kind, "status", "open");
         due.fields
