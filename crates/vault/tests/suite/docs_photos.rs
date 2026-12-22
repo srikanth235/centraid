@@ -1790,3 +1790,85 @@ fn document_add_records_optional_file_created_at_and_validates_instant() {
         .contains("non-negative")
     );
 }
+
+fn parents(w: &World, ids: &[String]) -> Vec<Option<String>> {
+    ids.iter().map(|id| home(w, id)).collect()
+}
+
+fn trash_then_undo_backwards(w: &World, holder: &str, held: &[String]) {
+    let mut all = vec![holder.to_owned()];
+    all.extend_from_slice(held);
+    let before = parents(w, &all);
+    let mut ids: Vec<Value> = w.ok("entity.trash", json!({ "id": holder }))["trashed"]
+        .as_array()
+        .expect("the trashed")
+        .clone();
+    assert_eq!(ids.len(), all.len());
+    ids.reverse();
+    w.ok("entity.restore", json!({ "ids": ids }));
+    assert!(all.iter().all(|id| !trashed(w, id)));
+    assert_eq!(parents(w, &all), before);
+}
+
+#[test]
+fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
+    let w = world("dp_undo_any_order");
+    let calendar = w.container("calendar", "Family");
+    let event = id_of(&w.ok(
+        "event.propose",
+        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+    ));
+    trash_then_undo_backwards(&w, &calendar, &[event]);
+
+    let list = w.container("task_list", "Errands");
+    let task = id_of(&w.ok("task.add", json!({ "title": "Pack", "parent_id": list })));
+    let subtask = id_of(&w.ok("task.add", json!({ "title": "Tape", "parent_id": task })));
+    trash_then_undo_backwards(&w, &list, &[task, subtask]);
+
+    let notebook = w.container("notebook", "Ideas");
+    let note = id_of(&w.ok(
+        "note.create",
+        json!({ "title": "One", "body": "text", "notebook_id": notebook }),
+    ));
+    trash_then_undo_backwards(&w, &notebook, &[note]);
+
+    let taxes = folder(&w, "Taxes", None);
+    let nested = folder(&w, "2025", Some(&taxes));
+    let inner = document(&w, "W-2", "w2", Some(&nested));
+    trash_then_undo_backwards(&w, &taxes, &[nested.clone(), inner.clone()]);
+
+    let album = w.container("album", "Summer");
+    let picture = id_of(&photo(&w, "beach", json!({})));
+    w.ok(
+        "edge.add",
+        json!({ "from": album, "rel": "contains", "to": picture }),
+    );
+    trash_then_undo_backwards(&w, &album, &[]);
+    assert!(!trashed(&w, &picture));
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM edge WHERE from_id = ?1", &[&album]),
+        1
+    );
+
+    w.ok("entity.trash", json!({ "id": inner }));
+    w.ok("entity.trash", json!({ "id": nested }));
+    w.ok("entity.trash", json!({ "id": taxes }));
+    w.ok("entity.restore", json!({ "ids": [inner, nested, taxes] }));
+    assert_eq!(home(&w, &inner), Some(nested.clone()));
+    assert_eq!(home(&w, &nested), Some(taxes));
+}
+
+#[test]
+fn what_is_held_by_a_trashed_holder_is_still_not_restored_without_it() {
+    let w = world("dp_undo_child_only");
+    let calendar = w.container("calendar", "Family");
+    let event = id_of(&w.ok(
+        "event.propose",
+        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+    ));
+    w.ok("entity.trash", json!({ "id": calendar }));
+    for input in [json!({ "id": event }), json!({ "ids": [event] })] {
+        assert!(w.refused("entity.restore", input).contains("restore"));
+        assert!(trashed(&w, &event));
+    }
+}

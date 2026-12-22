@@ -996,6 +996,7 @@ impl RoomScreen for NotesList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, NOTES)
                     .title(&words::title(EN))
+                    .band(notes_band(&mut b.sel, NOTES))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1009,6 +1010,7 @@ impl RoomScreen for NotesList {
             return room(wire::RoomKind::AppPlace, NOTES)
                 .title(&words::title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                .band(notes_band(&mut b.sel, NOTES))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -1243,6 +1245,7 @@ impl RoomScreen for NotebooksList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, NOTEBOOKS)
                     .title(&words::notebooks_title(EN))
+                    .band(notes_band(&mut b.sel, NOTEBOOKS))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1719,6 +1722,7 @@ impl RoomScreen for JournalList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
                     .title(&words::title(EN))
+                    .band(notes_band(&mut b.sel, JOURNAL))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }

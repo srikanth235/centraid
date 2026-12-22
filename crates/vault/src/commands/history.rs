@@ -570,35 +570,46 @@ fn same_optional_float(left: Option<f64>, right: Option<f64>) -> bool {
     }
 }
 
-/// The items, each holder before the items of the batch it holds (stable otherwise): a record
-/// restored before its holder would find what it points at inside the holder still gone.
-fn holders_first<'a>(
+/// Stable order in which everything comes after whatever in the batch holds it, at any depth: a
+/// record restored before its holder would find what it points at inside the holder still gone.
+pub(crate) fn holders_first<T>(
     ctx: &CommandCtx<'_, '_>,
-    items: &'a [RestoreManyItem],
-) -> Result<Vec<&'a RestoreManyItem>> {
+    items: Vec<T>,
+    id_of: impl Fn(&T) -> &str,
+) -> Result<Vec<T>> {
     let mut home = ctx
         .connection()
         .prepare_cached("SELECT parent_id FROM entity WHERE id = ?1")?;
-    let mut holders = std::collections::BTreeSet::new();
+    let batch: std::collections::BTreeSet<String> =
+        items.iter().map(|item| id_of(item).to_owned()).collect();
+    let mut ordered = Vec::with_capacity(items.len());
     for item in items {
-        let id_bytes = crate::id::parse_id_bytes(&item.id)?;
-        if let Some(parent) = home
-            .query_row([id_bytes.as_slice()], |row| crate::id::get_opt_id(row, 0))
-            .optional()?
-            .flatten()
-        {
-            holders.insert(parent);
+        let mut at = id_of(&item).to_owned();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut depth = 0_usize;
+        while seen.insert(at.clone()) {
+            let id_bytes = crate::id::parse_id_bytes(&at)?;
+            let Some(parent) = home
+                .query_row([id_bytes.as_slice()], |row| crate::id::get_opt_id(row, 0))
+                .optional()?
+                .flatten()
+            else {
+                break;
+            };
+            depth += usize::from(batch.contains(&parent));
+            at = parent;
         }
+        ordered.push((depth, item));
     }
-    let mut ordered: Vec<&RestoreManyItem> = items.iter().collect();
-    ordered.sort_by_key(|item| !holders.contains(&item.id));
-    Ok(ordered)
+    ordered.sort_by_key(|(depth, _)| *depth);
+    Ok(ordered.into_iter().map(|(_, item)| item).collect())
 }
 
 fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RestoreManyInput = ctx.parse_input()?;
     let mut restored = Vec::new();
-    for chunk in holders_first(ctx, &input.items)?.chunks(RESTORE_MANY_CHUNK) {
+    let ordered = holders_first(ctx, input.items.iter().collect(), |item| &item.id)?;
+    for chunk in ordered.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             let result = history::restore_version(ctx, &item.id, item.seq, Scope::All)?.unwrap_or(
                 history::Restored {

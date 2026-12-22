@@ -1315,6 +1315,7 @@ impl RoomScreen for LibraryPage {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, PHOTOS)
                     .title(&words::title(EN))
+                    .band(photos_band(b, PHOTOS))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1328,6 +1329,7 @@ impl RoomScreen for LibraryPage {
             return room(wire::RoomKind::AppPlace, PHOTOS)
                 .title(&words::title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                .band(photos_band(b, PHOTOS))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }

@@ -248,7 +248,8 @@ internal fun RoomView(
     ) {
         if (room.secure) SecureWindow(secure = true)
         val backSelector = appRoomBackSelector(room)
-        BackHandler(enabled = backSelector != null) { backSelector?.let(onTap) }
+        val holdsBack = room.kind == RoomKind.ROOM_KIND_SHEET || explicitSaveOf(room.ready?.blocks.orEmpty()) != null
+        BackHandler(enabled = backSelector != null || holdsBack) { backSelector?.let(onTap) ?: onDismissed() }
 
         when (room.kind) {
             RoomKind.ROOM_KIND_STAGE -> RoomStageLayout(room, onTap, onChange, onCanvas, modifier, onDismissed)
@@ -272,9 +273,17 @@ internal fun RoomView(
 
 internal fun appRoomBackSelector(room: Room): String? =
     room.selection?.takeIf { it.on }?.done_selector_id?.takeIf { it.isNotEmpty() }
-        ?: room.header_?.back?.selector_id?.takeIf { it.isNotEmpty() }
+        ?: visibleWayOut(room)
         ?: room.band?.home_selector_id?.takeIf { it.isNotEmpty() }
         ?: room.band?.tabs?.firstOrNull()?.takeIf { room.kind == RoomKind.ROOM_KIND_CHAT && !it.selected }?.selector_id
+
+private fun visibleWayOut(room: Room): String? {
+    val back = room.header_?.back?.selector_id?.takeIf { it.isNotEmpty() }
+    val save = explicitSaveOf(room.ready?.blocks.orEmpty())
+    val cancel = save?.takeIf { it.saved_label.isEmpty() }?.cancel_selector_id?.takeIf { it.isNotEmpty() }
+    val cancelInHeader = room.kind == RoomKind.ROOM_KIND_EDITOR || room.kind == RoomKind.ROOM_KIND_SHEET
+    return if (cancelInHeader) cancel ?: back else back ?: cancel
+}
 
 @Composable
 private fun RoomStandardLayout(
@@ -704,8 +713,10 @@ internal fun RoomSheetModal(
         scrimColor = sheetScrim,
         properties = ModalBottomSheetProperties(
             securePolicy = sheetPolicy(room.secure),
+            shouldDismissOnBackPress = false,
         ),
     ) {
+        BackHandler { appRoomBackSelector(room)?.let(onTap) ?: onDismissed() }
         RoomSheetBody(room, onTap, onChange, onCanvas, modifier)
     }
 }

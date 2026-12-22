@@ -974,7 +974,14 @@ impl RoomScreen for SmartListPage {
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&words::app_title(EN))
-                    .band(reminders_band(b))
+                    .back(
+                        &mut b.sel,
+                        &if self.from_calendar {
+                            crate::strings::calendar::app_title(EN)
+                        } else {
+                            words::app_title(EN)
+                        },
+                    )
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }

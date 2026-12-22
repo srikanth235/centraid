@@ -1125,24 +1125,89 @@ fn explicit_save(room: &wire::Room) -> (String, String) {
         .unwrap_or_default()
 }
 
+fn refused_room(phone: &Phone, seed: &str, path: &[String]) -> std::result::Result<Shown, String> {
+    let before = path.len().saturating_sub(1);
+    let refused = match path.last() {
+        None => phone.open(app_of(seed), true).and_then(|_| {
+            phone.faults.read.store(true, Ordering::SeqCst);
+            phone.open(seed, seed == app_of(seed))
+        }),
+        Some(last) => phone.reach(seed, &path[..before]).and_then(|at| {
+            phone.faults.read.store(true, Ordering::SeqCst);
+            let answer = phone.tap(at.instance, last)?;
+            Ok(answer.shown.into_iter().last().unwrap_or(at))
+        }),
+    };
+    phone.faults.read.store(false, Ordering::SeqCst);
+    refused
+}
+
+fn ways_out(room: &wire::Room) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    for node in nodes(room) {
+        let field = match node.name.as_str() {
+            "RoomBack" => "selector_id",
+            "RoomBand" => "home_selector_id",
+            "RoomTab" if !node.chosen => "selector_id",
+            "RoomExplicitSave" => "cancel_selector_id",
+            "RoomSearch" => "close_selector_id",
+            _ => continue,
+        };
+        let id = get(&node, field);
+        if !id.is_empty() {
+            out.push((format!("{} #{}", node.name, shape(id)), Some(id.to_owned())));
+        }
+    }
+    if matches!(
+        room.kind(),
+        wire::RoomKind::Sheet | wire::RoomKind::Stage | wire::RoomKind::Drawer
+    ) {
+        out.push(("dismissal".to_owned(), None));
+    }
+    out
+}
+
+fn leave_refused(phone: &Phone, report: &mut Report, key: &str, way: &Way, failed: &wire::Room) {
+    if failed.key == "home" {
+        return;
+    }
+    let ways = ways_out(failed);
+    if ways.is_empty() {
+        return report.add(key, "no-way-out", "a failed page with no way to leave it");
+    }
+    for (name, selector) in ways {
+        let Ok(at) = refused_room(phone, &way.0, &way.1) else {
+            continue;
+        };
+        phone.faults.read.store(true, Ordering::SeqCst);
+        let answer = match &selector {
+            Some(id) => phone.tap(at.instance, id),
+            None => phone.send(at.instance, E::Dismissed(wire::RoomDismissed::default())),
+        };
+        phone.faults.read.store(false, Ordering::SeqCst);
+        match answer {
+            Ok(answer)
+                if !answer.effects.is_empty()
+                    || answer.shown.last().is_some_and(|next| {
+                        next.room.key != at.room.key
+                            || next.room.search.as_ref().is_none_or(|search| !search.open)
+                                && at.room.search.as_ref().is_some_and(|search| search.open)
+                    }) => {}
+            other => report.add(
+                key,
+                &format!("way-out {name}"),
+                other.err().unwrap_or_else(|| "went nowhere".to_owned()),
+            ),
+        }
+    }
+}
+
 fn refused_pages(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
     for (key, (seed, path)) in ways {
         let Ok(filled) = phone.reach(seed, path) else {
             continue;
         };
-        let before = path.len().saturating_sub(1);
-        let refused = match path.last() {
-            None => phone.open(app_of(seed), true).and_then(|_| {
-                phone.faults.read.store(true, Ordering::SeqCst);
-                phone.open(seed, seed == app_of(seed))
-            }),
-            Some(last) => phone.reach(seed, &path[..before]).and_then(|at| {
-                phone.faults.read.store(true, Ordering::SeqCst);
-                let answer = phone.tap(at.instance, last)?;
-                Ok(answer.shown.into_iter().last().unwrap_or(at))
-            }),
-        };
-        phone.faults.read.store(false, Ordering::SeqCst);
+        let refused = refused_room(phone, seed, path);
         let refused = match refused {
             Ok(shown) => shown,
             Err(error) => {
@@ -1153,6 +1218,11 @@ fn refused_pages(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
         report.page(key, &refused.room, (seed, path));
         match &refused.room.state {
             Some(wire::room::State::Failed(failed)) => {
+                let way = (seed.clone(), path.clone());
+                leave_refused(phone, report, key, &way, &refused.room);
+                let Ok(refused) = refused_room(phone, seed, path) else {
+                    continue;
+                };
                 match phone.tap(refused.instance, &failed.retry_selector_id) {
                     Ok(answer)
                         if answer.shown.last().is_some_and(|s| {

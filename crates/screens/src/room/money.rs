@@ -6130,9 +6130,9 @@ impl RoomScreen for BudgetsRoom {
         let currency = match try_vault_currency(b) {
             Ok(currency) => currency,
             Err(refused) => {
-                return room(wire::RoomKind::AppPlace, BUDGETS)
+                return room(wire::RoomKind::PushedPage, BUDGETS)
                     .title(&words::more_plans(EN))
-                    .band(money_band(&mut b.sel, BUDGETS))
+                    .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -6145,9 +6145,9 @@ impl RoomScreen for BudgetsRoom {
         ) {
             Ok(rows) => rows,
             Err(refused) => {
-                return room(wire::RoomKind::AppPlace, BUDGETS)
+                return room(wire::RoomKind::PushedPage, BUDGETS)
                     .title(&words::more_plans(EN))
-                    .band(money_band(&mut b.sel, BUDGETS))
+                    .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -6155,9 +6155,9 @@ impl RoomScreen for BudgetsRoom {
         let categories = match read_all_app_pages(b, &reads::CATEGORIES) {
             Ok(rows) => rows,
             Err(refused) => {
-                return room(wire::RoomKind::AppPlace, BUDGETS)
+                return room(wire::RoomKind::PushedPage, BUDGETS)
                     .title(&words::more_plans(EN))
-                    .band(money_band(&mut b.sel, BUDGETS))
+                    .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -6185,9 +6185,9 @@ impl RoomScreen for BudgetsRoom {
             let totals = match category_totals(b, &window) {
                 Ok(totals) => totals,
                 Err(refused) => {
-                    return room(wire::RoomKind::AppPlace, BUDGETS)
+                    return room(wire::RoomKind::PushedPage, BUDGETS)
                         .title(&words::more_plans(EN))
-                        .band(money_band(&mut b.sel, BUDGETS))
+                        .back(&mut b.sel, &words::title(EN))
                         .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                         .build();
                 }
@@ -6200,9 +6200,9 @@ impl RoomScreen for BudgetsRoom {
                     Some(amount) => match amount.checked_neg() {
                         Some(value) => value.max(0),
                         None => {
-                            return room(wire::RoomKind::AppPlace, BUDGETS)
+                            return room(wire::RoomKind::PushedPage, BUDGETS)
                                 .title(&words::more_plans(EN))
-                                .band(money_band(&mut b.sel, BUDGETS))
+                                .back(&mut b.sel, &words::title(EN))
                                 .failed(
                                     &mut b.sel,
                                     &shared::read_failed(EN),

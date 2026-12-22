@@ -2012,6 +2012,9 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             header.keys.clear();
             header.filter = None;
         }
+        if let Some(band) = room.band.as_mut() {
+            band.more = None;
+        }
         room.state = Some(if opening {
             wire::room::State::Loading(wire::RoomLoading::default())
         } else {

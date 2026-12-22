@@ -841,6 +841,7 @@ impl RoomScreen for DocsList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, DOCS)
                     .title(&words::recents_title(EN))
+                    .band(docs_band(b, DOCS))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -858,6 +859,7 @@ impl RoomScreen for DocsList {
             return room(wire::RoomKind::AppPlace, DOCS)
                 .title(&words::recents_title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                .band(docs_band(b, DOCS))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -1002,6 +1004,7 @@ impl RoomScreen for StarredList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, STARRED)
                     .title(&words::starred_title(EN))
+                    .band(docs_band(b, STARRED))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1199,6 +1202,7 @@ impl RoomScreen for FoldersList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
                     .title(&words::browse_title(EN))
+                    .band(docs_band(b, FOLDERS))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1208,6 +1212,7 @@ impl RoomScreen for FoldersList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
                     .title(&words::browse_title(EN))
+                    .band(docs_band(b, FOLDERS))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }

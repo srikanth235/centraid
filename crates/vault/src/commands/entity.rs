@@ -1225,7 +1225,7 @@ fn trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "trashed": trashed, "purge_at": crate::clock::format_iso_ms(stamp.1) }))
 }
 
-fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+fn pre_restore(ctx: &CommandCtx<'_, '_>, batch: &[String]) -> Result<Option<String>> {
     let found = match lookup(ctx.connection(), ctx.required_str("id")?)? {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
@@ -1238,15 +1238,18 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // brought back into a trashed one: the holder comes back first.
     // A photograph or document captured inside an item comes back only with the item: alone it
     // would land in the library, where it never was.
-    if let Some(title) = trashed_home(ctx.connection(), &found.id)?
+    if let Some((home, title)) = trashed_home(ctx.connection(), &found.id)?
         && !found.kind.spec().may_be_top
+        && !batch.contains(&home)
     {
         return Ok(Some(format!(
             "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
             found.title
         )));
     }
-    if let Some(title) = trashed_capture_host(ctx.connection(), &found)? {
+    if let Some((host, title)) = trashed_capture_host(ctx.connection(), &found)?
+        && !batch.contains(&host)
+    {
         return Ok(Some(format!(
             "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
             found.title
@@ -1258,31 +1261,34 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// The title of a hidden capture's host when the host is in the trash.
-fn trashed_capture_host(connection: &Connection, found: &Found) -> Result<Option<String>> {
+/// A hidden capture's host, id and title, when the host is in the trash.
+fn trashed_capture_host(
+    connection: &Connection,
+    found: &Found,
+) -> Result<Option<(String, String)>> {
     if !matches!(found.kind, Kind::Photo | Kind::Document) {
         return Ok(None);
     }
     let id_bytes = crate::id::parse_id_bytes(&found.id)?;
     Ok(connection
         .query_row(
-            "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
+            "SELECT h.id, h.title FROM entity e JOIN entity h ON h.id = e.parent_id
               WHERE e.id = ?1 AND e.parent_kind <> 'folder' AND h.deleted_at IS NOT NULL",
             [id_bytes],
-            |row| row.get(0),
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
         )
         .optional()?)
 }
 
-/// The title of this row's home when the home is in the trash.
-fn trashed_home(connection: &Connection, id: &str) -> Result<Option<String>> {
+/// This row's home, id and title, when the home is in the trash.
+fn trashed_home(connection: &Connection, id: &str) -> Result<Option<(String, String)>> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection
         .query_row(
-            "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
+            "SELECT h.id, h.title FROM entity e JOIN entity h ON h.id = e.parent_id
               WHERE e.id = ?1 AND h.deleted_at IS NOT NULL",
             [id_bytes],
-            |row| row.get(0),
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
         )
         .optional()?)
 }
@@ -1331,7 +1337,8 @@ fn restore_row(ctx: &CommandCtx<'_, '_>, id: &str, restored: &mut Vec<String>) -
 /// `entity.restore`.
 fn restore(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut restored = Vec::new();
-    for id in ctx.target_ids() {
+    let ordered = crate::commands::history::holders_first(ctx, ctx.target_ids(), String::as_str)?;
+    for id in ordered {
         if find(ctx.connection(), &id)?.is_some_and(|found| found.deleted_at.is_some()) {
             restored.extend(restore_one(ctx, &id)?);
         }
@@ -1340,7 +1347,13 @@ fn restore(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 fn pre_restore_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    ctx.check_each(pre_restore)
+    let batch = ctx.target_ids();
+    for id in &batch {
+        if let Some(sentence) = pre_restore(&ctx.for_target(id), &batch)? {
+            return Ok(Some(sentence));
+        }
+    }
+    Ok(None)
 }
 
 fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
