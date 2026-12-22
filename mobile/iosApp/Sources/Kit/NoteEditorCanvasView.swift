@@ -1081,7 +1081,7 @@ struct NoteEditorCanvasView: View {
 struct NoteStyleKeyGlyph: View {
     var body: some View {
         Text("Aa")
-            .kitType(.key)
+            .kitType(.key, scales: false)
             .lineLimit(1)
             .fixedSize()
             .foregroundStyle(Surface.ink)

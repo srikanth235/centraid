@@ -81,11 +81,16 @@ struct ChatSetupCard: View {
     let setup: Centraid_Core_V1_RoomChatSetup
     let onTap: (String) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var hasProgress: Bool { setup.hasProgress }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let heading = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            heading {
                 if setup.phase == .checking { KitSpinner(size: 16).accessibilityHidden(true) }
                 if setup.phase == .lowStorage {
                     CentraidIconView(iconKey: "AlertCircle", tint: StateColor.amber.text, size: 18).accessibilityHidden(true)
@@ -144,6 +149,9 @@ struct ChatSetupCard: View {
             Text(action.label)
                 .kitScaledFont(15, weight: .semibold)
                 .foregroundStyle(filled ? AppAccent("").onFill : first || outlined ? Surface.ink : Surface.meta)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, typeSize.isAccessibilitySize ? 16 : 0)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
                 .frame(maxWidth: .infinity, minHeight: first ? 48 : 44)
                 .background(Capsule().fill(filled ? AppAccent("").fill : Color.clear))
                 .overlay(Capsule().stroke(outlined ? Surface.border : Color.clear, lineWidth: 1))

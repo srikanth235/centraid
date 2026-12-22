@@ -43,6 +43,13 @@ final class ChatShellTests: XCTestCase {
         XCTAssertNil(some.pendingCap)
     }
 
+    @MainActor func testOnlyChatTrashLeavesTheCompactBar() {
+        XCTAssertTrue(RoomView.compactChatPage("chat/settings"))
+        XCTAssertTrue(RoomView.compactChatPage("chat/concepts"))
+        XCTAssertFalse(RoomView.compactChatPage("chat/trash"))
+        XCTAssertFalse(RoomView.compactChatPage("notes/trash"))
+    }
+
     private func answer(_ build: (inout Centraid_Core_V1_RoomChatMessage) -> Void) -> Centraid_Core_V1_RoomChatMessage {
         var message = Centraid_Core_V1_RoomChatMessage()
         message.key = "msg/1"

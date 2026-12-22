@@ -99,12 +99,15 @@ struct RoomChatThreadBlock: View {
     /// part with the starters right under it.
     private var startersInPage: Bool { thread.hasSetup || typeSize.isAccessibilitySize }
 
+    private var setupInPage: Bool { thread.hasSetup && typeSize.isAccessibilitySize }
+
     private var emptyBody: some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 0) {
                     if startersInPage {
                         if thread.hasGreeting { ChatGreetingView(greeting: thread.greeting).padding(.top, thread.hasSetup ? 48 : 24) }
+                        if setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap).padding(.top, 28) }
                         ChatStartersView(starters: thread.starters, onTap: onTap).padding(.top, 28)
                         Spacer(minLength: 0)
                     } else {
@@ -140,6 +143,7 @@ struct RoomChatThreadBlock: View {
                         Color.clear.preference(key: ChatTextEndKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).maxY)
                     })
                     .frame(minHeight: padLastExchange ? max(0, viewportHeight - 32) : 0, alignment: .top)
+                    if setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap) }
                     Color.clear.frame(height: 1).id(Self.bottomID)
                 }
                 .padding(.horizontal, 16)
@@ -223,7 +227,7 @@ struct RoomChatThreadBlock: View {
                 ChatStartersView(starters: thread.starters, onTap: onTap)
             }
             if thread.hasBanner { ChatBannerView(banner: thread.banner, onTap: onTap) }
-            if thread.hasSetup { ChatSetupCard(setup: thread.setup, onTap: onTap) }
+            if thread.hasSetup, !setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap) }
             if thread.hasComposer { composerArea(thread.composer) }
         }
         .padding(.horizontal, 16)

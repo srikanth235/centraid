@@ -1202,6 +1202,49 @@ fn leave_refused(phone: &Phone, report: &mut Report, key: &str, way: &Way, faile
     }
 }
 
+fn dead_controls(phone: &Phone, report: &mut Report, key: &str, way: &Way, failed: &wire::Room) {
+    let mut drawn: Vec<(String, Control)> = controls(failed)
+        .into_iter()
+        .map(|(id, control, _)| (id, control))
+        .collect();
+    for node in nodes(failed) {
+        let more = get(&node, "more_selector_id");
+        if !more.is_empty() {
+            drawn.push((more.to_owned(), Control::Tap));
+        }
+    }
+    let settled: Vec<String> = nodes(failed)
+        .iter()
+        .filter(|n| n.name == "RoomTab" && n.chosen || n.name == "RoomFailed")
+        .flat_map(|n| [get(n, "selector_id"), get(n, "retry_selector_id")])
+        .map(str::to_owned)
+        .collect();
+    for (id, control) in drawn {
+        if settled.contains(&id) {
+            continue;
+        }
+        let Ok(at) = refused_room(phone, &way.0, &way.1) else {
+            continue;
+        };
+        phone.faults.read.store(true, Ordering::SeqCst);
+        let answer = phone.act(at.instance, &id, &control, "Zoë");
+        phone.faults.read.store(false, Ordering::SeqCst);
+        match answer {
+            Ok(answer)
+                if !answer.effects.is_empty()
+                    || answer
+                        .shown
+                        .last()
+                        .is_some_and(|next| body(&next.room) != body(&at.room)) => {}
+            other => report.add(
+                key,
+                &format!("dead #{}", shape(&id)),
+                other.err().unwrap_or_else(|| "did nothing".to_owned()),
+            ),
+        }
+    }
+}
+
 fn refused_pages(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
     for (key, (seed, path)) in ways {
         let Ok(filled) = phone.reach(seed, path) else {
@@ -1220,6 +1263,7 @@ fn refused_pages(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
             Some(wire::room::State::Failed(failed)) => {
                 let way = (seed.clone(), path.clone());
                 leave_refused(phone, report, key, &way, &refused.room);
+                dead_controls(phone, report, key, &way, &refused.room);
                 let Ok(refused) = refused_room(phone, seed, path) else {
                     continue;
                 };

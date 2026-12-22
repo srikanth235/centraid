@@ -2771,7 +2771,11 @@ private struct TrashRowView: View {
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             if row.hasMark {
-                RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
+                if case .glyph(let glyph)? = row.mark.kind, glyph.hueKey.isEmpty {
+                    KitTile(iconKey: glyph.icon, size: 30, neutral: true)
+                } else {
+                    RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
@@ -2989,6 +2993,7 @@ private struct RoomDocCardView: View {
                                 .padding(.vertical, 2)
                                 .background(Surface.ink, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 .padding(8)
+                                .dynamicTypeSize(...Theme.reflowSize)
                                 .accessibilityIdentifier("docs-tile-badge/\(card.selectorID)")
                         }
                     }

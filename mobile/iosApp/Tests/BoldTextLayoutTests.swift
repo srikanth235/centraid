@@ -166,9 +166,12 @@ final class LargestTextFitTests: XCTestCase {
         return host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
     }
 
-    func testTheNoteStyleKeyGrowsToHoldItsLetters() {
-        let letters = size(Text("Aa").kitType(.key).fixedSize(), width: 400)
+    func testTheNoteStyleKeyStaysTheSizeOfItsNeighboursAndHoldsItsLetters() {
+        let letters = size(Text("Aa").kitType(.key, scales: false).fixedSize(), width: 400)
         let key = size(NoteStyleKeyGlyph(), width: 400)
+        let neighbour = size(KitKeyboardGlyph(iconKey: "Hash"), width: 400)
+        XCTAssertEqual(key.width, neighbour.width, accuracy: 0.5)
+        XCTAssertEqual(key.height, neighbour.height, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(key.width, letters.width - 0.5)
         XCTAssertGreaterThanOrEqual(key.width, 44)
     }

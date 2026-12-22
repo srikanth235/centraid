@@ -2011,10 +2011,17 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         if let Some(header) = room.header.as_mut() {
             header.keys.clear();
             header.filter = None;
+            if let Some(lockup) = header.lockup.as_mut() {
+                lockup.landed_selector_id.clear();
+                lockup.courtyard_selector_id.clear();
+            }
         }
         if let Some(band) = room.band.as_mut() {
+            band.search_selector_id.clear();
+            band.more_selector_id.clear();
             band.more = None;
         }
+        room.search = None;
         room.state = Some(if opening {
             wire::room::State::Loading(wire::RoomLoading::default())
         } else {

@@ -190,9 +190,6 @@ impl Sel {
             matches!(
                 handler,
                 Handler::Back
-                    | Handler::SearchOpen
-                    | Handler::SearchClose
-                    | Handler::SearchTerm
                     | Handler::Filter(_)
                     | Handler::FilterClear
                     | Handler::Lens(_)

@@ -256,14 +256,16 @@ struct KitTile: View {
     let iconKey: String
     var size: CGFloat = 32
     var fill: Color? = nil
+    var neutral = false
 
     @Environment(\.appAccent) private var accent
     @ScaledMetric private var scaleBase: CGFloat = 1
 
-    init(iconKey: String, size: CGFloat = 32, fill: Color? = nil) {
+    init(iconKey: String, size: CGFloat = 32, fill: Color? = nil, neutral: Bool = false) {
         self.iconKey = iconKey
         self.size = size
         self.fill = fill
+        self.neutral = neutral
     }
 
     /// THE TILE GROWS WITH THE TEXT BESIDE IT (#1202), up to twice its size, so a glyph is not
@@ -271,9 +273,9 @@ struct KitTile: View {
     private var side: CGFloat { size * min(scaleBase, 2) }
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: fill == nil ? accent.onFill : .white, size: (side * 0.5).rounded())
+        CentraidIconView(iconKey: iconKey, tint: neutral ? Surface.ink : fill == nil ? accent.onFill : .white, size: (side * 0.5).rounded())
             .frame(width: side, height: side)
-            .background(fill ?? accent.fill, in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
+            .background(neutral ? Surface.fill : fill ?? accent.fill, in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
             .accessibilityHidden(true)
     }
 }

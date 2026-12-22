@@ -189,7 +189,11 @@ struct RoomView: View {
     }
 
     /// CHAT'S SETTINGS PAGE draws the board's bar: a round back key, the title small and centred.
-    private var compactBar: Bool { room.kind == .pushedPage && (room.key.hasPrefix("chat/") || (room.hasHeader && room.header.small)) }
+    private var compactBar: Bool {
+        room.kind == .pushedPage && (Self.compactChatPage(room.key) || (room.hasHeader && room.header.small))
+    }
+
+    static func compactChatPage(_ key: String) -> Bool { key.hasPrefix("chat/") && key != "chat/trash" }
 
     private var heroFirst: Bool {
         guard case .ready(let ready)? = room.state, case .hero? = ready.blocks.first?.kind else { return false }

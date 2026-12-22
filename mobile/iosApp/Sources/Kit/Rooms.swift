@@ -500,6 +500,7 @@ struct KitInkButton: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
+                .fixedSize(horizontal: false, vertical: true)
                 .background {
                     if !outlined {
                         KitPillShape().fill(enabled ? (destructive ? StateColor.red.fill : accent.fill) : Surface.border)
