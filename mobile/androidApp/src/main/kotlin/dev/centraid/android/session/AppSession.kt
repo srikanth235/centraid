@@ -77,7 +77,10 @@ internal object AppSession {
         val scope: CoroutineScope,
         val effects: ShellEffects,
         private val context: Context,
+        private val startChatFacts: () -> Unit = {},
     ) {
+        private var chatFactsStarted = false
+
         /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
         val uiAsks = UiEffectAsks()
         @Volatile private var currentVaultOwnerId: String = ""
@@ -154,13 +157,16 @@ internal object AppSession {
             if (on) {
                 effects.shareReturned()
                 rooms.foreground()
+                if (!chatFactsStarted) {
+                    chatFactsStarted = true
+                    startChatFacts()
+                }
                 AppSession.environment(context, screens)
                 AppSession.drainShareInbox(context, rooms)
                 refreshWidgets(refreshNotifications = true)
             } else {
                 effects.backgrounded()
                 rooms.background()
-                unloadAssistModel()
             }
             screens.lifecycle(foreground = on)
             foregroundState = on
@@ -400,7 +406,7 @@ internal object AppSession {
         }
         rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
         scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
-        val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
+        val open = Open(core, screens, rooms, scope, effects, context.applicationContext) { chatFacts.start() }
         effects.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.events.collect { event ->
@@ -419,7 +425,6 @@ internal object AppSession {
         }
         // The event stream has no replay. Attach its session consumers before the first read.
         core.startReader()
-        chatFacts.start()
         environment(context, screens)
         watchClockSetting(context, screens, scope)
         screens.start()

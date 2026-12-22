@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError, Weak};
 
 use centraid_assist::model::{
-    BundlePaths, EngineHandle, GenerateOutput, GenerateRequest, KvCartridgeKey, LoraMode, Model,
-    ModelError, ModelLoader, VisionInput,
+    BundlePaths, CancelFlag, EngineHandle, GenerateOutput, GenerateRequest, KvCartridgeKey,
+    LoraMode, Model, ModelError, ModelLoader, VisionInput,
 };
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
@@ -564,12 +564,13 @@ impl Model for LlamaModel {
         Ok(branched.then_some(output))
     }
 
-    fn warm_prefix(&self, static_prefix: &str, lora_mode: LoraMode) {
-        if static_prefix.is_empty() || self.waiters.load(Ordering::Acquire) > 0 {
+    fn warm_prefix(&self, static_prefix: &str, lora_mode: LoraMode, cancel: &CancelFlag) {
+        let stop = || cancel.is_cancelled() || self.waiters.load(Ordering::Acquire) > 0;
+        if static_prefix.is_empty() || stop() {
             return;
         }
         let mut guard = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.waiters.load(Ordering::Acquire) > 0 {
+        if stop() {
             return;
         }
         let Some(loaded) = guard.as_mut() else {
@@ -578,7 +579,7 @@ impl Model for LlamaModel {
         if loaded.ensure_warm(self.backend, &self.config).is_err() {
             return;
         }
-        if self.waiters.load(Ordering::Acquire) > 0 {
+        if stop() {
             return;
         }
         let warm = loaded.warm.as_mut().expect("warm context initialized");
@@ -623,7 +624,7 @@ impl Model for LlamaModel {
         };
         if tokens.is_empty()
             || u32::try_from(tokens.len()).unwrap_or(u32::MAX) >= context_size
-            || self.waiters.load(Ordering::Acquire) > 0
+            || stop()
         {
             return;
         }
@@ -636,7 +637,7 @@ impl Model for LlamaModel {
         }
         let chunk = session.chunk.clamp(1, 256);
         for slice in tokens[restored..].chunks(chunk) {
-            if self.waiters.load(Ordering::Acquire) > 0 {
+            if stop() {
                 if let Ok(done) = u32::try_from(session.position)
                     && done > 0
                 {
@@ -1057,7 +1058,7 @@ impl Backend for Session<'_> {
                 self.recent_tokens.remove(0);
             }
             self.recent_tokens.push(tok.0);
-            let prob = need_probs.then(|| token_prob_and_denom(logits, raw_score).0);
+            let prob = need_probs.then(|| sampling::prob_and_denom(logits, raw_score).0);
             return Ok(SampleResult {
                 token: tok,
                 prob,
@@ -1105,7 +1106,7 @@ impl Backend for Session<'_> {
                 }
             }
         } else {
-            let (full_prob, z_all) = token_prob_and_denom(logits, score);
+            let (full_prob, z_all) = sampling::prob_and_denom(logits, score);
             if best_allowed && full_prob >= DECISION_PROB_THRESHOLD && !need_fallback_branch {
                 SampleResult {
                     token: best,
@@ -1254,21 +1255,6 @@ fn best_of(logits: &[f32]) -> (LlamaToken, f32) {
         LlamaToken::new(i32::try_from(best.0).unwrap_or(i32::MAX)),
         best.1,
     )
-}
-
-fn token_prob_and_denom(logits: &[f32], best_logit: f32) -> (f32, f64) {
-    let mut denom = 0.0f64;
-    for &logit in logits {
-        if logit.is_finite() {
-            denom += f64::from(logit - best_logit).exp();
-        }
-    }
-    let prob = if denom > 0.0 && denom.is_finite() {
-        (1.0 / denom) as f32
-    } else {
-        1.0
-    };
-    (prob, denom)
 }
 
 #[cfg(test)]

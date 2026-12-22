@@ -286,8 +286,8 @@ final class ScreenStore: ObservableObject {
         unloadAssistModel()
     }
 
-    /// Unloads resident assistant weights under OS memory pressure or background-idle cleanup.
-    func unloadAssistModel() {
+    /// Unloads resident assistant weights under OS memory pressure.
+    private func unloadAssistModel() {
         var assist = Centraid_Core_V1_AssistRequest()
         assist.kind = .unload(Centraid_Core_V1_AssistUnloadRequest())
         var req = Centraid_Core_V1_Request()

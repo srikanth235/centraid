@@ -164,6 +164,11 @@ fn dev_chat_script() -> Option<Box<dyn centraid_assist::model::ModelLoader>> {
 pub fn process_host() -> Arc<ModelHost> {
     static HOST: OnceLock<Arc<ModelHost>> = OnceLock::new();
     Arc::clone(HOST.get_or_init(|| {
+        // The arm64 ggml is built for dotprod; without it the first kernel is a SIGILL.
+        #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+        if !std::arch::is_aarch64_feature_detected!("dotprod") {
+            return Arc::new(ModelHost::unsupported_phone());
+        }
         let loader: Box<dyn centraid_assist::model::ModelLoader> =
             dev_chat_script().unwrap_or_else(|| Box::new(LlamaLoader::default()));
         Arc::new(ModelHost::new(loader))

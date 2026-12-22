@@ -23,6 +23,7 @@ impl VerifiedBundle<'_> {
 /// Owns the active on-device [`EngineHandle`] and coordinates load, unload, reload, and self-test.
 pub struct ModelHost {
     loader: Option<Box<dyn ModelLoader>>,
+    unsupported: bool,
     state: Mutex<HostState>,
     lifecycle: Mutex<()>,
 }
@@ -47,6 +48,7 @@ impl ModelHost {
     pub fn new(loader: Box<dyn ModelLoader>) -> Self {
         Self {
             loader: Some(loader),
+            unsupported: false,
             state: Mutex::new(HostState::default()),
             lifecycle: Mutex::new(()),
         }
@@ -57,9 +59,24 @@ impl ModelHost {
     pub fn without_engine() -> Self {
         Self {
             loader: None,
+            unsupported: false,
             state: Mutex::new(HostState::default()),
             lifecycle: Mutex::new(()),
         }
+    }
+
+    /// Creates a host for a phone whose processor cannot run the linked engine.
+    #[must_use]
+    pub fn unsupported_phone() -> Self {
+        Self {
+            unsupported: true,
+            ..Self::without_engine()
+        }
+    }
+
+    #[must_use]
+    pub fn runs_on_this_phone(&self) -> bool {
+        !self.unsupported
     }
 
     /// Whether this build links an inference engine.

@@ -738,14 +738,28 @@ impl State {
         let before = bundle_stamp(dir, &expected);
         if cfg!(unix)
             && prefer_existing
-            && let Some(saved) = verified.as_ref()
+            && let Some(saved) = verified.as_mut()
             && saved.pointer == expected
             && saved.paths == asked
             && saved.stamp == before
-            && let Some(engine) = host.engine()
-            && saved.engine.ptr_eq(&std::sync::Arc::downgrade(&engine))
         {
-            return Ok(asked);
+            match host.engine() {
+                Some(engine) if saved.engine.ptr_eq(&std::sync::Arc::downgrade(&engine)) => {
+                    return Ok(asked);
+                }
+                Some(_) => {}
+                // Only the weights left memory: files already verified in this process load
+                // again without the digests or the health check.
+                None => {
+                    if let Ok(engine) = host.load(asked.clone()) {
+                        if bundle_stamp(dir, &expected) == before {
+                            saved.engine = std::sync::Arc::downgrade(&engine);
+                            return Ok(asked);
+                        }
+                        host.unload();
+                    }
+                }
+            }
         }
         *verified = None;
         let (selected, engine) = choose_bundle(
@@ -1010,12 +1024,87 @@ mod tests {
         assert_eq!(checks(), 4);
         host.unload();
         load().unwrap();
-        assert_eq!(checks(), 6);
+        assert_eq!(checks(), 4);
         let replacement = dir.path().join("changed");
         fs::write(&replacement, b"fake").unwrap();
         fs::rename(replacement, &paths.base_path).unwrap();
         assert!(load().is_err());
-        assert!(checks() > 6);
+        assert!(checks() > 4);
+    }
+
+    struct CountingLoader {
+        loads: Arc<std::sync::atomic::AtomicUsize>,
+        fail_next: Arc<AtomicBool>,
+    }
+
+    impl ModelLoader for CountingLoader {
+        fn load(&self, paths: &BundlePaths) -> Result<EngineHandle, ModelError> {
+            self.loads.fetch_add(1, Ordering::Relaxed);
+            if self.fail_next.swap(false, Ordering::SeqCst) {
+                return Err(ModelError::Engine("out of memory".to_owned()));
+            }
+            StubLoader {
+                fail_with_adapter: false,
+            }
+            .load(paths)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unloaded_model_comes_back_without_being_verified_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"projector"),
+            None,
+        );
+        let state = State::default();
+        let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fail_next = Arc::new(AtomicBool::new(false));
+        let host = ModelHost::new(Box::new(CountingLoader {
+            loads: Arc::clone(&loads),
+            fail_next: Arc::clone(&fail_next),
+        }));
+        let paths = from_spec(&spec).to_bundle_paths(dir.path(), None);
+        let load = || {
+            state
+                .load_managed(dir.path(), &spec, &[], &host, paths.clone())
+                .unwrap();
+        };
+        let counts = || {
+            (
+                state.digest_checks.load(Ordering::Relaxed),
+                loads.load(Ordering::Relaxed),
+            )
+        };
+        load();
+        assert_eq!(counts(), (2, 1));
+        for expected in [2, 3] {
+            host.unload();
+            load();
+            assert_eq!(counts(), (2, expected));
+            assert!(host.engine().is_some());
+        }
+        load();
+        assert_eq!(counts(), (2, 3));
+
+        host.unload();
+        fs::write(&paths.base_path, b"base").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&paths.base_path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        load();
+        assert_eq!(counts(), (4, 4));
+
+        host.unload();
+        fail_next.store(true, Ordering::SeqCst);
+        load();
+        assert_eq!(counts(), (6, 6));
+        assert!(host.engine().is_some());
     }
 
     #[test]

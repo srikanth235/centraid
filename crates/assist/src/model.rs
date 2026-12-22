@@ -120,7 +120,7 @@ pub trait Model: Send + Sync {
         Ok(None)
     }
 
-    fn warm_prefix(&self, _static_prefix: &str, _lora_mode: LoraMode) {}
+    fn warm_prefix(&self, _static_prefix: &str, _lora_mode: LoraMode, _cancel: &CancelFlag) {}
 
     /// Names the cached prefix for the actual loaded weights and adapter scale.
     fn cartridge_key(&self, _prefix: &str, _mode: LoraMode) -> Option<KvCartridgeKey> {

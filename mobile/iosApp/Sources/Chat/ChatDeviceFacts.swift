@@ -62,6 +62,7 @@ final class ChatDeviceFacts {
             .chatNetworkChanged,
             .chatModelFilesChanged,
             UIApplication.willEnterForegroundNotification,
+            UIApplication.didBecomeActiveNotification,
         ].map { name in
             NotificationObservation(NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main
@@ -73,7 +74,8 @@ final class ChatDeviceFacts {
     }
 
     func refresh(force: Bool = false) {
-        guard !Self.debugOverride.hold else { return }
+        // Facts make Rust load the model, which a launch in the background must not.
+        guard !Self.debugOverride.hold, UIApplication.shared.applicationState != .background else { return }
         let facts = Self.read()
         guard force || facts != lastSent else { return }
         Task { [weak self] in

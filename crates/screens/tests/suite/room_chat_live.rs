@@ -2,7 +2,8 @@
 //! phase, a sent question streams into the room through `Event.assist`, a proposed change is made
 //! and taken back by taps, and a read that finds nothing or a refusal says so with Try again.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
@@ -2020,4 +2021,149 @@ fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
         "Show more chip disappears once all 8 cards are shown: {:?}",
         msg_after.reply_chips
     );
+}
+
+/// Passes the bundle health check, and holds a load while the gate is taken.
+#[derive(Clone, Default)]
+struct GatedLoader {
+    loads: Arc<AtomicUsize>,
+    gate: Arc<Mutex<()>>,
+}
+
+impl ModelLoader for GatedLoader {
+    fn load(&self, _: &BundlePaths) -> Result<EngineHandle, ModelError> {
+        let _open = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(Healthy))
+    }
+
+    fn runs_vision(&self) -> bool {
+        false
+    }
+}
+
+struct Healthy;
+
+impl Model for Healthy {
+    fn generate(
+        &self,
+        _: &GenerateRequest,
+        _: &mut dyn FnMut(&str),
+    ) -> Result<GenerateOutput, ModelError> {
+        Ok(GenerateOutput {
+            text: "find(task)".to_owned(),
+            decision_prob: Some(1.0),
+            tokens_generated: 1,
+        })
+    }
+
+    fn has_vision(&self) -> bool {
+        false
+    }
+
+    fn has_adapter(&self) -> bool {
+        false
+    }
+}
+
+fn unloaded_model(phone: &Phone) -> (GatedLoader, Arc<ModelHost>) {
+    hold_a_model(phone, false);
+    let loader = GatedLoader::default();
+    let host = Arc::new(ModelHost::new(Box::new(loader.clone())));
+    phone.handle.assist().use_host(Arc::clone(&host));
+    (loader, host)
+}
+
+impl Phone {
+    fn lifecycle(&self, phase: wire::room_lifecycle::Phase) -> wire::RoomResponse {
+        self.call(wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
+            phase: phase as i32,
+        }))
+    }
+
+    fn until_loaded(&self) {
+        loop {
+            match self.handle.next_event(Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Assist(event)),
+                })) if matches!(event.kind, Some(wire::assist_event::Kind::Loaded(_))) => return,
+                Ok(Some(_)) => {}
+                other => panic!("no model finished loading: {other:?}"),
+            }
+        }
+    }
+
+    fn until_ready(&self, shown: &mut wire::RoomShown) {
+        while !composer(shown).enabled {
+            match self.handle.next_event(Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Room(pushed)),
+                })) if pushed.instance == shown.instance => *shown = *pushed,
+                Ok(Some(_)) => {}
+                other => panic!("Chat never got ready: {other:?}"),
+            }
+        }
+    }
+}
+
+fn composer(shown: &wire::RoomShown) -> wire::RoomChatComposer {
+    thread(shown.room.as_ref().expect("room"))
+        .composer
+        .expect("a composer")
+}
+
+#[test]
+fn the_model_is_prepared_before_any_chat_room_and_unloaded_in_the_background() {
+    use wire::room_lifecycle::Phase;
+    let phone = phone(false);
+    let (loader, host) = unloaded_model(&phone);
+    let loads = || loader.loads.load(Ordering::SeqCst);
+
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    phone.until_loaded();
+    assert_eq!(loads(), 1);
+    assert!(host.engine().is_some());
+
+    let _ = phone.lifecycle(Phase::Background);
+    assert!(host.engine().is_none());
+    let _ = phone.facts(wire::AssistNetwork::Cellular);
+
+    let _ = phone.lifecycle(Phase::Foreground);
+    phone.until_loaded();
+    assert_eq!(loads(), 2);
+
+    host.unload();
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    assert_eq!(loads(), 2);
+    assert!(host.engine().is_none());
+}
+
+#[test]
+fn a_chat_left_open_says_it_is_getting_ready_when_the_member_comes_back() {
+    use wire::room_lifecycle::Phase;
+    let phone = phone(false);
+    let (loader, host) = unloaded_model(&phone);
+    let _ = phone.open();
+    let mut shown = phone
+        .facts(wire::AssistNetwork::Wifi)
+        .expect("the facts redraw the chat");
+    phone.until_ready(&mut shown);
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
+
+    assert!(phone.lifecycle(Phase::Background).shown.is_empty());
+    assert!(host.engine().is_none());
+    assert!(
+        phone.facts(wire::AssistNetwork::Cellular).is_none(),
+        "a chat told while away would load again"
+    );
+
+    let held = loader.gate.lock().unwrap_or_else(PoisonError::into_inner);
+    let back = phone.lifecycle(Phase::Foreground).shown;
+    assert_eq!(back.len(), 1, "one drawing of the chat: {back:?}");
+    let mut shown = back.into_iter().next().expect("the chat");
+    assert!(!composer(&shown).enabled);
+    assert_eq!(composer(&shown).placeholder, "Getting Chat ready");
+    drop(held);
+    phone.until_ready(&mut shown);
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 2);
 }

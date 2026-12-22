@@ -224,6 +224,53 @@ pub(super) fn unload_model(door: &dyn Door) {
     );
 }
 
+fn load_request(plan: &wire::AssistPlan, cache_dir: &str) -> wire::assist_request::Kind {
+    wire::assist_request::Kind::Load(wire::AssistLoadRequest {
+        model_path: plan.load_path.clone(),
+        projector_path: plan.projector_path.clone(),
+        adapter_path: plan.adapter_path.clone(),
+        cache_dir: cache_dir.to_owned(),
+        detach: true,
+    })
+}
+
+/// Start loading the model the phone already holds. Never downloads or asks.
+pub(super) fn prepare_model(door: &dyn Door) {
+    let Some(facts) = door.device_facts() else {
+        return;
+    };
+    let Some(wire::assist_response::Kind::Plan(plan)) = assist_call(
+        door,
+        wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+            models_dir: facts.models_dir,
+            facts: facts.facts,
+            intent: wire::AssistIntent::Status as i32,
+            mobile_data: wire::AssistMobileData::Keep as i32,
+        }),
+    ) else {
+        return;
+    };
+    let usable = matches!(
+        plan.stand(),
+        wire::AssistStand::UseCurrent | wire::AssistStand::UsePrevious
+    );
+    if plan.mock || !plan.fetch.is_empty() || !usable || plan.load_path.is_empty() {
+        return;
+    }
+    // A load with no engine linked would hash the bundle and then mark it unhealthy.
+    let status = assist_call(
+        door,
+        wire::assist_request::Kind::Status(wire::AssistStatusRequest {
+            model_path: plan.load_path.clone(),
+            projector_path: plan.projector_path.clone(),
+        }),
+    );
+    if matches!(status, Some(wire::assist_response::Kind::Status(s)) if s.state() != wire::AssistModelState::NoEngine)
+    {
+        let _ = assist_call(door, load_request(&plan, &facts.cache_dir));
+    }
+}
+
 /// Whether a model this release runs is on the phone already, from the phone's last facts.
 pub(super) fn model_downloaded(door: &dyn Door) -> bool {
     let Some(facts) = door.device_facts() else {
@@ -585,16 +632,7 @@ impl AssistChatState {
         self.load = Some(match state {
             wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
             _ => {
-                let started = assist_call(
-                    door,
-                    wire::assist_request::Kind::Load(wire::AssistLoadRequest {
-                        model_path: plan.load_path.clone(),
-                        projector_path: plan.projector_path.clone(),
-                        adapter_path: plan.adapter_path.clone(),
-                        cache_dir: self.cache_dir.clone(),
-                        detach: true,
-                    }),
-                );
+                let started = assist_call(door, load_request(plan, &self.cache_dir));
                 match started {
                     Some(wire::assist_response::Kind::Status(s))
                         if s.state() == wire::AssistModelState::Ready =>

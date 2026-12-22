@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::exec::SlotValue;
 use centraid_assist::host::ModelHost;
-use centraid_assist::model::{BundlePaths, CancelFlag, EngineHandle, ModelError};
+use centraid_assist::model::{BundlePaths, CancelFlag, EngineHandle, LoraMode, ModelError};
 use centraid_assist::result::{Card, Chip, ChipKind, Guide};
 use centraid_assist::state::SessionState;
 use centraid_assist::suggest::suggest_in;
@@ -118,6 +118,7 @@ pub struct Hub {
     host: Mutex<Arc<ModelHost>>,
     loading: Mutex<Option<ModelLoad>>,
     warming: Mutex<()>,
+    warm_cancel: Mutex<Option<CancelFlag>>,
     sessions: Mutex<Sessions>,
     pub(crate) files: files::State,
     mock: AtomicBool,
@@ -136,6 +137,7 @@ impl Hub {
             host: Mutex::new(Arc::new(ModelHost::without_engine())),
             loading: Mutex::new(None),
             warming: Mutex::new(()),
+            warm_cancel: Mutex::new(None),
             sessions: Mutex::new(Sessions::default()),
             files: files::State::with_manifest(dev_manifest::wanted()),
             mock: AtomicBool::new(mock_wanted()),
@@ -176,12 +178,31 @@ impl Hub {
         None
     }
 
+    /// Evaluates the router and general-chat prefixes, ending on the router so that it is the
+    /// pinned one.
     fn warm_router(&self) {
-        if let Some(engine) = self.host().engine() {
-            engine.warm_prefix(
-                centraid_assist::state::static_system_prefix(),
-                centraid_assist::model::LoraMode::On,
-            );
+        let cancel = CancelFlag::new();
+        // Before the engine is read, so an unload that misses the flag leaves no engine.
+        *locked(&self.warm_cancel) = Some(cancel.clone());
+        let Some(engine) = self.host().engine() else {
+            return;
+        };
+        let router = centraid_assist::state::static_system_prefix();
+        for (prefix, mode) in [
+            (router, LoraMode::On),
+            (centraid_assist::prompt::OPEN_CHAT_PREFIX, LoraMode::Off),
+            (router, LoraMode::On),
+        ] {
+            if cancel.is_cancelled() || self.turn_running() {
+                return;
+            }
+            engine.warm_prefix(prefix, mode, &cancel);
+        }
+    }
+
+    fn cancel_warm(&self) {
+        if let Some(cancel) = locked(&self.warm_cancel).take() {
+            cancel.cancel();
         }
     }
 
@@ -256,6 +277,7 @@ impl Hub {
 
     pub(crate) fn cancel_all(&self) {
         *locked(&self.loading) = None;
+        self.cancel_warm();
         for slot in locked(&self.sessions).slots.values() {
             if let Some(cancel) = locked(&slot.active).as_ref() {
                 cancel.cancel();
@@ -509,6 +531,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
         K::Unload(_) => {
             let host = hub.host();
             host.unload();
+            hub.cancel_warm();
             Ok(response(wire::assist_response::Kind::Status(model_status(
                 &host, "", "",
             ))))
@@ -565,6 +588,12 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let facts = files::Facts::of(asked.facts.as_ref());
             let intent =
                 wire::AssistIntent::try_from(asked.intent).unwrap_or(wire::AssistIntent::Status);
+            let runs_here = hub.host().runs_on_this_phone();
+            let intent = if runs_here {
+                intent
+            } else {
+                wire::AssistIntent::Status
+            };
             let mut plan = hub
                 .files
                 .plan(
@@ -577,6 +606,9 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                     reason: format!("cannot inspect the model directory: {error}"),
                 })?;
             plan.busy = hub.turn_running();
+            if !runs_here {
+                refuse_this_phone(&mut plan);
+            }
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Finished(asked) => {
@@ -784,6 +816,18 @@ impl Reply {
     }
 }
 
+/// Nothing is offered or loaded; files already held keep their paths so they can be removed.
+fn refuse_this_phone(plan: &mut wire::AssistPlan) {
+    plan.stand = wire::AssistStand::NeedsModel as i32;
+    plan.refusal = wire::AssistPlanRefusal::UnsupportedPhone as i32;
+    plan.offer = wire::AssistOffer::Unspecified as i32;
+    plan.offer_bytes = 0;
+    plan.need_bytes = 0;
+    plan.free_bytes = 0;
+    plan.update_needed = false;
+    plan.fetch.clear();
+}
+
 fn load_model(hub: &Hub, asked: &wire::AssistLoadRequest) -> Result<wire::AssistStatus> {
     let host = hub.host();
     let paths = BundlePaths {
@@ -870,11 +914,8 @@ fn finish_load(
         assist_event(0, 0, wire::assist_event::Kind::Loaded(status)),
         || {},
     );
-    if ready
-        && !queue.is_closed()
-        && !owner_queue.is_closed()
-        && let Ok(_warming) = hub.warming.try_lock()
-    {
+    if ready && !queue.is_closed() && !owner_queue.is_closed() {
+        let _warming = locked(&hub.warming);
         hub.warm_router();
     }
 }
@@ -1496,6 +1537,7 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 #[cfg(test)]
 mod tests {
     use centraid_assist::exec::{ActCall, ReadPlan};
+    use centraid_assist::model::{GenerateOutput, GenerateRequest, Model, ModelLoader};
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
     use std::time::Duration;
@@ -2354,6 +2396,192 @@ mod tests {
                 assert!(text.contains("INR") && text.contains("USD"), "{text}");
             }
             other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    type Warmed = Vec<(String, LoraMode)>;
+
+    #[derive(Default)]
+    struct Recorder {
+        warmed: Mutex<Warmed>,
+        chat_prefixes: Mutex<Vec<String>>,
+        on_warm: Mutex<Option<Box<dyn Fn() + Send>>>,
+        cancelled: Mutex<Vec<bool>>,
+    }
+
+    impl Model for Recorder {
+        fn generate(
+            &self,
+            request: &GenerateRequest,
+            on_token: &mut dyn FnMut(&str),
+        ) -> std::result::Result<GenerateOutput, ModelError> {
+            if request.gbnf_grammar.is_none() {
+                locked(&self.chat_prefixes).push(request.static_prefix.clone());
+            }
+            on_token("CHAT()");
+            Ok(GenerateOutput {
+                text: "CHAT()".to_owned(),
+                decision_prob: Some(1.0),
+                tokens_generated: 1,
+            })
+        }
+
+        fn warm_prefix(&self, prefix: &str, mode: LoraMode, cancel: &CancelFlag) {
+            locked(&self.warmed).push((prefix.to_owned(), mode));
+            if let Some(during) = locked(&self.on_warm).as_ref() {
+                during();
+            }
+            locked(&self.cancelled).push(cancel.is_cancelled());
+        }
+
+        fn has_vision(&self) -> bool {
+            false
+        }
+
+        fn has_adapter(&self) -> bool {
+            true
+        }
+    }
+
+    struct Records(Arc<Recorder>);
+
+    impl ModelLoader for Records {
+        fn load(&self, _: &BundlePaths) -> std::result::Result<EngineHandle, ModelError> {
+            Ok(Arc::clone(&self.0) as EngineHandle)
+        }
+    }
+
+    fn recording(hub: &Hub) -> Arc<Recorder> {
+        let model = Arc::new(Recorder::default());
+        let host = Arc::new(ModelHost::new(Box::new(Records(Arc::clone(&model)))));
+        host.load(BundlePaths {
+            base_path: PathBuf::from("base"),
+            mmproj_path: None,
+            adapter_path: None,
+            kv_cache_dir: None,
+        })
+        .expect("the stand-in loads");
+        hub.use_host(host);
+        model
+    }
+
+    #[test]
+    fn warm_up_ends_on_the_router_prefix_and_yields_to_a_turn() {
+        let hub = Hub::new();
+        let model = recording(&hub);
+        hub.warm_router();
+        let router = centraid_assist::state::static_system_prefix().to_owned();
+        let open = centraid_assist::prompt::OPEN_CHAT_PREFIX.to_owned();
+        assert_eq!(
+            *locked(&model.warmed),
+            [
+                (router.clone(), LoraMode::On),
+                (open, LoraMode::Off),
+                (router, LoraMode::On),
+            ]
+        );
+
+        locked(&model.warmed).clear();
+        let session = hub
+            .start_with(SessionState::default(), None, Vec::new(), None)
+            .expect("a chat starts");
+        let _running = hub.reserve(session).expect("the chat is free");
+        hub.warm_router();
+        assert!(locked(&model.warmed).is_empty());
+    }
+
+    #[test]
+    fn an_unload_or_a_close_cancels_the_warm_up() {
+        for close in [false, true] {
+            let hub = Arc::new(Hub::new());
+            let model = recording(&hub);
+            let weak = Arc::downgrade(&hub);
+            *locked(&model.on_warm) = Some(Box::new(move || {
+                let hub = weak.upgrade().expect("the hub lives");
+                if close {
+                    hub.cancel_all();
+                } else {
+                    hub.cancel_warm();
+                }
+            }));
+            hub.warm_router();
+            assert_eq!(locked(&model.warmed).len(), 1);
+            assert_eq!(*locked(&model.cancelled), [true]);
+        }
+
+        let (_dir, handle) = open_test_core();
+        let model = recording(handle.assist());
+        let flag = CancelFlag::new();
+        *locked(&handle.assist().warm_cancel) = Some(flag.clone());
+        let unload = wire::AssistRequest {
+            kind: Some(wire::assist_request::Kind::Unload(
+                wire::AssistUnloadRequest {},
+            )),
+        };
+        answer(&handle, &unload).expect("unloads");
+        assert!(flag.is_cancelled());
+        assert!(handle.assist().host().engine().is_none());
+        assert!(locked(&model.warmed).is_empty());
+    }
+
+    #[test]
+    fn general_chat_reads_the_prefix_that_warm_up_evaluates() {
+        let (_dir, handle) = open_test_core();
+        let model = recording(handle.assist());
+        let ask = |kind| {
+            answer(&handle, &wire::AssistRequest { kind: Some(kind) })
+                .expect("answers")
+                .kind
+        };
+        let Some(wire::assist_response::Kind::Started(started)) = ask(
+            wire::assist_request::Kind::Start(wire::AssistStartRequest::default()),
+        ) else {
+            panic!("no chat started");
+        };
+        ask(wire::assist_request::Kind::Send(wire::AssistSendRequest {
+            session_id: started.session_id,
+            turn_id: 1,
+            text: "Why is the sky blue?".to_owned(),
+            tz: "UTC".to_owned(),
+            ..wire::AssistSendRequest::default()
+        }));
+        assert_eq!(
+            *locked(&model.chat_prefixes),
+            [centraid_assist::prompt::OPEN_CHAT_PREFIX.to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_phone_that_cannot_run_the_engine_is_offered_nothing() {
+        let (dir, handle) = open_test_core();
+        handle
+            .assist()
+            .use_host(Arc::new(ModelHost::unsupported_phone()));
+        for intent in [
+            wire::AssistIntent::Status,
+            wire::AssistIntent::Download,
+            wire::AssistIntent::Update,
+        ] {
+            let request = wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+                    models_dir: dir.path().join("models").to_string_lossy().into_owned(),
+                    facts: Some(wire::AssistFacts {
+                        network: wire::AssistNetwork::Wifi as i32,
+                        free_bytes: 64 << 30,
+                        memory_bytes: 8 << 30,
+                    }),
+                    intent: intent as i32,
+                    mobile_data: wire::AssistMobileData::Allow as i32,
+                })),
+            };
+            let Some(wire::assist_response::Kind::Plan(plan)) =
+                answer(&handle, &request).expect("plans").kind
+            else {
+                panic!("no plan");
+            };
+            assert_eq!(plan.refusal(), wire::AssistPlanRefusal::UnsupportedPhone);
+            assert_eq!(plan.stand(), wire::AssistStand::NeedsModel);
+            assert_eq!((plan.offer_bytes, plan.fetch.len()), (0, 0));
         }
     }
 }

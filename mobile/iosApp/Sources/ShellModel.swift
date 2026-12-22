@@ -168,9 +168,8 @@ final class ShellModel: ObservableObject {
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { _ in
             VaultFileProtection.secure(directory: directory)
-            MainActor.assumeIsolated { self?.screens?.unloadAssistModel() }
         })
         // THE OS ASKING FOR MEMORY BACK IS THE ONLY THING THAT CLOSES A VAULT'S
         // CORE (#1025 S7-13, ruling F): the shelf closes every core but the one

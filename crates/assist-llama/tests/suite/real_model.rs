@@ -146,7 +146,7 @@ fn warm_prefix_with_adapter_and_cache_does_not_deadlock_concurrent_turns() {
     std::thread::scope(|scope| {
         let warm_model = Arc::clone(&model);
         scope.spawn(move || {
-            warm_model.warm_prefix(prefix, mode);
+            warm_model.warm_prefix(prefix, mode, &CancelFlag::new());
         });
         let req = GenerateRequest {
             static_prefix: prefix.to_owned(),

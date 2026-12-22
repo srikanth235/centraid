@@ -34,6 +34,24 @@ impl Rng {
 /// sorting a 248K vocabulary at every token is not free.
 pub const POOL: usize = 256;
 
+/// The softmax probability of the token at `best`, and the denominator relative to it. A logit more
+/// than 40 below `best` adds under `e^-40`, too little over a whole vocabulary to move the `f32`.
+pub fn prob_and_denom(logits: &[f32], best: f32) -> (f32, f64) {
+    let mut denom = 0.0f64;
+    for &logit in logits {
+        let below = logit - best;
+        if logit.is_finite() && below >= -40.0 {
+            denom += f64::from(below).exp();
+        }
+    }
+    let prob = if denom > 0.0 && denom.is_finite() {
+        (1.0 / denom) as f32
+    } else {
+        1.0
+    };
+    (prob, denom)
+}
+
 /// Pick one of `candidates` (`(id, logit)`, disallowed tokens already left out): softmax at `temperature`, keep the
 /// smallest set of best tokens whose probability reaches `top_p` (`>= 1.0` keeps all of the pool), draw one.
 /// Returns the id, or `None` when there is no candidate. `temperature <= 0` is the greedy pick (the first of equals).
@@ -316,5 +334,28 @@ mod tests {
             best_without_ngram_repeat(&tiny, &[0, 1, 0, 0, 1, 1, 0, 1], 4),
             Some((0, 5.0))
         );
+    }
+
+    #[test]
+    fn leaving_out_negligible_logits_changes_no_probability() {
+        let mut logits = vec![
+            12.5,
+            11.0,
+            -3.0,
+            -27.4,
+            -27.6,
+            -80.0,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NAN,
+        ];
+        logits.extend((0..50_000).map(|i| -30.0 - (i % 97) as f32));
+        let finite = || logits.iter().copied().filter(|l| l.is_finite());
+        for best in [12.5_f32, 11.0, -3.0] {
+            let full: f64 = finite().map(|l| f64::from(l - best).exp()).sum();
+            let (prob, denom) = prob_and_denom(&logits, best);
+            assert_eq!(prob, (1.0 / full) as f32);
+            assert!((denom - full).abs() <= full * 1e-10);
+        }
     }
 }
