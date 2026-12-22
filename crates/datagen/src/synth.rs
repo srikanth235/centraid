@@ -364,16 +364,33 @@ pub(crate) fn generate_raw_examples(
         120usize
     };
     build_round10_contrastives(pool, n_r10, &mut raw);
+    let n_v20 = if smoke {
+        10usize
+    } else if matches!(split, Split::Train) {
+        1400usize
+    } else {
+        140usize
+    };
+    build_v20_contrastives(pool, n_v20, &mut raw);
 
     let mut out = Vec::with_capacity(raw.len());
     let mut seen_utterances = BTreeSet::new();
     for (idx, mut ex) in raw.into_iter().enumerate() {
+        if idx % 10 < 7 {
+            ex.user_text = naturalize_casing(&ex.user_text);
+        }
         let norm = normalize(&ex.user_text);
         if forbidden_prompts.contains(&norm) {
             continue;
         }
         if ex.prev_stmt.is_none() && ex.focus.is_none() && !seen_utterances.insert(norm) {
-            ex.user_text = format!("{} {}", pick(pool.leadins, idx + 7), ex.user_text);
+            let lead = pick(pool.leadins, idx + 7);
+            let combined = format!("{lead} {}", ex.user_text);
+            ex.user_text = if idx % 10 < 7 {
+                naturalize_casing(&combined)
+            } else {
+                combined.to_ascii_lowercase()
+            };
         }
         let parsed = parse_statement(&ex.target_stmt).map_err(|e| {
             format!(
@@ -4971,4 +4988,651 @@ fn build_round10_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawS
 fn eval_with_sample(user_text: String, bindings: &[String], expr: &str) -> RawSample {
     let refs: Vec<&str> = bindings.iter().map(String::as_str).collect();
     RawSample::simple(Slice::S1, user_text, eval_with(&refs, expr))
+}
+
+fn naturalize_casing(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut prev_word = String::new();
+    let mut seen_first_alpha = false;
+    let mut chars = input.char_indices().peekable();
+
+    while let Some((idx, ch)) = chars.peek().copied() {
+        if !ch.is_ascii_alphabetic() {
+            out.push(ch);
+            chars.next();
+            continue;
+        }
+        let start = idx;
+        let mut end = idx;
+        while let Some(&(i, c)) = chars.peek() {
+            if c.is_ascii_alphabetic() || c == '\'' {
+                end = i + c.len_utf8();
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        let token = &input[start..end];
+        let lower = token.to_ascii_lowercase();
+        let next_word = input[end..]
+            .split(|c: char| !c.is_alphanumeric())
+            .find(|w| !w.is_empty())
+            .map(str::to_ascii_lowercase);
+
+        let is_day_or_yr = |w: &str| {
+            let trimmed = w
+                .strip_suffix("st")
+                .or_else(|| w.strip_suffix("nd"))
+                .or_else(|| w.strip_suffix("rd"))
+                .or_else(|| w.strip_suffix("th"))
+                .unwrap_or(w);
+            trimmed
+                .parse::<u16>()
+                .is_ok_and(|n| (1..=31).contains(&n) || (1900..=2099).contains(&n))
+        };
+        let month_cue = matches!(
+            prev_word.as_str(),
+            "in" | "for"
+                | "during"
+                | "since"
+                | "until"
+                | "till"
+                | "by"
+                | "of"
+                | "from"
+                | "to"
+                | "last"
+                | "this"
+                | "next"
+                | "between"
+                | "through"
+        ) || next_word.as_deref().is_some_and(is_day_or_yr);
+
+        let cased = match lower.as_str() {
+            "i" => "I".to_owned(),
+            "i'm" => "I'm".to_owned(),
+            "i've" => "I've".to_owned(),
+            "i'll" => "I'll".to_owned(),
+            "i'd" => "I'd".to_owned(),
+            "january" | "jan" | "february" | "feb" | "april" | "apr" | "june" | "jun" | "july"
+            | "jul" | "august" | "aug" | "september" | "sep" | "sept" | "october" | "oct"
+            | "november" | "nov" | "december" | "dec" | "monday" | "mon" | "tuesday" | "tue"
+            | "tues" | "wednesday" | "wed" | "thursday" | "thu" | "thurs" | "friday" | "fri"
+            | "saturday" | "sat" | "sunday" | "sun" => cap_first(&lower),
+            "march" | "mar" | "may" if month_cue => cap_first(&lower),
+            _ if !seen_first_alpha => cap_first(token),
+            _ => token.to_owned(),
+        };
+        seen_first_alpha = true;
+        out.push_str(&cased);
+        prev_word = lower;
+    }
+    out
+}
+
+fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
+    const MONTHS: &[(&str, &str)] = &[
+        ("January", "january"),
+        ("February", "february"),
+        ("March", "march"),
+        ("April", "april"),
+        ("May", "may"),
+        ("June", "june"),
+        ("July", "july"),
+        ("August", "august"),
+        ("September", "september"),
+        ("October", "october"),
+        ("November", "november"),
+        ("December", "december"),
+        ("Jan", "january"),
+        ("Feb", "february"),
+        ("Apr", "april"),
+        ("Aug", "august"),
+        ("Sep", "september"),
+        ("Sept", "september"),
+        ("Oct", "october"),
+        ("Nov", "november"),
+        ("Dec", "december"),
+    ];
+    for i in 0..count {
+        let lead = pick(pool.leadins, i + 3);
+        let cat = pick(pool.categories, i);
+        let merch = pick(pool.merchants, i);
+        let person = pick(pool.people_a, i);
+        let task = pick(pool.tasks, i);
+        let event = pick(pool.events, i);
+        let (m_disp, m_canon) = MONTHS[i % MONTHS.len()];
+
+        let ex = match i % 10 {
+            0 | 1 => {
+                let (win_phrase, where_clause) = match i % 5 {
+                    0 => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "busiest day this week?",
+                                "which day this week has the most events?",
+                            ],
+                            &[
+                                "most crowded day this week?",
+                                "day with the most meetings this week?",
+                            ],
+                            &[
+                                "heaviest schedule day this week?",
+                                "which day is busiest this week?",
+                            ],
+                            i,
+                        )
+                        .to_owned(),
+                        Some("during('this week')".to_owned()),
+                    ),
+                    1 => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "which day has the most events next week?",
+                                "busiest day next week?",
+                            ],
+                            &[
+                                "events per day next week",
+                                "which day next week is busiest?",
+                            ],
+                            &[
+                                "count events by day next week",
+                                "busiest calendar day next week?",
+                            ],
+                            i,
+                        )
+                        .to_owned(),
+                        Some("during('next week')".to_owned()),
+                    ),
+                    2 => (
+                        split_phrase(
+                            pool,
+                            &["which day has the most events?", "what is my busiest day?"],
+                            &["busiest day on my calendar?", "which day has peak events?"],
+                            &["show events grouped by day", "which day is most packed?"],
+                            i,
+                        )
+                        .to_owned(),
+                        None,
+                    ),
+                    3 => (
+                        format!("busiest day in {m_disp}?"),
+                        Some(format!("during({})", sq(m_canon))),
+                    ),
+                    _ => (
+                        format!("events per day during {m_disp}"),
+                        Some(format!("during({})", sq(m_canon))),
+                    ),
+                };
+                let stmt = match where_clause {
+                    Some(w) => select_where("day, count(*)", "events", &w),
+                    None => format!("{SELECT_KW} day, count(*) FROM events GROUP BY day"),
+                };
+                let final_stmt = if stmt.contains("GROUP BY") {
+                    stmt
+                } else {
+                    format!("{stmt} GROUP BY day")
+                };
+                RawSample::simple(Slice::S1, format!("{lead} {win_phrase}"), final_stmt)
+            }
+            2 | 3 => match i % 6 {
+                0 => {
+                    let ask = split_phrase(
+                        pool,
+                        &["total spending in", "how much did I spend in"],
+                        &["expenses for", "what did I spend during"],
+                        &["money spent in", "spending total for"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {m_disp}?"),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!("flow = 'spending' AND during({})", sq(m_canon)),
+                        ),
+                    )
+                }
+                1 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "break down spending by category in",
+                            "category breakdown for",
+                        ],
+                        &["spend per category during", "spending by category in"],
+                        &[
+                            "how much went to each category in",
+                            "group spending by category for",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {m_disp}?"),
+                        format!(
+                            "{} GROUP BY category",
+                            select_where(
+                                "category, sum(amount)",
+                                "transactions",
+                                &format!("flow = 'spending' AND during({})", sq(m_canon)),
+                            )
+                        ),
+                    )
+                }
+                2 => {
+                    let ask = split_phrase(
+                        pool,
+                        &["what's on my calendar for", "events in"],
+                        &["my schedule during", "show calendar for"],
+                        &["meetings planned in", "what do I have in"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {m_disp}?"),
+                        select_where("*", "events", &format!("during({})", sq(m_canon))),
+                    )
+                }
+                3 => {
+                    let ask = split_phrase(
+                        pool,
+                        &["tasks due in", "reminders due during"],
+                        &["open tasks for", "what is due in"],
+                        &["check tasks in", "list reminders for"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {m_disp}"),
+                        select_where(
+                            "*",
+                            "tasks",
+                            &format!("status = 'open' AND during({})", sq(m_canon)),
+                        ),
+                    )
+                }
+                4 => {
+                    let ask = split_phrase(
+                        pool,
+                        &["how much did I spend on", "spending on"],
+                        &["money spent on", "expenses for"],
+                        &["what did I pay for", "total spend for"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {cat} in {m_disp}?"),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND about({}) AND during({})",
+                                sq(cat),
+                                sq(m_canon)
+                            ),
+                        ),
+                    )
+                }
+                _ => {
+                    let ask = split_phrase(
+                        pool,
+                        &["May I ask a general question?", "What may happen tomorrow?"],
+                        &[
+                            "May I request a short explanation?",
+                            "What could march on like this?",
+                        ],
+                        &[
+                            "May I ask for a writing tip?",
+                            "Do people march in parades?",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(Slice::S1, ask.to_owned(), "CHAT()".to_owned())
+                }
+            },
+            4 => match i % 3 {
+                0 => {
+                    let win = split_phrase(
+                        pool,
+                        &["tomorrow", "today"],
+                        &["next Monday", "Friday"],
+                        &["this week", "next week"],
+                        i,
+                    );
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "what time does my first event start",
+                            "what is my first meeting",
+                        ],
+                        &["earliest event on", "first thing scheduled for"],
+                        &[
+                            "when does the first event begin",
+                            "show my opening event for",
+                        ],
+                        i,
+                    );
+                    let win_low = win.to_ascii_lowercase();
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {win}?"),
+                        format!(
+                            "{} ORDER BY start ASC LIMIT 1",
+                            select_where("*", "events", &format!("during({})", sq(&win_low)))
+                        ),
+                    )
+                }
+                1 => {
+                    let win = split_phrase(
+                        pool,
+                        &["today", "tomorrow"],
+                        &["this week", "Friday"],
+                        &["next Monday", "Wednesday"],
+                        i,
+                    );
+                    let ask = split_phrase(
+                        pool,
+                        &["what is my last event", "when does my final meeting end"],
+                        &["latest event on", "last thing on my calendar"],
+                        &["closing event for", "what is my final appointment"],
+                        i,
+                    );
+                    let win_low = win.to_ascii_lowercase();
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {win}?"),
+                        format!(
+                            "{} ORDER BY start DESC LIMIT 1",
+                            select_where("*", "events", &format!("during({})", sq(&win_low)))
+                        ),
+                    )
+                }
+                _ => {
+                    let ask = split_phrase(
+                        pool,
+                        &["earliest open task this week?", "first task due this week?"],
+                        &[
+                            "next reminder due this week?",
+                            "earliest deadline this week?",
+                        ],
+                        &[
+                            "what open task comes first this week?",
+                            "first due task this week?",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{lead} {ask}"),
+                        format!(
+                            "{} ORDER BY due ASC LIMIT 1",
+                            select_where("*", "tasks", "status = 'open' AND during('this week')")
+                        ),
+                    )
+                }
+            },
+            5 => match i % 3 {
+                0 => {
+                    let role = split_phrase(
+                        pool,
+                        &["landlord", "accountant", "doctor"],
+                        &["dentist", "yoga teacher", "architect"],
+                        &["mechanic", "trainer", "lawyer"],
+                        i,
+                    );
+                    let ask = split_phrase(
+                        pool,
+                        &["who is my", "find my"],
+                        &["look up my", "do I have a"],
+                        &["show contact for my", "tell me who is my"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {role}?"),
+                        select_where("*", "people", &format!("about({})", sq(role))),
+                    )
+                }
+                1 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "which friends should I reconnect with?",
+                            "who haven't I spoken to lately?",
+                        ],
+                        &[
+                            "contacts due for a catch-up?",
+                            "who am I overdue to message?",
+                        ],
+                        &[
+                            "people I should get back in touch with?",
+                            "who needs a check-in call?",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        ask.to_owned(),
+                        select_where("*", "people", "reconnect = true"),
+                    )
+                }
+                _ => {
+                    let place = pick(pool.places, i);
+                    let ask = split_phrase(
+                        pool,
+                        &["who did I meet in", "which contact lives in"],
+                        &["anyone I know in", "contacts associated with"],
+                        &["who is from", "find people in"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {place}?"),
+                        select_where("*", "people", &format!("about({})", sq(place))),
+                    )
+                }
+            },
+            6 => match i % 3 {
+                0 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "what share of spending went to",
+                            "what percentage of spending was",
+                        ],
+                        &[
+                            "what percent of my expenses went to",
+                            "share of total spending on",
+                        ],
+                        &["percent of spending for", "what proportion of spend was"],
+                        i,
+                    );
+                    eval_with_sample(
+                        format!("{ask} {cat} in {m_disp}?"),
+                        &[
+                            select_where(
+                                "sum(amount)",
+                                "transactions",
+                                &format!(
+                                    "flow = 'spending' AND about({}) AND during({})",
+                                    sq(cat),
+                                    sq(m_canon)
+                                ),
+                            ),
+                            select_where(
+                                "sum(amount)",
+                                "transactions",
+                                &format!("flow = 'spending' AND during({})", sq(m_canon)),
+                            ),
+                        ],
+                        "($1 / $2) in %",
+                    )
+                }
+                1 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "what is my average daily spend in",
+                            "average spend per day in",
+                        ],
+                        &[
+                            "daily average spending during",
+                            "how much per day did I spend in",
+                        ],
+                        &["mean daily spending for", "average daily expenses in"],
+                        i,
+                    );
+                    eval_with_sample(
+                        format!("{ask} {m_disp}?"),
+                        &[select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!("flow = 'spending' AND during({})", sq(m_canon)),
+                        )],
+                        &format!("$1 / days({})", sq(m_canon)),
+                    )
+                }
+                _ => {
+                    let ask = split_phrase(
+                        pool,
+                        &["how much did I spend at", "total paid to"],
+                        &["purchases from", "expenses at"],
+                        &["what did I spend with", "spending at"],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        format!("{ask} {merch} during {m_disp}?"),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND about({}) AND during({})",
+                                sq(merch),
+                                sq(m_canon)
+                            ),
+                        ),
+                    )
+                }
+            },
+            7 => match i % 3 {
+                0 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "how many days between Dec 25 and Jan 10?",
+                            "days from Dec 25 to Jan 10?",
+                        ],
+                        &[
+                            "how many days from Dec 25 until Jan 10?",
+                            "days between December 25 and January 10?",
+                        ],
+                        &[
+                            "count days between Dec 25 and Jan 10",
+                            "span from Dec 25 to Jan 10 in days?",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        ask.to_owned(),
+                        eval_expr("date('january 10') - date('december 25')"),
+                    )
+                }
+                1 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "how many weeks until Valentine's Day?",
+                            "weeks till Valentine's Day?",
+                        ],
+                        &[
+                            "weeks left until Valentine's Day?",
+                            "how many weeks to Valentine's Day?",
+                        ],
+                        &[
+                            "count weeks until Valentine's Day",
+                            "weeks before Valentine's Day?",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        ask.to_owned(),
+                        eval_expr("(date('valentines day') - today()) in weeks"),
+                    )
+                }
+                _ => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "how many days from Christmas to New Year?",
+                            "days between Christmas and New Year?",
+                        ],
+                        &[
+                            "days from Christmas until New Year?",
+                            "span from Christmas to New Year?",
+                        ],
+                        &[
+                            "count days from Christmas to New Year",
+                            "how many days till New Year from Christmas?",
+                        ],
+                        i,
+                    );
+                    RawSample::simple(
+                        Slice::S1,
+                        ask.to_owned(),
+                        eval_expr("date('new year') - date('christmas')"),
+                    )
+                }
+            },
+            8 => {
+                let d_num = ((i % 20) + 5) as u8;
+                let ask = split_phrase(
+                    pool,
+                    &["remind me to", "set a reminder to"],
+                    &["add a task to", "create a reminder to"],
+                    &["make a reminder to", "schedule a reminder to"],
+                    i,
+                );
+                RawSample::simple(
+                    Slice::S1,
+                    format!("{ask} {task} on {m_disp} {d_num}"),
+                    format!(
+                        "do(task.add(title={}, due=at({})))",
+                        sq(&cap_first(task)),
+                        sq(&format!("{m_canon} {d_num}"))
+                    ),
+                )
+            }
+            _ => {
+                let hrs = [1, 2, 3, 4, 5][i % 5];
+                let time_24 = format!("{:02}:00", hrs + 12);
+                match i % 2 {
+                    0 => RawSample::simple(
+                        Slice::S1,
+                        format!("Move {event} to {hrs}pm"),
+                        format!(
+                            "do(event.edit(id=ref({}), starts=at({})))",
+                            sq(event),
+                            sq(&format!("today {time_24}"))
+                        ),
+                    ),
+                    _ => {
+                        let first = person.split_whitespace().next().unwrap_or(person);
+                        RawSample::simple(
+                            Slice::S1,
+                            format!("What is {first}'s email address?"),
+                            select_where("*", "people", &format!("ref({})", sq(first))),
+                        )
+                    }
+                }
+            }
+        };
+        out.push(ex);
+    }
 }
