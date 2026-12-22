@@ -13,9 +13,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
+import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomCalendarGrid
+import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomReady
 import dev.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -99,5 +104,22 @@ class RoomHeaderTest {
         }
         val title = rule.onNodeWithText(long.title).getUnclippedBoundsInRoot()
         assertTrue(title.height <= 36.dp * 3 + 1.dp)
+    }
+
+    @Test
+    fun theYearViewKeepsThePagesHeader() {
+        val room = Room(
+            key = "calendar",
+            kind = RoomKind.ROOM_KIND_APP_PLACE,
+            header_ = RoomHeader(title = "Calendar", subtitle = "2026"),
+            ready = RoomReady(
+                blocks = listOf(RoomBlock(calendar_grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR))),
+            ),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) }
+        }
+        rule.onNodeWithTag("room-header").assertIsDisplayed()
+        rule.onNodeWithText("Calendar").assertIsDisplayed()
     }
 }

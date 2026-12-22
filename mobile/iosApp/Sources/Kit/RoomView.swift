@@ -974,8 +974,10 @@ private struct RoomReadyContent: View {
     @ViewBuilder private var askRow: some View {
         if let search, search.hasAsk {
             RoomRowBlock(row: search.ask, onTap: callbacks.tap)
+                .environment(\.rowInCard, .last)
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.top, 12)
         }
     }
 

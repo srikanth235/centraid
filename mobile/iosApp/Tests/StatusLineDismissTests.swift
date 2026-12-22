@@ -64,3 +64,55 @@ final class StatusLineDismissActionTests: XCTestCase {
         XCTAssertTrue(customActionNames(of: line(.unspecified)).contains(KitWords.DISMISS))
     }
 }
+
+@MainActor
+final class StatusLineVerbTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        typealias SetAutomation = @convention(c) (Bool) -> Void
+        if let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
+           let symbol = dlsym(library, "_AXSSetAutomationEnabled") {
+            unsafeBitCast(symbol, to: SetAutomation.self)(true)
+        }
+    }
+
+    private func verbWidth(beside sentence: String, width: CGFloat) -> CGFloat {
+        var status = Centraid_Core_V1_StatusLine()
+        status.sentence = sentence
+        status.actionLabel = "Undo"
+        status.kind = .done
+        let host = UIHostingController(rootView: StatusLineView(status: status, onAct: {}))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        var found: CGFloat = 0
+        var seen = Set<ObjectIdentifier>()
+        func walk(_ object: Any?, depth: Int = 0) {
+            guard depth < 12, let object = object as? NSObject, seen.insert(ObjectIdentifier(object)).inserted else { return }
+            if object.accessibilityTraits.contains(.button), object.accessibilityLabel == "Undo" {
+                found = object.accessibilityFrame.width
+            }
+            if let view = object as? UIView { view.subviews.forEach { walk($0, depth: depth + 1) } }
+            (object.accessibilityElements ?? []).forEach { walk($0, depth: depth + 1) }
+            let count = object.accessibilityElementCount()
+            for index in 0..<(count == NSNotFound ? 0 : max(0, count)) {
+                walk(object.accessibilityElement(at: index), depth: depth + 1)
+            }
+        }
+        walk(host.view)
+        return found
+    }
+
+    func testTheVerbKeepsItsWholeWidthBesideAShortAndALongSentence() {
+        let whole = verbWidth(beside: "Done", width: 402)
+        XCTAssertGreaterThan(whole, 0)
+        XCTAssertEqual(verbWidth(beside: "Done", width: 150), whole, accuracy: 0.5)
+        XCTAssertEqual(
+            verbWidth(beside: "Moved the quarterly planning reminder to the trash", width: 150),
+            whole,
+            accuracy: 0.5
+        )
+    }
+}

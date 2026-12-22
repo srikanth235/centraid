@@ -397,8 +397,7 @@ private fun RoomStandardLayout(
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
         val headerSave = if (isEditor) explicitSaveOf(readyBlocks) else null
         val headerContent: @Composable () -> Unit = {
-            val yearStepper = readyBlocks.any { it.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR }
-            room.header_?.takeIf { !viewerOwnsChrome && !yearStepper }?.let { header ->
+            room.header_?.takeIf { !viewerOwnsChrome }?.let { header ->
                 if (headerSave != null) {
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {

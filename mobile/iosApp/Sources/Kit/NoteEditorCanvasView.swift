@@ -1006,11 +1006,7 @@ struct NoteEditorCanvasView: View {
                     styleItem(.code, KitWords.NOTE_FORMAT_CODE)
                     styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
                 } label: {
-                    Text("Aa")
-                        .kitType(.key)
-                        .foregroundStyle(Surface.ink)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        .contentShape(Rectangle())
+                    NoteStyleKeyGlyph()
                 }
                 .accessibilityLabel(action.label)
                 .accessibilityIdentifier("note-format-style")
@@ -1079,5 +1075,17 @@ struct NoteEditorCanvasView: View {
         event.selectorID = editor.selectorID
         event.kind = .noteTrigger(triggered)
         onCanvas(event)
+    }
+}
+
+struct NoteStyleKeyGlyph: View {
+    var body: some View {
+        Text("Aa")
+            .kitType(.key)
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Surface.ink)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .contentShape(Rectangle())
     }
 }

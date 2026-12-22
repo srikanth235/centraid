@@ -98,6 +98,8 @@ struct StatusLineView: View {
                     Button(action: onAct) {
                         Text(status.actionLabel)
                             .kitType(.action)
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(Theme.adaptive("onAccent"))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 28)

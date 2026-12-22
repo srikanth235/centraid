@@ -1795,7 +1795,7 @@ struct RoomChoiceBlock: View {
                         if choice.hasMark {
                             RoomMarkView(mark: choice.mark, onTap: { _ in }, size: 32)
                         }
-                        if stacked {
+                        if stacked || dynamicTypeSize >= Theme.reflowSize {
                             RoomStackedValue(label: choice.label, value: current)
                             Spacer(minLength: 8)
                         } else {
