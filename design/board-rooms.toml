@@ -1080,6 +1080,12 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[TrashChat]
+room = "chat/trash"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
 [TrashPeople]
 snapshot = "people_trash"
 room = "people/trash"

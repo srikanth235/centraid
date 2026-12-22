@@ -443,6 +443,7 @@
             {"name": "TrashCalendar", "title": "6 · Calendar trash"},
             {"name": "TrashHealth", "title": "7 · Health trash"},
             {"name": "TrashMoney", "title": "8 · Money trash"},
+            {"name": "TrashChat", "title": "8 · Chat trash"},
             {"name": "TrashEmpty", "title": "9 · Empty trash, confirmed"},
             {"name": "DocsStopFolder", "title": "5 · Stop reading a followed folder"},
             {"name": "DocsFolderPath", "title": "6 · A folder's path, ready and empty"},
