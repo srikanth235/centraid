@@ -1515,6 +1515,7 @@ fn settle_absent(
     origin: &OriginRow,
     seen: &[(String, Option<String>)],
     since: Option<&str>,
+    proven: bool,
     tally: &mut Tally,
 ) -> Result<()> {
     let connection = ctx.connection();
@@ -1555,7 +1556,7 @@ fn settle_absent(
                 continue;
             };
             if other_phone(row)
-                || before_window(connection, map, entity_id, since)?
+                || (!(proven && absent(row)) && before_window(connection, map, entity_id, since)?)
                 || entity::require(connection, entity_id)?.deleted_at.is_some()
             {
                 continue;
@@ -1587,7 +1588,7 @@ fn settle_absent(
             }
             continue;
         };
-        if before_window(connection, map, entity_id, since)? {
+        if !proven && before_window(connection, map, entity_id, since)? {
             continue;
         }
         // Another phone's record is forgotten and the row kept, for the new
@@ -1681,6 +1682,7 @@ fn forget_gone(
             origin,
             &seen,
             input.get("since").and_then(Json::as_str),
+            true,
             tally,
         );
     }
@@ -1836,6 +1838,7 @@ pub fn apply_input_with_home(
             &origin,
             &seen,
             input.get("since").and_then(Json::as_str),
+            false,
             &mut tally,
         )?;
     }

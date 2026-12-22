@@ -144,3 +144,16 @@ fn a_starred_person_is_read_with_the_second_line_then_starred() {
         "{drawn}"
     );
 }
+
+#[test]
+fn an_empty_contact_value_says_what_goes_there() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "person-contact-hint");
+    let page = super::room_support::open(&handle, "people/new", false);
+    let added = super::room_support::tap(&handle, page.instance, "repeat/contacts/add");
+    let rendered = super::room_support::text(added.shown.last().expect("the form"));
+    assert!(
+        rendered.contains("hint=\"Phone, email or link\""),
+        "{rendered}"
+    );
+}

@@ -2478,6 +2478,14 @@ message ShellStoreRead {
   repeated ShellFolderCursor folder_cursors = 10;
   // Camera roll: the vault asking.
   string vault_id = 11;
+  // Calendar: the followed events the window should hold. One the read does not list and the
+  // store no longer holds by id goes back as that snapshot's `gone`.
+  repeated ShellCalendarKnown calendar_known = 12;
+}
+
+message ShellCalendarKnown {
+  string ref = 1;
+  repeated string external_ids = 2;
 }
 
 message ShellFolderCursor {
@@ -2691,6 +2699,8 @@ enum FollowVerb {
   // What a room says about the store: answered in `FollowResponse.status`.
   FOLLOW_VERB_STATUS = 5;
   FOLLOW_VERB_OBSERVE_ACCESS = 6;
+  // Back from Settings: core pushes an ask with `ask_permission` false, enrolled or not.
+  FOLLOW_VERB_SETTLE = 7;
 }
 
 // What the OS said to a read.

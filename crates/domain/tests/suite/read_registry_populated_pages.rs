@@ -364,6 +364,7 @@ fn parameter_value(
                 "from_md" => "01-01".to_owned(),
                 "to_md" => "12-31".to_owned(),
                 "ref" if decl.name == "entity.file_source_ids" => "audit-files".to_owned(),
+                "ref" if decl.name == "entity.calendar_source_ids" => "audit-calendar".to_owned(),
                 "ref" => "camera-roll".to_owned(),
                 "account_id" | "category_id" => String::new(),
                 _ => String::new(),
@@ -839,6 +840,29 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
+    let calendar_origin =
+        centraid_vault::id::parse_id_bytes("origin:audit-calendar").expect("origin id");
+    let calendar_source =
+        centraid_vault::id::parse_id_bytes("source:audit-event").expect("source id");
+    fixture_db
+        .execute(
+            "INSERT INTO origin (id, system, ref, label, device_id, fills, fills_kind, config, created_at) \
+             VALUES (?1, 'calendar', 'audit-calendar', 'Audit calendar', 'review-phone', NULL, NULL, NULL, ?2)",
+            rusqlite::params![calendar_origin.as_slice(), origin_at_ms],
+        )
+        .expect("found an enrolled calendar origin");
+    fixture_db
+        .execute(
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
+             SELECT 1, ?1, ?2, 'calendar', 'uid:audit', 'review-phone', v.id, 'event', '{}', ?3 \
+               FROM event v JOIN entity e ON e.id = v.id WHERE e.deleted_at IS NULL LIMIT 1",
+            rusqlite::params![
+                calendar_source.as_slice(),
+                calendar_origin.as_slice(),
+                origin_at_ms
+            ],
+        )
+        .expect("seed a followed event with the origin device binding");
     let roll_origin = centraid_vault::id::parse_id_bytes("origin:audit-roll").expect("origin id");
     let roll_source = centraid_vault::id::parse_id_bytes("source:audit-roll").expect("source id");
     fixture_db

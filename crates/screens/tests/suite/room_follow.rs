@@ -573,8 +573,23 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
         1,
         "back from Settings, the phone is asked once more"
     );
-    assert!(read_of(&again[0]).ask_permission);
-    assert_eq!(shell.permission_asks, 2);
+    assert!(!read_of(&again[0]).ask_permission);
+    assert_eq!(
+        shell.permission_asks, 1,
+        "only the tap on Connect raises the system dialog"
+    );
+    shell.answer(
+        &again[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("1", "Ada")]),
+    );
+    assert!(
+        shell
+            .verb(wire::FollowVerb::Status, "contacts")
+            .status
+            .is_some_and(|status| status.enrolled),
+        "a grant made in Settings connects"
+    );
 }
 
 #[test]

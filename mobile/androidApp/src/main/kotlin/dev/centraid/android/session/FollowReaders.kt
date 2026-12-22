@@ -12,6 +12,7 @@ import android.provider.ContactsContract
 import android.provider.CalendarContract
 import dev.centraid.android.kit.PhoneOrigins
 import dev.centraid.design.KitWords
+import centraid.core.v1.ShellCalendarKnown
 import centraid.core.v1.ShellStoreRead
 import centraid.core.v1.ShellFolderCursor
 import centraid.core.v1.ShellFolderReadPhase
@@ -663,6 +664,8 @@ internal object FollowReaders {
         val fromIso = Instant.ofEpochMilli(start).toString()
         val toIso = Instant.ofEpochMilli(end).toString()
         val snapshots = JSONArray()
+        val calendarIds = mutableMapOf<String, Long>()
+        val listed = mutableSetOf<String>()
         readQuery(query,
             CalendarContract.Calendars.CONTENT_URI,
             arrayOf(
@@ -766,7 +769,7 @@ internal object FollowReaders {
                 )
                 val records = JSONArray()
                 for (row in masters) {
-                    val endsMs = calendarEventEnd(row.startsMs, row.providerEndMs, row.duration)
+                    val endsMs = lastMoment(row)
                     val startText = eventTime(row.startsMs, row.eventZone, row.allDay, zone)
                     val endText = eventTime(endsMs, row.eventZone, row.allDay, zone)
                     val availability = when (row.availability) {
@@ -785,7 +788,7 @@ internal object FollowReaders {
                         .put("starts", startText)
                         .put("ends", endText)
                         .put("timing", if (row.allDay) "all-day" else if (row.eventZone.isNullOrBlank()) "floating" else "zoned")
-                        .put("zone", row.eventZone.jsonValue())
+                        .put("zone", if (row.allDay) JSONObject.NULL else row.eventZone.jsonValue())
                         .put("rule", row.rule.jsonValue())
                         .put("description", row.description.jsonValue())
                         .put("location", row.location.jsonValue())
@@ -812,8 +815,10 @@ internal object FollowReaders {
                             fields.put("overrides", overrides)
                         }
                     }
+                    val externalId = PhoneOrigins.eventId(row.uid, row.eventId)
+                    listed += externalId
                     records.put(JSONObject()
-                        .put("external_id", PhoneOrigins.eventId(row.uid, row.eventId))
+                        .put("external_id", externalId)
                         .put("fields", fields))
                 }
                 val origin = JSONObject().put("ref", originRef).put("label", label)
@@ -821,12 +826,93 @@ internal object FollowReaders {
                 val snapshot = JSONObject()
                     .put("origin", origin)
                     .put("records", records)
-                    .put("complete", false)
                     .put("since", since)
                 snapshots.put(snapshot)
+                calendarIds[originRef] = calendarId
+            }
+        }
+        val gone = deletedEvents(query, read.calendar_known, calendarIds, listed)
+        for (index in 0 until snapshots.length()) {
+            val snapshot = snapshots.getJSONObject(index)
+            gone[snapshot.getJSONObject("origin").getString("ref")]?.let { ids ->
+                snapshot.put("gone", JSONArray(ids))
             }
         }
         return JSONObject().put("snapshots", snapshots).toString()
+    }
+
+    private fun deletedEvents(
+        query: PhoneStoreQuery,
+        known: List<ShellCalendarKnown>,
+        calendarIds: Map<String, Long>,
+        listed: Set<String>,
+    ): Map<String, List<String>> {
+        val absent = known.filter { it.ref in calendarIds }
+            .associate { it.ref to it.external_ids.filterNot(listed::contains) }
+            .filterValues { it.isNotEmpty() }
+        if (absent.isEmpty()) return emptyMap()
+        val synced = syncedCalendars(query)
+        val asked = absent.filterKeys { calendarIds[it] in synced }
+        val held = heldEvents(query, asked.values.flatten())
+        return asked.mapValues { (_, ids) -> ids.filterNot(held::contains) }.filterValues { it.isNotEmpty() }
+    }
+
+    private fun syncedCalendars(query: PhoneStoreQuery): Set<Long> = buildSet {
+        readQuery(
+            query,
+            CalendarContract.Calendars.CONTENT_URI,
+            arrayOf(
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.ACCOUNT_TYPE,
+                CalendarContract.Calendars.SYNC_EVENTS,
+            ),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.string(1) == CalendarContract.ACCOUNT_TYPE_LOCAL || cursor.getInt(2) != 0) add(cursor.getLong(0))
+            }
+        }
+    }
+
+    private fun heldEvents(query: PhoneStoreQuery, externalIds: List<String>): Set<String> {
+        val uids = externalIds.filter { it.startsWith("uid:") }.map { it.removePrefix("uid:") }
+        val rows = externalIds.filter { it.startsWith("local:") }.mapNotNull { it.removePrefix("local:").toLongOrNull() }
+        val held = externalIds.filterNot { it.startsWith("uid:") || it.startsWith("local:") }.toMutableSet()
+        val deleted = mutableMapOf<String, MutableList<String>>()
+        val projection = arrayOf(
+            CalendarContract.Events._ID,
+            CalendarContract.Events.UID_2445,
+            CalendarContract.Events.DELETED,
+            CalendarContractSyncId,
+        )
+        for ((column, values) in listOf(
+            CalendarContract.Events.UID_2445 to uids,
+            CalendarContract.Events._ID to rows.map(Long::toString),
+        )) {
+            forEachRowIn(query, CalendarContract.Events.CONTENT_URI, projection, column, values) { event ->
+                val names = listOfNotNull(
+                    "local:${event.getLong(0)}",
+                    event.string(1)?.trim()?.takeIf(String::isNotEmpty)?.let { "uid:$it" },
+                )
+                if (event.getInt(2) == 0) {
+                    held += names
+                } else {
+                    event.string(3)?.takeIf(String::isNotBlank)?.let { deleted.getOrPut(it) { mutableListOf() } += names }
+                }
+            }
+        }
+        forEachRowIn(
+            query,
+            CalendarContract.Events.CONTENT_URI,
+            arrayOf(CalendarContractSyncId, CalendarContract.Events.DELETED),
+            CalendarContractSyncId,
+            deleted.keys.toList(),
+        ) { event ->
+            if (event.getInt(1) == 0) held += deleted[event.string(0)].orEmpty()
+        }
+        return held
     }
 
     private fun calendarInstances(
@@ -877,7 +963,7 @@ internal object FollowReaders {
         for (exception in exceptions) {
             val origMs = exception.originalInstanceTime ?: continue
             if (exception.status == CalendarContract.Events.STATUS_CANCELED) continue
-            val exEndMs = calendarEventEnd(exception.startsMs, exception.providerEndMs, exception.duration)
+            val exEndMs = lastMoment(exception)
             val exTiming = if (exception.allDay) "all-day" else if (exception.eventZone.isNullOrBlank()) "floating" else "zoned"
             val entry = JSONObject()
                 .put("original_start", eventTime(origMs, master.eventZone, master.allDay, zone))
@@ -885,7 +971,7 @@ internal object FollowReaders {
                 .put("ends", eventTime(exEndMs, exception.eventZone, exception.allDay, zone))
                 .put("timing", exTiming)
                 .put("title", exception.title)
-            exception.eventZone?.takeIf { it.isNotBlank() }?.let { entry.put("zone", it) }
+            exception.eventZone?.takeIf { !exception.allDay && it.isNotBlank() }?.let { entry.put("zone", it) }
             exception.description?.takeIf { it.isNotBlank() }?.let { entry.put("description", it) }
             exception.location?.takeIf { it.isNotBlank() }?.let { entry.put("location", it) }
             conferenceUrlOf(exception.customAppUri, exception.location, exception.description)?.let { entry.put("url", it) }
@@ -958,14 +1044,23 @@ internal object FollowReaders {
         eventColumn: String,
         eventIds: List<Long>,
         row: (Cursor) -> Unit,
+    ) = forEachRowIn(query, uri, projection, eventColumn, eventIds.map(Long::toString), row)
+
+    private fun forEachRowIn(
+        query: PhoneStoreQuery,
+        uri: android.net.Uri,
+        projection: Array<String>,
+        column: String,
+        values: List<String>,
+        row: (Cursor) -> Unit,
     ) {
-        for (chunk in eventIds.chunked(EVENT_IDS_PER_QUERY)) {
+        for (chunk in values.chunked(EVENT_IDS_PER_QUERY)) {
             readQuery(
                 query,
                 uri,
                 projection,
-                "$eventColumn IN (${chunk.joinToString { "?" }})",
-                chunk.map(Long::toString).toTypedArray(),
+                "$column IN (${chunk.joinToString { "?" }})",
+                chunk.toTypedArray(),
                 null,
             ).use { cursor ->
                 while (cursor.moveToNext()) row(cursor)
@@ -996,12 +1091,19 @@ internal object FollowReaders {
         }
     }
 
+    private fun lastMoment(row: CalendarEventRow): Long {
+        val end = calendarEventEnd(row.startsMs, row.providerEndMs, row.duration)
+        return if (row.allDay) maxOf(row.startsMs, end - DAY_MS) else end
+    }
+
     internal fun calendarEventEnd(startMillis: Long, providerEndMillis: Long?, duration: String?): Long {
         if (providerEndMillis != null && providerEndMillis >= startMillis) return providerEndMillis
         val raw = duration?.trim().orEmpty()
         if (raw.isEmpty()) return startMillis
         val normalized = if (Regex("^P\\d+W$", RegexOption.IGNORE_CASE).matches(raw)) {
             "P${raw.drop(1).dropLast(1).toLongOrNull()?.times(7) ?: return startMillis}D"
+        } else if (Regex("^P\\d+S$", RegexOption.IGNORE_CASE).matches(raw)) {
+            "PT${raw.drop(1)}"
         } else raw
         val delta = runCatching { Duration.parse(normalized).toMillis() }.getOrNull()
             ?.takeIf { it >= 0L } ?: return startMillis
@@ -1332,6 +1434,7 @@ internal object FollowReaders {
     private val PDF_CREATION_DATE_REGEX = Regex("""/CreationDate\s*\(D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?([^)]*)\)""")
     private const val MAX_REMINDER_OFFSET_MIN = 525_600
     private const val MAX_AVATAR_BYTES = 8 * 1024 * 1024
+    private const val DAY_MS = 86_400_000L
     private const val EVENT_IDS_PER_QUERY = 500
     private const val MAX_FOLLOW_FILES_PER_PAGE = 64
     private const val MAX_FOLLOW_FILE_PAGE_BYTES = 448L * 1024L * 1024L

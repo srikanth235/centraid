@@ -253,6 +253,7 @@ impl crate::handle::HandleState {
             Store::Calendar => {
                 read.days_back = CALENDAR_DAYS_BACK;
                 read.days_on = CALENDAR_DAYS_ON;
+                read.calendar_known = self.follow_calendar_known()?;
             }
             Store::Health => {
                 read.days_back = HEALTH_DAYS_BACK;
@@ -288,6 +289,56 @@ impl crate::handle::HandleState {
             effect_id: id,
             kind: Some(wire::shell_effect::Kind::StoreRead(read)),
         })
+    }
+
+    fn follow_calendar_known(&self) -> Result<Vec<wire::ShellCalendarKnown>> {
+        let reader = self.reader_for_follow()?;
+        let now = crate::rooms::RoomCtx::now_ms(self);
+        let day = |offset: i64| {
+            let mut text = centraid_vault::clock::format_iso_ms(now + offset * DAY_MS);
+            text.truncate(10);
+            text
+        };
+        let from = day(-i64::from(CALENDAR_DAYS_BACK));
+        let to = day(i64::from(CALENDAR_DAYS_ON));
+        let origins = reader
+            .run(
+                &centraid_domain::apps::entity::FOLLOWED_STORES,
+                &centraid_domain::read::Args::new().text("system", Store::Calendar.as_str()),
+            )
+            .map_err(|error| refused(error.to_string()))?;
+        let mut known = Vec::new();
+        for origin in origins.rows {
+            if origin.retired_at.is_some() {
+                continue;
+            }
+            let mut external_ids = Vec::new();
+            let mut after = None;
+            loop {
+                let mut args = centraid_domain::read::Args::new()
+                    .text("ref", &origin.r#ref)
+                    .text("from", &from)
+                    .text("to", &to);
+                if let Some(cursor) = after.take() {
+                    args = args.after(cursor);
+                }
+                let page = reader
+                    .run(&centraid_domain::apps::entity::CALENDAR_SOURCE_IDS, &args)
+                    .map_err(|error| refused(error.to_string()))?;
+                external_ids.extend(page.rows.into_iter().map(|row| row.external_id));
+                after = page.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            if !external_ids.is_empty() {
+                known.push(wire::ShellCalendarKnown {
+                    r#ref: origin.r#ref,
+                    external_ids,
+                });
+            }
+        }
+        Ok(known)
     }
 
     fn follow_files_read(
@@ -885,6 +936,7 @@ impl crate::handle::HandleState {
                     | wire::FollowVerb::Trigger
                     | wire::FollowVerb::Pass
                     | wire::FollowVerb::Stop
+                    | wire::FollowVerb::Settle
             )
         {
             return Ok(wire::FollowResponse::default());
@@ -892,7 +944,10 @@ impl crate::handle::HandleState {
         let _camera = (request.system == "camera_roll"
             && matches!(
                 verb,
-                wire::FollowVerb::Enrol | wire::FollowVerb::Pass | wire::FollowVerb::Stop
+                wire::FollowVerb::Enrol
+                    | wire::FollowVerb::Pass
+                    | wire::FollowVerb::Stop
+                    | wire::FollowVerb::Settle
             ))
         .then(|| {
             self.camera_follow
@@ -916,7 +971,8 @@ impl crate::handle::HandleState {
                     .collect::<Result<Vec<_>>>()?;
                 self.observe_access(&access)
             }
-            wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?),
+            wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?, true),
+            wire::FollowVerb::Settle => self.follow_enrol(store(&request.system)?, false),
             wire::FollowVerb::Trigger => {
                 let stores: Vec<Store> = if request.system.is_empty() {
                     Store::ALL.to_vec()
@@ -1012,13 +1068,16 @@ impl crate::handle::HandleState {
         self.follow_trigger(&resume)
     }
 
-    fn follow_enrol(&self, store: Store) -> Result<wire::FollowResponse> {
+    fn follow_enrol(&self, store: Store, ask_permission: bool) -> Result<wire::FollowResponse> {
+        if !ask_permission && store == Store::Files && !self.follow_enrolled(store) {
+            return Ok(wire::FollowResponse::default());
+        }
         {
             let mut inner = self.follower.lock();
             inner.queued.remove(&store);
             inner.reports.entry(store).or_default().blocked = None;
         }
-        let ask = self.follow_ask(store, true)?;
+        let ask = self.follow_ask(store, ask_permission)?;
         self.follow_push(ask);
         self.follow_changed();
         Ok(wire::FollowResponse {
@@ -1477,6 +1536,12 @@ impl crate::handle::HandleState {
                 }
                 origin.insert("device_id".to_owned(), Value::String(install.clone()));
             }
+            if store == Store::Calendar
+                && grant != wire::FollowGrant::Granted
+                && let Some(object) = input.as_object_mut()
+            {
+                object.remove("gone");
+            }
             if let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) {
                 for record in records.iter_mut().filter_map(Value::as_object_mut) {
                     record
@@ -1514,10 +1579,11 @@ impl crate::handle::HandleState {
                 response.sentence = outcome.reason.unwrap_or_default();
                 break;
             }
-            if store == Store::Contacts {
+            if matches!(store, Store::Contacts | Store::Calendar) {
                 let left_out = outcome.output.get("refused").and_then(Value::as_u64);
-                count =
-                    count.saturating_sub(u32::try_from(left_out.unwrap_or(0)).unwrap_or(u32::MAX));
+                let left_out = u32::try_from(left_out.unwrap_or(0)).unwrap_or(u32::MAX);
+                count = count.saturating_sub(left_out);
+                incomplete |= store == Store::Calendar && left_out > 0;
             }
             doubted += u32::try_from(
                 outcome

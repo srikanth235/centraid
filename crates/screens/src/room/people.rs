@@ -3404,6 +3404,7 @@ impl RoomScreen for PersonForm {
                 &cp.value,
                 MAX_VALUE_CHARS,
             );
+            let val_field = val_field.hint(&words::field_contact_value(EN));
             let val_field = if let Some(err) = self.contact_errors.get(&slot) {
                 val_field.error(err)
             } else {

@@ -1447,6 +1447,32 @@ pub const FILE_SOURCE_IDS: Read<FollowedExternalId> = read(
     FollowedExternalId::of,
 );
 
+pub const CALENDAR_SOURCE_IDS: Read<FollowedExternalId> = read(
+    ReadDecl {
+        name: "entity.calendar_source_ids",
+        shape: Shape::PagedList,
+        sql: "SELECT s.external_id AS external_id \
+              FROM origin o CROSS JOIN source s INDEXED BY source_key ON s.origin_id = o.id \
+              JOIN entity e ON e.id = s.entity_id JOIN event v ON v.id = s.entity_id \
+              WHERE o.system = 'calendar' AND o.ref = :ref AND s.device_id = o.device_id \
+                AND s.gone_at IS NULL AND e.deleted_at IS NULL \
+                AND (v.rule IS NOT NULL OR (substr(v.starts, 1, 10) <= :to \
+                     AND substr(coalesce(v.ends, v.starts), 1, 10) >= :from)) \
+                AND s.external_id > :a \
+              ORDER BY s.external_id ASC LIMIT :n",
+        params: &[
+            param("ref", ParamTy::Text),
+            param("from", ParamTy::Text),
+            param("to", ParamTy::Text),
+        ],
+        reads: &["origin", "source", "entity", "event"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("external_id", "a")],
+    },
+    FollowedExternalId::of,
+);
+
 pub const READS: &[ReadDecl] = &[
     STARRED.decl,
     IN_HOME.decl,
@@ -1503,4 +1529,5 @@ pub const READS: &[ReadDecl] = &[
     EARLIER_VERSIONS.decl,
     ORIGIN_CURSOR.decl,
     FILE_SOURCE_IDS.decl,
+    CALENDAR_SOURCE_IDS.decl,
 ];

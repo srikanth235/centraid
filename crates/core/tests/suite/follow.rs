@@ -1940,3 +1940,260 @@ fn a_camera_roll_ask_names_its_vault() {
         .expect("the vault reads");
     assert_eq!(Some(read.vault_id), vault);
 }
+
+fn calendar_read(effect: &wire::ShellEffect) -> &wire::ShellStoreRead {
+    match effect.kind.as_ref() {
+        Some(wire::shell_effect::Kind::StoreRead(read)) => read,
+        other => panic!("unexpected effect {other:?}"),
+    }
+}
+
+fn calendar_event(external_id: &str, day: &str) -> Value {
+    json!({ "external_id": external_id, "fields": {
+        "title": external_id, "starts": format!("{day}T09:00"), "ends": format!("{day}T10:00"),
+        "timing": "floating", "rule": null } })
+}
+
+fn calendar_answer(records: Vec<Value>, gone: &[&str]) -> Value {
+    let mut snapshot =
+        json!({ "origin": { "ref": "calendar:home", "label": "Home" }, "records": records });
+    if !gone.is_empty() {
+        snapshot["gone"] = json!(gone);
+    }
+    json!({ "snapshots": [snapshot] })
+}
+
+fn calendar_pass(
+    handle: &Handle,
+    ask: &wire::ShellEffect,
+    grant: wire::FollowGrant,
+    input: Value,
+) -> wire::FollowResponse {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "calendar".to_owned(),
+            ask_id: ask.effect_id,
+            grant: grant as i32,
+            input_json: input.to_string(),
+            ..Default::default()
+        },
+    )
+}
+
+fn calendar_again(handle: &Handle) -> wire::ShellEffect {
+    drain_events(handle);
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Enrol as i32,
+            system: "calendar".to_owned(),
+            ..Default::default()
+        },
+    );
+    next_store_read(handle, "calendar")
+}
+
+fn calendar_status(handle: &Handle) -> wire::FollowStatus {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "calendar".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the follow status is present")
+}
+
+fn known(effect: &wire::ShellEffect) -> Vec<String> {
+    calendar_read(effect)
+        .calendar_known
+        .iter()
+        .flat_map(|calendar| calendar.external_ids.clone())
+        .collect()
+}
+
+fn live_events(handle: &Handle) -> Vec<String> {
+    let connection = rusqlite::Connection::open(handle.path()).expect("vault opens");
+    connection
+        .prepare("SELECT title FROM entity WHERE kind = 'event' AND deleted_at IS NULL ORDER BY 1")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<rusqlite::Result<_>>()
+        .expect("titles")
+}
+
+#[test]
+fn a_calendar_ask_names_the_followed_events_the_window_should_hold() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    assert!(calendar_read(&first).calendar_known.is_empty());
+    let mut series = calendar_event("series", "2020-01-06");
+    series["fields"]["rule"] = json!("FREQ=WEEKLY");
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(
+            vec![
+                calendar_event("soon", "2026-11-28"),
+                calendar_event("old", "2026-01-05"),
+                calendar_event("far", "2027-06-01"),
+                series,
+            ],
+            &[],
+        ),
+    );
+    let next = calendar_again(&handle);
+    assert_eq!(
+        calendar_read(&next).calendar_known[0].r#ref,
+        "calendar:home"
+    );
+    assert_eq!(known(&next), ["series", "soon"]);
+    assert!(!calendar_status(&handle).incomplete);
+}
+
+#[test]
+fn only_a_granted_read_that_proves_a_deletion_trashes_an_event() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    let both = || {
+        vec![
+            calendar_event("kept", "2026-11-28"),
+            calendar_event("deleted", "2026-11-29"),
+        ]
+    };
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(both(), &[]),
+    );
+    for grant in [
+        wire::FollowGrant::Cancelled,
+        wire::FollowGrant::Unavailable,
+        wire::FollowGrant::Refused,
+        wire::FollowGrant::Restricted,
+        wire::FollowGrant::Limited,
+    ] {
+        let ask = calendar_again(&handle);
+        calendar_pass(
+            &handle,
+            &ask,
+            grant,
+            calendar_answer(Vec::new(), &["deleted"]),
+        );
+        assert_eq!(live_events(&handle), ["deleted", "kept"], "{grant:?}");
+    }
+    let ask = calendar_again(&handle);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("kept", "2026-11-28")], &[]),
+    );
+    assert_eq!(live_events(&handle), ["deleted", "kept"]);
+
+    let ask = calendar_again(&handle);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("kept", "2026-11-28")], &["deleted"]),
+    );
+    assert_eq!(live_events(&handle), ["kept"]);
+    assert!(!calendar_status(&handle).incomplete);
+
+    let ask = calendar_again(&handle);
+    assert_eq!(known(&ask), ["kept"]);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(both(), &[]),
+    );
+    assert_eq!(live_events(&handle), ["deleted", "kept"]);
+}
+
+#[test]
+fn an_event_the_member_restored_is_not_asked_about_again() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("deleted", "2026-11-29")], &[]),
+    );
+    let ask = calendar_again(&handle);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(Vec::new(), &["deleted"]),
+    );
+    rusqlite::Connection::open(handle.path())
+        .expect("vault opens")
+        .execute(
+            "UPDATE entity SET deleted_at = NULL, purge_at = NULL WHERE kind = 'event'",
+            [],
+        )
+        .expect("restored");
+    assert_eq!(live_events(&handle), ["deleted"]);
+    assert!(known(&calendar_again(&handle)).is_empty());
+}
+
+#[test]
+fn an_unchanged_calendar_of_five_hundred_events_is_one_list_and_writes_nothing() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    let all = || {
+        (0..500)
+            .map(|n| calendar_event(&format!("e{n:03}"), "2026-11-28"))
+            .collect::<Vec<_>>()
+    };
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(all(), &[]),
+    );
+    let ask = calendar_again(&handle);
+    assert_eq!(known(&ask).len(), 500);
+    let response = calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(all(), &[]),
+    );
+    let output: Value = serde_json::from_str(&response.output_json).expect("output");
+    assert_eq!(output["unchanged"], 500);
+    assert_eq!(output["trashed"], 0);
+}
+
+#[test]
+fn a_calendar_event_the_vault_refuses_is_said_to_be_unread() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "calendar");
+    let mut bad = calendar_event("bad", "2026-11-28");
+    bad["fields"]["timing"] = json!("all-day");
+    bad["fields"]["zone"] = json!("UTC");
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("good", "2026-11-28"), bad], &[]),
+    );
+    let status = calendar_status(&handle);
+    assert_eq!(status.count, 1);
+    assert!(status.incomplete);
+}

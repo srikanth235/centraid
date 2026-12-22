@@ -1049,7 +1049,12 @@ final class RoomStore: ObservableObject {
             let result = await Self.contactsSnapshot(askPermission: read.askPermission, core: core)
             return (result.grant, result.inputJSON)
         case "calendar":
-            let result = await Self.calendarSnapshot(askPermission: read.askPermission, daysBack: Int(read.daysBack), daysOn: Int(read.daysOn))
+            let result = await Self.calendarSnapshot(
+                askPermission: read.askPermission,
+                daysBack: Int(read.daysBack),
+                daysOn: Int(read.daysOn),
+                known: Dictionary(read.calendarKnown.map { ($0.ref, $0.externalIds) }, uniquingKeysWith: +)
+            )
             return (result.grant, result.inputJSON)
         case "reminders":
             let result = await Self.remindersSnapshot(askPermission: read.askPermission)
@@ -1499,7 +1504,7 @@ final class RoomStore: ObservableObject {
         return full?.isEmpty == false ? full : nil
     }
 
-    private static func calendarSnapshot(askPermission: Bool, daysBack: Int, daysOn: Int) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+    private static func calendarSnapshot(askPermission: Bool, daysBack: Int, daysOn: Int, known: [String: [String]]) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = EKEventStore()
         var status = EKEventStore.authorizationStatus(for: .event)
         if askPermission && status == .notDetermined {
@@ -1516,12 +1521,12 @@ final class RoomStore: ObservableObject {
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
         let timeZoneID = TimeZone.current.identifier
         guard let inputJSON = await snapshots.run({
-            Self.calendarRecordsJSON(daysBack: daysBack, daysOn: daysOn, timeZoneID: timeZoneID)
+            Self.calendarRecordsJSON(daysBack: daysBack, daysOn: daysOn, known: known, timeZoneID: timeZoneID)
         }), !Task.isCancelled else { return (.unavailable, "") }
         return (.granted, inputJSON)
     }
 
-    private nonisolated static func calendarRecordsJSON(daysBack: Int, daysOn: Int, timeZoneID: String) -> String? {
+    private nonisolated static func calendarRecordsJSON(daysBack: Int, daysOn: Int, known: [String: [String]], timeZoneID: String) -> String? {
         guard !Task.isCancelled else { return nil }
         let store = EKEventStore()
         let calendars = store.calendars(for: .event)
@@ -1547,6 +1552,7 @@ final class RoomStore: ObservableObject {
         let untilISO = iso.string(from: until)
 
         var snapshots: [[String: Any]] = []
+        var listed = Set<String>()
         for calendar in calendars {
             guard !Task.isCancelled else { return nil }
             let predicate = store.predicateForEvents(withStart: from, end: until, calendars: [calendar])
@@ -1592,7 +1598,7 @@ final class RoomStore: ObservableObject {
                 let storedMaster = store.event(withIdentifier: masterID)
                 let master = storedMaster ?? occurrences.first(where: { !$0.isDetached }) ?? occurrences[0]
                 let masterTiming = Self.eventTiming(master)
-                let masterZone = master.timeZone ?? timeZone
+                let masterZone = masterTiming == "all-day" ? timeZone : (master.timeZone ?? timeZone)
                 let ruleString = Self.combinedRecurrenceRule(
                     master.recurrenceRules,
                     timing: masterTiming,
@@ -1654,13 +1660,60 @@ final class RoomStore: ObservableObject {
             snapshots.append([
                 "origin": ["ref": "calendar:\(calendar.calendarIdentifier)", "label": calendar.title, "color": color],
                 "records": records,
-                "complete": false,
+                "since": floating.string(from: from),
             ])
+            listed.formUnion(records.compactMap { $0["external_id"] as? String })
+        }
+        guard let gone = Self.calendarGone(
+            known: known,
+            refs: Set(calendars.map { "calendar:\($0.calendarIdentifier)" }),
+            listed: listed,
+            holds: { Self.calendarHolds(store, $0) },
+            stillAllowed: {
+                let status = EKEventStore.authorizationStatus(for: .event)
+                return status == .fullAccess || status == .authorized
+            }
+        ) else { return nil }
+        for index in snapshots.indices {
+            if let origin = snapshots[index]["origin"] as? [String: Any],
+               let ref = origin["ref"] as? String, let ids = gone[ref] {
+                snapshots[index]["gone"] = ids
+            }
         }
         guard !Task.isCancelled,
               let data = try? JSONSerialization.data(withJSONObject: ["snapshots": snapshots], options: [.sortedKeys])
         else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    nonisolated static func calendarGone(
+        known: [String: [String]],
+        refs: Set<String>,
+        listed: Set<String>,
+        holds: (String) -> Bool,
+        stillAllowed: () -> Bool
+    ) -> [String: [String]]? {
+        var gone: [String: [String]] = [:]
+        var asked = false
+        for (ref, ids) in known where refs.contains(ref) {
+            for id in ids where !listed.contains(id) {
+                guard !Task.isCancelled else { return nil }
+                asked = true
+                if !holds(id) { gone[ref, default: []].append(id) }
+            }
+        }
+        if asked, !stillAllowed() { return nil }
+        return gone
+    }
+
+    nonisolated static func calendarExternalID(_ eventID: String) -> String {
+        eventID.firstIndex(of: ":").map { String(eventID[eventID.index(after: $0)...]) } ?? eventID
+    }
+
+    private nonisolated static func calendarHolds(_ store: EKEventStore, _ id: String) -> Bool {
+        store.event(withIdentifier: id) != nil
+            || store.calendarItem(withIdentifier: id) != nil
+            || !store.calendarItems(withExternalIdentifier: calendarExternalID(id)).isEmpty
     }
 
     private nonisolated static func eventTiming(_ event: EKEvent) -> String {
@@ -1725,7 +1778,7 @@ final class RoomStore: ObservableObject {
             "starts": starts,
             "ends": ends,
             "timing": timing,
-            "zone": event.timeZone?.identifier as Any? ?? NSNull(),
+            "zone": (timing == "all-day" ? nil : event.timeZone?.identifier) as Any? ?? NSNull(),
             "description": event.notes as Any? ?? NSNull(),
             "url": event.url?.absoluteString as Any? ?? NSNull(),
             "location": event.location as Any? ?? NSNull(),

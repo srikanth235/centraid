@@ -2205,3 +2205,88 @@ private actor HeldPhotoCore: ScreenCore {
         try await call(request)
     }
 }
+
+@MainActor
+final class CalendarFollowReadTests: XCTestCase {
+    private let ref = "calendar:home"
+
+    private func gone(
+        known: [String],
+        listed: Set<String> = [],
+        refs: Set<String> = ["calendar:home"],
+        held: Set<String> = [],
+        allowed: Bool = true,
+        asked: ((String) -> Void)? = nil
+    ) -> [String: [String]]? {
+        RoomStore.calendarGone(
+            known: [ref: known],
+            refs: refs,
+            listed: listed,
+            holds: { asked?($0); return held.contains($0) },
+            stillAllowed: { allowed }
+        )
+    }
+
+    func testAnEventTheStoreNoLongerHoldsIsGone() {
+        XCTAssertEqual(gone(known: ["a", "b"], listed: ["a"]), [ref: ["b"]])
+    }
+
+    func testAnEventTheStoreStillHoldsIsNotGone() {
+        XCTAssertEqual(gone(known: ["moved", "old", "far"], held: ["moved", "old", "far"]), [:])
+    }
+
+    func testARemovedCalendarProvesNothing() {
+        XCTAssertEqual(gone(known: ["a"], refs: []), [:])
+    }
+
+    func testPermissionLostMidwayDiscardsTheRead() {
+        XCTAssertNil(gone(known: ["a"], allowed: false))
+    }
+
+    func testACancelledReadProvesNothing() async {
+        let task = Task { @MainActor in
+            while !Task.isCancelled { await Task.yield() }
+            return self.gone(known: ["a"])
+        }
+        task.cancel()
+        let answer = await task.value
+        XCTAssertNil(answer)
+    }
+
+    func testAnUnchangedCalendarOfFiveHundredEventsIsAskedNothingById() {
+        let ids = (0..<500).map { "e\($0)" }
+        var asked = 0
+        XCTAssertEqual(gone(known: ids, listed: Set(ids), asked: { _ in asked += 1 }), [:])
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testTheExternalIdentifierFollowsTheCalendarPrefix() {
+        XCTAssertEqual(RoomStore.calendarExternalID("CAL-1:uid@example.com"), "uid@example.com")
+        XCTAssertEqual(RoomStore.calendarExternalID("plain"), "plain")
+    }
+
+    func testAnAllDayEventSaysItsLastDayAndNoZone() throws {
+        var clock = Calendar(identifier: .gregorian)
+        clock.timeZone = .current
+        let day = DateFormatter()
+        day.calendar = clock
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.timeZone = .current
+        day.dateFormat = "yyyy-MM-dd"
+        let store = EKEventStore()
+        for (length, last) in [(1, "2026-12-25"), (3, "2026-12-27")] {
+            let event = EKEvent(eventStore: store)
+            event.startDate = clock.date(from: DateComponents(year: 2026, month: 12, day: 25))
+            event.endDate = clock.date(from: DateComponents(year: 2026, month: 12, day: 24 + length, hour: 23, minute: 59, second: 59))
+            event.isAllDay = true
+            let fields = RoomStore.calendarEventFields(
+                event, rule: NSNull(), overrides: NSNull(),
+                iso: ISO8601DateFormatter(), day: day, floating: day
+            )
+            XCTAssertEqual(fields["timing"] as? String, "all-day")
+            XCTAssertEqual(fields["starts"] as? String, "2026-12-25")
+            XCTAssertEqual(fields["ends"] as? String, last)
+            XCTAssertTrue(fields["zone"] is NSNull)
+        }
+    }
+}

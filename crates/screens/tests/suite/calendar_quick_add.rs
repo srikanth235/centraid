@@ -80,3 +80,38 @@ fn more_options_carries_what_was_read_into_the_full_editor() {
     }
     assert!(!page.contains("Second alert"), "{page}");
 }
+
+#[test]
+fn a_title_typed_into_quick_add_outlives_back_and_is_cleared_once_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-quick-draft");
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    change_text_seq(
+        &handle,
+        quick.instance,
+        "field/quick",
+        1,
+        "Lunch with Ana tomorrow 13:00",
+    );
+
+    let again = open(&handle, "calendar/quick/2026-11-27", false);
+    assert!(
+        text(&again).contains("text #field/quick \"Lunch with Ana tomorrow 13:00\""),
+        "{}",
+        text(&again)
+    );
+
+    tap(&handle, again.instance, "quick/add");
+    assert_eq!(events(&handle).len(), 1);
+    let fresh = open(&handle, "calendar/quick/2026-11-27", false);
+    assert!(
+        !text(&fresh).contains("text #field/quick \"Lunch"),
+        "{}",
+        text(&fresh)
+    );
+
+    change_text_seq(&handle, fresh.instance, "field/quick", 1, "Call");
+    change_text_seq(&handle, fresh.instance, "field/quick", 2, "");
+    let emptied = open(&handle, "calendar/quick/2026-11-27", false);
+    assert!(!text(&emptied).contains("Call"), "{}", text(&emptied));
+}

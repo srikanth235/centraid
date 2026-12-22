@@ -1091,3 +1091,81 @@ fn follow_calendar_tier2_structured_location_status_travel_conference_and_attach
     );
     assert!(differences(&w, &event).is_empty());
 }
+
+fn read_with_gone(w: &World, records: Vec<Value>, gone: &[&str]) -> Value {
+    w.ok(
+        "follow.calendar",
+        json!({
+            "origin": { "ref": "calendar:work", "label": "work", "device_id": "phone-1" },
+            "since": "2026-03-01T00:00:00",
+            "records": records,
+            "gone": gone,
+        }),
+    )
+}
+
+#[test]
+fn a_proven_deletion_trashes_only_what_the_member_never_edited() {
+    let w = World::new("cal_follow_proven");
+    let mut series = meeting("uid:4", "Weekly");
+    series = with(series, "starts", json!("2025-01-06T09:00"));
+    series = with(series, "ends", json!("2025-01-06T10:00"));
+    series = with(series, "rule", json!("FREQ=WEEKLY"));
+    let all = || {
+        vec![
+            meeting("uid:1", "Sync"),
+            meeting("uid:2", "Other"),
+            meeting("uid:3", "Third"),
+            series.clone(),
+        ]
+    };
+    read_with_gone(&w, all(), &[]);
+    let (untouched, edited, weekly, unsaid) = (
+        event_of(&w, "uid:1"),
+        event_of(&w, "uid:3"),
+        event_of(&w, "uid:4"),
+        event_of(&w, "uid:2"),
+    );
+    w.ok(
+        "event.edit",
+        json!({ "id": &edited, "description": "mine" }),
+    );
+    let told = read_with_gone(&w, Vec::new(), &["uid:1", "uid:3", "uid:4"]);
+    assert_eq!(
+        (told["trashed"].as_u64(), told["forgotten"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert!(deleted(&w, &untouched));
+    assert!(deleted(&w, &weekly), "a series older than the read window");
+    assert!(!deleted(&w, &edited));
+    assert!(!deleted(&w, &unsaid), "absence alone says nothing");
+    let told = read_with_gone(&w, all(), &[]);
+    assert_eq!(told["restored"], 2);
+    assert!(!deleted(&w, &untouched) && !deleted(&w, &weekly));
+}
+
+#[test]
+fn a_proof_that_loses_most_of_a_calendar_is_doubted() {
+    let w = World::new("cal_follow_proven_doubt");
+    let ids: Vec<String> = (0..6).map(|n| format!("uid:{n}")).collect();
+    let records = ids.iter().map(|id| meeting(id, id)).collect();
+    read_with_gone(&w, records, &[]);
+    let gone: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let told = read_with_gone(&w, Vec::new(), &gone);
+    assert_eq!(told["doubted"], 6);
+    assert_eq!(told["trashed"], 0);
+}
+
+#[test]
+fn an_event_cannot_be_read_and_gone_in_one_pass() {
+    let w = World::new("cal_follow_both");
+    let refused = w.run(
+        "follow.calendar",
+        json!({
+            "origin": { "ref": "calendar:work", "label": "work", "device_id": "phone-1" },
+            "records": [meeting("uid:1", "Sync")],
+            "gone": ["uid:1"],
+        }),
+    );
+    assert!(refused.reason.is_some());
+}

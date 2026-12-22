@@ -365,6 +365,17 @@ fn draft_key(door: &dyn Door) -> Option<String> {
     (!vault.is_empty()).then(|| format!("draft.{vault}.event"))
 }
 
+fn quick_draft_key(door: &dyn Door) -> Option<String> {
+    let vault = door.vault_id();
+    (!vault.is_empty()).then(|| format!("draft.{vault}.quick_event"))
+}
+
+fn clear_quick_draft(door: &dyn Door) {
+    if let Some(key) = quick_draft_key(door) {
+        let _ = door.device_delete(&key);
+    }
+}
+
 fn calendar_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
     let follow_rows = super::follow::items(b, "calendar");
     let sel = &mut b.sel;
@@ -3879,6 +3890,7 @@ fn hour_after(starts: &str) -> String {
 struct QuickAddRoom {
     /// The day chosen for a date the parser did not read.
     chosen: Option<String>,
+    loaded: bool,
 }
 
 struct Quick {
@@ -3970,6 +3982,17 @@ impl RoomScreen for QuickAddRoom {
                     .build();
             }
         };
+        if !self.loaded {
+            self.loaded = true;
+            if let Some(key) = quick_draft_key(b.door)
+                && let Some(raw) = b.door.device_get(&key)
+                && let Ok(draft) = serde_json::from_str::<Value>(&raw)
+                && draft.get("v").and_then(Value::as_i64) == Some(1)
+                && let Some(typed) = draft.get("typed").and_then(Value::as_str)
+            {
+                b.ui.fields.get_or("quick", typed);
+            }
+        }
         let today = b.door.today();
         let quick = self.read(&self.typed(b.ui), &today, &b.door.shift_day(&today, 1));
         let mut entry = form::text(
@@ -4066,6 +4089,17 @@ impl RoomScreen for QuickAddRoom {
         let today = e.door.today();
         let tomorrow = e.door.shift_day(&today, 1);
         match tag {
+            "quick" => {
+                let typed = self.typed(e.ui);
+                if typed.trim().is_empty() {
+                    clear_quick_draft(e.door);
+                } else if let Some(key) = quick_draft_key(e.door) {
+                    let _ = e
+                        .door
+                        .device_put(&key, &json!({ "v": 1, "typed": typed }).to_string());
+                }
+                Outcome::default()
+            }
             "quick_date" => {
                 if let Input::Moment(day) = input {
                     self.chosen = day.get(..10).map(str::to_owned);
@@ -4112,11 +4146,17 @@ impl RoomScreen for QuickAddRoom {
                 let outcome = form.on(e, "form:save", &Input::Tap);
                 match form.starts_error.or(form.ends_error) {
                     Some(sentence) => Outcome::refuse(&sentence),
-                    None => outcome,
+                    None => {
+                        if matches!(outcome.nav, super::screen::Nav::Pop) {
+                            clear_quick_draft(e.door);
+                        }
+                        outcome
+                    }
                 }
             }
             "quick:more" => {
                 let quick = self.read(&self.typed(e.ui), &today, &tomorrow);
+                clear_quick_draft(e.door);
                 Outcome::swap(&format!("{FROM_QUICK}{}/{}", quick.starts, quick.title))
             }
             _ => Outcome::default(),

@@ -280,8 +280,9 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 "At most 20,000 explicitly gone source IDs can be sent at once.".to_owned(),
             ));
         }
-        let explicit_file_gone = map.command == "follow.files" && map.gone == super::Gone::Trash;
-        if !matches!(map.gone, super::Gone::Forget | super::Gone::Mark) && !explicit_file_gone {
+        let explicit_trash = matches!(map.command, "follow.files" | "follow.calendar")
+            && map.gone == super::Gone::Trash;
+        if !matches!(map.gone, super::Gone::Forget | super::Gone::Mark) && !explicit_trash {
             return Ok(Some(format!(
                 "`{}` forgets no deleted record: its rows follow a complete read",
                 map.system
@@ -454,7 +455,7 @@ const SCHEMA: &str = r#"{
     "since": { "type": "string" },
     "gone": { "type": "array", "maxItems": 20000, "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 },
-      "description": "Stable source IDs explicitly confirmed absent by a completed metadata walk. For files with Gone::Trash these exact IDs are settled as absent while omitted content-page rows remain unchanged; only Core may send them after walk_complete. For maps whose policy is Forget, only these source links are forgotten." }
+      "description": "Stable source IDs explicitly confirmed absent: by a completed metadata walk, or for calendars by asking the store for each id. With Gone::Trash these exact IDs are settled as absent while omitted content-page rows remain unchanged; only Core may send them for files, after walk_complete. For maps whose policy is Forget, only these source links are forgotten." }
   }
 }"#;
 

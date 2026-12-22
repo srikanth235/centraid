@@ -397,9 +397,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
                 system: system.to_owned(),
             }),
         ),
-        // The phone never asks twice once refused; back from Settings, a grant made there is
-        // picked up by asking again, which no longer prompts.
-        "settled" => ask(e.door, wire::FollowVerb::Enrol, system).map_or_else(
+        "settled" => ask(e.door, wire::FollowVerb::Settle, system).map_or_else(
             |refused| Outcome::refuse(&refused.0),
             |()| Outcome::default(),
         ),
