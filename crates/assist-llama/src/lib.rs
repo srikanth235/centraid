@@ -5,6 +5,8 @@ pub mod cache;
 pub mod cartridge;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(any(feature = "engine", test))]
+mod forced;
 pub mod generate;
 pub mod sampling;
 pub mod wire;

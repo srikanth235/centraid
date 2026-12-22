@@ -4,7 +4,7 @@
 //! here, over a [`Backend`] a test can fake:
 //!
 //! * [`CancelFlag`](centraid_assist::model::CancelFlag) is polled before every prefill chunk,
-//!   before and after vision encoding, and before every decode token, returning
+//!   before and after vision encoding, and before every sampled token, returning
 //!   [`ModelError::Cancelled`];
 //! * static-prefix snapshot restore skips prefilling `static_prefix` on a cache hit (`0`
 //!   static-prefix tokens evaluated) and snapshots on a cache miss;
@@ -135,11 +135,20 @@ pub trait Backend {
     /// Returns [`ModelError`] if sampling fails or the grammar allows no token.
     fn sample(&mut self, need_probs: bool) -> Result<SampleResult<Self::Token>, ModelError>;
 
-    /// Advances the context by one generated token.
+    /// Tokens the grammar leaves no choice about after the last sampled one. The grammar has
+    /// accepted them; they are not yet in the context.
     ///
     /// # Errors
-    /// Returns [`ModelError`] if decoding the token fails.
-    fn advance(&mut self, token: Self::Token) -> Result<(), ModelError>;
+    /// Returns [`ModelError`] if working them out fails.
+    fn forced_after(&mut self) -> Result<Vec<Self::Token>, ModelError> {
+        Ok(Vec::new())
+    }
+
+    /// Advances the context by generated tokens in one batch, keeping the logits of the last.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if decoding the tokens fails.
+    fn advance(&mut self, tokens: &[Self::Token]) -> Result<(), ModelError>;
 
     /// Returns `true` for end-of-generation / end-of-turn tokens.
     fn is_end(&self, token: Self::Token) -> bool;
@@ -271,6 +280,97 @@ fn in_quoted_string(text: &str) -> bool {
         i += ch.len_utf8();
     }
     in_double || in_free_single
+}
+
+struct Reply<'a> {
+    stop: &'a [String],
+    on_token: &'a mut dyn FnMut(&str),
+    text: String,
+    streamed: usize,
+    pending: Vec<u8>,
+    generated: u32,
+}
+
+impl<'a> Reply<'a> {
+    fn new(
+        stop: &'a [String],
+        on_token: &'a mut dyn FnMut(&str),
+        prefix: &str,
+        generated: u32,
+    ) -> Self {
+        Self {
+            stop,
+            on_token,
+            text: prefix.to_owned(),
+            streamed: prefix.len(),
+            pending: Vec::new(),
+            generated,
+        }
+    }
+
+    /// Appends one token and returns whether a stop string ended the text.
+    fn push<B: Backend>(&mut self, backend: &B, token: B::Token) -> bool {
+        self.generated += 1;
+        backend.piece(token, &mut self.pending);
+        let from = self.text.len();
+        self.text.push_str(&take_whole_chars(&mut self.pending));
+        let from = from.saturating_sub(longest(self.stop));
+        if let Some(at) = find_stop(&self.text, from, self.stop) {
+            self.text.truncate(at);
+            return true;
+        }
+        let safe = self.text.len() - held_back(&self.text, self.stop);
+        if safe > self.streamed {
+            (self.on_token)(&self.text[self.streamed..safe]);
+            self.streamed = safe;
+        }
+        false
+    }
+
+    fn finish(self, decision_prob: Option<f32>) -> GenerateOutput {
+        if self.streamed < self.text.len() {
+            (self.on_token)(&self.text[self.streamed..]);
+        }
+        GenerateOutput {
+            text: self.text,
+            decision_prob,
+            tokens_generated: self.generated,
+        }
+    }
+}
+
+/// Takes a chosen token and whatever the grammar then forces, and advances the context past them
+/// while there is room for more. Returns whether a stop string ended the text.
+fn take<B: Backend>(
+    backend: &mut B,
+    reply: &mut Reply<'_>,
+    token: B::Token,
+    max_tokens: u32,
+    constrained: bool,
+    taken: &mut dyn FnMut(B::Token),
+) -> Result<bool, ModelError> {
+    taken(token);
+    if reply.push(backend, token) {
+        return Ok(true);
+    }
+    if reply.generated >= max_tokens {
+        return Ok(false);
+    }
+    let mut batch = vec![token];
+    if constrained {
+        let room = (max_tokens - reply.generated) as usize;
+        for forced in backend.forced_after()?.into_iter().take(room) {
+            batch.push(forced);
+            taken(forced);
+            if reply.push(backend, forced) {
+                return Ok(true);
+            }
+        }
+    }
+    if reply.generated < max_tokens {
+        backend.advance(&batch)?;
+    }
+    Ok(false)
 }
 
 enum Segment<T> {
@@ -418,10 +518,8 @@ pub(crate) fn run_observed<B: Backend>(
     }
 
     let max_tokens = request.max_tokens.min(held - prompt_tokens);
-    let mut text = String::new();
-    let mut streamed = 0usize;
-    let mut pending = Vec::new();
-    let mut generated = 0u32;
+    let constrained = request.gbnf_grammar.is_some();
+    let mut reply = Reply::new(&request.stop, on_token, "", 0);
     let mut generated_tokens: Vec<B::Token> = Vec::new();
     let mut decision_prob: Option<f32> = None;
     let mut lowest_low_margin: Option<f32> = None;
@@ -430,74 +528,52 @@ pub(crate) fn run_observed<B: Backend>(
         if request.cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        if generated >= max_tokens {
+        if reply.generated >= max_tokens {
             break;
         }
-        let need_probs =
-            generated == 0 || (request.gbnf_grammar.is_some() && !in_quoted_string(&text));
+        let need_probs = reply.generated == 0 || (constrained && !in_quoted_string(&reply.text));
         let sampled = backend.sample(need_probs)?;
-        observe(sampled.token);
-        if generated == 0 {
+        if reply.generated == 0 {
             decision_prob = sampled.prob;
         }
         if let (Some(prob), Some((second_token, second_prob))) = (sampled.prob, sampled.runner_up)
             && prob < DECISION_PROB_THRESHOLD
-            && !in_quoted_string(&text)
+            && !in_quoted_string(&reply.text)
             && lowest_low_margin.is_none_or(|prev| prob < prev)
         {
             lowest_low_margin = Some(prob);
             decision_prob = Some(prob);
             backend.checkpoint_decision(
-                generated,
+                reply.generated,
                 prompt_tokens,
                 &generated_tokens,
-                &text,
+                &reply.text,
                 second_token,
                 second_prob,
                 prob,
             )?;
         }
         if backend.is_end(sampled.token) {
+            observe(sampled.token);
             break;
         }
-        generated_tokens.push(sampled.token);
-        generated += 1;
-        backend.piece(sampled.token, &mut pending);
-        let from = text.len();
-        text.push_str(&take_whole_chars(&mut pending));
-        if let Some(at) = find_stop(
-            &text,
-            from.saturating_sub(longest(&request.stop)),
-            &request.stop,
-        ) {
-            text.truncate(at);
-            if streamed < text.len() {
-                on_token(&text[streamed..]);
-            }
-            return Ok(GenerateOutput {
-                text,
-                decision_prob,
-                tokens_generated: generated,
-            });
-        }
-        let safe = text.len() - held_back(&text, &request.stop);
-        if safe > streamed {
-            on_token(&text[streamed..safe]);
-            streamed = safe;
-        }
-        if generated < max_tokens {
-            backend.advance(sampled.token)?;
+        let stopped = take(
+            backend,
+            &mut reply,
+            sampled.token,
+            max_tokens,
+            constrained,
+            &mut |token| {
+                observe(token);
+                generated_tokens.push(token);
+            },
+        )?;
+        if stopped {
+            break;
         }
     }
 
-    if streamed < text.len() {
-        on_token(&text[streamed..]);
-    }
-    Ok(GenerateOutput {
-        text,
-        decision_prob,
-        tokens_generated: generated,
-    })
+    Ok(reply.finish(decision_prob))
 }
 
 /// Continues decoding from a restored mid-stream [`DecisionCheckpoint`](crate::DecisionCheckpoint)
@@ -522,64 +598,37 @@ pub fn run_from_checkpoint<B: Backend>(
 
     let held = backend.context_size();
     let max_tokens = request.max_tokens.min(held.saturating_sub(prompt_tokens));
-    let mut text = prefix_text.to_owned();
-    let mut streamed = text.len();
-    let mut pending = Vec::new();
-    let mut generated = initial_generated;
-    let decision_prob = Some(first_prob);
+    let constrained = request.gbnf_grammar.is_some();
+    let mut reply = Reply::new(&request.stop, on_token, prefix_text, initial_generated);
 
-    let mut forced = Some(first_token);
+    let mut first = Some(first_token);
     loop {
         if request.cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        if generated >= max_tokens {
+        if reply.generated >= max_tokens {
             break;
         }
-        let token = match forced.take() {
+        let token = match first.take() {
             Some(tok) => tok,
             None => backend.sample(false)?.token,
         };
         if backend.is_end(token) {
             break;
         }
-        generated += 1;
-        backend.piece(token, &mut pending);
-        let from = text.len();
-        text.push_str(&take_whole_chars(&mut pending));
-        if let Some(at) = find_stop(
-            &text,
-            from.saturating_sub(longest(&request.stop)),
-            &request.stop,
-        ) {
-            text.truncate(at);
-            if streamed < text.len() {
-                on_token(&text[streamed..]);
-            }
-            return Ok(GenerateOutput {
-                text,
-                decision_prob,
-                tokens_generated: generated,
-            });
-        }
-        let safe = text.len() - held_back(&text, &request.stop);
-        if safe > streamed {
-            on_token(&text[streamed..safe]);
-            streamed = safe;
-        }
-        if generated < max_tokens {
-            backend.advance(token)?;
+        if take(
+            backend,
+            &mut reply,
+            token,
+            max_tokens,
+            constrained,
+            &mut |_| {},
+        )? {
+            break;
         }
     }
 
-    if streamed < text.len() {
-        on_token(&text[streamed..]);
-    }
-    Ok(GenerateOutput {
-        text,
-        decision_prob,
-        tokens_generated: generated,
-    })
+    Ok(reply.finish(Some(first_prob)))
 }
 
 #[cfg(test)]
@@ -600,7 +649,9 @@ mod tests {
         context: u32,
         chunk: usize,
         prefilled: Vec<usize>,
-        decoded: usize,
+        batches: Vec<String>,
+        forced: std::collections::VecDeque<&'static str>,
+        forced_calls: usize,
         restored: usize,
         cartridge_saved: bool,
         first_prob: Option<f32>,
@@ -622,7 +673,9 @@ mod tests {
                 context: 2048,
                 chunk: 4,
                 prefilled: Vec::new(),
-                decoded: 0,
+                batches: Vec::new(),
+                forced: std::collections::VecDeque::new(),
+                forced_calls: 0,
                 restored: 0,
                 cartridge_saved: false,
                 first_prob: Some(0.92),
@@ -712,8 +765,15 @@ mod tests {
             })
         }
 
-        fn advance(&mut self, _: u16) -> Result<(), ModelError> {
-            self.decoded += 1;
+        fn forced_after(&mut self) -> Result<Vec<u16>, ModelError> {
+            self.forced_calls += 1;
+            let text = self.forced.pop_front().unwrap_or_default();
+            Ok(text.bytes().map(u16::from).collect())
+        }
+
+        fn advance(&mut self, tokens: &[u16]) -> Result<(), ModelError> {
+            let text = tokens.iter().map(|&t| char::from(t as u8)).collect();
+            self.batches.push(text);
             Ok(())
         }
 
@@ -867,6 +927,7 @@ mod tests {
         position: i32,
         samples: Vec<SampleResult<u16>>,
         sample_at: usize,
+        forced: std::collections::VecDeque<&'static str>,
         branch_suffix: Vec<u16>,
         in_branch: bool,
     }
@@ -883,6 +944,7 @@ mod tests {
                 position: 0,
                 samples: Vec::new(),
                 sample_at: 0,
+                forced: std::collections::VecDeque::new(),
                 branch_suffix: Vec::new(),
                 in_branch: false,
             }
@@ -1023,8 +1085,13 @@ mod tests {
             Ok(res)
         }
 
-        fn advance(&mut self, _token: u16) -> Result<(), ModelError> {
-            self.position += 1;
+        fn forced_after(&mut self) -> Result<Vec<u16>, ModelError> {
+            let text = self.forced.pop_front().unwrap_or_default();
+            Ok(text.bytes().map(u16::from).collect())
+        }
+
+        fn advance(&mut self, tokens: &[u16]) -> Result<(), ModelError> {
+            self.position += i32::try_from(tokens.len()).unwrap_or(0);
             Ok(())
         }
 
@@ -1260,5 +1327,128 @@ mod tests {
         .unwrap();
         assert_eq!(replay_out.text, "act @e1)");
         assert_eq!(replay_fake.need_probs_log, vec![false, false]);
+    }
+
+    fn constrained_request() -> GenerateRequest {
+        let mut req = base_request("p");
+        req.gbnf_grammar = Some("root ::= [a-z<>]*".to_owned());
+        req
+    }
+
+    #[test]
+    fn forced_tokens_are_advanced_with_the_sampled_one_in_one_batch() {
+        let mut fake = Fake::saying("f*");
+        fake.forced = ["ind(a) ", ""].into();
+        let mut streamed = String::new();
+        let mut ids = Vec::new();
+        let out = run_observed(
+            &mut fake,
+            &constrained_request(),
+            &mut |piece| streamed.push_str(piece),
+            &mut |token| ids.push(token),
+        )
+        .unwrap();
+        assert_eq!(out.text, "find(a) *");
+        assert_eq!(streamed, out.text);
+        assert_eq!(out.tokens_generated, 9);
+        assert_eq!(fake.batches, ["find(a) ", "*"]);
+        assert_eq!(fake.need_probs_log.len(), 3);
+        assert_eq!(ids.len(), 10, "nine tokens and the end");
+    }
+
+    #[test]
+    fn a_stop_string_inside_forced_text_ends_without_advancing() {
+        let mut fake = Fake::saying("a");
+        fake.forced = ["bc<x>d"].into();
+        let mut req = constrained_request();
+        req.stop = vec!["<x>".to_owned()];
+        let mut streamed = String::new();
+        let out = run(&mut fake, &req, &mut |piece| streamed.push_str(piece)).unwrap();
+        assert_eq!(out.text, "abc");
+        assert_eq!(streamed, "abc");
+        assert_eq!(out.tokens_generated, 6);
+        assert!(fake.batches.is_empty());
+        assert_eq!(fake.need_probs_log.len(), 1);
+    }
+
+    #[test]
+    fn forced_text_never_passes_max_tokens() {
+        let mut fake = Fake::saying("a");
+        fake.forced = ["bcdef"].into();
+        let mut req = constrained_request();
+        req.max_tokens = 3;
+        let out = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(out.text, "abc");
+        assert_eq!(out.tokens_generated, 3);
+        assert!(fake.batches.is_empty());
+    }
+
+    #[test]
+    fn cancelling_on_forced_text_samples_nothing_more() {
+        let mut fake = Fake::saying("ax");
+        fake.forced = ["bc"].into();
+        let req = constrained_request();
+        let cancel = req.cancel.clone();
+        let result = run(&mut fake, &req, &mut |piece| {
+            if piece == "b" {
+                cancel.cancel();
+            }
+        });
+        assert!(matches!(result, Err(ModelError::Cancelled)));
+        assert_eq!(fake.need_probs_log.len(), 1);
+    }
+
+    #[test]
+    fn free_text_is_never_forced() {
+        let mut fake = Fake::saying("hi");
+        fake.forced = ["zz"].into();
+        let out = run(&mut fake, &base_request("p"), &mut |_| {}).unwrap();
+        assert_eq!(out.text, "hi");
+        assert_eq!(fake.forced_calls, 0);
+        assert_eq!(fake.batches, ["h", "i"]);
+    }
+
+    #[test]
+    fn a_branch_from_a_checkpoint_after_forced_tokens_keeps_them() {
+        let mut fake = WarmFake::new();
+        let req = constrained_request();
+        let mut samples = confident_samples("a");
+        samples.insert(
+            1,
+            SampleResult {
+                token: u16::from(b'1'),
+                prob: Some(0.58),
+                runner_up: Some((u16::from(b'2'), 0.41)),
+            },
+        );
+        fake.load_script(samples, &req);
+        fake.forced = ["ct @e"].into();
+        let first = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(first.text, "act @e1");
+
+        let cp = fake.checkpoint.clone().expect("checkpoint");
+        assert_eq!((cp.step, cp.prefix_tokens.len()), (6, 6));
+        assert_eq!(cp.prefix_text, "act @e");
+        assert_eq!(cp.position, 1 + 6);
+
+        fake.position = cp.state;
+        fake.in_branch = true;
+        fake.sample_at = 0;
+        fake.branch_suffix = vec![END];
+        fake.forced = [")"].into();
+        let second = run_from_checkpoint(
+            &mut fake,
+            &req,
+            &cp.prefix_text,
+            cp.second_token,
+            cp.second_prob,
+            cp.step,
+            cp.prompt_tokens,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(second.text, "act @e2)");
+        assert_eq!(second.tokens_generated, 8);
+        assert_eq!(fake.position, cp.state + 2);
     }
 }

@@ -41,6 +41,7 @@ use crate::cache::{
     PrefixCache, request_fingerprint,
 };
 use crate::cartridge::CartridgeStore;
+use crate::forced::{self, Next};
 use crate::generate::{Backend, MEDIA_MARKER, SampleResult, run_from_checkpoint, run_observed};
 use crate::sampling;
 
@@ -184,6 +185,7 @@ impl ModelLoader for LlamaLoader {
             image_cache: Mutex::new(ImageCache::default()),
             stats: EngineCounters::new(),
             cartridge,
+            probes: OnceLock::new(),
             base_digest: address(&paths.base_path).map(str::to_owned),
             adapter_digest: paths
                 .adapter_path
@@ -383,6 +385,7 @@ pub struct LlamaModel {
     image_cache: Mutex<ImageCache<CachedImage>>,
     stats: EngineCounters,
     cartridge: Option<CartridgeStore>,
+    probes: OnceLock<Option<Probes>>,
     base_digest: Option<String>,
     adapter_digest: Option<String>,
     has_adapter: AtomicBool,
@@ -535,6 +538,7 @@ impl Model for LlamaModel {
                     image_cache: &mut image_cache,
                     stats: &self.stats,
                     cartridge: None,
+                    probes: &self.probes,
                     effective_lora,
                     request_fingerprint: fingerprint,
                     force_branch_on_first_choice: false,
@@ -607,6 +611,7 @@ impl Model for LlamaModel {
             image_cache: &mut image_cache,
             stats: &self.stats,
             cartridge,
+            probes: &self.probes,
             effective_lora,
             request_fingerprint: [0; 32],
             force_branch_on_first_choice: false,
@@ -758,6 +763,7 @@ impl LlamaModel {
             image_cache: &mut image_cache,
             stats: &self.stats,
             cartridge,
+            probes: &self.probes,
             effective_lora,
             request_fingerprint: request_fingerprint(request),
             force_branch_on_first_choice: force_branch,
@@ -793,6 +799,7 @@ struct Session<'m> {
     image_cache: &'m mut ImageCache<CachedImage>,
     stats: &'m EngineCounters,
     cartridge: Option<CartridgeStore>,
+    probes: &'m OnceLock<Option<Probes>>,
     effective_lora: LoraMode,
     request_fingerprint: [u8; 32],
     force_branch_on_first_choice: bool,
@@ -1058,7 +1065,7 @@ impl Backend for Session<'_> {
                 self.recent_tokens.remove(0);
             }
             self.recent_tokens.push(tok.0);
-            let prob = need_probs.then(|| sampling::prob_and_denom(logits, raw_score).0);
+            let prob = need_probs.then(|| token_prob_and_denom(logits, raw_score).0);
             return Ok(SampleResult {
                 token: tok,
                 prob,
@@ -1106,7 +1113,7 @@ impl Backend for Session<'_> {
                 }
             }
         } else {
-            let (full_prob, z_all) = sampling::prob_and_denom(logits, score);
+            let (full_prob, z_all) = token_prob_and_denom(logits, score);
             if best_allowed && full_prob >= DECISION_PROB_THRESHOLD && !need_fallback_branch {
                 SampleResult {
                     token: best,
@@ -1155,13 +1162,42 @@ impl Backend for Session<'_> {
         Ok(result)
     }
 
-    fn advance(&mut self, token: LlamaToken) -> Result<(), ModelError> {
+    fn forced_after(&mut self) -> Result<Vec<LlamaToken>, ModelError> {
+        let Some(grammar) = self.grammar.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let Some(probes) = self.probes.get_or_init(|| Probes::of(self.weights)) else {
+            return Ok(Vec::new());
+        };
+        let first = probes.next(grammar);
+        if !matches!(first, Next::Only(_)) {
+            return Ok(Vec::new());
+        }
+        let mut ahead = grammar.clone();
+        let (text, ends) = forced::follow(first, |byte| {
+            if let Some(token) = probes.token(byte) {
+                ahead.accept(token);
+            }
+            probes.next(&mut ahead)
+        });
+        let mut tokens = self.weights.vocab().tokenize(text.as_bytes(), false, false);
+        forced::drop_boundary(&mut tokens, ends);
+        tokens.truncate(self.chunk.saturating_sub(1));
+        for &token in &tokens {
+            grammar.accept(token);
+        }
+        Ok(tokens)
+    }
+
+    fn advance(&mut self, tokens: &[LlamaToken]) -> Result<(), ModelError> {
         self.warm.batch.clear();
-        self.warm
-            .batch
-            .add(token, self.position, &[0], true)
-            .map_err(|error| failed("token would not batch", error))?;
-        self.position += 1;
+        for (index, token) in tokens.iter().enumerate() {
+            self.warm
+                .batch
+                .add(*token, self.position, &[0], index + 1 == tokens.len())
+                .map_err(|error| failed("token would not batch", error))?;
+            self.position += 1;
+        }
         self.warm
             .context
             .decode(&mut self.warm.batch)
@@ -1176,6 +1212,61 @@ impl Backend for Session<'_> {
         self.weights
             .vocab()
             .token_to_piece_into(token, into, false, None);
+    }
+}
+
+struct Probes {
+    tokens: Vec<(LlamaToken, Option<u8>)>,
+}
+
+impl Probes {
+    fn of(weights: &Weights) -> Option<Self> {
+        let vocab = weights.vocab();
+        let mut bytes: [Option<LlamaToken>; 256] = [None; 256];
+        let mut end = None;
+        let mut piece = Vec::new();
+        for id in 0..vocab.n_tokens() {
+            let token = LlamaToken::new(id);
+            if vocab.is_eog(token) {
+                end = end.or(Some(token));
+                continue;
+            }
+            piece.clear();
+            vocab.token_to_piece_into(token, &mut piece, false, None);
+            if let [byte] = piece[..] {
+                bytes[usize::from(byte)].get_or_insert(token);
+            }
+        }
+        let mut tokens = forced::probe_bytes()
+            .map(|byte| Some((bytes[usize::from(byte)]?, Some(byte))))
+            .collect::<Option<Vec<_>>>()?;
+        tokens.push((end?, None));
+        Some(Self { tokens })
+    }
+
+    fn token(&self, byte: u8) -> Option<LlamaToken> {
+        self.tokens
+            .iter()
+            .find(|(_, probe)| *probe == Some(byte))
+            .map(|&(token, _)| token)
+    }
+
+    fn next(&self, grammar: &mut LlamaSampler) -> Next {
+        let mut data = LlamaTokenDataArray::new(
+            self.tokens
+                .iter()
+                .map(|&(token, _)| LlamaTokenData::new(token, 0.0, 0.0))
+                .collect(),
+            false,
+        );
+        grammar.apply(&mut data);
+        Next::of(
+            data.data
+                .iter()
+                .zip(&self.tokens)
+                .filter(|(data, _)| data.logit() == 0.0)
+                .map(|(_, &(_, byte))| byte),
+        )
     }
 }
 
@@ -1255,6 +1346,21 @@ fn best_of(logits: &[f32]) -> (LlamaToken, f32) {
         LlamaToken::new(i32::try_from(best.0).unwrap_or(i32::MAX)),
         best.1,
     )
+}
+
+fn token_prob_and_denom(logits: &[f32], best_logit: f32) -> (f32, f64) {
+    let mut denom = 0.0f64;
+    for &logit in logits {
+        if logit.is_finite() {
+            denom += f64::from(logit - best_logit).exp();
+        }
+    }
+    let prob = if denom > 0.0 && denom.is_finite() {
+        (1.0 / denom) as f32
+    } else {
+        1.0
+    };
+    (prob, denom)
 }
 
 #[cfg(test)]
