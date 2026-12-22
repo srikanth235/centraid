@@ -4,6 +4,16 @@ Write for a glance. Give the outcome once and name what the member can do. Use s
 
 “Photo deleted” is enough. For a failure, name the problem and offer “Try again” where it can help ([#805](https://github.com/srikanth235/centraid/issues/805)). Avoid apology, filler, jargon, exception text and claims about work the phone cannot prove. Omit “please”, “successfully”, “simply”, “in order to”, “you can” and “we’re sorry”. Use the middle dot only between short metadata facts.
 
+## Errors
+
+An error a member has to decode is a product defect (owner, 2026-12-22, #1301). Write each one for someone worried about their data:
+
+- Say what didn’t work in their terms, then the one step most likely to fix it. “Couldn’t open your vault” beats “Vault unavailable”. Start with “Couldn’t” and the task they were doing, not the state of a component.
+- When they may fear a loss, say what is safe, but only if the phone knows it: “Nothing was deleted.”
+- Avoid “unavailable”, “invalid”, “refused”, “failed” and “could not be”. They describe the system and leave the member nothing to do. For a wrong entry, say what to enter.
+- Internal text never reaches a screen: field names, IDs, schema messages and log details become a plain sentence, and the detail stays in the log. When the cause is unknown, admit only that it didn’t work and offer “Try again”.
+- One cause has one sentence everywhere it appears.
+
 ## Vocabulary
 
 The [board checker](../../../crates/xtask/src/design_boards.rs) reads this table. Members see “backup device”. Code and developer documentation use “gateway”.

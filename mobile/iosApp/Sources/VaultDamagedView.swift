@@ -26,7 +26,7 @@ struct VaultDamagedView: View {
         case .missingKey: (KitWords.VAULT_KEY_MISSING_TITLE, KitWords.VAULT_KEY_MISSING_LINE)
         case .unavailable: (KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE, KitWords.VAULT_STORAGE_UNAVAILABLE_LINE)
         case .partialDamage: (KitWords.VAULT_DAMAGED_TITLE, KitWords.VAULT_PARTIAL_DAMAGE)
-        case .partialUnavailable: (KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE, KitWords.VAULT_PARTIAL_UNAVAILABLE)
+        case .partialUnavailable: (KitWords.VAULT_PARTIAL_UNAVAILABLE_TITLE, KitWords.VAULT_PARTIAL_UNAVAILABLE)
         }
     }
 

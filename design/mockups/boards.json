@@ -451,9 +451,9 @@
             {"name": "RemindersInboxQuickAdd", "title": "Reminders inbox and quick add"},
             {"name": "BackupKeyMissing", "title": "Vault locked"},
             {"name": "BackupPartialDamage", "title": "Vault damaged"},
-            {"name": "BackupPartialUnavailable", "title": "Vault unavailable"},
-            {"name": "BackupStorageUnavailable", "title": "Vault unavailable"},
-            {"name": "BackupStorageRestore", "title": "Vault unavailable, restore a separate copy: confirm (#1301)"},
+            {"name": "BackupPartialUnavailable", "title": "Couldn’t open some of your data"},
+            {"name": "BackupStorageUnavailable", "title": "Couldn’t open your vault"},
+            {"name": "BackupStorageRestore", "title": "Couldn’t open your vault, restore a separate copy: confirm (#1301)"},
             {"name": "BackupVaultDamagedOpen", "title": "5 · Vault damaged at launch (#1191)"}
           ]
         },

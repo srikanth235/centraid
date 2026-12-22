@@ -85,11 +85,12 @@ catalog! {
     plain vault_opening_title = ("Opening your vault", "Opening your vault");
     plain vault_lives_here = ("It lives on this phone.", "It lives on this phone.");
     plain vault_still_working = ("Still working. Keep Centraid open.", "Still working. Keep Centraid open.");
-    plain storage_unavailable_title = ("Vault unavailable", "Vault unavailable");
+    plain storage_unavailable_title = ("Couldn’t open your vault", "Couldn’t open your vault");
+    plain partial_unavailable_title = ("Couldn’t open some of your data", "Couldn’t open some of your data");
     plain partial_damage_line = ("A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.", "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.");
-    plain partial_unavailable_line = ("A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.", "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.");
+    plain partial_unavailable_line = ("You can still use the rest. Restart your phone, then open Centraid again. If that doesn’t help, free up some space.", "You can still use the rest. Restart your phone, then open Centraid again. If that doesn’t help, free up some space.");
     plain continue_to_vault = ("Continue", "Continue");
-    plain storage_unavailable_line = ("Couldn’t open your vault. Restart your phone, then try again. If it still won’t open, check your phone’s free space.", "Couldn’t open your vault. Restart your phone, then try again. If it still won’t open, check your phone’s free space.");
+    plain storage_unavailable_line = ("Nothing was deleted. Restart your phone, then try again. If that doesn’t help, free up some space.", "Nothing was deleted. Restart your phone, then try again. If that doesn’t help, free up some space.");
     plain restore_copy_title = ("Restore a separate copy?", "Restore a separate copy?");
     plain restore_copy_line = ("Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.", "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.");
     plain backup_status_damaged = ("Vault damaged", "Vault damaged");

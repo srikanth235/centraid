@@ -58,7 +58,7 @@ internal fun VaultDamagedScreen(
         VaultIssue.MissingKey -> KitWords.VAULT_KEY_MISSING_TITLE to KitWords.VAULT_KEY_MISSING_LINE
         VaultIssue.Unavailable -> KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE to KitWords.VAULT_STORAGE_UNAVAILABLE_LINE
         VaultIssue.PartialDamage -> KitWords.VAULT_DAMAGED_TITLE to KitWords.VAULT_PARTIAL_DAMAGE
-        VaultIssue.PartialUnavailable -> KitWords.VAULT_STORAGE_UNAVAILABLE_TITLE to KitWords.VAULT_PARTIAL_UNAVAILABLE
+        VaultIssue.PartialUnavailable -> KitWords.VAULT_PARTIAL_UNAVAILABLE_TITLE to KitWords.VAULT_PARTIAL_UNAVAILABLE
     }
     Column(
         Modifier.fillMaxSize().background(Surface.page).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
