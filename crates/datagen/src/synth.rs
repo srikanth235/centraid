@@ -384,13 +384,22 @@ pub(crate) fn generate_raw_examples(
             continue;
         }
         if ex.prev_stmt.is_none() && ex.focus.is_none() && !seen_utterances.insert(norm) {
-            let lead = pick(pool.leadins, idx + 7);
-            let combined = format!("{lead} {}", ex.user_text);
-            ex.user_text = if idx % 10 < 7 {
-                naturalize_casing(&combined)
-            } else {
-                combined.to_ascii_lowercase()
-            };
+            for attempt in 0..8usize {
+                let candidate = dedup_utterance(pool, &ex.user_text, idx + attempt * 13);
+                let cased = if idx % 10 < 7 {
+                    naturalize_casing(&candidate)
+                } else {
+                    candidate.to_ascii_lowercase()
+                };
+                let cand_norm = normalize(&cased);
+                if !forbidden_prompts.contains(&cand_norm) && seen_utterances.insert(cand_norm) {
+                    ex.user_text = cased;
+                    break;
+                }
+                if attempt == 7 {
+                    ex.user_text = cased;
+                }
+            }
         }
         let parsed = parse_statement(&ex.target_stmt).map_err(|e| {
             format!(
@@ -5070,6 +5079,185 @@ fn naturalize_casing(input: &str) -> String {
     out
 }
 
+fn decap_starter(text: &str) -> String {
+    let trimmed = text.trim_start();
+    let Some(first_word_end) = trimmed.find(|c: char| !c.is_ascii_alphabetic() && c != '\'') else {
+        return trimmed.to_owned();
+    };
+    let word = &trimmed[..first_word_end];
+    let lower = word.to_ascii_lowercase();
+    let safe_to_lower = matches!(
+        lower.as_str(),
+        "what"
+            | "what's"
+            | "which"
+            | "who"
+            | "when"
+            | "where"
+            | "how"
+            | "am"
+            | "is"
+            | "are"
+            | "do"
+            | "did"
+            | "does"
+            | "can"
+            | "could"
+            | "will"
+            | "would"
+            | "may"
+            | "should"
+            | "show"
+            | "list"
+            | "tell"
+            | "find"
+            | "move"
+            | "create"
+            | "add"
+            | "count"
+            | "check"
+            | "look"
+            | "remind"
+            | "set"
+            | "make"
+            | "schedule"
+            | "please"
+            | "go"
+            | "help"
+            | "need"
+            | "let"
+            | "total"
+            | "spending"
+            | "category"
+            | "expenses"
+            | "money"
+            | "events"
+            | "tasks"
+            | "reminders"
+            | "people"
+            | "contacts"
+            | "days"
+            | "weeks"
+            | "average"
+            | "mean"
+            | "daily"
+            | "purchases"
+            | "open"
+            | "first"
+            | "latest"
+            | "next"
+            | "closing"
+            | "span"
+            | "share"
+            | "percent"
+            | "give"
+            | "log"
+            | "rename"
+            | "delete"
+            | "cancel"
+            | "complete"
+            | "mark"
+            | "my"
+            | "any"
+            | "anyone"
+    );
+    if safe_to_lower && word.starts_with(|c: char| c.is_ascii_uppercase()) {
+        format!("{lower}{}", &trimmed[first_word_end..])
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn dedup_utterance(pool: &SplitPool, text: &str, salt: usize) -> String {
+    let trimmed = text.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let starts_with_leadin = [
+        "please ",
+        "can you ",
+        "go ahead and ",
+        "help me ",
+        "i want to ",
+        "need to ",
+        "could you ",
+        "let us ",
+        "let's ",
+        "make sure to ",
+        "i'd like to ",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p));
+    let starts_with_clause = [
+        "what",
+        "which",
+        "who",
+        "when",
+        "where",
+        "how",
+        "am ",
+        "is ",
+        "are ",
+        "do ",
+        "did ",
+        "does ",
+        "can ",
+        "could ",
+        "will ",
+        "would ",
+        "may ",
+        "should ",
+        "show ",
+        "list ",
+        "tell ",
+        "find ",
+        "move ",
+        "create ",
+        "add ",
+        "count ",
+        "check ",
+        "look ",
+        "remind ",
+        "set ",
+        "make ",
+        "schedule ",
+        "i ",
+        "i'm ",
+        "i've ",
+        "i'll ",
+        "i'd ",
+        "my ",
+        "any",
+        "anyone",
+        "give ",
+        "log ",
+        "rename ",
+        "delete ",
+        "cancel ",
+        "complete ",
+        "mark ",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p));
+
+    if starts_with_leadin || starts_with_clause {
+        const OPENERS: &[&str] = &[
+            "Hey,",
+            "Quick check:",
+            "By the way,",
+            "Just checking,",
+            "Also,",
+            "One thing:",
+            "Quick question:",
+            "For me,",
+        ];
+        let opener = OPENERS[salt % OPENERS.len()];
+        let body = decap_starter(trimmed);
+        format!("{opener} {body}")
+    } else {
+        let lead = pick(pool.leadins, salt);
+        format!("{lead} {}", decap_starter(trimmed))
+    }
+}
+
 fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
     const MONTHS: &[(&str, &str)] = &[
         ("January", "january"),
@@ -5095,33 +5283,33 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
         ("Dec", "december"),
     ];
     for i in 0..count {
-        let lead = pick(pool.leadins, i + 3);
-        let cat = pick(pool.categories, i);
-        let merch = pick(pool.merchants, i);
-        let person = pick(pool.people_a, i);
-        let task = pick(pool.tasks, i);
-        let event = pick(pool.events, i);
-        let (m_disp, m_canon) = MONTHS[i % MONTHS.len()];
+        let step = i / 10;
+        let cat = pick(pool.categories, step + 1);
+        let merch = pick(pool.merchants, step + 3);
+        let person = pick(pool.people_a, step + 5);
+        let task = pick(pool.tasks, step + 7);
+        let event = pick(pool.events, step + 11);
+        let (m_disp, m_canon) = MONTHS[(step * 3 + i) % MONTHS.len()];
 
         let ex = match i % 10 {
             0 | 1 => {
-                let (win_phrase, where_clause) = match i % 5 {
+                let (utt, where_clause) = match step % 5 {
                     0 => (
                         split_phrase(
                             pool,
                             &[
-                                "busiest day this week?",
+                                "what is my busiest day this week?",
                                 "which day this week has the most events?",
                             ],
                             &[
-                                "most crowded day this week?",
-                                "day with the most meetings this week?",
+                                "what's the most crowded day this week?",
+                                "which day has the most meetings this week?",
                             ],
                             &[
-                                "heaviest schedule day this week?",
+                                "what is my heaviest schedule day this week?",
                                 "which day is busiest this week?",
                             ],
-                            i,
+                            step,
                         )
                         .to_owned(),
                         Some("during('this week')".to_owned()),
@@ -5131,17 +5319,17 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                             pool,
                             &[
                                 "which day has the most events next week?",
-                                "busiest day next week?",
+                                "what is my busiest day next week?",
                             ],
                             &[
-                                "events per day next week",
+                                "show events per day next week",
                                 "which day next week is busiest?",
                             ],
                             &[
                                 "count events by day next week",
-                                "busiest calendar day next week?",
+                                "what is my busiest calendar day next week?",
                             ],
-                            i,
+                            step,
                         )
                         .to_owned(),
                         Some("during('next week')".to_owned()),
@@ -5150,21 +5338,48 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         split_phrase(
                             pool,
                             &["which day has the most events?", "what is my busiest day?"],
-                            &["busiest day on my calendar?", "which day has peak events?"],
+                            &[
+                                "what's my busiest day on my calendar?",
+                                "which day has peak events?",
+                            ],
                             &["show events grouped by day", "which day is most packed?"],
-                            i,
+                            step,
                         )
                         .to_owned(),
                         None,
                     ),
-                    3 => (
-                        format!("busiest day in {m_disp}?"),
-                        Some(format!("during({})", sq(m_canon))),
-                    ),
-                    _ => (
-                        format!("events per day during {m_disp}"),
-                        Some(format!("during({})", sq(m_canon))),
-                    ),
+                    3 => {
+                        let ask = split_phrase(
+                            pool,
+                            &["what is my busiest day in", "which day is busiest in"],
+                            &[
+                                "which day has the most events in",
+                                "what's my busiest calendar day in",
+                            ],
+                            &[
+                                "which day has the most meetings in",
+                                "busiest schedule day in",
+                            ],
+                            step,
+                        );
+                        (
+                            format!("{ask} {m_disp}?"),
+                            Some(format!("during({})", sq(m_canon))),
+                        )
+                    }
+                    _ => {
+                        let ask = split_phrase(
+                            pool,
+                            &["show events per day during", "count events by day in"],
+                            &["group events by day for", "how many events each day in"],
+                            &["daily event count for", "show daily schedule load in"],
+                            step,
+                        );
+                        (
+                            format!("{ask} {m_disp}?"),
+                            Some(format!("during({})", sq(m_canon))),
+                        )
+                    }
                 };
                 let stmt = match where_clause {
                     Some(w) => select_where("day, count(*)", "events", &w),
@@ -5175,16 +5390,16 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 } else {
                     format!("{stmt} GROUP BY day")
                 };
-                RawSample::simple(Slice::S1, format!("{lead} {win_phrase}"), final_stmt)
+                RawSample::simple(Slice::S1, utt, final_stmt)
             }
-            2 | 3 => match i % 6 {
+            2 | 3 => match step % 6 {
                 0 => {
                     let ask = split_phrase(
                         pool,
-                        &["total spending in", "how much did I spend in"],
-                        &["expenses for", "what did I spend during"],
-                        &["money spent in", "spending total for"],
-                        i,
+                        &["what was my total spending in", "how much did I spend in"],
+                        &["what were my expenses for", "what did I spend during"],
+                        &["how much money went out in", "show spending total for"],
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5201,14 +5416,17 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         pool,
                         &[
                             "break down spending by category in",
-                            "category breakdown for",
+                            "show category breakdown for",
                         ],
-                        &["spend per category during", "spending by category in"],
+                        &[
+                            "what did I spend per category during",
+                            "list spending by category in",
+                        ],
                         &[
                             "how much went to each category in",
                             "group spending by category for",
                         ],
-                        i,
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5226,10 +5444,10 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 2 => {
                     let ask = split_phrase(
                         pool,
-                        &["what's on my calendar for", "events in"],
-                        &["my schedule during", "show calendar for"],
-                        &["meetings planned in", "what do I have in"],
-                        i,
+                        &["what's on my calendar for", "show events in"],
+                        &["what is my schedule during", "show my calendar for"],
+                        &["what meetings are planned in", "what do I have in"],
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5240,14 +5458,14 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 3 => {
                     let ask = split_phrase(
                         pool,
-                        &["tasks due in", "reminders due during"],
-                        &["open tasks for", "what is due in"],
-                        &["check tasks in", "list reminders for"],
-                        i,
+                        &["what tasks are due in", "show reminders due during"],
+                        &["show open tasks for", "what is due in"],
+                        &["check open tasks in", "list reminders for"],
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
-                        format!("{ask} {m_disp}"),
+                        format!("{ask} {m_disp}?"),
                         select_where(
                             "*",
                             "tasks",
@@ -5258,10 +5476,10 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 4 => {
                     let ask = split_phrase(
                         pool,
-                        &["how much did I spend on", "spending on"],
-                        &["money spent on", "expenses for"],
-                        &["what did I pay for", "total spend for"],
-                        i,
+                        &["how much did I spend on", "what was my spending on"],
+                        &["how much money did I spend on", "show expenses for"],
+                        &["what did I pay for", "total spend on"],
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5289,19 +5507,19 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                             "May I ask for a writing tip?",
                             "Do people march in parades?",
                         ],
-                        i,
+                        step,
                     );
                     RawSample::simple(Slice::S1, ask.to_owned(), "CHAT()".to_owned())
                 }
             },
-            4 => match i % 3 {
+            4 => match step % 3 {
                 0 => {
                     let win = split_phrase(
                         pool,
                         &["tomorrow", "today"],
                         &["next Monday", "Friday"],
                         &["this week", "next week"],
-                        i,
+                        step,
                     );
                     let ask = split_phrase(
                         pool,
@@ -5309,12 +5527,12 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                             "what time does my first event start",
                             "what is my first meeting",
                         ],
-                        &["earliest event on", "first thing scheduled for"],
+                        &["what is my earliest event on", "first thing scheduled for"],
                         &[
                             "when does the first event begin",
                             "show my opening event for",
                         ],
-                        i,
+                        step / 3,
                     );
                     let win_low = win.to_ascii_lowercase();
                     RawSample::simple(
@@ -5332,14 +5550,14 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         &["today", "tomorrow"],
                         &["this week", "Friday"],
                         &["next Monday", "Wednesday"],
-                        i,
+                        step,
                     );
                     let ask = split_phrase(
                         pool,
                         &["what is my last event", "when does my final meeting end"],
-                        &["latest event on", "last thing on my calendar"],
-                        &["closing event for", "what is my final appointment"],
-                        i,
+                        &["what is my latest event on", "last thing on my calendar"],
+                        &["show my closing event for", "what is my final appointment"],
+                        step / 3,
                     );
                     let win_low = win.to_ascii_lowercase();
                     RawSample::simple(
@@ -5354,20 +5572,23 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 _ => {
                     let ask = split_phrase(
                         pool,
-                        &["earliest open task this week?", "first task due this week?"],
                         &[
-                            "next reminder due this week?",
-                            "earliest deadline this week?",
+                            "what is my earliest open task this week?",
+                            "which task is due first this week?",
+                        ],
+                        &[
+                            "what is the next reminder due this week?",
+                            "when is my earliest deadline this week?",
                         ],
                         &[
                             "what open task comes first this week?",
-                            "first due task this week?",
+                            "show my first due task this week",
                         ],
-                        i,
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
-                        format!("{lead} {ask}"),
+                        ask.to_owned(),
                         format!(
                             "{} ORDER BY due ASC LIMIT 1",
                             select_where("*", "tasks", "status = 'open' AND during('this week')")
@@ -5375,21 +5596,21 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     )
                 }
             },
-            5 => match i % 3 {
+            5 => match step % 3 {
                 0 => {
                     let role = split_phrase(
                         pool,
                         &["landlord", "accountant", "doctor"],
                         &["dentist", "yoga teacher", "architect"],
                         &["mechanic", "trainer", "lawyer"],
-                        i,
+                        step / 3,
                     );
                     let ask = split_phrase(
                         pool,
                         &["who is my", "find my"],
                         &["look up my", "do I have a"],
                         &["show contact for my", "tell me who is my"],
-                        i,
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5405,14 +5626,14 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                             "who haven't I spoken to lately?",
                         ],
                         &[
-                            "contacts due for a catch-up?",
+                            "which contacts are due for a catch-up?",
                             "who am I overdue to message?",
                         ],
                         &[
-                            "people I should get back in touch with?",
+                            "which people should I get back in touch with?",
                             "who needs a check-in call?",
                         ],
-                        i,
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5421,13 +5642,13 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     )
                 }
                 _ => {
-                    let place = pick(pool.places, i);
+                    let place = pick(pool.places, step);
                     let ask = split_phrase(
                         pool,
                         &["who did I meet in", "which contact lives in"],
-                        &["anyone I know in", "contacts associated with"],
+                        &["do I know anyone in", "show contacts associated with"],
                         &["who is from", "find people in"],
-                        i,
+                        step / 3,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5436,7 +5657,7 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     )
                 }
             },
-            6 => match i % 3 {
+            6 => match step % 3 {
                 0 => {
                     let ask = split_phrase(
                         pool,
@@ -5446,10 +5667,13 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         ],
                         &[
                             "what percent of my expenses went to",
-                            "share of total spending on",
+                            "what share of total spending went to",
                         ],
-                        &["percent of spending for", "what proportion of spend was"],
-                        i,
+                        &[
+                            "what percent of spending went to",
+                            "what proportion of spend was",
+                        ],
+                        step,
                     );
                     eval_with_sample(
                         format!("{ask} {cat} in {m_disp}?"),
@@ -5477,14 +5701,17 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         pool,
                         &[
                             "what is my average daily spend in",
-                            "average spend per day in",
+                            "what was my average spend per day in",
                         ],
                         &[
-                            "daily average spending during",
+                            "what is my daily average spending during",
                             "how much per day did I spend in",
                         ],
-                        &["mean daily spending for", "average daily expenses in"],
-                        i,
+                        &[
+                            "what was my mean daily spending for",
+                            "what were my average daily expenses in",
+                        ],
+                        step,
                     );
                     eval_with_sample(
                         format!("{ask} {m_disp}?"),
@@ -5499,10 +5726,10 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 _ => {
                     let ask = split_phrase(
                         pool,
-                        &["how much did I spend at", "total paid to"],
-                        &["purchases from", "expenses at"],
-                        &["what did I spend with", "spending at"],
-                        i,
+                        &["how much did I spend at", "how much did I pay to"],
+                        &["what were my purchases from", "what were my expenses at"],
+                        &["what did I spend with", "how much was my spending at"],
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5519,28 +5746,36 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                     )
                 }
             },
-            7 => match i % 3 {
+            7 => match step % 3 {
                 0 => {
-                    let ask = split_phrase(
+                    const PAIRS: &[(&str, &str, &str, &str)] = &[
+                        ("Dec 25", "Jan 10", "december 25", "january 10"),
+                        ("December 25", "January 10", "december 25", "january 10"),
+                        ("Dec 20", "Jan 5", "december 20", "january 5"),
+                        ("Nov 25", "Jan 10", "november 25", "january 10"),
+                    ];
+                    let (a_disp, b_disp, a_canon, b_canon) = PAIRS[(step / 3) % PAIRS.len()];
+                    let tmpl = split_phrase(
                         pool,
                         &[
-                            "how many days between Dec 25 and Jan 10?",
-                            "days from Dec 25 to Jan 10?",
+                            "how many days between {a} and {b}?",
+                            "how many days from {a} to {b}?",
                         ],
                         &[
-                            "how many days from Dec 25 until Jan 10?",
-                            "days between December 25 and January 10?",
+                            "how many days from {a} until {b}?",
+                            "what is the span between {a} and {b} in days?",
                         ],
                         &[
-                            "count days between Dec 25 and Jan 10",
-                            "span from Dec 25 to Jan 10 in days?",
+                            "count the days between {a} and {b}",
+                            "how many days separate {a} and {b}?",
                         ],
-                        i,
+                        step,
                     );
+                    let ask = tmpl.replace("{a}", a_disp).replace("{b}", b_disp);
                     RawSample::simple(
                         Slice::S1,
-                        ask.to_owned(),
-                        eval_expr("date('january 10') - date('december 25')"),
+                        ask,
+                        eval_expr(&format!("date({}) - date({})", sq(b_canon), sq(a_canon))),
                     )
                 }
                 1 => {
@@ -5548,17 +5783,17 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         pool,
                         &[
                             "how many weeks until Valentine's Day?",
-                            "weeks till Valentine's Day?",
+                            "how many weeks till Valentine's Day?",
                         ],
                         &[
-                            "weeks left until Valentine's Day?",
+                            "how many weeks left until Valentine's Day?",
                             "how many weeks to Valentine's Day?",
                         ],
                         &[
-                            "count weeks until Valentine's Day",
-                            "weeks before Valentine's Day?",
+                            "count the weeks until Valentine's Day",
+                            "how many weeks away is Valentine's Day?",
                         ],
-                        i,
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5571,17 +5806,17 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                         pool,
                         &[
                             "how many days from Christmas to New Year?",
-                            "days between Christmas and New Year?",
+                            "how many days between Christmas and New Year?",
                         ],
                         &[
-                            "days from Christmas until New Year?",
-                            "span from Christmas to New Year?",
+                            "how many days from Christmas until New Year?",
+                            "what is the span from Christmas to New Year in days?",
                         ],
                         &[
-                            "count days from Christmas to New Year",
+                            "count the days from Christmas to New Year",
                             "how many days till New Year from Christmas?",
                         ],
-                        i,
+                        step,
                     );
                     RawSample::simple(
                         Slice::S1,
@@ -5591,13 +5826,13 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 }
             },
             8 => {
-                let d_num = ((i % 20) + 5) as u8;
+                let d_num = ((step * 7 + i) % 20 + 5) as u8;
                 let ask = split_phrase(
                     pool,
                     &["remind me to", "set a reminder to"],
                     &["add a task to", "create a reminder to"],
                     &["make a reminder to", "schedule a reminder to"],
-                    i,
+                    step,
                 );
                 RawSample::simple(
                     Slice::S1,
@@ -5610,9 +5845,9 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                 )
             }
             _ => {
-                let hrs = [1, 2, 3, 4, 5][i % 5];
+                let hrs = [1, 2, 3, 4, 5][step % 5];
                 let time_24 = format!("{:02}:00", hrs + 12);
-                match i % 2 {
+                match step % 2 {
                     0 => RawSample::simple(
                         Slice::S1,
                         format!("Move {event} to {hrs}pm"),
