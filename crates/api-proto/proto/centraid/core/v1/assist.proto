@@ -522,6 +522,8 @@ message AssistSaved {
 message AssistActivity {
   string app = 1;
   string tool = 2;
+  // The model named the app but nothing has run yet: a status line, never a finished step.
+  bool planned = 3;
 }
 
 message AssistCards {
@@ -728,6 +730,8 @@ enum AssistPlanRefusal {
   ASSIST_PLAN_REFUSAL_NO_MEMORY = 2;
   // On mobile data the member has not allowed: ask first.
   ASSIST_PLAN_REFUSAL_ASK_MOBILE_DATA = 3;
+  // This phone's processor cannot run the engine this build carries.
+  ASSIST_PLAN_REFUSAL_UNSUPPORTED_PHONE = 4;
 }
 
 // One file for the shell to fetch, resumably, checking the SHA-256 the publisher states.

@@ -760,7 +760,9 @@ impl AssistChatState {
             return None;
         }
         match plan.refusal() {
-            wire::AssistPlanRefusal::NoMemory => return Some(P::Unsupported),
+            wire::AssistPlanRefusal::NoMemory | wire::AssistPlanRefusal::UnsupportedPhone => {
+                return Some(P::Unsupported);
+            }
             wire::AssistPlanRefusal::NoSpace => return Some(P::LowStorage),
             _ => {}
         }
@@ -3155,6 +3157,7 @@ mod tests {
         let lookup = push(K::Activity(wire::AssistActivity {
             app: "calendar".into(),
             tool: "event".into(),
+            ..wire::AssistActivity::default()
         }));
         state.on_assist(&mut event, &lookup);
         assert_eq!(state.live_turns[0].activity, "Looking in Calendar…");

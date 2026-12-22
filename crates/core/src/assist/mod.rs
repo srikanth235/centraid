@@ -993,7 +993,11 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
                     handle,
                     session_id,
                     turn_id,
-                    wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
+                    wire::assist_event::Kind::Activity(wire::AssistActivity {
+                        app,
+                        tool: op,
+                        planned: false,
+                    }),
                 );
             }
             TurnEvent::Cards(cards) => emit(
