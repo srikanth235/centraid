@@ -253,6 +253,9 @@ pub(crate) fn eval_eval_expr(
             eval_eval_expr(inner, regs, now, roll_future_month_day)?.in_unit(*unit)
         }
         EvalExpr::Binary { op, left, right } => {
+            if *op == ArithOp::Sub && is_calendar_point(left) && is_calendar_point(right) {
+                return days_between(left, right, regs, now);
+            }
             let roll_left = roll_future_month_day
                 || (*op == ArithOp::Sub && matches!(right.as_ref(), EvalExpr::Today));
             let lhs = eval_eval_expr(left, regs, now, roll_left)?;
@@ -260,6 +263,60 @@ pub(crate) fn eval_eval_expr(
             Quantity::apply_binary(*op, lhs, rhs)
         }
     }
+}
+
+fn is_calendar_point(expr: &EvalExpr) -> bool {
+    matches!(expr, EvalExpr::Today | EvalExpr::DateOf(_))
+}
+
+fn days_between(
+    end: &EvalExpr,
+    start: &EvalExpr,
+    regs: &[Quantity],
+    now: &Zoned,
+) -> Result<Quantity, String> {
+    let mut to = eval_eval_expr(end, regs, now, false)?;
+    let mut from = eval_eval_expr(start, regs, now, false)?;
+    if let (Quantity::Date(to_day), Quantity::Date(from_day)) = (&mut to, &mut from) {
+        if matches!(end, EvalExpr::Today) {
+            if *from_day > *to_day && recurs_yearly(start) {
+                *from_day = shift_date(*from_day, jiff::Span::new().years(-1))?;
+            }
+        } else if *to_day < *from_day {
+            if recurs_yearly(end) {
+                *to_day = shift_date(*to_day, jiff::Span::new().years(1))?;
+            } else if is_bare_weekday_point(end) {
+                *to_day = shift_date(*to_day, jiff::Span::new().days(7))?;
+            }
+        }
+    }
+    Quantity::apply_binary(ArithOp::Sub, to, from)
+}
+
+fn recurs_yearly(expr: &EvalExpr) -> bool {
+    matches!(
+        expr,
+        EvalExpr::DateOf(raw) if matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::MonthDay { year: None, .. }
+                | TemporalSpec::Holiday { year: None, .. })
+        )
+    )
+}
+
+fn is_bare_weekday_point(expr: &EvalExpr) -> bool {
+    matches!(
+        expr,
+        EvalExpr::DateOf(raw) if matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Weekday { shift: None, part: None, .. })
+        )
+    )
+}
+
+fn shift_date(date: jiff::civil::Date, span: jiff::Span) -> Result<jiff::civil::Date, String> {
+    date.checked_add(span)
+        .map_err(|_| "That date is out of range.".to_owned())
 }
 
 pub(crate) fn zero_quantity_like(first: &Quantity, query: &ReadPlan) -> Quantity {

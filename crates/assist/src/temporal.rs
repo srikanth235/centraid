@@ -115,6 +115,7 @@ pub enum HolidayKind {
     ChristmasEve,
     NewYear,
     NewYearsEve,
+    ValentinesDay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +228,22 @@ impl TemporalSpec {
             return Ok(Self::Holiday {
                 kind: HolidayKind::NewYearsEve,
                 year: None,
+            });
+        }
+
+        if let ["valentines", "day", rest @ ..] = tokens.as_slice()
+            && rest.len() <= 1
+        {
+            let year = match rest.first() {
+                Some(tok) => Some(
+                    parse_year(tok)
+                        .ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?,
+                ),
+                None => None,
+            };
+            return Ok(Self::Holiday {
+                kind: HolidayKind::ValentinesDay,
+                year,
             });
         }
 
@@ -527,6 +544,7 @@ impl TemporalSpec {
                     HolidayKind::ChristmasEve => (12, 24),
                     HolidayKind::NewYear => (1, 1),
                     HolidayKind::NewYearsEve => (12, 31),
+                    HolidayKind::ValentinesDay => (2, 14),
                 };
                 let date =
                     Date::new(y, m, d).map_err(|_| TemporalError::Overflow(label.clone()))?;
@@ -681,7 +699,11 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
         r#"interval-lit ::= "interval '" "-"? temporal-num " " interval-unit "'""#,
         r#"interval-unit ::= "minute" | "minutes" | "hour" | "hours" | "day" | "days" | "week" | "weeks""#,
         temporal_body,
-        r#"temporal-point-body ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#,
+        if nums.is_empty() {
+            r#"temporal-point-body ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | temporal-weekday | temporal-day-suffix | temporal-undated | temporal-holiday | temporal-pod | temporal-hhmm"#
+        } else {
+            r#"temporal-point-body ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#
+        },
         r#"temporal-period ::= ("this" | "last" | "next") " " ("week" | "weekend" | "month" | "year")"#,
     ];
     if has_grounded {
@@ -705,8 +727,9 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
         r#"temporal-dd ::= "0" [1-9] | [12] [0-9] | "3" [01]"#,
         r#"temporal-month-name ::= "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december""#,
         r#"temporal-day-int ::= [1-9] | [12] [0-9] | "3" [01]"#,
-        r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
-        r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve") (" " temporal-year)?"#,
+        r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-undated"#,
+        r#"temporal-undated ::= temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
+        r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day") (" " temporal-year)?"#,
     ]);
     lines.join("\n")
 }
@@ -1114,7 +1137,7 @@ fn parse_year(s: &str) -> Option<i16> {
     }
 }
 
-fn parse_month_name(s: &str) -> Option<i8> {
+pub(crate) fn parse_month_name(s: &str) -> Option<i8> {
     match s {
         "january" | "jan" => Some(1),
         "february" | "feb" => Some(2),

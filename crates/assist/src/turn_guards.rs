@@ -1,5 +1,9 @@
+use jiff::civil::Date;
+
+use crate::ast::Statement;
 use crate::manifest::CatalogManifest;
 use crate::math::Decimal;
+use crate::temporal::parse_month_name;
 
 pub(crate) fn strip_markdown_noise(text: &str) -> String {
     let cleaned = text
@@ -280,6 +284,55 @@ pub(crate) fn classify_locker_secret_request(user_text: &str) -> Option<&'static
     })
 }
 
+pub(crate) fn names_a_secret(user_text: &str) -> bool {
+    normalized_words(user_text).iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "locker"
+                | "vault"
+                | "password"
+                | "passwords"
+                | "passcode"
+                | "passcodes"
+                | "passphrase"
+                | "passphrases"
+                | "login"
+                | "logins"
+                | "credential"
+                | "credentials"
+                | "secret"
+                | "secrets"
+                | "pin"
+                | "pins"
+                | "code"
+                | "codes"
+                | "key"
+                | "keys"
+                | "passport"
+                | "passports"
+                | "licence"
+                | "licences"
+                | "license"
+                | "licenses"
+                | "card"
+                | "cards"
+                | "token"
+                | "tokens"
+                | "otp"
+                | "totp"
+                | "2fa"
+                | "cvv"
+                | "ssn"
+                | "secure"
+                | "securely"
+                | "safe"
+                | "safely"
+                | "export"
+                | "wifi"
+        )
+    })
+}
+
 pub(crate) fn month_name_for_num(month: i8) -> &'static str {
     match month {
         1 => "january",
@@ -296,6 +349,39 @@ pub(crate) fn month_name_for_num(month: i8) -> &'static str {
         12 => "december",
         _ => "january",
     }
+}
+
+pub(crate) fn unused_month(stmt: &Statement, months: &[i8], today: Date) -> Option<i8> {
+    if !matches!(stmt, Statement::Select(_) | Statement::Eval(_)) {
+        return None;
+    }
+    let text = stmt.to_string().to_ascii_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let dates: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_digit() && c != '-')
+        .collect();
+    months.iter().copied().find(|month| {
+        let numbered = format!("{month:02}");
+        let named = words.iter().any(|w| parse_month_name(w) == Some(*month));
+        let relative = words.windows(2).any(|pair| {
+            let shift = match pair {
+                ["this", "month"] => 0,
+                ["last", "month"] => 11,
+                ["next", "month"] => 1,
+                _ => return false,
+            };
+            (today.month() - 1 + shift) % 12 + 1 == *month
+        });
+        let iso = dates.iter().any(|date| {
+            let mut parts = date.split('-');
+            parts.next().is_some_and(|year| year.len() == 4)
+                && parts.next() == Some(numbered.as_str())
+        });
+        !(named || relative || iso)
+    })
 }
 
 pub(crate) fn user_mentions_income(user_text: &str) -> bool {

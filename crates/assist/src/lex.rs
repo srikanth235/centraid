@@ -1,11 +1,17 @@
 use std::collections::BTreeSet;
 
+use crate::temporal::parse_month_name;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LexedTurn {
     pub numbers: Vec<String>,
     pub money: Vec<String>,
     pub phones: Vec<String>,
     pub emails: Vec<String>,
+    pub months: Vec<i8>,
+    pub month_days: Vec<u8>,
+    pub month_years: Vec<u16>,
+    pub other_time_words: bool,
 }
 
 impl LexedTurn {
@@ -23,11 +29,31 @@ impl LexedTurn {
             extract_from_text(text, &mut nums, &mut money, &mut phones, &mut emails);
         }
 
+        let mut typed = BTreeSet::new();
+        extract_from_text(
+            user_text,
+            &mut typed,
+            &mut BTreeSet::new(),
+            &mut BTreeSet::new(),
+            &mut BTreeSet::new(),
+        );
+        let month_days: BTreeSet<u8> = typed
+            .iter()
+            .filter_map(|n| n.parse::<u8>().ok())
+            .filter(|n| (1..=31).contains(n))
+            .collect();
+        let month_years: BTreeSet<u16> = typed.iter().filter_map(|n| year_number(n)).collect();
+        let words = date_words(user_text);
+
         Self {
             numbers: nums.into_iter().collect(),
             money: money.into_iter().collect(),
             phones: phones.into_iter().collect(),
             emails: emails.into_iter().collect(),
+            months: typed_months(user_text),
+            month_days: month_days.into_iter().collect(),
+            month_years: month_years.into_iter().collect(),
+            other_time_words: words.iter().any(|w| is_other_time_word(w)),
         }
     }
 
@@ -36,6 +62,132 @@ impl LexedTurn {
         let clean = num.trim().replace(',', "");
         self.numbers.iter().any(|n| n == &clean)
     }
+}
+
+fn date_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+fn year_number(word: &str) -> Option<u16> {
+    (word.len() == 4)
+        .then(|| word.parse::<u16>().ok())
+        .flatten()
+        .filter(|y| (1900..=2099).contains(y))
+}
+
+fn is_day_or_year(word: &str) -> bool {
+    let digits = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|suffix| word.strip_suffix(suffix))
+        .unwrap_or(word);
+    digits.parse::<u8>().is_ok_and(|n| (1..=31).contains(&n)) || year_number(word).is_some()
+}
+
+fn typed_months(text: &str) -> Vec<i8> {
+    let capitalised: Vec<bool> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.starts_with(char::is_uppercase))
+        .collect();
+    let words = date_words(text);
+    let mut months = Vec::new();
+    for (idx, word) in words.iter().enumerate() {
+        let Some(month) = parse_month_name(word) else {
+            continue;
+        };
+        let prev = idx.checked_sub(1).map(|i| words[i].as_str());
+        let next = words.get(idx + 1).map(String::as_str);
+        let reads_as_month = !matches!(word.as_str(), "may" | "march" | "mar")
+            || prev.is_some_and(|p| {
+                matches!(
+                    p,
+                    "in" | "for"
+                        | "during"
+                        | "since"
+                        | "until"
+                        | "till"
+                        | "by"
+                        | "of"
+                        | "from"
+                        | "to"
+                        | "last"
+                        | "this"
+                        | "next"
+                        | "and"
+                        | "vs"
+                        | "versus"
+                        | "or"
+                        | "between"
+                        | "through"
+                )
+            })
+            || prev.is_some_and(is_day_or_year)
+            || next.is_some_and(is_day_or_year)
+            || (capitalised[idx]
+                && !(idx == 0
+                    && next.is_some_and(|n| {
+                        matches!(
+                            n,
+                            "i" | "we"
+                                | "you"
+                                | "he"
+                                | "she"
+                                | "they"
+                                | "it"
+                                | "this"
+                                | "that"
+                                | "my"
+                                | "the"
+                                | "be"
+                        )
+                    })));
+        if reads_as_month && !months.contains(&month) {
+            months.push(month);
+        }
+    }
+    months
+}
+
+fn is_other_time_word(word: &str) -> bool {
+    matches!(
+        word,
+        "today"
+            | "tonight"
+            | "tomorrow"
+            | "yesterday"
+            | "monday"
+            | "mondays"
+            | "tuesday"
+            | "tuesdays"
+            | "wednesday"
+            | "wednesdays"
+            | "thursday"
+            | "thursdays"
+            | "friday"
+            | "fridays"
+            | "saturday"
+            | "saturdays"
+            | "sunday"
+            | "sundays"
+            | "week"
+            | "weeks"
+            | "weekend"
+            | "weekends"
+            | "month"
+            | "months"
+            | "year"
+            | "years"
+            | "day"
+            | "days"
+            | "ago"
+            | "christmas"
+            | "xmas"
+            | "valentine"
+            | "valentines"
+    )
 }
 
 #[must_use]

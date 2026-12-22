@@ -254,6 +254,8 @@ struct Field {
     unit: Option<&'static str>,
 }
 
+const CATEGORY_WORDS: &str = "(SELECT group_concat(coalesce(c.title,'') || ' ' || coalesce(g.key,''), ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id LEFT JOIN grouping g ON g.id=c.id WHERE s.txn_id=t.id)";
+
 fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     if matches!(key, "title" | "text" | "query") {
         let expr = if key == "title" {
@@ -273,7 +275,7 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
                     source.title
                 ),
                 "transaction" => format!(
-                    "coalesce({},'') || ' ' || coalesce((SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id),'')",
+                    "coalesce({},'') || ' ' || coalesce({CATEGORY_WORDS},'')",
                     source.title
                 ),
                 _ => source.title.to_owned(),
@@ -308,7 +310,7 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     let expr = match (kind.id, key, table, col) {
         ("event","duration",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
         ("person",_, "activity",_) => "(SELECT max(x.starts) FROM edge ed JOIN activity x ON x.id=ed.from_id AND x.kind='touch' JOIN entity xe ON xe.id=x.id AND xe.deleted_at IS NULL WHERE ed.to_id=e.id AND ed.rel='with')".into(),
-        ("transaction","category",_,_) => "(SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id)".into(),
+        ("transaction","category",_,_) => CATEGORY_WORDS.into(),
         ("transaction","transfer",_,_) => "(SELECT en.title FROM transfer tr JOIN txn partner ON partner.id=CASE WHEN tr.inflow_id=t.id THEN tr.outflow_id ELSE tr.inflow_id END JOIN entity en ON en.id=partner.account_id WHERE tr.inflow_id=t.id OR tr.outflow_id=t.id)".into(),
         (_,_,_, "account_id"|"category_id"|"parent_id") => format!("(SELECT p.title FROM entity p WHERE p.id={}.{} AND p.deleted_at IS NULL)", if table=="entity" {"e"} else {"t"},col),
         (_,_, "entity",_) if source.entity => format!("e.{col}"),

@@ -248,3 +248,58 @@ fn match_expr(
     memo.insert(key, result.iter().copied().collect());
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use centraid_assist::gbnf::compile_gbnf;
+    use centraid_assist::lex::LexedTurn;
+    use centraid_assist::schema::AssistSchema;
+    use centraid_domain::chat_dialect::{eval_expr, select_where};
+
+    use super::gbnf_accepts;
+
+    fn grammar(text: &str) -> String {
+        compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract(text, &[], None),
+            &[],
+            false,
+        )
+    }
+
+    #[test]
+    fn a_typed_month_rejects_every_other_month() {
+        let locked = grammar("rent paid in august 2025");
+        let during = |lit: &str| select_where("*", "transactions", &format!("during('{lit}')"));
+        for lit in ["august", "august 2025"] {
+            assert!(gbnf_accepts(&locked, &during(lit)), "{lit}");
+        }
+        for lit in [
+            "september",
+            "last month",
+            "2025-08",
+            "august 2024",
+            "august 3",
+        ] {
+            assert!(!gbnf_accepts(&locked, &during(lit)), "{lit}");
+        }
+        assert!(gbnf_accepts(&grammar("rent paid"), &during("september")));
+    }
+
+    #[test]
+    fn an_iso_date_needs_a_typed_number_and_the_wall_is_not_offered() {
+        let iso = eval_expr("weekday(date('2027-03-09'))");
+        assert!(!gbnf_accepts(
+            &grammar("what weekday is the deadline"),
+            &iso
+        ));
+        assert!(gbnf_accepts(
+            &grammar("what weekday is march 9"),
+            &eval_expr("weekday(date('march 9'))")
+        ));
+        assert!(gbnf_accepts(&grammar("what weekday is 9 3 2027"), &iso));
+        let any = grammar("open my locker");
+        assert!(!gbnf_accepts(&any, "OPEN(\"locker.wall\")"));
+        assert!(gbnf_accepts(&any, "OPEN(\"locker.create\")"));
+    }
+}

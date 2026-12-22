@@ -274,7 +274,7 @@ fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
 fn normalize_calc_temporal(raw: &str) -> Option<String> {
     let cleaned = raw
         .trim()
-        .replace('\'', "")
+        .replace(['\'', '’'], "")
         .replace(" the ", " ")
         .trim()
         .to_owned();
@@ -287,6 +287,7 @@ fn normalize_calc_temporal(raw: &str) -> Option<String> {
         "new years day" | "new year day" | "new year" => "new year".to_owned(),
         "new years eve" | "new year eve" => "new years eve".to_owned(),
         "christmas day" => "christmas".to_owned(),
+        "valentines" | "valentine day" => "valentines day".to_owned(),
         other => other.to_owned(),
     };
     let spec = TemporalSpec::parse(&normalized).ok()?;
@@ -325,71 +326,63 @@ fn parse_direct_date_math(question: &str) -> Option<EvalExpr> {
         .find_map(|p| question.strip_prefix(p))
         .unwrap_or(question)
         .trim();
-
-    if let Some(rest) = ["days until ", "days till ", "days left until ", "days to "]
+    let (in_weeks, rest) = q
+        .strip_prefix("days ")
+        .map(|rest| (false, rest))
+        .or_else(|| q.strip_prefix("weeks ").map(|rest| (true, rest)))?;
+    let rest = ["are there ", "is it ", "are "]
         .iter()
-        .find_map(|p| q.strip_prefix(p))
+        .find_map(|filler| rest.strip_prefix(filler))
+        .unwrap_or(rest);
+
+    let (end, start) = if let Some(target) = ["until ", "till ", "left until ", "to "]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p))
     {
-        let target = normalize_calc_temporal(rest)?;
-        return Some(EvalExpr::Binary {
-            op: ArithOp::Sub,
-            left: Box::new(EvalExpr::DateOf(target)),
-            right: Box::new(EvalExpr::Today),
-        });
-    }
-    if let Some(rest) = [
-        "weeks until ",
-        "weeks till ",
-        "weeks left until ",
-        "weeks to ",
-    ]
-    .iter()
-    .find_map(|p| q.strip_prefix(p))
-    {
-        let target = normalize_calc_temporal(rest)?;
-        return Some(EvalExpr::InUnit {
-            expr: Box::new(EvalExpr::Binary {
-                op: ArithOp::Sub,
-                left: Box::new(EvalExpr::DateOf(target)),
-                right: Box::new(EvalExpr::Today),
-            }),
-            unit: DimUnit::Week,
-        });
-    }
-    if let Some(rest) = q.strip_prefix("days since ") {
-        let target = normalize_calc_temporal(rest)?;
-        return Some(EvalExpr::Binary {
-            op: ArithOp::Sub,
-            left: Box::new(EvalExpr::Today),
-            right: Box::new(EvalExpr::DateOf(target)),
-        });
-    }
-    if let Some(rest) = q.strip_prefix("weeks since ") {
-        let target = normalize_calc_temporal(rest)?;
-        return Some(EvalExpr::InUnit {
-            expr: Box::new(EvalExpr::Binary {
-                op: ArithOp::Sub,
-                left: Box::new(EvalExpr::Today),
-                right: Box::new(EvalExpr::DateOf(target)),
-            }),
-            unit: DimUnit::Week,
-        });
-    }
-    if let Some(rest) = q.strip_prefix("days between ")
-        && let Some((lhs_raw, rhs_raw)) = rest.split_once(" and ")
-    {
-        let lhs = normalize_calc_temporal(lhs_raw)?;
-        let rhs = normalize_calc_temporal(rhs_raw)?;
-        if lhs == rhs {
+        (
+            EvalExpr::DateOf(normalize_calc_temporal(target)?),
+            EvalExpr::Today,
+        )
+    } else if let Some(target) = rest.strip_prefix("since ") {
+        (
+            EvalExpr::Today,
+            EvalExpr::DateOf(normalize_calc_temporal(target)?),
+        )
+    } else {
+        let (from, to) = if let Some(span) = rest.strip_prefix("between ") {
+            span.split_once(" and ")?
+        } else {
+            let span = rest.strip_prefix("from ")?;
+            [" to ", " until ", " till "]
+                .iter()
+                .find_map(|joiner| span.split_once(joiner))?
+        };
+        let (start, end) = (calc_point(from)?, calc_point(to)?);
+        if start == end {
             return None;
         }
-        return Some(EvalExpr::Binary {
-            op: ArithOp::Sub,
-            left: Box::new(EvalExpr::DateOf(lhs)),
-            right: Box::new(EvalExpr::DateOf(rhs)),
-        });
+        (end, start)
+    };
+    let days = EvalExpr::Binary {
+        op: ArithOp::Sub,
+        left: Box::new(end),
+        right: Box::new(start),
+    };
+    Some(if in_weeks {
+        EvalExpr::InUnit {
+            expr: Box::new(days),
+            unit: DimUnit::Week,
+        }
+    } else {
+        days
+    })
+}
+
+fn calc_point(raw: &str) -> Option<EvalExpr> {
+    if matches!(raw.trim(), "today" | "now") {
+        return Some(EvalExpr::Today);
     }
-    None
+    normalize_calc_temporal(raw).map(EvalExpr::DateOf)
 }
 
 pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {

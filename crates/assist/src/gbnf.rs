@@ -4,6 +4,7 @@ use crate::lex::LexedTurn;
 use crate::manifest::{ActionCard, FieldType};
 use crate::schema::{AssistSchema, ColType, canonicalize_action_fields, supports_bulk_subquery};
 use crate::temporal::gbnf_temporal_rules_with_nums;
+use crate::turn_guards::month_name_for_num;
 
 #[must_use]
 pub fn compile_gbnf(
@@ -65,6 +66,7 @@ pub fn compile_gbnf(
     }
 
     rules.push(gbnf_temporal_rules_with_nums(&lexed.numbers));
+    push_during_lit_rules(lexed, &mut rules);
     rules.push(r#"sql-str ::= "'" [^'\n\r\\{}]+ "'""#.to_owned());
     rules.push(r#"str-list ::= "[" sql-str (", " sql-str)* "]""#.to_owned());
     if has_focus {
@@ -86,7 +88,7 @@ pub fn compile_gbnf(
 
     let sel_prefix = gbnf_str(centraid_domain::chat_dialect::SELECT_PREFIX);
     rules.push(format!(
-        r#"free-at-select ::= {sel_prefix} "free_at(" temporal-lit ")""#,
+        r#"free-at-select ::= {sel_prefix} "free_at(" during-lit ")""#,
     ));
 
     let mut table_select_alts = Vec::new();
@@ -250,6 +252,7 @@ pub fn compile_gbnf(
     let guide_alts: Vec<String> = schema
         .guides
         .iter()
+        .filter(|g| g.id != "locker.wall")
         .map(|g| gbnf_str(&format!("OPEN(\"{}\")", g.id)))
         .collect();
     if !guide_alts.is_empty() {
@@ -264,6 +267,35 @@ pub fn compile_gbnf(
 
     rules.push(format!("root ::= {}", root_alts.join(" | ")));
     rules.join("\n")
+}
+
+fn push_during_lit_rules(lexed: &LexedTurn, rules: &mut Vec<String>) {
+    if lexed.months.is_empty() || lexed.other_time_words {
+        rules.push("during-lit ::= temporal-lit".to_owned());
+        return;
+    }
+    let months: Vec<String> = lexed
+        .months
+        .iter()
+        .map(|m| gbnf_str(month_name_for_num(*m)))
+        .collect();
+    rules.push(format!("during-month ::= {}", months.join(" | ")));
+    let mut body = vec!["\"'\" during-month".to_owned()];
+    for (rule, values) in [
+        ("during-day", quoted_numbers(&lexed.month_days)),
+        ("during-year", quoted_numbers(&lexed.month_years)),
+    ] {
+        if !values.is_empty() {
+            rules.push(format!("{rule} ::= {}", values.join(" | ")));
+            body.push(format!("(\" \" {rule})?"));
+        }
+    }
+    body.push("\"'\"".to_owned());
+    rules.push(format!("during-lit ::= {}", body.join(" ")));
+}
+
+fn quoted_numbers<T: ToString>(values: &[T]) -> Vec<String> {
+    values.iter().map(|v| gbnf_str(&v.to_string())).collect()
 }
 
 pub(crate) fn build_select_cols_rule(table: &crate::schema::TableDef) -> String {
@@ -328,7 +360,7 @@ fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
     atom_alts.push(format!("\"(\" eval-expr-{suffix} \")\""));
     atom_alts.push("\"today()\"".to_owned());
     atom_alts.push("\"date(\" temporal-point-lit \")\"".to_owned());
-    atom_alts.push("\"days(\" temporal-lit \")\"".to_owned());
+    atom_alts.push("\"days(\" during-lit \")\"".to_owned());
     atom_alts.push(format!(
         "\"weekday(\" (temporal-point-lit | eval-expr-{suffix}) \")\""
     ));
@@ -355,7 +387,7 @@ pub(crate) fn build_where_rules(
     let rid = gbnf_rule_id(&table.name);
     let mut atoms = Vec::new();
     if table.primary_date.is_some() {
-        atoms.push("\"during(\" temporal-lit \")\"".to_owned());
+        atoms.push("\"during(\" during-lit \")\"".to_owned());
     }
     if table.searchable {
         atoms.push("\"about(\" sql-str \")\"".to_owned());

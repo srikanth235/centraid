@@ -598,3 +598,61 @@ fn reopened_thread_show_more_chip_appends_next_page() {
             .is_none()
     );
 }
+
+#[test]
+fn a_category_is_found_by_its_key_as_well_as_its_title() {
+    let s = common::chat::sample();
+    let account = s
+        .handle
+        .command(
+            "account.add",
+            &serde_json::json!({"title":"Travel card","type":"checking","currency":"USD"}),
+            "account-keys",
+        )
+        .unwrap();
+    for (title, category) in [
+        ("Metro pass", "category:transport.transit"),
+        ("Lunch", "category:food.dining"),
+    ] {
+        let row = s
+            .handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": account.output["id"],
+                    "posted_on": "2026-03-02",
+                    "amount_minor": -450,
+                    "title": title,
+                    "category_id": category,
+                }),
+                &format!("txn-{title}"),
+            )
+            .unwrap();
+        assert_eq!(
+            row.status,
+            centraid_core::CommandStatus::Executed,
+            "{row:?}"
+        );
+    }
+    let about = centraid_domain::chat_dialect::select_where(
+        "*",
+        "transactions",
+        "about('transport') AND during('2026-03-02')",
+    );
+    let column = centraid_domain::chat_dialect::select_where(
+        "*",
+        "transactions",
+        "category = 'transport' AND during('2026-03-02')",
+    );
+    install(&s, &[&about, &column]);
+    let id = s.start("money");
+    for (turn, question) in [
+        (1, "Any transport payments?"),
+        (2, "Filed under transport?"),
+    ] {
+        let sent = s.send(id, turn, question);
+        let cards = &answer(&sent).cards;
+        assert_eq!(cards.len(), 1, "{sent:?}");
+        assert_eq!(cards[0].title, "Metro pass", "{sent:?}");
+    }
+}

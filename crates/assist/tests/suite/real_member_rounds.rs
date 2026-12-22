@@ -86,6 +86,7 @@ struct Round5Door {
     queries: Mutex<Vec<ReadPlan>>,
     results: Mutex<BTreeMap<String, QueryResult>>,
     relax_non_empty: Mutex<bool>,
+    fail_term: Option<String>,
 }
 
 impl Round5Door {
@@ -96,6 +97,7 @@ impl Round5Door {
             queries: Mutex::new(Vec::new()),
             results: Mutex::new(BTreeMap::new()),
             relax_non_empty: Mutex::new(false),
+            fail_term: None,
         }
     }
 }
@@ -115,6 +117,11 @@ impl VaultDoor for Round5Door {
 
     fn execute_query(&self, query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
         self.queries.lock().unwrap().push(query.clone());
+        if let Some(term) = &self.fail_term
+            && query.filters.get("query") == Some(&SlotValue::Text(term.clone()))
+        {
+            return Err("the index is unavailable".to_owned());
+        }
         if let Some(preset) = self.results.lock().unwrap().get(&query.kind).cloned() {
             return Ok(preset);
         }
@@ -582,38 +589,48 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
         other => panic!("{other:?}"),
     }
 
-    // Low-confidence read (< 0.55) with no alternate refuses to execute bogus health query
-    let m38_bad = ScriptedModel::low_margin(
-        select_where("*", "daily_figures", "metric = 'resting_hr_bpm'"),
-        0.47,
-        None,
-    );
-    let mut state = SessionState::default();
-    let out_low = engine
-        .run_turn(
-            &m38_bad,
-            &door,
-            &mut state,
-            "what day of the week is christmas",
-            &[],
+    for (prompt, clarifies) in [
+        ("what was my resting heart rate in 2019", true),
+        ("how is my resting heart rate looking", false),
+    ] {
+        let m38 = ScriptedModel::low_margin(
+            select_where("*", "daily_figures", "metric = 'resting_hr_bpm'"),
+            0.47,
             None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    match out_low {
-        TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("clarify"), "{text}");
-            assert_eq!(
-                state
-                    .last_trace
-                    .as_ref()
-                    .and_then(|t| t.guard_status.as_deref()),
-                Some("low_margin_read")
-            );
+        );
+        let mut state = SessionState::default();
+        let before = door.queries.lock().unwrap().len();
+        let out_low = engine
+            .run_turn(
+                &m38,
+                &door,
+                &mut state,
+                prompt,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        match out_low {
+            TurnOutcome::Answered { text, .. } => {
+                assert_eq!(text.contains("clarify"), clarifies, "{prompt}: {text}");
+                assert_eq!(
+                    door.queries.lock().unwrap().len() == before,
+                    clarifies,
+                    "{prompt}"
+                );
+                assert_eq!(
+                    state
+                        .last_trace
+                        .as_ref()
+                        .and_then(|t| t.guard_status.as_deref()),
+                    Some("low_margin_read")
+                );
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
     }
 }
 
@@ -1488,30 +1505,14 @@ fn round8_phase_a_and_b_regressions() {
         other => panic!("{other:?}"),
     }
 
-    let mut locker_state = SessionState::default();
-    let out_locker = engine
-        .run_turn(
-            &ScriptedModel::low_margin("OPEN(\"locker.wall\")", 0.50, None),
-            &door,
-            &mut locker_state,
-            "what is a firewall",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    match out_locker {
-        TurnOutcome::Answered { text, guide, .. } => {
-            assert!(
-                guide.is_none(),
-                "expected chat fallback, got guide={guide:?}"
-            );
-            assert!(!text.contains("Locker secrets"), "{text}");
-        }
-        other => panic!("{other:?}"),
-    }
+    let grammar = compile_gbnf(
+        engine.schema(),
+        &LexedTurn::extract("what is a firewall", &[], None),
+        &[],
+        false,
+    );
+    assert!(!grammar.contains("locker.wall"), "{grammar}");
+    assert!(grammar.contains("locker.create"), "{grammar}");
 
     struct ArchiveDoor {
         hits: Vec<CeixHit>,
@@ -2952,4 +2953,575 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+struct Turn {
+    text: String,
+    cards: Vec<Card>,
+    chips: Vec<centraid_assist::result::Chip>,
+    status: String,
+    queries: Vec<ReadPlan>,
+}
+
+fn run_on(
+    door: &Round5Door,
+    model: &ScriptedModel,
+    state: &mut SessionState,
+    prompt: &str,
+) -> Turn {
+    door.queries.lock().unwrap().clear();
+    let out = TurnEngine::compiled()
+        .run_turn(
+            model,
+            door,
+            state,
+            prompt,
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let status = state
+        .last_trace
+        .as_ref()
+        .and_then(|t| t.guard_status.clone())
+        .unwrap_or_default();
+    let queries = door.queries.lock().unwrap().clone();
+    match out {
+        TurnOutcome::Answered {
+            text, cards, chips, ..
+        } => Turn {
+            text,
+            cards,
+            chips,
+            status,
+            queries,
+        },
+        TurnOutcome::Refused { reason, detail } => Turn {
+            text: format!("{reason}: {detail}"),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            status,
+            queries,
+        },
+    }
+}
+
+fn run_stmt(prompt: &str, stmt: String) -> Turn {
+    run_on(
+        &Round5Door::new(),
+        &ScriptedModel::stmt(stmt),
+        &mut SessionState::default(),
+        prompt,
+    )
+}
+
+fn text_filter(query: &ReadPlan, key: &str) -> String {
+    match query.filters.get(key) {
+        Some(SlotValue::Text(t) | SlotValue::Enum(t)) => t.clone(),
+        other => panic!("{key}: {other:?} in {query:?}"),
+    }
+}
+
+fn grammar_for(prompt: &str) -> String {
+    compile_gbnf(
+        TurnEngine::compiled().schema(),
+        &LexedTurn::extract(prompt, &[], None),
+        &[],
+        false,
+    )
+}
+
+fn has_rule(grammar: &str, rule: &str) -> bool {
+    grammar.lines().any(|line| line == rule)
+}
+
+#[test]
+fn typed_months_are_read_locked_and_used() {
+    for (prompt, months) in [
+        ("what did I pay in May and Sept", vec![5, 9]),
+        ("NOVEMBER vs march totals", vec![11, 3]),
+        ("plans on 5th may", vec![5]),
+        ("anything march 2025", vec![3]),
+        ("May I see the parade march", vec![]),
+        ("May photos please", vec![5]),
+        ("show May spending", vec![5]),
+        ("March totals", vec![3]),
+        ("May I see my tasks", vec![]),
+        ("may I see my tasks", vec![]),
+        ("did I march yesterday", vec![]),
+        ("dinner with may", vec![]),
+        ("dinner with May", vec![5]),
+    ] {
+        assert_eq!(
+            LexedTurn::extract(prompt, &[], None).months,
+            months,
+            "{prompt}"
+        );
+    }
+    let elsewhere = LexedTurn::extract(
+        "log this",
+        &["DATE: 3 June".to_owned()],
+        Some("during('april')"),
+    );
+    assert!(elsewhere.months.is_empty(), "{elsewhere:?}");
+
+    let locked = grammar_for("fuel bought on april 3rd 2025");
+    assert!(has_rule(&locked, r#"during-month ::= "april""#), "{locked}");
+    assert!(has_rule(&locked, r#"during-day ::= "3""#), "{locked}");
+    assert!(has_rule(&locked, r#"during-year ::= "2025""#), "{locked}");
+    assert!(locked.contains(r#""during(" during-lit ")""#), "{locked}");
+    assert!(locked.contains(r#""days(" during-lit ")""#), "{locked}");
+    assert!(locked.contains(r#""free_at(" during-lit ")""#), "{locked}");
+
+    for prompt in ["May photos please", "show May spending"] {
+        let locked = grammar_for(prompt);
+        assert!(has_rule(&locked, r#"during-month ::= "may""#), "{prompt}");
+    }
+
+    let bare = grammar_for("photos from october");
+    assert!(!bare.contains("during-day"), "{bare}");
+    assert!(!bare.contains("during-year"), "{bare}");
+
+    for prompt in [
+        "photos from october and yesterday",
+        "tasks in october next week",
+        "what happened in june over christmas",
+        "show my notes",
+    ] {
+        let open = grammar_for(prompt);
+        assert!(has_rule(&open, "during-lit ::= temporal-lit"), "{prompt}");
+    }
+
+    let spend = |filter: &str| select_where("sum(amount)", "transactions", filter);
+    let wrong = run_stmt("fuel cost in November", spend("during('december')"));
+    assert_eq!(
+        wrong.text,
+        "I couldn't work November into that lookup. Could you rephrase?"
+    );
+    assert_eq!(wrong.status, "month_unused");
+    assert!(wrong.queries.is_empty());
+
+    for literal in ["november", "last month", "2026-11", "2026-11-04"] {
+        let used = run_stmt(
+            "fuel cost in november",
+            spend(&format!("during('{literal}')")),
+        );
+        assert_eq!(used.status, "passed", "{literal}: {}", used.text);
+        assert!(!used.queries.is_empty(), "{literal}");
+    }
+
+    let half = run_stmt("fuel in october and november", spend("during('november')"));
+    assert_eq!(
+        half.text,
+        "I couldn't work October into that lookup. Could you rephrase?"
+    );
+    let both = run_stmt(
+        "fuel in october and november",
+        spend("during('october') OR during('november')"),
+    );
+    assert_eq!(both.queries.len(), 2, "{}", both.text);
+    assert_eq!(
+        text_filter(&both.queries[0], "posted"),
+        "2026-10-01..2026-10-31"
+    );
+    assert_eq!(
+        text_filter(&both.queries[1], "posted"),
+        "2026-11-01..2026-11-30"
+    );
+
+    let person = run_stmt(
+        "show April's reminders",
+        select_where("*", "tasks", "ref('April')"),
+    );
+    assert_eq!(person.status, "passed", "{}", person.text);
+    assert_eq!(text_filter(&person.queries[0], "query"), "April");
+
+    let verb = run_stmt(
+        "may I see my recipes",
+        select_where("*", "notes", "about('recipes')"),
+    );
+    assert_eq!(verb.status, "passed", "{}", verb.text);
+
+    let evaluated = run_stmt("how many days are left in June", eval_expr("days('july')"));
+    assert_eq!(evaluated.status, "month_unused", "{}", evaluated.text);
+
+    let offered = run_on(
+        &Round5Door::new(),
+        &ScriptedModel::low_margin(
+            select_where("*", "events", "during('november')"),
+            0.3,
+            Some(select_where("*", "events", "during('december')")),
+        ),
+        &mut SessionState::default(),
+        "meetings in november",
+    );
+    assert!(offered.chips.is_empty(), "{:?}", offered.chips);
+    assert_eq!(offered.queries.len(), 2, "one read and its relaxation");
+}
+
+#[test]
+fn no_condition_is_silently_dropped() {
+    const TOO_MANY: &str =
+        "That combines too many alternatives for one lookup. Could you ask for one part at a time?";
+    const CONFLICT: &str = "Those conditions don't fit together in one lookup. Could you rephrase?";
+    let txns = |filter: &str| select_where("*", "transactions", filter);
+
+    let mixed = run_stmt(
+        "fuel or anything yesterday over 500",
+        txns("(about('fuel') OR during('yesterday')) AND amount > 500"),
+    );
+    assert_eq!(mixed.queries.len(), 2, "{}", mixed.text);
+    assert_eq!(text_filter(&mixed.queries[0], "query"), "fuel");
+    assert!(!mixed.queries[0].filters.contains_key("posted"));
+    assert_eq!(text_filter(&mixed.queries[1], "posted"), "2026-12-16");
+    for q in &mixed.queries {
+        assert_eq!(text_filter(q, "amount_after"), "500");
+    }
+    assert!(mixed.text.contains("fuel: 0"), "{}", mixed.text);
+    assert!(mixed.text.contains("2026-12-16: 0"), "{}", mixed.text);
+
+    let columns = run_stmt(
+        "starred notes or ones about tiles",
+        select_where("*", "notes", "starred = true OR about('tiles')"),
+    );
+    assert_eq!(columns.queries.len(), 2, "{}", columns.text);
+    assert_eq!(
+        columns.queries[0].filters.get("starred"),
+        Some(&SlotValue::Bool(true))
+    );
+    assert_eq!(text_filter(&columns.queries[1], "query"), "tiles");
+
+    for filter in [
+        "(about('a') OR about('b')) AND (about('c') OR about('d'))",
+        "about('a') OR about('b') OR about('c') OR about('d') OR about('e')",
+        "((about('a') OR about('b')) AND amount > 9) OR about('c')",
+    ] {
+        let refused = run_stmt("payments over 9", txns(filter));
+        assert_eq!(refused.text, TOO_MANY, "{filter}");
+        assert!(refused.queries.is_empty(), "{filter}");
+    }
+    let four = run_stmt(
+        "payments",
+        txns("about('a') OR about('b') OR about('c') OR about('d')"),
+    );
+    assert_eq!(four.queries.len(), 4, "{}", four.text);
+
+    let twice = run_stmt(
+        "payments for the garden hose",
+        txns("about('garden') AND about('hose')"),
+    );
+    assert_eq!(text_filter(&twice.queries[0], "query"), "garden hose");
+    let same = run_stmt(
+        "garden payments",
+        txns("about('garden') AND about('garden')"),
+    );
+    assert_eq!(text_filter(&same.queries[0], "query"), "garden");
+
+    for stmt in [
+        txns("about('green garden hose') AND about('brass nozzle')"),
+        select_where("*", "photos", "about('beach') AND about('dog')"),
+        txns("during('today') AND during('yesterday')"),
+        txns("flow = 'spending' AND flow = 'income'"),
+    ] {
+        let refused = run_stmt("look that up", stmt.clone());
+        assert_eq!(refused.text, CONFLICT, "{stmt}");
+        assert!(refused.queries.is_empty(), "{stmt}");
+    }
+
+    let notebook = run_stmt(
+        "soup in my cooking notebook",
+        select_where(
+            "*",
+            "notes",
+            "about('soup') AND in_notebook = ref('Cooking')",
+        ),
+    );
+    assert_eq!(text_filter(&notebook.queries[0], "query"), "soup Cooking");
+
+    for stmt in [
+        select_where("*", "tasks", "ref(it)"),
+        select_where("*", "notes", "in_notebook = ref(it)"),
+    ] {
+        let unfocused = run_stmt("show that one", stmt.clone());
+        assert!(
+            unfocused.text.starts_with("Which record do you mean?"),
+            "{stmt}: {}",
+            unfocused.text
+        );
+        assert!(unfocused.queries.is_empty(), "{stmt}");
+    }
+
+    let days = run_stmt(
+        "steps on monday or tuesday",
+        select_where(
+            "*",
+            "daily_figures",
+            "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
+        ),
+    );
+    assert!(
+        days.text
+            .starts_with("daily figures · 2026-12-14 & 2026-12-15"),
+        "{}",
+        days.text
+    );
+    assert_eq!(
+        text_filter(&days.queries[0], "day"),
+        "2026-12-14,2026-12-15"
+    );
+    let ranges = run_stmt(
+        "steps this month or last month",
+        select_where(
+            "sum(value)",
+            "daily_figures",
+            "metric = 'steps' AND (during('this month') OR during('last month'))",
+        ),
+    );
+    assert_eq!(ranges.queries.len(), 2, "{}", ranges.text);
+    for q in &ranges.queries {
+        assert_eq!(text_filter(q, "metric"), "steps");
+        assert!(!text_filter(q, "day").contains(','));
+    }
+
+    let mut failing = Round5Door::new();
+    failing.fail_term = Some("fuel".to_owned());
+    let failed = run_on(
+        &failing,
+        &ScriptedModel::stmt(txns("about('rent') OR about('fuel')")),
+        &mut SessionState::default(),
+        "rent or fuel",
+    );
+    assert_eq!(failed.text, "query_failed: the index is unavailable");
+
+    let shared = Round5Door::new();
+    shared.results.lock().unwrap().insert(
+        "transaction".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: String::new(),
+                kind: "transaction".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: vec![Card::new("money", "transaction", "tx9", "Depot")],
+            has_more: false,
+            summary: None,
+            next_page_count: None,
+        },
+    );
+    let overlapping = run_on(
+        &shared,
+        &ScriptedModel::stmt(txns("about('rent') OR about('fuel')")),
+        &mut SessionState::default(),
+        "rent or fuel",
+    );
+    assert_eq!(overlapping.cards.len(), 1);
+
+    let bulk = run_stmt(
+        "finish the taxes and filing reminders",
+        format!(
+            "do(task.complete(id={}))",
+            subquery_ids("tasks", Some("about('taxes') OR about('filing')"))
+        ),
+    );
+    assert_eq!(
+        bulk.text,
+        "I can't change alternatives in one go. Could you ask for one part at a time?"
+    );
+
+    for filter in [
+        "about('lease') AND during('this year')",
+        "about('lease') OR about('rent')",
+        "about('lease') AND about('rent')",
+        "about('lease') AND starred = true",
+        "kind = 'note' AND during('this year')",
+    ] {
+        let refused = run_stmt("find the lease", select_where("*", "vault", filter));
+        assert!(
+            refused
+                .text
+                .starts_with("I can't combine those conditions in a search across everything."),
+            "{filter}: {}",
+            refused.text
+        );
+        assert!(refused.queries.is_empty(), "{filter}");
+    }
+    let plain = run_stmt(
+        "find the lease",
+        select_where("*", "vault", "about('lease') AND kind = 'note'"),
+    );
+    assert!(
+        plain.text.starts_with("Vault · \"lease\""),
+        "{}",
+        plain.text
+    );
+}
+
+#[test]
+fn date_spans_run_forward_from_the_earlier_date() {
+    for (prompt, expected) in [
+        ("how many days from Dec 25 to Jan 10", "16 days"),
+        ("days are there from christmas to new year’s day", "7 days"),
+        ("how many days is it from today till christmas", "8 days"),
+        ("days between jan 1 and feb 14", "44 days"),
+        ("days from new year to valentine's", "44 days"),
+        ("how many weeks between jan 5 and feb 2", "4 weeks"),
+        ("weeks until Valentine’s Day", "8.4"),
+        ("days since christmas", "357 days"),
+        ("days since new year", "350 days"),
+    ] {
+        let turn = run_stmt(prompt, "CHAT()".to_owned());
+        assert_eq!(turn.status, "calculation", "{prompt}: {}", turn.text);
+        assert!(turn.text.contains(expected), "{prompt}: {}", turn.text);
+    }
+    for prompt in [
+        "days from the wedding to christmas",
+        "weeks between my birthday and feb 2",
+        "days from today to now",
+    ] {
+        let turn = run_stmt(prompt, "CHAT()".to_owned());
+        assert_ne!(turn.status, "calculation", "{prompt}");
+    }
+
+    let modelled = run_stmt(
+        "count to the fourteenth from christmas",
+        eval_expr("date('valentines day') - date('christmas')"),
+    );
+    assert!(modelled.text.contains("51 days"), "{}", modelled.text);
+    let weekday = run_stmt(
+        "gap from friday round to monday",
+        eval_expr("date('next monday') - date('next friday')"),
+    );
+    assert!(weekday.text.contains("-4 days"), "{}", weekday.text);
+
+    let holidays = grammar_for("when is valentines");
+    assert!(holidays.contains(r#""valentines day""#), "{holidays}");
+    assert!(
+        validate_statement(
+            &parse_statement(&eval_expr("weekday(date('valentines day 2027'))")).unwrap(),
+            AssistSchema::compiled()
+        )
+        .is_ok()
+    );
+
+    let undated = grammar_for("what weekday is the deadline");
+    assert!(
+        undated.contains("temporal-day-suffix | temporal-undated"),
+        "{undated}"
+    );
+    let dated = grammar_for("what weekday is the 9th");
+    assert!(
+        dated.contains("temporal-day-suffix | temporal-exact"),
+        "{dated}"
+    );
+}
+
+#[test]
+fn a_sound_read_runs_despite_low_confidence() {
+    let events = |when: &str| select_where("*", "events", &format!("during('{when}')"));
+    let door = Round5Door::new();
+    let model = ScriptedModel::low_margin(events("tomorrow"), 0.3, Some(events("today")));
+    let mut state = SessionState::default();
+    let ran = run_on(&door, &model, &mut state, "anything on the calendar");
+    assert_eq!(ran.status, "low_margin_read");
+    assert_eq!(text_filter(&ran.queries[0], "start"), "2026-12-18");
+    let chip = ran
+        .chips
+        .iter()
+        .find(|c| c.id == "alt_read")
+        .expect("the other reading is offered")
+        .clone();
+    door.queries.lock().unwrap().clear();
+    let tapped =
+        TurnEngine::compiled().handle_chip_tap(&chip, &door, &mut state, "UTC", &mut |_| {});
+    assert!(matches!(tapped, TurnOutcome::Answered { .. }), "{tapped:?}");
+    assert_eq!(
+        text_filter(&door.queries.lock().unwrap()[0], "start"),
+        "2026-12-17"
+    );
+
+    let grounded = run_on(
+        &Round5Door::new(),
+        &ScriptedModel::low_margin(select_where("*", "transactions", "amount > 250"), 0.3, None),
+        &mut SessionState::default(),
+        "anything above 250",
+    );
+    assert_eq!(text_filter(&grounded.queries[0], "amount_after"), "250");
+
+    let door = Round5Door::new();
+    let mut state = SessionState::default();
+    let unsure = run_on(
+        &door,
+        &model,
+        &mut state,
+        "who headlined the festival in 1994",
+    );
+    assert!(unsure.queries.is_empty(), "{}", unsure.text);
+    assert_eq!(unsure.status, "low_margin_read");
+    assert_eq!(unsure.chips.len(), 2, "{:?}", unsure.chips);
+    let tapped = TurnEngine::compiled().handle_chip_tap(
+        &unsure.chips[1],
+        &door,
+        &mut state,
+        "UTC",
+        &mut |_| {},
+    );
+    assert!(matches!(tapped, TurnOutcome::Answered { .. }), "{tapped:?}");
+}
+
+#[test]
+fn the_locker_wall_is_reached_only_by_the_request_check() {
+    let turn = run_stmt("what's my netflix password", "CHAT()".to_owned());
+    assert_eq!(turn.status, "locker_boundary");
+    assert!(turn.chips.iter().any(|c| c.id == "open_locker_wall"));
+    assert!(!grammar_for("what's on the locker").contains("locker.wall"));
+}
+
+#[test]
+fn a_locker_guide_the_text_does_not_ground_is_answered_as_chat() {
+    for (guide, prompt) in [
+        ("locker.create", "what's the tallest mountain in Kenya"),
+        ("locker.export", "which language do they speak in Brazil"),
+        ("locker.create", "who keeps pineapples in a keyboard"),
+    ] {
+        let turn = run_stmt(prompt, format!("OPEN(\"{guide}\")"));
+        assert_eq!(turn.status, "open_ungrounded", "{prompt}: {}", turn.text);
+        assert_eq!(turn.text, "I don't have internet access.", "{prompt}");
+        assert!(turn.chips.is_empty(), "{prompt}");
+    }
+    for (guide, prompt) in [
+        ("locker.create", "hang on to the alarm code for me"),
+        ("locker.create", "keep my driving licence somewhere safe"),
+        ("locker.export", "take everything out of my vault"),
+        ("locker.create", "remember the garage keys combination"),
+    ] {
+        let turn = run_stmt(prompt, format!("OPEN(\"{guide}\")"));
+        assert_ne!(turn.status, "open_ungrounded", "{prompt}");
+        assert!(!turn.chips.is_empty(), "{prompt}: {}", turn.text);
+    }
+
+    let mut state = SessionState::default();
+    let photographed = TurnEngine::compiled()
+        .run_turn(
+            &ScriptedModel::stmt("OPEN(\"locker.create\")"),
+            &Round5Door::new(),
+            &mut state,
+            "hold on to this",
+            &["MEMBER 88213".to_owned()],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(photographed, TurnOutcome::Answered { guide: Some(_), .. }),
+        "{photographed:?}"
+    );
 }

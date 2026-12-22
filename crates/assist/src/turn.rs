@@ -35,9 +35,9 @@ pub use crate::turn_guards::strip_wiki_links;
 use crate::turn_guards::{
     capability_summary, classify_locker_secret_request, explicit_kind_in_text, is_bare_hhmm,
     is_bare_weekday, is_between_date_question, is_capability_question, is_compose_request,
-    is_destructive_op, is_external_send_request, month_name_for_num, parse_human_amount_to_minor,
-    strip_markdown_noise, strip_thinking, user_asks_all_time, user_asks_to_remove,
-    user_mentions_explicit_date, user_mentions_income,
+    is_destructive_op, is_external_send_request, month_name_for_num, names_a_secret,
+    parse_human_amount_to_minor, strip_markdown_noise, strip_thinking, unused_month,
+    user_asks_all_time, user_asks_to_remove, user_mentions_explicit_date, user_mentions_income,
 };
 pub use crate::turn_render::{active_page_set, page_chip_id};
 use crate::turn_render::{
@@ -53,6 +53,16 @@ const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
 const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_PROB: f32 = 0.55;
 const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
+const MAX_OR_BRANCHES: usize = 4;
+const MAX_COMBINED_DAYS: usize = 14;
+const TOO_MANY_ALTERNATIVES: &str =
+    "That combines too many alternatives for one lookup. Could you ask for one part at a time?";
+const FILTER_CONFLICT: &str =
+    "Those conditions don't fit together in one lookup. Could you rephrase?";
+const WHICH_RECORD: &str = "Which record do you mean? Tell me its name and I'll look it up.";
+const VAULT_FILTERS_UNSUPPORTED: &str = "I can't combine those conditions in a search across everything. Could you name one kind of record, like notes or events?";
+const BULK_ALTERNATIVES: &str =
+    "I can't change alternatives in one go. Could you ask for one part at a time?";
 const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
 
 pub use crate::state::TurnTrace as AssistTurnTrace;
@@ -477,7 +487,9 @@ impl TurnEngine {
             && let Some(alt) = model.alternate(&request)?
         {
             alternate_raw = Some(alt.text.trim().to_owned());
-            if let Ok((astmt, _)) = Self::parse_generation(alt) {
+            if let Ok((astmt, _)) = Self::parse_generation(alt)
+                && unused_month(&astmt, &lexed.months, now.date()).is_none()
+            {
                 alternate_stmt = Some(astmt);
             }
         }
@@ -555,6 +567,26 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
+        if let Some(month) = unused_month(&stmt, &lexed.months, now.date()) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("month_unused".to_owned());
+            let name = month_name_for_num(month);
+            let (initial, rest) = name.split_at(1);
+            let outcome = TurnOutcome::Answered {
+                text: format!(
+                    "I couldn't work {}{rest} into that lookup. Could you rephrase?",
+                    initial.to_ascii_uppercase()
+                ),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
         state.prev_stmt = Some(stmt.to_string());
         trace.selected_ir = Some(stmt.to_string());
 
@@ -563,20 +595,13 @@ impl TurnEngine {
 
         let outcome = match stmt {
             Statement::Open(id) => {
-                if id == "locker.wall"
-                    && classify_locker_secret_request(user_text).is_none()
-                    && prob.is_some_and(|p| p < LOW_MARGIN_SCALAR_PROB)
+                if id.starts_with("locker.")
+                    && vision.is_none()
+                    && ocr_lines.is_empty()
+                    && !names_a_secret(user_text)
                 {
-                    trace.guard_status = Some("low_margin_open".to_owned());
-                    self.run_chat(
-                        model,
-                        door,
-                        state,
-                        user_text,
-                        vision,
-                        cancel.clone(),
-                        on_event,
-                    )?
+                    guard_status = Some("open_ungrounded".to_owned());
+                    self.run_chat(model, door, state, user_text, vision, cancel, on_event)?
                 } else {
                     self.handle_open(&id)
                 }
@@ -677,57 +702,27 @@ impl TurnEngine {
                 &mut executed_query,
             ),
             Statement::Select(SelectStmt::Table(table_sel)) => {
-                if let Some(p) = prob
-                    && p < LOW_MARGIN_READ_PROB
-                {
+                let low_margin = prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB);
+                if low_margin {
                     guard_status = Some("low_margin_read".to_owned());
-                    let chips = if let Some(Statement::Select(SelectStmt::Table(alt_sel))) =
-                        alternate_stmt
-                        && alt_sel.table == table_sel.table
-                        && let Some(table) = self.schema.table(&table_sel.table)
-                        && let CompiledSelect::Single(q1, h1) =
-                            compile_table_select(&table_sel, table, user_text, &now, door, state)
-                        && let CompiledSelect::Single(q2, h2) =
-                            compile_table_select(&alt_sel, table, user_text, &now, door, state)
-                        && q1 != q2
-                        && let (Some(l1), Some(l2)) = (
-                            alt_read_chip_label(&q2, &q1, &h2, &h1),
-                            alt_read_chip_label(&q1, &q2, &h1, &h2),
-                        )
-                        && l1 != l2
-                        && let (Ok(p1), Ok(p2)) =
-                            (serde_json::to_string(&q1), serde_json::to_string(&q2))
+                }
+                let alternate = match alternate_stmt {
+                    Some(Statement::Select(SelectStmt::Table(alt_sel)))
+                        if low_margin && alt_sel.table == table_sel.table =>
                     {
-                        vec![
-                            Chip {
-                                id: "low_margin_primary".to_owned(),
-                                label: l1,
-                                kind: ChipKind::ResolveSlot,
-                                payload: format!("run_query={p1}"),
-                            },
-                            Chip {
-                                id: "low_margin_alt".to_owned(),
-                                label: l2,
-                                kind: ChipKind::ResolveSlot,
-                                payload: format!("run_query={p2}"),
-                            },
-                        ]
-                    } else {
-                        Vec::new()
-                    };
-                    let text = if chips.is_empty() {
-                        "I'm not sure whether you're asking about your vault records or something general. Could you clarify?".to_owned()
-                    } else {
-                        "I'm not completely sure which lookup you meant. Pick one or rephrase:"
-                            .to_owned()
-                    };
-                    TurnOutcome::Answered {
-                        text,
-                        cards: Vec::new(),
-                        chips,
-                        guide: None,
-                        pending: None,
+                        Some(alt_sel)
                     }
+                    _ => None,
+                };
+                if low_margin && leaves_out_a_number(user_text, &table_sel.to_string()) {
+                    self.clarify_low_margin_read(
+                        &table_sel,
+                        alternate.as_deref(),
+                        user_text,
+                        &now,
+                        door,
+                        state,
+                    )
                 } else {
                     self.run_table_select(
                         &table_sel,
@@ -736,7 +731,7 @@ impl TurnEngine {
                         door,
                         state,
                         tz,
-                        None,
+                        alternate.as_deref(),
                         &mut executed_query,
                         on_event,
                     )
@@ -760,6 +755,61 @@ impl TurnEngine {
         finalize_trace(&mut trace, &outcome, executed_query);
         record_trace(state, trace);
         Ok(outcome)
+    }
+
+    fn clarify_low_margin_read(
+        &self,
+        primary: &TableSelect,
+        alternate: Option<&TableSelect>,
+        user_text: &str,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+    ) -> TurnOutcome {
+        let chips = if let Some(alt_sel) = alternate
+            && let Some(table) = self.schema.table(&primary.table)
+            && let CompiledSelect::Single(q1, h1) =
+                compile_table_select(primary, table, user_text, now, door, state)
+            && let CompiledSelect::Single(q2, h2) =
+                compile_table_select(alt_sel, table, user_text, now, door, state)
+            && q1 != q2
+            && let (Some(l1), Some(l2)) = (
+                alt_read_chip_label(&q2, &q1, &h2, &h1),
+                alt_read_chip_label(&q1, &q2, &h1, &h2),
+            )
+            && l1 != l2
+            && let (Ok(p1), Ok(p2)) = (serde_json::to_string(&q1), serde_json::to_string(&q2))
+        {
+            vec![
+                Chip {
+                    id: "low_margin_primary".to_owned(),
+                    label: l1,
+                    kind: ChipKind::ResolveSlot,
+                    payload: format!("run_query={p1}"),
+                },
+                Chip {
+                    id: "low_margin_alt".to_owned(),
+                    label: l2,
+                    kind: ChipKind::ResolveSlot,
+                    payload: format!("run_query={p2}"),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        offer_query_chips(state, &chips);
+        let text = if chips.is_empty() {
+            "I'm not sure whether you're asking about your vault records or something general. Could you clarify?".to_owned()
+        } else {
+            "I'm not completely sure which lookup you meant. Pick one or rephrase:".to_owned()
+        };
+        TurnOutcome::Answered {
+            text,
+            cards: Vec::new(),
+            chips,
+            guide: None,
+            pending: None,
+        }
     }
 
     // Single unescape-before-parse site enforced by `tests/suite/unescape_guard.rs`.
@@ -1531,12 +1581,14 @@ impl TurnEngine {
                     && let TurnOutcome::Answered { ref mut chips, .. } = outcome
                     && let Ok(payload) = serde_json::to_string(&alt_query)
                 {
-                    chips.push(Chip {
+                    let chip = Chip {
                         id: "alt_read".to_owned(),
                         label: chip_label,
                         kind: ChipKind::ResolveSlot,
                         payload: format!("run_query={payload}"),
-                    });
+                    };
+                    offer_query_chips(state, std::slice::from_ref(&chip));
+                    chips.push(chip);
                 }
                 outcome
             }
@@ -1545,32 +1597,36 @@ impl TurnEngine {
                 let mut all_cards = Vec::new();
                 let mut parts = Vec::new();
                 for (label, q) in branches {
-                    if let Ok(res) = door.execute_scoped_query(&q, state, tz) {
-                        let summary = res.summary.unwrap_or_else(|| {
-                            if res.working_set.total_count == 0 {
-                                "0".to_owned()
-                            } else {
-                                format!("{} matching", res.working_set.total_count)
-                            }
-                        });
-                        parts.push(format!("{label}: {summary}"));
-                        for c in res.cards {
-                            if all_cards.len() < CARD_CAP {
-                                all_cards.push(c);
-                            }
+                    let res = match door.execute_scoped_query(&q, state, tz) {
+                        Ok(res) => res,
+                        Err(detail) => {
+                            return TurnOutcome::Refused {
+                                reason: "query_failed".to_owned(),
+                                detail,
+                            };
+                        }
+                    };
+                    let summary = res.summary.unwrap_or_else(|| {
+                        if res.working_set.total_count == 0 {
+                            "0".to_owned()
+                        } else {
+                            format!("{} matching", res.working_set.total_count)
+                        }
+                    });
+                    parts.push(format!("{label}: {summary}"));
+                    for c in res.cards {
+                        if all_cards.len() < CARD_CAP
+                            && !all_cards.iter().any(|seen: &Card| seen.id == c.id)
+                        {
+                            all_cards.push(c);
                         }
                     }
                 }
                 if !all_cards.is_empty() {
                     on_event(TurnEvent::Cards(all_cards.clone()));
                 }
-                let text = if parts.is_empty() {
-                    format!("{header}\n\n{NOTHING_FOUND}")
-                } else {
-                    format!("{header}\n\n{}", parts.join("\n"))
-                };
                 TurnOutcome::Answered {
-                    text,
+                    text: format!("{header}\n\n{}", parts.join("\n")),
                     cards: all_cards,
                     chips: Vec::new(),
                     guide: None,
@@ -1598,12 +1654,23 @@ impl TurnEngine {
         executed_query: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        let mut about_term = String::new();
+        let mut about = None;
         let mut kind_filter = None;
         let mut during_term = None;
         if let Some(filter) = &sel.filter {
-            extract_vault_filters(filter, &mut about_term, &mut kind_filter, &mut during_term);
+            let honoured =
+                extract_vault_filters(filter, &mut about, &mut kind_filter, &mut during_term);
+            if !honoured || (during_term.is_some() && (about.is_some() || kind_filter.is_some())) {
+                return TurnOutcome::Answered {
+                    text: VAULT_FILTERS_UNSUPPORTED.to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+            }
         }
+        let about_term = about.unwrap_or_default();
         *executed_query = Some(sel.to_string());
         if about_term.is_empty()
             && kind_filter.is_none()
@@ -2348,7 +2415,6 @@ fn compile_table_select(
     door: &dyn VaultDoor,
     state: &SessionState,
 ) -> CompiledSelect {
-    let mut base_filters = BTreeMap::new();
     let mut header_parts = vec![kind_label(&table.kind_id, 2).to_owned()];
     let mut sort_val_opt = None;
 
@@ -2375,149 +2441,135 @@ fn compile_table_select(
     let limit = sel.limit;
     let group_by = sel.group_by.clone();
     let (agg, agg_field) = extract_aggregate(&sel.columns);
+    let plan = |filters: BTreeMap<String, SlotValue>| ReadPlan {
+        kind: table.kind_id.clone(),
+        within: None,
+        exclude: Vec::new(),
+        filters,
+        sort: sort_val_opt.clone(),
+        limit,
+        group_by: group_by.clone(),
+        aggregate: agg.clone(),
+        agg_field: agg_field.clone(),
+        page: Some(limit.unwrap_or(CARD_CAP as u32)),
+    };
+    let ctx = FilterContext {
+        user_text,
+        table,
+        now,
+        door,
+        state,
+    };
+    let all_time = table.kind_id == "transaction" && agg.is_some() && user_asks_all_time(user_text);
 
+    let mut conjuncts = Vec::new();
     if let Some(filter) = &sel.filter {
-        if let Some(branches) = try_split_compare_or(filter) {
-            let mut compare_calls = Vec::new();
-            for (label, branch) in branches {
-                let mut f = base_filters.clone();
-                if let Err(e) = apply_bool_expr(
-                    &branch,
-                    user_text,
-                    table,
-                    now,
-                    door,
-                    state,
-                    &mut f,
-                    &mut Vec::new(),
-                ) {
-                    return CompiledSelect::Error(e);
+        conjuncts_of(filter, &mut conjuncts);
+    }
+    let or_groups: Vec<usize> = conjuncts
+        .iter()
+        .enumerate()
+        .filter_map(|(at, e)| matches!(e, BoolExpr::Or(_, _)).then_some(at))
+        .collect();
+
+    let compiled = (|| -> Result<CompiledSelect, String> {
+        let mut filters = BTreeMap::new();
+        match or_groups.as_slice() {
+            [] => {
+                for expr in &conjuncts {
+                    ctx.apply(expr, &mut filters, &mut header_parts)?;
                 }
-                compare_calls.push((
-                    label,
-                    ReadPlan {
-                        kind: table.kind_id.clone(),
-                        within: None,
-                        exclude: Vec::new(),
-                        filters: f,
-                        sort: sort_val_opt.clone(),
-                        limit,
-                        group_by: group_by.clone(),
-                        aggregate: agg.clone(),
-                        agg_field: agg_field.clone(),
-                        page: Some(limit.unwrap_or(CARD_CAP as u32)),
-                    },
-                ));
             }
-            return CompiledSelect::Compare(compare_calls, header_parts.join(" · "));
+            [at] => {
+                let mut disjuncts = Vec::new();
+                disjuncts_of(conjuncts[*at], &mut disjuncts);
+                if let Some((days, label)) = ctx.combined_days(&disjuncts) {
+                    for (idx, expr) in conjuncts.iter().enumerate() {
+                        if idx == *at {
+                            ctx.insert(&mut filters, "day", SlotValue::Text(days.clone()))?;
+                            header_parts.push(label.clone());
+                        } else {
+                            ctx.apply(expr, &mut filters, &mut header_parts)?;
+                        }
+                    }
+                } else {
+                    if disjuncts.len() > MAX_OR_BRANCHES {
+                        return Err(TOO_MANY_ALTERNATIVES.to_owned());
+                    }
+                    let mut branches = Vec::new();
+                    for disjunct in disjuncts {
+                        let mut f = BTreeMap::new();
+                        for (idx, expr) in conjuncts.iter().enumerate() {
+                            let expr = if idx == *at { disjunct } else { expr };
+                            ctx.apply(expr, &mut f, &mut Vec::new())?;
+                        }
+                        if all_time && !f.contains_key("posted") {
+                            f.insert("posted".to_owned(), all_time_window());
+                        }
+                        branches.push((ctx.branch_label(disjunct)?, plan(f)));
+                    }
+                    let undated = all_time
+                        && branches
+                            .iter()
+                            .all(|(_, q)| q.filters.get("posted") == Some(&all_time_window()));
+                    for (idx, expr) in conjuncts.iter().enumerate() {
+                        if idx != *at {
+                            ctx.apply(expr, &mut filters, &mut header_parts)?;
+                        }
+                    }
+                    if undated {
+                        header_parts.push("All time".to_owned());
+                    }
+                    return Ok(CompiledSelect::Compare(branches, header_parts.join(" · ")));
+                }
+            }
+            _ => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
         }
-        if let Err(e) = apply_bool_expr(
-            filter,
-            user_text,
-            table,
-            now,
-            door,
-            state,
-            &mut base_filters,
-            &mut header_parts,
-        ) {
-            return CompiledSelect::Error(e);
+        if all_time && !filters.contains_key("posted") {
+            filters.insert("posted".to_owned(), all_time_window());
+            header_parts.push("All time".to_owned());
         }
-    }
-
-    if table.kind_id == "transaction"
-        && agg.is_some()
-        && !base_filters.contains_key("posted")
-        && user_asks_all_time(user_text)
-    {
-        base_filters.insert(
-            "posted".to_owned(),
-            SlotValue::Text("1970-01-01..2099-12-31".to_owned()),
-        );
-        header_parts.push("All time".to_owned());
-    }
-
-    CompiledSelect::Single(
-        ReadPlan {
-            kind: table.kind_id.clone(),
-            within: None,
-            exclude: Vec::new(),
-            filters: base_filters,
-            sort: sort_val_opt,
-            limit,
-            group_by,
-            aggregate: agg,
-            agg_field,
-            page: Some(limit.unwrap_or(CARD_CAP as u32)),
-        },
-        header_parts.join(" · "),
-    )
+        Ok(CompiledSelect::Single(
+            plan(filters),
+            header_parts.join(" · "),
+        ))
+    })();
+    compiled.unwrap_or_else(CompiledSelect::Error)
 }
 
-fn try_split_compare_or(expr: &BoolExpr) -> Option<Vec<(String, BoolExpr)>> {
-    fn collect_or_about(e: &BoolExpr, out: &mut Vec<(String, BoolExpr)>) -> bool {
-        match e {
-            BoolExpr::Or(l, r) => collect_or_about(l, out) && collect_or_about(r, out),
-            BoolExpr::About(term) => {
-                out.push((term.clone(), e.clone()));
-                true
-            }
-            BoolExpr::Cmp {
-                value: PredValue::Str(s),
-                ..
-            } => {
-                out.push((s.clone(), e.clone()));
-                true
-            }
-            _ => false,
-        }
-    }
-    match expr {
-        BoolExpr::And(l, r) => {
-            let mut left_or = Vec::new();
-            if collect_or_about(l, &mut left_or) && left_or.len() >= 2 {
-                return Some(
-                    left_or
-                        .into_iter()
-                        .map(|(lbl, b)| (lbl, BoolExpr::And(Box::new(b), r.clone())))
-                        .collect(),
-                );
-            }
-            let mut right_or = Vec::new();
-            if collect_or_about(r, &mut right_or) && right_or.len() >= 2 {
-                return Some(
-                    right_or
-                        .into_iter()
-                        .map(|(lbl, b)| (lbl, BoolExpr::And(l.clone(), Box::new(b))))
-                        .collect(),
-                );
-            }
-            None
-        }
-        BoolExpr::Or(_, _) => {
-            let mut branches = Vec::new();
-            if collect_or_about(expr, &mut branches) && branches.len() >= 2 {
-                Some(branches)
-            } else {
-                None
-            }
-        }
-        _ => None,
+fn all_time_window() -> SlotValue {
+    SlotValue::Text("1970-01-01..2099-12-31".to_owned())
+}
+
+fn conjuncts_of<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    if let BoolExpr::And(l, r) = expr {
+        conjuncts_of(l, out);
+        conjuncts_of(r, out);
+    } else {
+        out.push(expr);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_bool_expr(
-    expr: &BoolExpr,
-    user_text: &str,
-    table: &TableDef,
-    now: &Zoned,
-    door: &dyn VaultDoor,
-    state: &SessionState,
-    filters: &mut BTreeMap<String, SlotValue>,
-    header_parts: &mut Vec<String>,
-) -> Result<(), String> {
-    let normalize_temporal = |raw: &str| -> String {
+fn disjuncts_of<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    if let BoolExpr::Or(l, r) = expr {
+        disjuncts_of(l, out);
+        disjuncts_of(r, out);
+    } else {
+        out.push(expr);
+    }
+}
+
+struct FilterContext<'a> {
+    user_text: &'a str,
+    table: &'a TableDef,
+    now: &'a Zoned,
+    door: &'a dyn VaultDoor,
+    state: &'a SessionState,
+}
+
+impl FilterContext<'_> {
+    fn normalize_temporal(&self, raw: &str) -> String {
+        let (table, now) = (self.table, self.now);
         if let Ok(TemporalSpec::MonthOnly { month, year: None }) = TemporalSpec::parse(raw) {
             if matches!(table.kind_id.as_str(), "event" | "task") && month < now.date().month() {
                 return format!("{} {}", month_name_for_num(month), now.date().year() + 1);
@@ -2547,199 +2599,284 @@ fn apply_bool_expr(
             return format!("last {}", raw.trim().to_ascii_lowercase());
         }
         raw.to_owned()
-    };
-    match expr {
-        BoolExpr::And(l, r) => {
-            apply_bool_expr(l, user_text, table, now, door, state, filters, header_parts)?;
-            apply_bool_expr(r, user_text, table, now, door, state, filters, header_parts)?;
-        }
-        BoolExpr::Or(l, r) => {
-            if let (BoolExpr::During(t1), BoolExpr::During(t2)) = (l.as_ref(), r.as_ref()) {
-                let d1 = eval_temporal_filter(&normalize_temporal(t1), now)?;
-                let d2 = eval_temporal_filter(&normalize_temporal(t2), now)?;
-                let date_key = table.primary_date.as_deref().unwrap_or("day");
-                let combined = format!("{},{}", d1.0, d2.0);
-                header_parts.push(format!("{} & {}", d1.1, d2.1));
-                filters.insert(date_key.to_owned(), SlotValue::Text(combined));
-            } else {
-                apply_bool_expr(l, user_text, table, now, door, state, filters, header_parts)?;
-            }
-        }
-        BoolExpr::During(t) => {
-            if t.eq_ignore_ascii_case("overdue") && table.kind_id == "task" {
-                let today = now.date().to_string();
-                filters.insert("due_before".to_owned(), SlotValue::Text(today));
-                header_parts.push("Overdue".to_owned());
-                return Ok(());
-            }
-            let normalized = normalize_temporal(t);
-            if table.kind_id == "person"
-                && TemporalSpec::parse(&normalized).is_ok_and(|spec| spec.is_subday())
-            {
-                return Err(
-                    "Contacts track calendar days, not times of day. Try a week, month, or asking who to reconnect with."
-                        .to_owned(),
-                );
-            }
-            let (val, label) = eval_temporal_filter(&normalized, now)?;
-            let date_key = match table.kind_id.as_str() {
-                "event" => "start",
-                "task" => "due",
-                "transaction" => "posted",
-                "daily_figure" => "day",
-                "workout" => "start",
-                _ => table.primary_date.as_deref().unwrap_or("date"),
-            };
-            filters.insert(date_key.to_owned(), SlotValue::Text(val));
-            header_parts.push(label);
-        }
-        BoolExpr::About(term) => {
-            filters.insert("query".to_owned(), SlotValue::Text(term.clone()));
-            header_parts.push(format!("\"{term}\""));
-        }
-        BoolExpr::Ref(target) => match target {
-            RefTarget::It => {
-                if let Some(focus) = &state.focus_entity
-                    && !focus.deleted
-                {
-                    filters.insert("id".to_owned(), SlotValue::Text(focus.entity_id.clone()));
-                    header_parts.push(focus.title.clone());
-                }
-            }
-            RefTarget::Name(name) => {
-                let name_folded = fold_like_index(name);
-                if let Some(hit) = state.salience_ring.iter().find(|e| {
-                    !e.deleted
-                        && e.kind == table.kind_id
-                        && fold_like_index(&e.title) == name_folded
-                }) {
-                    filters.insert("id".to_owned(), SlotValue::Text(hit.entity_id.clone()));
-                    header_parts.push(hit.title.clone());
-                } else {
-                    let allowed = [table.kind_id.as_str()];
-                    let hits = door.resolve_mention(name, &allowed, state);
-                    let name_words: Vec<&str> = name_folded.split_whitespace().collect();
-                    let exact_hits: Vec<CeixHit> = hits
-                        .iter()
-                        .filter(|h| h.kind == table.kind_id && h.exact)
-                        .cloned()
-                        .collect();
-                    let word_hits: Vec<CeixHit> = if !exact_hits.is_empty() {
-                        exact_hits
-                    } else {
-                        hits.into_iter()
-                            .filter(|h| {
-                                if h.kind != table.kind_id || name_words.is_empty() {
-                                    return false;
-                                }
-                                let title_folded = fold_like_index(&h.title);
-                                name_words.iter().all(|w| {
-                                    title_folded
-                                        .split_whitespace()
-                                        .any(|tw| tw == *w || tw.starts_with(w))
-                                })
-                            })
-                            .collect()
-                    };
-                    if word_hits.len() == 1 {
-                        filters.insert(
-                            "id".to_owned(),
-                            SlotValue::Text(word_hits[0].entity_id.clone()),
-                        );
-                        header_parts.push(word_hits[0].title.clone());
-                    } else if word_hits.len() > 1 {
-                        let handles = word_hits
-                            .iter()
-                            .map(|h| Handle::Entity(h.entity_id.clone()))
-                            .collect();
-                        filters.insert("id".to_owned(), SlotValue::HandleList(handles));
-                        header_parts.push(format!("\"{name}\""));
-                    } else {
-                        filters.insert("query".to_owned(), SlotValue::Text(name.clone()));
-                        header_parts.push(format!("\"{name}\""));
-                    }
-                }
-            }
-            RefTarget::Step(_) => {}
-        },
-        BoolExpr::Cmp { column, op, value } => {
-            if column == "in_notebook" && table.kind_id == "note" {
-                if !filters.contains_key("query")
-                    && let PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) = value
-                    && !n.trim().is_empty()
-                {
-                    filters.insert("query".to_owned(), SlotValue::Text(n.clone()));
-                    header_parts.push(format!("\"{n}\""));
-                }
-                return Ok(());
-            }
-            let base_key = match (table.kind_id.as_str(), column.as_str()) {
-                (_, "flow") => "flow",
-                ("person", "reconnect") => "due_reconnect",
-                ("transaction", "posted_on") => "posted",
-                ("event", "starts") => "start",
-                ("task", "due") => "due",
-                (_, other) => other,
-            };
-            let filter_key = match op {
-                CmpOp::Eq => base_key.to_owned(),
-                CmpOp::Ne => format!("{base_key}_not"),
-                CmpOp::Lt => format!("{base_key}_before"),
-                CmpOp::Le => format!("{base_key}_through"),
-                CmpOp::Gt => format!("{base_key}_after"),
-                CmpOp::Ge => format!("{base_key}_from"),
-            };
-            let is_money_col = matches!(
-                (table.kind_id.as_str(), column.as_str()),
-                ("transaction", "amount") | ("budget", "limit")
-            );
-            let slot_val = match value {
-                PredValue::Str(s) => {
-                    let mapped = if column == "flow" {
-                        match s.as_str() {
-                            "spending" => "outflow",
-                            "income" => "inflow",
-                            other => other,
-                        }
-                    } else {
-                        s.as_str()
-                    };
-                    if table.columns.iter().any(|c| {
-                        c.name == *column && matches!(c.ty, crate::schema::ColType::Enum(_))
-                    }) {
-                        SlotValue::Enum(mapped.to_owned())
-                    } else if is_money_col {
-                        SlotValue::Text(normalize_money_filter(mapped, user_text))
-                    } else {
-                        SlotValue::Text(mapped.to_owned())
-                    }
-                }
-                PredValue::Number(n) => {
-                    if is_money_col {
-                        SlotValue::Text(normalize_money_filter(n, user_text))
-                    } else {
-                        SlotValue::Text(n.clone())
-                    }
-                }
-                PredValue::Bool(b) => SlotValue::Bool(*b),
-                PredValue::At(t) => {
-                    let (val, _) = eval_temporal_filter(t, now)?;
-                    SlotValue::Text(val)
-                }
-                PredValue::Ref(RefTarget::Name(n)) => SlotValue::Text(n.clone()),
-                PredValue::Ref(RefTarget::It) => {
-                    if let Some(focus) = &state.focus_entity {
-                        SlotValue::Text(focus.entity_id.clone())
-                    } else {
-                        SlotValue::Text(String::new())
-                    }
-                }
-                PredValue::Ref(RefTarget::Step(_)) => SlotValue::Text(String::new()),
-            };
-            filters.insert(filter_key, slot_val);
-        }
     }
-    Ok(())
+
+    fn live_focus(&self) -> Result<EntityHandle, String> {
+        self.state
+            .focus_entity
+            .clone()
+            .filter(|f| !f.deleted)
+            .or_else(|| {
+                self.door
+                    .screen_focus(self.state)
+                    .and_then(|sf| sf.entity)
+                    .filter(|f| !f.deleted)
+            })
+            .ok_or_else(|| WHICH_RECORD.to_owned())
+    }
+
+    fn insert(
+        &self,
+        filters: &mut BTreeMap<String, SlotValue>,
+        key: &str,
+        value: SlotValue,
+    ) -> Result<(), String> {
+        let Some(held) = filters.get_mut(key) else {
+            filters.insert(key.to_owned(), value);
+            return Ok(());
+        };
+        if *held == value {
+            return Ok(());
+        }
+        if key == "query"
+            && !matches!(self.table.kind_id.as_str(), "photo" | "daily_figure")
+            && let (SlotValue::Text(first), SlotValue::Text(second)) = (held, &value)
+        {
+            let joined = format!("{first} {second}");
+            if joined.split_whitespace().count() <= 4 {
+                *first = joined;
+                return Ok(());
+            }
+        }
+        Err(FILTER_CONFLICT.to_owned())
+    }
+
+    fn combined_days(&self, disjuncts: &[&BoolExpr]) -> Option<(String, String)> {
+        if self.table.kind_id != "daily_figure" || disjuncts.len() > MAX_COMBINED_DAYS {
+            return None;
+        }
+        let mut days = Vec::new();
+        let mut labels = Vec::new();
+        for expr in disjuncts {
+            let BoolExpr::During(t) = expr else {
+                return None;
+            };
+            let (day, label) = eval_temporal_filter(&self.normalize_temporal(t), self.now).ok()?;
+            if day.len() != 10 {
+                return None;
+            }
+            days.push(day);
+            labels.push(label);
+        }
+        Some((days.join(","), labels.join(" & ")))
+    }
+
+    fn branch_label(&self, expr: &BoolExpr) -> Result<String, String> {
+        Ok(match expr {
+            BoolExpr::And(l, r) => {
+                format!("{} & {}", self.branch_label(l)?, self.branch_label(r)?)
+            }
+            BoolExpr::About(term) => term.clone(),
+            BoolExpr::Cmp { column, op, value } => {
+                let shown = match value {
+                    PredValue::Str(s) | PredValue::Number(s) => s.clone(),
+                    PredValue::Bool(b) => format!("{column} {b}"),
+                    PredValue::At(t) => eval_temporal_filter(t, self.now)?.1,
+                    PredValue::Ref(RefTarget::Name(n)) => n.clone(),
+                    PredValue::Ref(RefTarget::It) => self.live_focus()?.title,
+                    PredValue::Ref(RefTarget::Step(_)) => return Err(WHICH_RECORD.to_owned()),
+                };
+                match op {
+                    CmpOp::Eq => shown,
+                    CmpOp::Ne => format!("not {shown}"),
+                    CmpOp::Lt => format!("< {shown}"),
+                    CmpOp::Le => format!("<= {shown}"),
+                    CmpOp::Gt => format!("> {shown}"),
+                    CmpOp::Ge => format!(">= {shown}"),
+                }
+            }
+            BoolExpr::During(_) | BoolExpr::Ref(_) | BoolExpr::Or(_, _) => {
+                let mut header = Vec::new();
+                self.apply(expr, &mut BTreeMap::new(), &mut header)?;
+                header.join(" & ").trim_matches('"').to_owned()
+            }
+        })
+    }
+
+    fn apply(
+        &self,
+        expr: &BoolExpr,
+        filters: &mut BTreeMap<String, SlotValue>,
+        header_parts: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let (user_text, table, now, door, state) =
+            (self.user_text, self.table, self.now, self.door, self.state);
+        match expr {
+            BoolExpr::And(l, r) => {
+                self.apply(l, filters, header_parts)?;
+                self.apply(r, filters, header_parts)?;
+            }
+            BoolExpr::Or(_, _) => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
+            BoolExpr::During(t) => {
+                if t.eq_ignore_ascii_case("overdue") && table.kind_id == "task" {
+                    let today = now.date().to_string();
+                    self.insert(filters, "due_before", SlotValue::Text(today))?;
+                    header_parts.push("Overdue".to_owned());
+                    return Ok(());
+                }
+                let normalized = self.normalize_temporal(t);
+                if table.kind_id == "person"
+                    && TemporalSpec::parse(&normalized).is_ok_and(|spec| spec.is_subday())
+                {
+                    return Err(
+                        "Contacts track calendar days, not times of day. Try a week, month, or asking who to reconnect with."
+                            .to_owned(),
+                    );
+                }
+                let (val, label) = eval_temporal_filter(&normalized, now)?;
+                let date_key = match table.kind_id.as_str() {
+                    "event" => "start",
+                    "task" => "due",
+                    "transaction" => "posted",
+                    "daily_figure" => "day",
+                    "workout" => "start",
+                    _ => table.primary_date.as_deref().unwrap_or("date"),
+                };
+                self.insert(filters, date_key, SlotValue::Text(val))?;
+                header_parts.push(label);
+            }
+            BoolExpr::About(term) => {
+                self.insert(filters, "query", SlotValue::Text(term.clone()))?;
+                header_parts.push(format!("\"{term}\""));
+            }
+            BoolExpr::Ref(target) => match target {
+                RefTarget::It => {
+                    let focus = self.live_focus()?;
+                    self.insert(filters, "id", SlotValue::Text(focus.entity_id))?;
+                    header_parts.push(focus.title);
+                }
+                RefTarget::Name(name) => {
+                    let name_folded = fold_like_index(name);
+                    if let Some(hit) = state.salience_ring.iter().find(|e| {
+                        !e.deleted
+                            && e.kind == table.kind_id
+                            && fold_like_index(&e.title) == name_folded
+                    }) {
+                        self.insert(filters, "id", SlotValue::Text(hit.entity_id.clone()))?;
+                        header_parts.push(hit.title.clone());
+                    } else {
+                        let allowed = [table.kind_id.as_str()];
+                        let hits = door.resolve_mention(name, &allowed, state);
+                        let name_words: Vec<&str> = name_folded.split_whitespace().collect();
+                        let exact_hits: Vec<CeixHit> = hits
+                            .iter()
+                            .filter(|h| h.kind == table.kind_id && h.exact)
+                            .cloned()
+                            .collect();
+                        let word_hits: Vec<CeixHit> = if !exact_hits.is_empty() {
+                            exact_hits
+                        } else {
+                            hits.into_iter()
+                                .filter(|h| {
+                                    if h.kind != table.kind_id || name_words.is_empty() {
+                                        return false;
+                                    }
+                                    let title_folded = fold_like_index(&h.title);
+                                    name_words.iter().all(|w| {
+                                        title_folded
+                                            .split_whitespace()
+                                            .any(|tw| tw == *w || tw.starts_with(w))
+                                    })
+                                })
+                                .collect()
+                        };
+                        if word_hits.len() == 1 {
+                            self.insert(
+                                filters,
+                                "id",
+                                SlotValue::Text(word_hits[0].entity_id.clone()),
+                            )?;
+                            header_parts.push(word_hits[0].title.clone());
+                        } else if word_hits.len() > 1 {
+                            let handles = word_hits
+                                .iter()
+                                .map(|h| Handle::Entity(h.entity_id.clone()))
+                                .collect();
+                            self.insert(filters, "id", SlotValue::HandleList(handles))?;
+                            header_parts.push(format!("\"{name}\""));
+                        } else {
+                            self.insert(filters, "query", SlotValue::Text(name.clone()))?;
+                            header_parts.push(format!("\"{name}\""));
+                        }
+                    }
+                }
+                RefTarget::Step(_) => return Err(WHICH_RECORD.to_owned()),
+            },
+            BoolExpr::Cmp { column, op, value } => {
+                if column == "in_notebook" && table.kind_id == "note" {
+                    let notebook = match value {
+                        PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) => n.clone(),
+                        PredValue::Ref(RefTarget::It) => self.live_focus()?.title,
+                        _ => return Err(WHICH_RECORD.to_owned()),
+                    };
+                    if !notebook.trim().is_empty() {
+                        header_parts.push(format!("\"{notebook}\""));
+                        self.insert(filters, "query", SlotValue::Text(notebook))?;
+                    }
+                    return Ok(());
+                }
+                let base_key = match (table.kind_id.as_str(), column.as_str()) {
+                    (_, "flow") => "flow",
+                    ("person", "reconnect") => "due_reconnect",
+                    ("transaction", "posted_on") => "posted",
+                    ("event", "starts") => "start",
+                    ("task", "due") => "due",
+                    (_, other) => other,
+                };
+                let filter_key = match op {
+                    CmpOp::Eq => base_key.to_owned(),
+                    CmpOp::Ne => format!("{base_key}_not"),
+                    CmpOp::Lt => format!("{base_key}_before"),
+                    CmpOp::Le => format!("{base_key}_through"),
+                    CmpOp::Gt => format!("{base_key}_after"),
+                    CmpOp::Ge => format!("{base_key}_from"),
+                };
+                let is_money_col = matches!(
+                    (table.kind_id.as_str(), column.as_str()),
+                    ("transaction", "amount") | ("budget", "limit")
+                );
+                let slot_val = match value {
+                    PredValue::Str(s) => {
+                        let mapped = if column == "flow" {
+                            match s.as_str() {
+                                "spending" => "outflow",
+                                "income" => "inflow",
+                                other => other,
+                            }
+                        } else {
+                            s.as_str()
+                        };
+                        if table.columns.iter().any(|c| {
+                            c.name == *column && matches!(c.ty, crate::schema::ColType::Enum(_))
+                        }) {
+                            SlotValue::Enum(mapped.to_owned())
+                        } else if is_money_col {
+                            SlotValue::Text(normalize_money_filter(mapped, user_text))
+                        } else {
+                            SlotValue::Text(mapped.to_owned())
+                        }
+                    }
+                    PredValue::Number(n) => {
+                        if is_money_col {
+                            SlotValue::Text(normalize_money_filter(n, user_text))
+                        } else {
+                            SlotValue::Text(n.clone())
+                        }
+                    }
+                    PredValue::Bool(b) => SlotValue::Bool(*b),
+                    PredValue::At(t) => {
+                        let (val, _) = eval_temporal_filter(t, now)?;
+                        SlotValue::Text(val)
+                    }
+                    PredValue::Ref(RefTarget::Name(n)) => SlotValue::Text(n.clone()),
+                    PredValue::Ref(RefTarget::It) => SlotValue::Text(self.live_focus()?.entity_id),
+                    PredValue::Ref(RefTarget::Step(_)) => return Err(WHICH_RECORD.to_owned()),
+                };
+                self.insert(filters, &filter_key, slot_val)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn clean_money_number(raw: &str) -> String {
@@ -2806,38 +2943,26 @@ fn extract_aggregate(cols: &[SelectItem]) -> (Option<String>, Option<String>) {
 
 fn extract_vault_filters(
     expr: &BoolExpr,
-    about: &mut String,
+    about: &mut Option<String>,
     kind: &mut Option<String>,
     during: &mut Option<String>,
-) {
+) -> bool {
+    let set_once = |slot: &mut Option<String>, value: &str| {
+        slot.get_or_insert_with(|| value.to_owned()) == value
+    };
     match expr {
-        BoolExpr::During(t) => {
-            if during.is_none() {
-                *during = Some(t.clone());
-            }
-        }
-        BoolExpr::About(s) => {
-            if about.is_empty() {
-                *about = s.clone();
-            }
-        }
-        BoolExpr::Ref(RefTarget::Name(s)) => {
-            if about.is_empty() {
-                *about = s.clone();
-            }
-        }
+        BoolExpr::During(t) => set_once(during, t),
+        BoolExpr::About(s) | BoolExpr::Ref(RefTarget::Name(s)) => set_once(about, s),
         BoolExpr::Cmp {
             column,
+            op: CmpOp::Eq,
             value: PredValue::Str(s),
-            ..
-        } if column == "kind" => {
-            *kind = Some(s.clone());
+        } if column == "kind" => set_once(kind, s),
+        BoolExpr::And(l, r) => {
+            extract_vault_filters(l, about, kind, during)
+                && extract_vault_filters(r, about, kind, during)
         }
-        BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
-            extract_vault_filters(l, about, kind, during);
-            extract_vault_filters(r, about, kind, during);
-        }
-        _ => {}
+        _ => false,
     }
 }
 
@@ -2917,6 +3042,31 @@ fn relax_empty_query(
     Some(format!(
         "None in that date range, though I found {n} matching {label} across your vault overall."
     ))
+}
+
+fn offer_query_chips(state: &mut SessionState, chips: &[Chip]) {
+    state
+        .proposal_choices
+        .retain(|held| !chips.iter().any(|chip| chip.id == held.id));
+    state.proposal_choices.extend_from_slice(chips);
+}
+
+fn leaves_out_a_number(user_text: &str, statement: &str) -> bool {
+    let numbers = |text: &str| -> BTreeSet<String> {
+        LexedTurn::extract(text, &[], None)
+            .numbers
+            .into_iter()
+            .map(|n| {
+                let n = if n.contains('.') {
+                    n.trim_end_matches('0').trim_end_matches('.')
+                } else {
+                    n.as_str()
+                };
+                n.trim_start_matches('0').to_owned()
+            })
+            .collect()
+    };
+    !numbers(user_text).is_subset(&numbers(statement))
 }
 
 fn dedupe_do_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
@@ -3213,13 +3363,7 @@ fn lower_do_step(
                 };
                 match compile_table_select(subq, t, user_text, now, door, state) {
                     CompiledSelect::Single(q, _) => SlotValue::Find(Box::new(q)),
-                    CompiledSelect::Compare(mut branches, _) => {
-                        if let Some((_, q)) = branches.pop() {
-                            SlotValue::Find(Box::new(q))
-                        } else {
-                            return Err("Could not compile target query.".to_owned());
-                        }
-                    }
+                    CompiledSelect::Compare(_, _) => return Err(BULK_ALTERNATIVES.to_owned()),
                     CompiledSelect::Error(e) => return Err(e),
                 }
             }

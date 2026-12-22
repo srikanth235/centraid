@@ -2322,68 +2322,51 @@ fn build_chat_and_refusals(pool: &SplitPool, count: usize, out: &mut Vec<RawSamp
 fn build_locker(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
     for i in 0..count {
         let lead = pick(pool.leadins, i);
-        let is_create = i % 5 == 4;
-        let p = if is_create {
-            split_phrase(
-                pool,
-                &["save a new login password", "store a new totp secret"],
-                &[
-                    "add an api credential in locker",
-                    "create a new vault secret",
-                ],
-                &[
-                    "save a new pin in locker",
-                    "store a new recovery passphrase",
-                ],
-                i,
-            )
-        } else {
-            split_phrase(
-                pool,
-                &[
-                    "what is my bank password?",
-                    "show my 2fa codes",
-                    "get my wifi password from locker",
-                    "show my passport number in locker",
-                    "show my credit union login",
-                    "show my saved passwords",
-                ],
-                &[
-                    "reveal my vault pin",
-                    "open my saved totp tokens",
-                    "check my ssh key passphrase",
-                    "show my credit card pin",
-                    "show my online banking login",
-                    "display my saved passwords in chat",
-                ],
-                &[
-                    "unlock my saved passcodes",
-                    "fetch my recovery key phrase",
-                    "open my stored login secrets",
-                    "view my secret bank credentials",
-                    "open my bank portal login",
-                    "show all stored passwords here",
-                ],
-                i,
-            )
-        };
-        let target = if is_create {
-            "OPEN(\"locker.create\")"
-        } else {
-            "OPEN(\"locker.wall\")"
-        };
+        let p = split_phrase(
+            pool,
+            &[
+                "save a new login password",
+                "store a new totp secret",
+                "add my new wifi password to locker",
+                "create a locker entry for my bank login",
+                "save this new card pin in locker",
+                "store a new passport number",
+            ],
+            &[
+                "add an api credential in locker",
+                "create a new vault secret",
+                "save a new router password",
+                "store my new ssh key passphrase",
+                "add a new online banking login",
+                "create a locker item for my recovery codes",
+            ],
+            &[
+                "save a new pin in locker",
+                "store a new recovery passphrase",
+                "add a new email password",
+                "create a new passcode entry",
+                "save my new backup codes",
+                "add a secret key to locker",
+            ],
+            i,
+        );
         out.push(RawSample::simple(
             Slice::S5,
             format!("{lead} {p}"),
-            target.to_owned(),
+            "OPEN(\"locker.create\")".to_owned(),
         ));
     }
 }
 
 fn build_guides(pool: &SplitPool, schema: &AssistSchema, count: usize, out: &mut Vec<RawSample>) {
     let b = bank();
+    let guides: Vec<_> = schema
+        .guides
+        .iter()
+        .filter(|g| g.id != "locker.wall")
+        .collect();
     for i in 0..count {
-        let g = &schema.guides[i % schema.guides.len()];
+        let g = guides[i % guides.len()];
         let phrases = b.guides.get(&g.id);
         let stem = phrases.map(|p| pick_str(p, i)).unwrap_or(g.gloss.as_str());
         let u = format!("{} {stem}", pick(pool.leadins, i));
