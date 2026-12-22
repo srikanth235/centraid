@@ -28,6 +28,9 @@ pub struct FakeShell {
     pub restores_after_setup: bool,
     /// A device store that takes no write: every set and delete answers `ok: false`.
     pub refuse_device_writes: bool,
+    /// Device stores set aside, oldest first, as they were.
+    pub set_aside: Vec<BTreeMap<String, String>>,
+    pub refuse_set_aside: bool,
 }
 
 impl Default for FakeShell {
@@ -40,6 +43,8 @@ impl Default for FakeShell {
             synchronizing: true,
             restores_after_setup: true,
             refuse_device_writes: false,
+            set_aside: Vec::new(),
+            refuse_set_aside: false,
         }
     }
 }
@@ -61,6 +66,18 @@ impl FakeShell {
                     return wire::SecretAnswer::default();
                 }
                 let synced_store = op.store == wire::SecretStore::Synced as i32;
+                if matches!(Op::try_from(op.op), Ok(Op::SetAside)) {
+                    let unreadable = self.refuse_listing == Some(wire::SecretStore::Device);
+                    let moved = !(synced_store || unreadable && self.refuse_set_aside);
+                    if moved && unreadable {
+                        self.set_aside.push(std::mem::take(&mut self.device));
+                        self.refuse_listing = None;
+                    }
+                    return wire::SecretAnswer {
+                        ok: moved,
+                        ..Default::default()
+                    };
+                }
                 if synced_store
                     && !self.synced_works
                     && !matches!(Op::try_from(op.op), Ok(Op::List | Op::Get))

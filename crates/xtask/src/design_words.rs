@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 103] = [
+const CONSTANTS: [(&str, &str); 105] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -172,6 +172,8 @@ const CONSTANTS: [(&str, &str); 103] = [
         "VAULT_STORAGE_UNAVAILABLE_LINE",
         "backup::storage_unavailable_line",
     ),
+    ("VAULT_RESTORE_COPY_TITLE", "backup::restore_copy_title"),
+    ("VAULT_RESTORE_COPY_LINE", "backup::restore_copy_line"),
     ("VAULT_DAMAGED_TITLE", "backup::backup_status_damaged"),
     ("VAULT_DAMAGED_LINE", "backup::backup_line_damaged"),
     ("VAULT_DAMAGED_SAFE", "backup::backup_detail_damaged"),

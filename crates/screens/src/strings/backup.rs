@@ -90,6 +90,8 @@ catalog! {
     plain partial_unavailable_line = ("A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.", "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.");
     plain continue_to_vault = ("Continue", "Continue");
     plain storage_unavailable_line = ("Couldn’t open your vault. Unlock your phone and check its storage, then try again.", "Couldn’t open your vault. Unlock your phone and check its storage, then try again.");
+    plain restore_copy_title = ("Restore a separate copy?", "Restore a separate copy?");
+    plain restore_copy_line = ("Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.", "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.");
     plain backup_status_damaged = ("Vault damaged", "Vault damaged");
     plain backup_line_pair_again = ("Your backup device doesn’t know this phone. Pair it again.", "Your backup device doesn’t know this phone. Pair it again.");
     plain backup_line_records = ("Records backed up {when}.", "Records backed up {when}.");

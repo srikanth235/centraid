@@ -16,6 +16,7 @@ import com.google.android.gms.auth.blockstore.RetrieveBytesRequest
 import com.google.android.gms.auth.blockstore.StoreBytesData
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,12 +29,8 @@ import kotlinx.coroutines.tasks.await
  * `SecretBatch` and `SyncedSecretsProbe` effects. The shell keeps bytes; Rust
  * decides what to keep and where (`crates/screens/src/custody/secrets.rs`).
  *
- * * DEVICE: preferences `centraid-secure-store`, every value AES-GCM sealed to
- *   its name under a Keystore key and every name an HMAC under another, so an
- *   enumeration of the file names nothing. Auto Backup and device transfer
- *   exclude it, which is what `ThisDeviceOnly` buys on iOS. **Listing** needs the
- *   plain names, which the HMAC hides: the store therefore keeps one sealed
- *   index of the names it has written ([INDEX]).
+ * * DEVICE: [DeviceSecretStore], which Auto Backup and device transfer exclude,
+ *   which is what `ThisDeviceOnly` buys on iOS.
  * * SYNCED: Block Store, end-to-end encrypted where the device supports it.
  *   It holds at most 16 keys per app (the member's seed, the index of vaults on
  *   their own words, and so fourteen such vaults). A refused set answers
@@ -42,12 +39,8 @@ import kotlinx.coroutines.tasks.await
  *   reads back and answers `ok: false` unless the value is there.
  */
 internal object SecretStores {
-    private const val PREFIX = "centraid.v1."
-    private const val FILE_NAME = "centraid-secure-store"
-    private const val VALUE_KEY_ALIAS = "centraid.v1.secure-store.values"
-    private const val NAME_KEY_ALIAS = "centraid.v1.secure-store.names"
+    private const val GENERATION_FILE = "secure-store-generation"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    private const val INDEX = PREFIX + "\u0000names"
     private val keyLock = Any()
     // Every ShellEffects instance shares the device value/index mutation boundary.
     // Block Store awaits stay outside it; only synchronous local operations enter.
@@ -81,6 +74,9 @@ internal object SecretStores {
             SecretStore.SECRET_STORE_DEVICE -> false
             else -> return SecretAnswer(ok = false)
         }
+        if (op.op == SecretOp.Op.OP_SET_ASIDE) {
+            return SecretAnswer(ok = !synced && effectAttempt { device(context).setAside() }.getOrDefault(false))
+        }
         if (op.op != SecretOp.Op.OP_LIST && op.key.isBlank()) return SecretAnswer(ok = false)
         return when (op.op) {
             SecretOp.Op.OP_GET -> secretReadAnswer {
@@ -102,73 +98,22 @@ internal object SecretStores {
                 SecretAnswer(ok = written.getOrDefault(false))
             }
             SecretOp.Op.OP_LIST -> secretListAnswer {
-                if (synced) syncedList(context, op.key) else deviceList(context, op.key)
+                if (synced) syncedList(context, op.key) else device(context).list(op.key)
             }
             else -> SecretAnswer(ok = false)
         }
     }
 
-    private fun preferences(context: Context) = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
-
-    fun read(context: Context, key: String): String? = deviceMutations.exclusive {
-        val name = PREFIX + key
-        require(name != INDEX)
-        val sealed = preferences(context).getString(nameOf(name), null)
-        if (sealed == null) {
-            check(key !in indexNames(context))
-            null
-        } else {
-            open(name, sealed)
-        }
-    }
-
-    fun write(context: Context, key: String, value: String): Boolean {
-        require(key.isNotBlank() && '\n' !in key && PREFIX + key != INDEX)
-        val name = PREFIX + key
-        return deviceMutations.change(
-            key = key,
-            present = value.isNotEmpty(),
-            readNames = { indexNames(context) },
-            commit = { names ->
-                val edit = preferences(context).edit()
-                if (value.isEmpty()) edit.remove(nameOf(name))
-                else edit.putString(nameOf(name), seal(name, value))
-                edit.putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n"))).commit()
-            },
-        )
-    }
-
-    private fun deviceList(context: Context, prefix: String): List<Pair<String, String>> = deviceMutations.exclusive {
-        indexNames(context).filter { it.startsWith(prefix) }.map { key ->
-            key to checkNotNull(read(context, key))
-        }
-    }
-
-    private fun indexNames(context: Context): Set<String> {
-        val prefs = preferences(context)
-        val stored = prefs.getString(nameOf(INDEX), null)
-        // A lost name key makes the index unreachable even when the sealed values remain.
-        if (stored == null) {
-            check(prefs.all.isEmpty())
-            return emptySet()
-        }
-        val names = open(INDEX, stored).split('\n').filter { it.isNotEmpty() }.toSet()
-        check(names.size + 1 == prefs.all.size)
-        return names
-    }
-
-    /** Every value AES-GCM sealed to its name, every name an HMAC: both keys in the Keystore. */
-    private val sealing = SealedEntries(
-        valueKey = { keystoreKey(VALUE_KEY_ALIAS, KeyProperties.KEY_ALGORITHM_AES) },
-        nameKey = { keystoreKey(NAME_KEY_ALIAS, KeyProperties.KEY_ALGORITHM_HMAC_SHA256) },
+    private fun device(context: Context) = DeviceSecretStore(
+        preferences = { context.getSharedPreferences(it, Context.MODE_PRIVATE) },
+        key = ::keystoreKey,
+        generations = SecretGenerations(File(context.noBackupFilesDir, GENERATION_FILE)),
+        mutations = deviceMutations,
     )
 
-    private fun nameOf(logicalName: String): String = sealing.nameOf(logicalName)
+    fun read(context: Context, key: String): String? = device(context).read(key)
 
-    private fun seal(logicalName: String, value: String): String = sealing.seal(logicalName, value)
-
-    /** THROWS on a value that does not open: a null would read as "no credential". */
-    private fun open(logicalName: String, sealed: String): String = sealing.open(logicalName, sealed)
+    fun write(context: Context, key: String, value: String): Boolean = device(context).write(key, value)
 
     /** The Keystore key under [alias], generated on first use, under a lock so two first reads cannot each generate one. */
     private fun keystoreKey(alias: String, algorithm: String): SecretKey = synchronized(keyLock) {

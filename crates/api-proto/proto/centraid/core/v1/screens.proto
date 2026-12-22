@@ -693,6 +693,7 @@ message EffectResult {
     // ---- vault plumbing (1300-1399, lane H2) ----
     SecretBatched secrets = 1300;
     SyncedSecretsStatus synced_status = 1302;
+    VaultRestoreChosen vault_restore_chosen = 1303;
     // ---- backup (1350-1369, lane H2) ----
     BackgroundStatus background_status = 1350;
     // ---- passes (1370-1399, lane H2) ----

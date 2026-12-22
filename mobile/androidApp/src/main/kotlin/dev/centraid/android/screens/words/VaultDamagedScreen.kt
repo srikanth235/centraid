@@ -8,6 +8,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import centraid.core.v1.Confirm
+import dev.centraid.android.kit.ConfirmSheet
+import dev.centraid.android.kit.KitText
+import dev.centraid.android.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,7 +46,13 @@ import dev.centraid.design.KitWords
 import dev.centraid.android.session.ShellEffects.VaultIssue
 
 @Composable
-internal fun VaultDamagedScreen(issue: VaultIssue = VaultIssue.Damaged, onRestore: () -> Unit) {
+internal fun VaultDamagedScreen(
+    issue: VaultIssue = VaultIssue.Damaged,
+    onRestore: () -> Unit,
+    onRestoreCopy: (() -> Unit)? = null,
+) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val restoreCopy = onRestoreCopy?.takeIf { issue == VaultIssue.Unavailable }
     val (title, line) = when (issue) {
         VaultIssue.Damaged -> KitWords.VAULT_DAMAGED_TITLE to KitWords.VAULT_DAMAGED_LINE
         VaultIssue.MissingKey -> KitWords.VAULT_KEY_MISSING_TITLE to KitWords.VAULT_KEY_MISSING_LINE
@@ -77,6 +95,35 @@ internal fun VaultDamagedScreen(issue: VaultIssue = VaultIssue.Damaged, onRestor
             onPress = onRestore,
             modifier = Modifier.padding(top = 24.dp),
             testTag = "vault-damaged-restore",
+        )
+        if (restoreCopy != null) {
+            Box(
+                Modifier
+                    .padding(top = 8.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { confirming = true }
+                    .padding(horizontal = 28.dp)
+                    .testTag("vault-unavailable-restore"),
+                contentAlignment = Alignment.Center,
+            ) {
+                KitText(KitWords.VAULT_DAMAGED_RESTORE, KitType.Key, Surface.ink)
+            }
+        }
+    }
+    if (confirming && restoreCopy != null) {
+        ConfirmSheet(
+            confirm = Confirm(
+                title = KitWords.VAULT_RESTORE_COPY_TITLE,
+                body = KitWords.VAULT_RESTORE_COPY_LINE,
+                confirm_label = KitWords.VAULT_DAMAGED_RESTORE,
+            ),
+            onConfirm = {
+                confirming = false
+                restoreCopy()
+            },
+            onDismiss = { confirming = false },
+            confirmTag = "vault-restore-confirm",
         )
     }
 }

@@ -79,6 +79,13 @@ final class ScreenStore: ObservableObject {
         vaultIssue = nil
         answer(request, .done(.init()))
     }
+    func restoreSeparateVaultCopy() {
+        guard vaultIssue == .unavailable, let request = pendingVault else { return }
+        pendingVault = nil
+        vaultIssue = nil
+        answer(request, .vaultRestoreChosen(.init()))
+    }
+
     /// Receives routes opened by the core.
     var onOpenRoute: ((Centraid_Core_V1_Route) -> Void)?
     /// Called once Home is on the navigation stack.

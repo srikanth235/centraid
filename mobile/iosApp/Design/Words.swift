@@ -107,6 +107,8 @@ public enum KitWords {
     public static let VAULT_CONTINUE = "Continue"
     public static let VAULT_STORAGE_UNAVAILABLE_TITLE = "Vault unavailable"
     public static let VAULT_STORAGE_UNAVAILABLE_LINE = "Couldn’t open your vault. Unlock your phone and check its storage, then try again."
+    public static let VAULT_RESTORE_COPY_TITLE = "Restore a separate copy?"
+    public static let VAULT_RESTORE_COPY_LINE = "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused."
     public static let VAULT_DAMAGED_TITLE = "Vault damaged"
     public static let VAULT_DAMAGED_LINE = "This phone’s vault is damaged. No new backup is made."
     public static let VAULT_DAMAGED_SAFE = "The backups already on your backup devices are untouched."

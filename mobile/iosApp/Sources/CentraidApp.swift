@@ -162,7 +162,10 @@ private struct ShellPlaces: View {
 
     var body: some View {
         if let issue = screens.vaultIssue {
-            VaultDamagedView(issue: issue, proceed: screens.continueVaultLaunch)
+            VaultDamagedView(
+                issue: issue, proceed: screens.continueVaultLaunch,
+                restoreCopy: screens.restoreSeparateVaultCopy
+            )
                 .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
         } else {
             RoomHostView(store: rooms)

@@ -7,6 +7,8 @@ import Security
 //
 // * DEVICE: `kSecClassGenericPassword`, service `centraid.v1.`, account
 //   `centraid.v1.<key>`, `AfterFirstUnlockThisDeviceOnly`, local to this device.
+//   A store that cannot be read is set aside for the next service, never deleted
+//   (`SecretGenerations`).
 // * SYNCED: service `centraid.v1.synced.`, account `<key>`, `kSecAttrSynchronizable`
 //   true, `AfterFirstUnlock` WITHOUT `ThisDeviceOnly` (the two go together; a
 //   synchronizable item with a device-only accessibility is refused): the seed
@@ -26,9 +28,11 @@ enum SecretStores {
     private static let probeKey = "availability-probe"
 
     /// Run `batch` in order, one answer per op.
-    static func run(_ batch: Centraid_Core_V1_SecretBatch) -> Centraid_Core_V1_SecretBatched {
+    static func run(
+        _ batch: Centraid_Core_V1_SecretBatch, generations: SecretGenerations = .app
+    ) -> Centraid_Core_V1_SecretBatched {
         var done = Centraid_Core_V1_SecretBatched()
-        done.answers = batch.ops.map(perform)
+        done.answers = batch.ops.map { perform($0, generations) }
         return done
     }
 
@@ -48,14 +52,22 @@ enum SecretStores {
         return status
     }
 
-    private enum Store { case device, synced }
+    private enum Store: Equatable { case device(service: String), synced }
 
-    private static func perform(_ op: Centraid_Core_V1_SecretOp) -> Centraid_Core_V1_SecretAnswer {
+    private static func perform(
+        _ op: Centraid_Core_V1_SecretOp, _ generations: SecretGenerations
+    ) -> Centraid_Core_V1_SecretAnswer {
         var answer = Centraid_Core_V1_SecretAnswer()
+        if op.op == .setAside {
+            answer.ok = op.store == .device && setAside(generations)
+            return answer
+        }
         guard op.op == .list || !op.key.allSatisfy(\.isWhitespace) else { return answer }
         let store: Store
         switch op.store {
-        case .device: store = .device
+        case .device:
+            guard let service = generations.service() else { return answer }
+            store = .device(service: service)
         case .synced: store = .synced
         default: return answer
         }
@@ -80,8 +92,19 @@ enum SecretStores {
         return answer
     }
 
+    private static func setAside(_ generations: SecretGenerations) -> Bool {
+        let reads = { (service: String) in list(.device(service: service), prefix: "").ok }
+        if let service = generations.service(), reads(service) {
+            return true
+        }
+        return generations.advance(if: reads)
+    }
+
     private static func service(_ store: Store) -> String {
-        store == .synced ? syncedService : devicePrefix
+        switch store {
+        case .device(let service): service
+        case .synced: syncedService
+        }
     }
 
     private static func account(_ store: Store, key: String) -> String {
@@ -162,7 +185,7 @@ enum SecretStores {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &found)
         return answerForList(status: status, items: found as? [[String: Any]],
-                             strip: store == .device ? devicePrefix : "", prefix: prefix)
+                             strip: store == .synced ? "" : devicePrefix, prefix: prefix)
     }
 
     static func answerForList(

@@ -44,6 +44,9 @@ message SecretOp {
     OP_DELETE = 3;
     // Answer every key that starts with `key`, with its value.
     OP_LIST = 4;
+    // Device store only. If the store cannot be read, keep it as it is and move to a
+    // new empty one; a readable store is left active. Answers `ok` in both cases.
+    OP_SET_ASIDE = 5;
   }
   Op op = 1;
   SecretStore store = 2;
@@ -75,6 +78,9 @@ message SecretEntry {
 message SecretBatched {
   repeated SecretAnswer answers = 1;
 }
+
+// The member confirmed restoring a separate copy of a vault that could not open.
+message VaultRestoreChosen {}
 
 // What a vault door answered when it ran on a worker thread
 // (`Ctx::vault_async`): the core's encoded `Response`, or its typed refusal.

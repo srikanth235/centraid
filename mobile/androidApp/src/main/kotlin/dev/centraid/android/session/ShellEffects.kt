@@ -13,6 +13,7 @@ import android.os.Build
 import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import centraid.core.v1.VaultRestoreChosen
 import centraid.core.v1.BackgroundStatus
 import centraid.core.v1.CameraRoll
 import centraid.core.v1.EffectDone
@@ -105,7 +106,7 @@ internal class ShellEffects(
         PartialUnavailable("vault.partial-unavailable"),
     }
 
-    data class VaultPrompt(val issue: VaultIssue, val proceed: () -> Unit)
+    data class VaultPrompt(val issue: VaultIssue, val proceed: () -> Unit, val restoreCopy: (() -> Unit)? = null)
 
     private val pendingVault = MutableStateFlow<VaultPrompt?>(null)
     val vaultPrompt = pendingVault.asStateFlow()
@@ -698,9 +699,16 @@ internal class ShellEffects(
             effect.announce != null -> {
                 val issue = VaultIssue.entries.firstOrNull { it.topic == effect.announce!!.topic } ?: return done
                 lateinit var prompt: VaultPrompt
-                prompt = VaultPrompt(issue) {
-                    if (pendingVault.compareAndSet(prompt, null)) answer(done)
-                }
+                val settle = { result: EffectResult -> if (pendingVault.compareAndSet(prompt, null)) answer(result) }
+                prompt = VaultPrompt(
+                    issue,
+                    proceed = { settle(done) },
+                    restoreCopy = if (issue == VaultIssue.Unavailable) {
+                        { settle(EffectResult(vault_restore_chosen = VaultRestoreChosen())) }
+                    } else {
+                        null
+                    },
+                )
                 pendingVault.value = prompt
                 null
             }

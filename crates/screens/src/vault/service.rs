@@ -78,6 +78,7 @@ enum Then {
     Protect(Storage),
     /// The demo seed is stored: survey.
     Survey,
+    Restore,
     /// The survey writes are complete.
     Open(Option<Issue>),
     /// Nothing follows: a settle's or a command's writes.
@@ -202,6 +203,15 @@ impl Service {
         }
     }
 
+    fn restore_copy(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        if self.secrets.device_loaded() {
+            return self.prepare(Storage::NewRestore, ctx);
+        }
+        let mut ops = vec![VaultSecrets::set_aside_op()];
+        ops.extend(VaultSecrets::load_ops());
+        self.send(ops, Then::Restore, ctx)
+    }
+
     /// The next step of the launch.
     fn proceed(&mut self, then: Then, ctx: &Ctx) -> Vec<wire::Effect> {
         match then {
@@ -240,6 +250,12 @@ impl Service {
                     return self.enter_restore();
                 }
                 self.after_protection(ctx)
+            }
+            Then::Restore => {
+                if !self.secrets.device_loaded() {
+                    return self.report(Issue::Unavailable);
+                }
+                self.prepare(Storage::NewRestore, ctx)
             }
             Then::Survey => {
                 let owed = self.shelf.survey();
@@ -323,10 +339,14 @@ impl Screen for Service {
                 let Some((issue, _)) = self.prompt.take() else {
                     return Vec::new();
                 };
-                if matches!(result.outcome, Some(wire::effect_result::Outcome::Done(_))) {
-                    self.resume(issue, ctx)
-                } else {
-                    self.report(issue)
+                match result.outcome {
+                    Some(wire::effect_result::Outcome::Done(_)) => self.resume(issue, ctx),
+                    Some(wire::effect_result::Outcome::VaultRestoreChosen(_))
+                        if matches!(issue, Issue::Unavailable) =>
+                    {
+                        self.restore_copy(ctx)
+                    }
+                    _ => self.report(issue),
                 }
             }
             Some(E::EffectResult(result)) => match result.outcome {

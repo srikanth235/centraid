@@ -390,6 +390,10 @@ impl VaultSecrets {
         self.cache().device_loaded
     }
 
+    pub(crate) fn set_aside_op() -> wire::SecretOp {
+        device(wire::secret_op::Op::SetAside, "", "")
+    }
+
     /// The ops that read everything this phone keeps. Send them, then
     /// [`Self::absorb`] the answers.
     #[must_use]

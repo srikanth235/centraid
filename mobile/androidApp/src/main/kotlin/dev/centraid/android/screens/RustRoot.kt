@@ -249,7 +249,7 @@ internal class RustRoot {
         Globals()
         if (prompt != null) {
             Box(Modifier.navigationFootPadding()) {
-                dev.centraid.android.screens.words.VaultDamagedScreen(prompt.issue, prompt.proceed)
+                dev.centraid.android.screens.words.VaultDamagedScreen(prompt.issue, prompt.proceed, prompt.restoreCopy)
             }
             return
         }
