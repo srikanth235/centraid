@@ -2,8 +2,8 @@ package dev.centraid.android.session
 
 import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.PermissionChecker
 import centraid.core.v1.FollowGrant
 
 /** Returns the permission state already held by Android, without depending on an Activity. */
@@ -39,5 +39,6 @@ internal fun allowedStores(grantOf: (String) -> FollowGrant): Map<String, Follow
     listOf("contacts", "calendar", "camera_roll").associateWith(grantOf)
         .filterValues { it == FollowGrant.FOLLOW_GRANT_GRANTED || it == FollowGrant.FOLLOW_GRANT_LIMITED }
 
-private fun Context.has(permission: String): Boolean =
-    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+/** Also false when Android holds the permission but answers reads with nothing, as an app-op set to ignore does. */
+internal fun Context.has(permission: String): Boolean =
+    PermissionChecker.checkSelfPermission(this, permission) == PermissionChecker.PERMISSION_GRANTED

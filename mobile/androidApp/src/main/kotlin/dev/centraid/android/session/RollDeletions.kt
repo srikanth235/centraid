@@ -3,7 +3,6 @@ package dev.centraid.android.session
 import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import centraid.core.v1.Envelope
@@ -93,7 +92,7 @@ internal object RollDeletions {
     }
 
     fun hasFullAccess(context: Context): Boolean = hasFullAccess(Build.VERSION.SDK_INT) {
-        context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        context.has(it)
     }
 
     suspend fun scan(context: Context, core: CentraidCore, start: String): Scan {

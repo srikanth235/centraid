@@ -467,9 +467,9 @@ internal class ShellEffects(
         }
         val grant = when {
             kind == "reminders" || permission == null -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
-            context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED -> FollowGrant.FOLLOW_GRANT_GRANTED
+            context.has(permission) -> FollowGrant.FOLLOW_GRANT_GRANTED
             (kind == "photos" || kind == "camera_roll") && Build.VERSION.SDK_INT >= 34 &&
-                context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ->
                 FollowGrant.FOLLOW_GRANT_LIMITED
             else -> FollowGrant.FOLLOW_GRANT_REFUSED
         }

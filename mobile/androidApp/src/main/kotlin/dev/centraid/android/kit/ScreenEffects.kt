@@ -45,6 +45,7 @@ import centraid.core.v1.ShellPhotoDelete
 import centraid.core.v1.ShellPhotoDeleted
 import centraid.core.v1.ShellOpenScreen
 import android.provider.MediaStore
+import dev.centraid.android.session.has
 import dev.centraid.android.backup.LibraryDeletion
 import centraid.core.v1.OwnerCheck
 import centraid.core.v1.OwnerChecked
@@ -137,10 +138,10 @@ internal fun HostScreenEffects(
         override suspend fun followCameraRoll(askPermission: Boolean): centraid.core.v1.FollowGrant {
             if (askPermission) askMedia()
             val imagePermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-            val granted = context.checkSelfPermission(imagePermission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val granted = context.has(imagePermission)
             if (granted) return centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED
             val selectedOnly = Build.VERSION.SDK_INT >= 34 &&
-                context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
             return if (selectedOnly) centraid.core.v1.FollowGrant.FOLLOW_GRANT_LIMITED else centraid.core.v1.FollowGrant.FOLLOW_GRANT_REFUSED
         }
 
@@ -168,7 +169,7 @@ internal fun HostScreenEffects(
                 "calendar" -> Manifest.permission.READ_CALENDAR
                 else -> return false
             }
-            if (context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
+            if (context.has(permission)) return true
             return askPermission && ask(permission)
         }
 
