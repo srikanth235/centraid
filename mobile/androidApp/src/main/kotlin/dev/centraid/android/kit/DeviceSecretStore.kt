@@ -146,8 +146,9 @@ internal class StoreKeys(val names: SecretKey, val values: SecretKey) {
 }
 
 /**
- * THE KEYSTORE DOOR. Some security chips serve a limited number of operations per boot, so each call
- * here asks for the key once and uses it once. [create] replaces the alias; [unwrap] never creates.
+ * THE KEYSTORE DOOR. It holds one AES key and never an HMAC key: a keymaster1 chip (LeEco Le 2) served
+ * 507 HMACs in a boot, then refused every key until a restart, while 3,000 AES opens cost it nothing.
+ * [create] replaces the alias; [unwrap] never creates.
  */
 internal class WrappingKeys(
     private val find: (alias: String) -> SecretKey?,
