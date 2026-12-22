@@ -435,6 +435,7 @@ internal object AppSession {
         rooms.shellEffectPerformer = effects::performShell
         rooms.followReadPerformer = effects::performFollow
         rooms.followPassAccepted = effects::followAccepted
+        if (restoring) effects.forgetRollScan()
         val modelsDir = dev.centraid.android.kit.ChatModelStore.directory(context).path
         val cacheDir = dev.centraid.android.kit.ChatModelStore.cacheDirectory(context).path
         dev.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->

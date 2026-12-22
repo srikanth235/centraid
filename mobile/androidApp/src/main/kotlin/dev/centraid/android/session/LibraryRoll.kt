@@ -1,5 +1,6 @@
 package dev.centraid.android.session
 
+import kotlin.math.roundToInt
 import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
@@ -634,7 +635,7 @@ internal object LibraryRoll {
         if (!current()) return false
         return derivatives(
             tiers = ask.tiers,
-            render = { tier -> TIER_EDGES[tier]?.let { edge -> render(context, uri, edge) } },
+            render = tierRenderer(ask.tiers) { edge -> draw(context, uri, edge) },
             stage = { tier, jpeg ->
                 if (!current()) return@derivatives Stage.Outcome.Refused("")
                 Stage.stage(core, JPEG, jpeg.size.toLong(), ownerVaultId = ownerVaultId, forHash = ask.for_hash, tier = tier, read = Stage.slices(jpeg.inputStream()))
@@ -656,39 +657,73 @@ internal object LibraryRoll {
         return true
     }
 
-    private fun render(context: Context, uri: Uri, edge: Int): ByteArray? {
+    /**
+     * Each asked tier's JPEG, the original decoded once: the thumbnail is scaled from the preview,
+     * unless the preview cannot be drawn or is smaller than a thumbnail.
+     */
+    internal fun tierRenderer(tiers: List<String>, draw: (edge: Int) -> Bitmap?): (String) -> ByteArray? {
+        val made by lazy {
+            val thumb = TIER_EDGES.getValue("thumb")
+            val jpegs = mutableMapOf<String, ByteArray?>()
+            if ("thumb" in tiers && "preview" in tiers) {
+                val large = TIER_EDGES.getValue("preview")
+                val preview = draw(large)
+                if (preview != null && maxOf(preview.width, preview.height) >= thumb) {
+                    val small = fit(preview, thumb, Double::roundToInt)
+                    jpegs["thumb"] = jpeg(small)
+                    if (small !== preview) small.recycle()
+                } else {
+                    jpegs["thumb"] = draw(thumb)?.let { encodeThumbnail(it, thumb) }
+                }
+                jpegs["preview"] = preview?.let { encodeThumbnail(it, large) }
+            } else {
+                for (tier in tiers) {
+                    val edge = TIER_EDGES[tier] ?: continue
+                    jpegs[tier] = draw(edge)?.let { encodeThumbnail(it, edge) }
+                }
+            }
+            jpegs
+        }
+        return { made[it] }
+    }
+
+    private fun draw(context: Context, uri: Uri, edge: Int): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        val drawn = try {
+        return try {
             context.contentResolver.loadThumbnail(uri, android.util.Size(edge, edge), null)
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
             null
-        } ?: return null
-        return encodeThumbnail(drawn, edge)
+        }
     }
+
+    private fun fit(drawn: Bitmap, edge: Int, pixels: (Double) -> Int = Double::toInt): Bitmap {
+        val longest = maxOf(drawn.width, drawn.height)
+        if (longest <= edge) return drawn
+        val scale = edge.toDouble() / longest
+        return Bitmap.createScaledBitmap(
+            drawn,
+            pixels(drawn.width * scale).coerceAtLeast(1),
+            pixels(drawn.height * scale).coerceAtLeast(1),
+            true,
+        )
+    }
+
+    private fun jpeg(bitmap: Bitmap): ByteArray = ByteArrayOutputStream().also { output ->
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) { "thumbnail encode failed" }
+    }.toByteArray()
 
     internal fun encodeThumbnail(drawn: Bitmap, edge: Int): ByteArray? {
         require(edge > 0)
-        val longest = maxOf(drawn.width, drawn.height)
         val fitted = try {
-            if (longest <= edge) drawn else {
-                val scale = edge.toDouble() / longest
-                Bitmap.createScaledBitmap(
-                    drawn,
-                    (drawn.width * scale).toInt().coerceAtLeast(1),
-                    (drawn.height * scale).toInt().coerceAtLeast(1),
-                    true,
-                )
-            }
+            fit(drawn, edge)
         } catch (failure: Throwable) {
             drawn.recycle()
             throw failure
         }
         return try {
-            ByteArrayOutputStream().also { output ->
-                check(fitted.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) { "thumbnail encode failed" }
-            }.toByteArray()
+            jpeg(fitted)
         } finally {
             fitted.recycle()
             if (fitted !== drawn) drawn.recycle()

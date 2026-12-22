@@ -2,6 +2,7 @@ package dev.centraid.android.session
 
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
@@ -11,6 +12,9 @@ import centraid.core.v1.RollRefsRequest
 import dev.centraid.android.backup.LibraryRefs
 import dev.centraid.core.CentraidCore
 import dev.centraid.core.CoreOutcome
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -21,6 +25,20 @@ import kotlinx.coroutines.CancellationException
  * reports nothing, never a guess.
  */
 internal object RollDeletions {
+    /**
+     * What the library's state is called, or null where the platform cannot say. Every MediaProvider
+     * transaction, deletes included, moves the generation; Android 10 and older have none, so they
+     * are scanned at every launch.
+     */
+    fun libraryMarker(context: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            MediaStore.getExternalVolumeNames(context).sorted().joinToString(";") {
+                "$it=${MediaStore.getVersion(context, it)}:${MediaStore.getGeneration(context, it)}"
+            }
+        }.getOrNull()
+    }
+
     private const val PAGE = 100
     private const val MAX_PAGES = 5
 
@@ -74,10 +92,12 @@ internal object RollDeletions {
         return Scan(gone, after)
     }
 
+    fun hasFullAccess(context: Context): Boolean = hasFullAccess(Build.VERSION.SDK_INT) {
+        context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+    }
+
     suspend fun scan(context: Context, core: CentraidCore, start: String): Scan {
-        fun fullAccess() = hasFullAccess(Build.VERSION.SDK_INT) {
-            context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-        }
+        fun fullAccess() = hasFullAccess(context)
         val scan = scan(
             fullAccess = fullAccess(),
             start = start,
@@ -112,5 +132,76 @@ internal object RollDeletions {
             }
         }
         return found
+    }
+}
+
+/**
+ * When the deleted-photo scan runs. A scan that reached the end and whose answer the core accepted
+ * saves, per vault, the library marker read BEFORE it began; an equal marker needs no scan.
+ */
+internal class RollScanGate(private val saved: SharedPreferences) {
+    private data class Check(val change: Long, val forgotten: Long, val vault: String, val marker: String?, val next: String)
+
+    private val changes = AtomicLong(1)
+    private val forgotten = AtomicLong(0)
+    @Volatile private var checked: Pair<Long, String>? = null
+    private val progress = AtomicReference<Check>()
+    private val pending = ConcurrentHashMap<Long, Check>()
+
+    fun changed() {
+        changes.incrementAndGet()
+    }
+
+    /** The vault may now know a photo no finished scan asked about. */
+    fun forget() {
+        forgotten.incrementAndGet()
+        if (saved.all.isNotEmpty()) saved.edit().clear().apply()
+    }
+
+    suspend fun gone(
+        ask: Long,
+        vault: String,
+        fullAccess: Boolean,
+        marker: () -> String?,
+        scan: suspend (start: String) -> RollDeletions.Scan,
+    ): List<String> {
+        if (!fullAccess) {
+            forget()
+            checked = null
+            progress.set(null)
+            return emptyList()
+        }
+        val change = changes.get()
+        if (checked == change to vault) return emptyList()
+        val resumed = progress.get()?.takeIf { it.change == change && it.vault == vault && it.next.isNotEmpty() }
+        val epoch = resumed?.forgotten ?: forgotten.get()
+        val mark = if (resumed != null) resumed.marker else marker()
+        if (resumed == null && mark != null && vault.isNotEmpty() && saved.getString(vault, null) == mark) {
+            checked = change to vault
+            return emptyList()
+        }
+        val scanned = scan(resumed?.next.orEmpty())
+        val next = scanned.next
+        if (next == null || change != changes.get()) return emptyList()
+        if (pending.size >= 64) pending.clear()
+        pending[ask] = Check(change, epoch, vault, mark, next)
+        return scanned.gone
+    }
+
+    /** The core took the answer to [ask]; true when the scan has pages left. */
+    fun accepted(ask: Long, granted: Boolean): Boolean {
+        val check = pending.remove(ask) ?: return false
+        if (!granted || changes.get() != check.change) return false
+        progress.set(check)
+        if (check.next.isNotEmpty()) return true
+        checked = check.change to check.vault
+        if (check.marker != null && check.vault.isNotEmpty() && forgotten.get() == check.forgotten) {
+            saved.edit().putString(check.vault, check.marker).apply()
+        }
+        return false
+    }
+
+    companion object {
+        const val FILE = "roll-deletion-scan"
     }
 }

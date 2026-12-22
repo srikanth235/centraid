@@ -199,6 +199,10 @@ message StageBegin {
   uint32 stream_lane = 20;
   // Yield at a complete 4 MiB boundary after this many bytes; zero runs to EOF.
   uint64 quantum_bytes = 21;
+  // The BLAKE3 of the `byte_size` owned bytes about to be sent. A begin naming
+  // a contact photo the vault already holds is answered with its handle, and
+  // no session opens; otherwise it is an ordinary begin.
+  bytes held_hash = 22;
 }
 
 // WHERE STAGED BYTES LIVE ON THIS PHONE (#1080 ruling 6).

@@ -61,6 +61,7 @@ internal object Stage {
         archiveJobId: String = "",
         archivePhotoId: String = "",
         archiveHash: String = "",
+        heldHash: String = "",
         read: suspend (max: Int) -> ByteArray,
     ): Outcome = stage(
         sendStage = { request -> core.send(request.copy(owner_vault_id = ownerVaultId)) },
@@ -84,6 +85,7 @@ internal object Stage {
         archiveJobId = archiveJobId,
         archivePhotoId = archivePhotoId,
         archiveHash = archiveHash,
+        heldHash = heldHash,
         read = read,
     )
 
@@ -110,6 +112,7 @@ internal object Stage {
         archiveJobId: String = "",
         archivePhotoId: String = "",
         archiveHash: String = "",
+        heldHash: String = "",
         read: suspend (max: Int) -> ByteArray,
     ): Outcome {
         val archive = archiveJobId.isNotEmpty()
@@ -143,10 +146,15 @@ internal object Stage {
             export_job_id = archiveJobId,
             export_photo_id = archivePhotoId,
             export_hash = raw(archiveHash),
+            held_hash = raw(heldHash),
         )
         val begun = when (val answer = sendStage(StageRequest(begin = begin))) {
             is CoreOutcome.Failed -> return Outcome.Refused(answer.failure.sentence, answer.failure.diskFull())
-            is CoreOutcome.Answered -> answer.value.response?.stage?.begun
+            is CoreOutcome.Answered -> {
+                val held = answer.value.response?.stage?.handle
+                if (held != null && raw(heldHash).size == 32) return Outcome.Staged(held)
+                answer.value.response?.stage?.begun
+            }
         } ?: return Outcome.Refused("")
         val chunkBytes = begun.chunk_bytes.toInt().coerceIn(1, StageCursor.SLICE_BYTES)
         var finished = false

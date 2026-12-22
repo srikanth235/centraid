@@ -1737,3 +1737,206 @@ fn stop_following_prevents_new_camera_reads() {
         drained.need_bytes
     );
 }
+
+fn stage_answer(handle: &Handle, kind: wire::stage_request::Kind) -> wire::stage_response::Kind {
+    let response = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                kind: Some(kind),
+                owner_vault_id: String::new(),
+            })),
+        })
+        .expect("staging answers");
+    let Some(wire::response::Kind::Stage(response)) = response.kind else {
+        panic!("a stage response");
+    };
+    response.kind.expect("stage kind")
+}
+
+fn held_begin(bytes: &[u8]) -> wire::StageBegin {
+    wire::StageBegin {
+        media_type: "image/jpeg".to_owned(),
+        byte_size: bytes.len() as u64,
+        source: wire::StageSource::Owned as i32,
+        held_hash: blake3::hash(bytes).as_bytes().to_vec(),
+        ..Default::default()
+    }
+}
+
+fn answered_held(handle: &Handle, begin: wire::StageBegin) -> bool {
+    match stage_answer(handle, wire::stage_request::Kind::Begin(begin.into())) {
+        wire::stage_response::Kind::Handle(held) => {
+            assert!(held.already_held);
+            true
+        }
+        wire::stage_response::Kind::Begun(begun) => {
+            stage_answer(
+                handle,
+                wire::stage_request::Kind::Abort(wire::StageAbort {
+                    staging_id: begun.staging_id,
+                }),
+            );
+            false
+        }
+        other => panic!("unexpected stage answer {other:?}"),
+    }
+}
+
+fn follow_a_photographed_contact(handle: &Handle, bytes: &[u8]) -> String {
+    let wire::stage_response::Kind::Begun(begun) = stage_answer(
+        handle,
+        wire::stage_request::Kind::Begin(held_begin(bytes).into()),
+    ) else {
+        panic!("a photo the vault does not hold is staged");
+    };
+    stage_answer(
+        handle,
+        wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }),
+    );
+    let wire::stage_response::Kind::Handle(staged) = stage_answer(
+        handle,
+        wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }),
+    ) else {
+        panic!("a handle");
+    };
+    let ask = enrol(handle);
+    let done = pass(
+        handle,
+        &ask,
+        json!({
+            "origin": {"ref": "icloud", "label": "iCloud", "device_id": "this-phone"},
+            "records": [{
+                "external_id": "contact-1",
+                "device_id": "this-phone",
+                "fields": {
+                    "title": "Grace Hopper",
+                    "avatar": staged.content_hash
+                },
+                "size": bytes.len()
+            }],
+            "complete": true
+        })
+        .to_string(),
+    );
+    assert!(!done.declined, "{}", done.sentence);
+    handle
+        .with_vault(|vault| {
+            Ok(vault.holds_avatar(
+                blake3::hash(bytes).as_bytes(),
+                i64::try_from(bytes.len()).expect("fits"),
+            )?)
+        })
+        .expect("the vault reads")
+        .then_some(())
+        .expect("the followed contact names the photo");
+    staged.content_hash
+}
+
+#[test]
+fn a_contact_photo_the_vault_holds_is_answered_at_the_begin() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let photo = b"one contact photo".to_vec();
+    let hash = follow_a_photographed_contact(&handle, &photo);
+
+    assert!(answered_held(&handle, held_begin(&photo)));
+
+    let mut longer = held_begin(&photo);
+    longer.byte_size += 1;
+    assert!(!answered_held(&handle, longer));
+    assert!(!answered_held(&handle, held_begin(b"a changed photo")));
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = open(&elsewhere.path().join("vault.db"));
+    assert!(!answered_held(&other, held_begin(&photo)));
+
+    let stored = handle
+        .bytes()
+        .expect("a store")
+        .store()
+        .path_for(centraid_blobs::ContentHash::parse_hex(&hash).expect("a hash"));
+    std::fs::write(&stored, b"one contact phot0").expect("corrupts");
+    assert!(!answered_held(&handle, held_begin(&photo)));
+    std::fs::remove_file(&stored).expect("removes");
+    assert!(!answered_held(&handle, held_begin(&photo)));
+}
+
+#[test]
+fn a_held_photo_survives_the_trash_and_is_asked_for_again_after_a_purge() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let photo = b"one contact photo".to_vec();
+    follow_a_photographed_contact(&handle, &photo);
+    let person = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "person"),
+        )
+        .expect("the people read")
+        .rows
+        .into_iter()
+        .find(|row| row.title == "Grace Hopper")
+        .expect("the contact")
+        .id;
+    let run = |name: &str| {
+        let outcome = handle
+            .command(name, &json!({ "id": person }), name)
+            .expect("the command runs");
+        assert_eq!(
+            outcome.status,
+            centraid_vault::CommandStatus::Executed,
+            "{:?}",
+            outcome.reason
+        );
+    };
+    run("entity.trash");
+    assert!(answered_held(&handle, held_begin(&photo)));
+    run("entity.purge");
+    assert!(!answered_held(&handle, held_begin(&photo)));
+}
+
+#[test]
+fn a_held_hash_is_only_for_owned_bytes_of_a_known_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let mut library = held_begin(b"photo");
+    library.source = wire::StageSource::OsLibrary as i32;
+    library.os_ref = "photo-1".to_owned();
+    let mut unsized_one = held_begin(b"photo");
+    unsized_one.byte_size = 0;
+    let mut short = held_begin(b"photo");
+    short.held_hash.truncate(8);
+    for begin in [library, unsized_one, short] {
+        assert!(
+            handle
+                .call(&wire::Request {
+                    kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                        kind: Some(wire::stage_request::Kind::Begin(begin.into())),
+                        owner_vault_id: String::new(),
+                    })),
+                })
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_camera_roll_ask_names_its_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let ask = enrol_store(&handle, "camera_roll");
+    let Some(wire::shell_effect::Kind::StoreRead(read)) = ask.kind else {
+        panic!("a camera roll read");
+    };
+    let vault = handle
+        .with_vault(|vault| Ok(vault.vault_id()?))
+        .expect("the vault reads");
+    assert_eq!(Some(read.vault_id), vault);
+}

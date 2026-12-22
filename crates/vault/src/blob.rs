@@ -649,6 +649,21 @@ pub fn collect_up_to(connection: &Connection, limit: usize) -> Result<Vec<String
 }
 
 impl Vault {
+    /// Whether a person's photo names these bytes at this size.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn holds_avatar(&self, hash: &[u8; 32], size: i64) -> Result<bool> {
+        self.read(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM person p JOIN blob b ON b.hash = p.avatar
+                  WHERE p.avatar = ?1 AND b.size = ?2)",
+                rusqlite::params![hash.as_slice(), size],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// Claim bytes this device now HOLDS, so the command that names them can
     /// point a row at them.
     ///

@@ -3193,6 +3193,11 @@ impl HandleState {
                 wire::stage_response::Kind::Aborted(wire::StageAborted {})
             }
             Some(S::Begin(begin)) => {
+                if let Some(handle) = self.held_stage(begin)? {
+                    return Ok(wire::StageResponse {
+                        kind: Some(wire::stage_response::Kind::Handle(handle)),
+                    });
+                }
                 if !begin.source_key.is_empty() {
                     self.require_camera_candidate(&begin.source_key, &begin.version_token)?;
                 }
@@ -3310,6 +3315,51 @@ impl HandleState {
             }
         };
         Ok(wire::StageResponse { kind: Some(kind) })
+    }
+
+    fn held_stage(&self, begin: &wire::StageBegin) -> Result<Option<wire::StageHandle>> {
+        if begin.held_hash.is_empty() {
+            return Ok(None);
+        }
+        let owned = matches!(
+            wire::StageSource::try_from(begin.source),
+            Ok(wire::StageSource::Unspecified | wire::StageSource::Owned)
+        );
+        let hash = <[u8; 32]>::try_from(begin.held_hash.as_slice())
+            .ok()
+            .filter(|_| {
+                owned
+                    && begin.byte_size > 0
+                    && begin.os_ref.is_empty()
+                    && begin.source_key.is_empty()
+                    && begin.for_hash.is_empty()
+                    && begin.tier.is_empty()
+            })
+            .ok_or_else(|| CoreError::InvalidRequest {
+                detail: "only owned bytes of a known size are asked for by a 32-byte hash"
+                    .to_owned(),
+            })?;
+        let Some(door) = self.bytes() else {
+            return Ok(None);
+        };
+        let Ok(size) = i64::try_from(begin.byte_size) else {
+            return Ok(None);
+        };
+        if !self.with_vault(|vault| Ok(vault.holds_avatar(&hash, size)?))? {
+            return Ok(None);
+        }
+        let held = centraid_blobs::ContentHash::from_bytes(hash);
+        if !door.store().is_whole(held).unwrap_or(false) {
+            return Ok(None);
+        }
+        Ok(Some(wire::StageHandle {
+            content_hash: hex::encode(hash),
+            byte_size: begin.byte_size,
+            already_held: true,
+            derivatives_held: Vec::new(),
+            export_disposition: 0,
+            export_stage_id: String::new(),
+        }))
     }
 
     fn release_export_claim(&self, job_id: &str, photo_id: &str) {

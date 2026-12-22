@@ -53,7 +53,7 @@ const MAX_CADENCE_DAYS: i64 = 36_500;
 
 /// What a contact record states that is not a row of its own.
 fn contact_shape(
-    ctx: &CommandCtx<'_, '_>,
+    _ctx: &CommandCtx<'_, '_>,
     fields: &mut serde_json::Map<String, Json>,
 ) -> std::result::Result<(), String> {
     // A contact with no name is no person (the kind needs one): the record is counted and left out.
@@ -74,17 +74,6 @@ fn contact_shape(
         && !avatar.as_str().is_some_and(crate::blob::is_hash)
     {
         return Err("avatar must be a valid content hash".to_owned());
-    }
-    if let Some(size_val) = fields.remove("avatar_size")
-        && !size_val.is_null()
-    {
-        let size = size_val
-            .as_i64()
-            .filter(|size| *size >= 0)
-            .ok_or_else(|| "avatar_size must be a non-negative integer".to_owned())?;
-        if let Some(hash) = fields.get("avatar").and_then(Json::as_str) {
-            crate::blob::stage(ctx.connection(), hash, size).map_err(|e| e.to_string())?;
-        }
     }
     if let Some(starred) = fields.get("starred").cloned() {
         let normalized = match starred {

@@ -136,11 +136,7 @@ internal class ShellEffects(
 
     private val observedReset = CoalescedRuns(scope, OBSERVED_RESET_GAP_MS) { renewThumbnails() }
 
-    private val rollChanged = java.util.concurrent.atomic.AtomicLong(1)
-    private val rollChecked = java.util.concurrent.atomic.AtomicLong(0)
-    private data class RollCheck(val generation: Long, val next: String)
-    private val rollProgress = java.util.concurrent.atomic.AtomicReference<RollCheck>()
-    private val pendingRollChecks = ConcurrentHashMap<Long, RollCheck>()
+    private val rollScan = RollScanGate(this.context.getSharedPreferences(RollScanGate.FILE, Context.MODE_PRIVATE))
     private val roomShellEffectPerformer = RoomShellEffectPerformer(::performShellVariant)
 
     private val browsing = GatewayBrowsing(this.context, scope)
@@ -249,23 +245,12 @@ internal class ShellEffects(
                 }
                 read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, read, folderRefs) }
                 read.system == "camera_roll" -> withContext(Dispatchers.IO) {
-                    // The deletion check runs only after the library changed, and a check that
-                    // could not finish leaves the flag up for the next pass.
-                    val generation = rollChanged.get()
-                    val gone = if (grant == FollowGrant.FOLLOW_GRANT_GRANTED && generation != rollChecked.get()) {
-                        val after = rollProgress.get()?.takeIf { it.generation == generation }?.next.orEmpty()
-                        val scanned = RollDeletions.scan(context, core, after)
-                        val next = scanned.next
-                        if (next != null && generation == rollChanged.get()) {
-                            if (pendingRollChecks.size >= 64) pendingRollChecks.clear()
-                            pendingRollChecks[effect.effect_id] = RollCheck(generation, next)
-                            scanned.gone
-                        } else {
-                            emptyList()
-                        }
-                    } else {
-                        emptyList()
-                    }
+                    val gone = rollScan.gone(
+                        ask = effect.effect_id,
+                        vault = read.vault_id,
+                        fullAccess = grant == FollowGrant.FOLLOW_GRANT_GRANTED && RollDeletions.hasFullAccess(context),
+                        marker = { RollDeletions.libraryMarker(context) },
+                    ) { start -> RollDeletions.scan(context, core, start) }
                     CameraRollFollowReader.read(context, read.cursor, gone, limited = grant == FollowGrant.FOLLOW_GRANT_LIMITED)
                 }
                 read.system == "health" -> withContext(Dispatchers.IO) {
@@ -299,15 +284,12 @@ internal class ShellEffects(
     fun followAccepted(answer: FollowRequest) {
         if (answer.system != "camera_roll") return
         if (answer.grant != FollowGrant.FOLLOW_GRANT_GRANTED) resetThumbnails()
-        val checked = pendingRollChecks.remove(answer.ask_id) ?: return
-        if (answer.grant != FollowGrant.FOLLOW_GRANT_GRANTED || rollChanged.get() != checked.generation) return
-        rollProgress.set(checked)
-        if (checked.next.isEmpty()) {
-            rollChecked.set(checked.generation)
-        } else {
+        if (rollScan.accepted(answer.ask_id, answer.grant == FollowGrant.FOLLOW_GRANT_GRANTED)) {
             scope.launch { triggerFollow("camera_roll") }
         }
     }
+
+    fun forgetRollScan() = rollScan.forget()
 
     private suspend fun triggerFollow(system: String) {
         core.call(centraid.core.v1.Envelope(
@@ -504,7 +486,7 @@ internal class ShellEffects(
             if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
             val watching = watches.start(system, uris) {
                 if (system == "camera_roll") {
-                    rollChanged.incrementAndGet()
+                    rollScan.changed()
                     observedReset.ask()
                 }
                 if (pendingWatchTriggers.add(system)) scope.launch {
@@ -638,6 +620,7 @@ internal class ShellEffects(
                 var landed = 0
                 var progressedBytes = 0L
                 for (need in stream.needs) {
+                    rollScan.forget()
                     if (need.derivatives_only) {
                         val staged = withContext(Dispatchers.IO) {
                             LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
@@ -662,6 +645,7 @@ internal class ShellEffects(
                         } else LibraryStageOutcome(ready = false)
                     } } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { LibraryStageOutcome(ready = false) }
+                    rollScan.forget()
                     progressedBytes += result.progressedBytes
                     if (result.yielded) continue
                     if (result.ready && (need.content_hash.isEmpty() || result.contentHash == need.content_hash)) {
@@ -704,7 +688,10 @@ internal class ShellEffects(
                     issue,
                     proceed = { settle(done) },
                     restoreCopy = if (issue == VaultIssue.Unavailable) {
-                        { settle(EffectResult(vault_restore_chosen = VaultRestoreChosen())) }
+                        {
+                            rollScan.forget()
+                            settle(EffectResult(vault_restore_chosen = VaultRestoreChosen()))
+                        }
                     } else {
                         null
                     },

@@ -131,6 +131,46 @@ class LibraryRollTest {
         assertEquals(0, stages)
     }
 
+    private fun jpegSize(jpeg: ByteArray): Pair<Int, Int> {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeStream(ByteArrayInputStream(jpeg), null, bounds)
+        return bounds.outWidth to bounds.outHeight
+    }
+
+    private fun tiersDrawnFrom(width: Int, height: Int): Triple<List<Int>, Pair<Int, Int>, Pair<Int, Int>> {
+        val edges = mutableListOf<Int>()
+        val render = LibraryRoll.tierRenderer(listOf("thumb", "preview")) { edge ->
+            edges += edge
+            val scale = minOf(1.0, edge.toDouble() / maxOf(width, height))
+            Bitmap.createBitmap((width * scale).toInt(), (height * scale).toInt(), Bitmap.Config.ARGB_8888)
+        }
+        val thumb = jpegSize(render("thumb")!!)
+        return Triple(edges, thumb, jpegSize(render("preview")!!))
+    }
+
+    @Test
+    fun bothTiersComeFromOneDecodeAtTheirOwnSizesForWideAndTallPictures() {
+        assertEquals(Triple(listOf(2048), 360 to 240, 2048 to 1365), tiersDrawnFrom(3000, 2000))
+        assertEquals(Triple(listOf(2048), 36 to 360, 204 to 2048), tiersDrawnFrom(1000, 10000))
+        assertEquals(Triple(listOf(2048), 360 to 36, 2048 to 204), tiersDrawnFrom(10000, 1000))
+        assertEquals(Triple(listOf(2048), 360 to 270, 360 to 270), tiersDrawnFrom(360, 270))
+    }
+
+    @Test
+    fun aPreviewThatIsMissingOrSmallerThanAThumbnailLeavesTheThumbnailItsOwnDecode() {
+        for (preview in listOf<Bitmap?>(null, Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888))) {
+            val edges = mutableListOf<Int>()
+            val render = LibraryRoll.tierRenderer(listOf("thumb", "preview")) { edge ->
+                edges += edge
+                if (edge == 360) Bitmap.createBitmap(360, 180, Bitmap.Config.ARGB_8888) else preview
+            }
+
+            assertEquals(360 to 180, jpegSize(render("thumb")!!))
+            assertEquals(preview == null, render("preview") == null)
+            assertEquals(listOf(2048, 360), edges)
+        }
+    }
+
     @Test
     fun largeSourceBitmapIsDownscaledEncodedAndBothBitmapsReleased() {
         val original = Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888)

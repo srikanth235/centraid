@@ -2026,3 +2026,182 @@ private actor RoomEffectTestCore: ScreenCore {
 private enum RoomTestBridgeFailure: Error {
     case failed
 }
+
+final class RepeatedPhotoWorkTests: XCTestCase {
+    @MainActor
+    func testAnUnchangedContactPhotoIsOneCoreCallAndItsSizeIsSaidOnTheRecord() async {
+        let core = HeldPhotoCore()
+        var photos = HeldContactPhotos(known: [:])
+        func pass(_ photo: Data) async -> [String: Any] {
+            photos = HeldContactPhotos(known: photos.seen)
+            var record: [String: Any] = ["external_id": "a", "fields": [String: Any]()]
+            await RoomStore.attachContactPhoto(photo, to: &record, core: core, photos: &photos)
+            return record
+        }
+
+        let first = await pass(Data([1, 2, 3]))
+        var verbs = await core.taken()
+        XCTAssertEqual(verbs, ["begin", "chunk", "end"])
+        XCTAssertEqual(first["size"] as? Int64, 3)
+        XCTAssertNil((first["fields"] as? [String: Any])?["avatar_size"])
+
+        let again = await pass(Data([1, 2, 3]))
+        verbs = await core.taken()
+        XCTAssertEqual(verbs, ["begin"])
+        XCTAssertEqual(NSDictionary(dictionary: again), NSDictionary(dictionary: first))
+
+        _ = await pass(Data([4, 5, 6]))
+        verbs = await core.taken()
+        XCTAssertEqual(verbs, ["begin", "chunk", "end"])
+
+        await core.forget()
+        _ = await pass(Data([4, 5, 6]))
+        verbs = await core.taken()
+        XCTAssertEqual(verbs, ["begin", "chunk", "end"])
+    }
+
+    func testOneWalkReadsItsChangeListOnce() {
+        var fetches = 0
+        let walk = ChangeWalk { token in
+            fetches += 1
+            return token == "expired" ? nil : .init(identifiers: ["\(fetches)"], inserted: [], newest: "next")
+        }
+
+        for offered in [0, 500, 1000, 1500, 2000] {
+            XCTAssertEqual(walk.changes(since: "t", offered: offered)?.identifiers, ["1"])
+        }
+        XCTAssertEqual(fetches, 1)
+        XCTAssertEqual(walk.changes(since: "t", offered: 0)?.identifiers, ["2"])
+        XCTAssertEqual(walk.changes(since: "u", offered: 500)?.identifiers, ["3"])
+        walk.done()
+        XCTAssertEqual(walk.changes(since: "u", offered: 500)?.identifiers, ["4"])
+        XCTAssertNil(walk.changes(since: "expired", offered: 500))
+        XCTAssertNil(walk.changes(since: "expired", offered: 500))
+        XCTAssertEqual(fetches, 6)
+    }
+
+    func testStagingDoesNotReopenAPhotographDiscoveryRead() async {
+        let offsets = DiscoveredOffsets()
+        var opens = 0
+        let open: () async -> Int? = { opens += 1; return 60 }
+        offsets.note(330, of: "a", version: "1")
+        offsets.note(nil, of: "b", version: "1")
+
+        var answer = await offsets.offset(of: "a", version: "1", open: open)
+        XCTAssertEqual(answer, 330)
+        answer = await offsets.offset(of: "b", version: "1", open: open)
+        XCTAssertNil(answer)
+        XCTAssertEqual(opens, 0)
+
+        answer = await offsets.offset(of: "a", version: "2", open: open)
+        XCTAssertEqual(answer, 60)
+        _ = await offsets.offset(of: "unread", version: "1", open: open)
+        XCTAssertEqual(opens, 2)
+    }
+
+    func testAPageAsksEachAlbumOnceAndNamesTheSameAlbumsAsAskingEachPhotograph() {
+        var memberReads = 0
+        var assetReads = 0
+        let membership = ["Trips": ["1", "3"], " home ": ["1"], "Home": ["1"], "": ["2"]]
+        let albums = membership.keys.sorted().map { title in
+            (title: title, members: { () -> [String] in memberReads += 1; return membership[title] ?? [] })
+        }
+        let containing: (String) -> [String] = { id in
+            assetReads += 1
+            return membership.keys.sorted().filter { membership[$0]?.contains(id) == true }
+        }
+
+        let many = PhoneLibrary.albumTitles(for: ["1", "2", "3", "4", "5"], albums: albums, containing: containing)
+        XCTAssertEqual(memberReads, 4)
+        XCTAssertEqual(assetReads, 0)
+        let few = PhoneLibrary.albumTitles(for: ["1", "2", "3"], albums: albums, containing: containing)
+        XCTAssertEqual(assetReads, 3)
+        XCTAssertEqual(memberReads, 4)
+        for id in ["1", "2", "3"] { XCTAssertEqual(many[id] ?? [], few[id] ?? []) }
+        XCTAssertEqual(many["1"]?.map { $0.lowercased() }, ["home", "trips"])
+    }
+
+    func testBothTiersComeFromOneDecodeAtTheirOwnSizes() async {
+        func drawn(_ width: CGFloat, _ height: CGFloat) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+                .image { $0.fill(CGRect(x: 0, y: 0, width: width, height: height)) }
+        }
+        func pixels(_ data: Data?) -> [Int] {
+            guard let image = data.flatMap(UIImage.init(data:))?.cgImage else { return [] }
+            return [image.width, image.height]
+        }
+        for (preview, thumb) in [([2048, 1365], [360, 240]), ([204, 2048], [36, 360]), ([2048, 204], [360, 36])] {
+            var edges: [CGFloat] = []
+            let made = await PhoneLibrary.renderTiers(["thumb", "preview"]) { edge in
+                edges.append(edge)
+                return drawn(CGFloat(preview[0]), CGFloat(preview[1]))
+            }
+            XCTAssertEqual(edges, [2048])
+            XCTAssertEqual(pixels(made["preview"]), preview)
+            XCTAssertEqual(pixels(made["thumb"]), thumb)
+        }
+        for missing in [nil, drawn(200, 100)] {
+            var edges: [CGFloat] = []
+            let made = await PhoneLibrary.renderTiers(["thumb", "preview"]) { edge in
+                edges.append(edge)
+                return edge == 360 ? drawn(360, 180) : missing
+            }
+            XCTAssertEqual(edges, [2048, 360])
+            XCTAssertEqual(pixels(made["thumb"]), [360, 180])
+            XCTAssertEqual(made["preview"] == nil, missing == nil)
+        }
+    }
+}
+
+private actor HeldPhotoCore: ScreenCore {
+    nonisolated let updates = AsyncStream<Centraid_Core_V1_ScreenUpdate> { $0.finish() }
+    private var held: Set<Data> = []
+    private var verbs: [String] = []
+    private var payload = Data()
+    private var minted: UInt8 = 0
+
+    func taken() -> [String] {
+        defer { verbs = [] }
+        return verbs
+    }
+
+    func forget() { held = [] }
+
+    func call(_ request: Centraid_Core_V1_Request) async throws -> Centraid_Core_V1_Response {
+        var answer = Centraid_Core_V1_StageResponse()
+        guard case .stage(let stage)? = request.kind else { return .init() }
+        switch stage.kind {
+        case .begin(let begin)?:
+            verbs.append("begin")
+            if held.contains(begin.heldHash) {
+                answer.handle = .with {
+                    $0.contentHash = begin.heldHash.map { String(format: "%02x", $0) }.joined()
+                    $0.byteSize = begin.byteSize
+                }
+            } else {
+                payload = Data()
+                answer.begun = .with { $0.stagingID = "s"; $0.chunkBytes = 1024 }
+            }
+        case .chunk(let chunk)?:
+            verbs.append("chunk")
+            payload.append(chunk.payload)
+            answer.chunked = .init()
+        default:
+            verbs.append("end")
+            minted += 1
+            let named = Data(repeating: minted, count: 32)
+            held.insert(named)
+            answer.handle = .with {
+                $0.contentHash = named.map { String(format: "%02x", $0) }.joined()
+                $0.byteSize = UInt64(payload.count)
+            }
+        }
+        return .with { $0.stage = answer }
+    }
+
+    func call(_ request: Centraid_Core_V1_Request, lane: Core.Lane) async throws -> Centraid_Core_V1_Response {
+        try await call(request)
+    }
+}

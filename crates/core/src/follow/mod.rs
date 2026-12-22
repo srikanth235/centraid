@@ -262,7 +262,12 @@ impl crate::handle::HandleState {
                 read.cursor = self.follow_cursor(store);
                 read.ask_background = ask_permission;
             }
-            Store::CameraRoll => read.cursor = self.follow_cursor(store),
+            Store::CameraRoll => {
+                read.cursor = self.follow_cursor(store);
+                read.vault_id = self
+                    .with_vault(|vault| Ok(vault.vault_id()?))?
+                    .unwrap_or_default();
+            }
             Store::Files => {
                 let (refs, cursors) = match self.follow_files_read(id, ask_permission) {
                     Ok(result) => result,

@@ -1452,22 +1452,18 @@ final class RoomStore: ObservableObject {
         }
 
         var records: [[String: Any]] = []
+        var photos = HeldContactPhotos(
+            known: UserDefaults.standard.dictionary(forKey: HeldContactPhotos.defaultsKey) as? [String: String] ?? [:])
         for contact in contacts {
             guard !Task.isCancelled else { return nil }
             let lists = listsByContactID[contact.identifier] ?? []
             var record = Self.contactRecord(contact, lists: lists)
             if let avatar = Self.contactAvatarData(contact, in: store) {
-                let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
-                let begin = StageDoor.Begin(mediaType: mediaType)
-                if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
-                    var fields = record["fields"] as? [String: Any] ?? [:]
-                    fields["avatar"] = handle.contentHash.lowercased()
-                    fields["avatar_size"] = Int64(handle.byteSize)
-                    record["fields"] = fields
-                }
+                await Self.attachContactPhoto(avatar, to: &record, core: core, photos: &photos)
             }
             records.append(record)
         }
+        if !Task.isCancelled { UserDefaults.standard.set(photos.seen, forKey: HeldContactPhotos.defaultsKey) }
         let payload: [String: Any] = [
             "origin": ["ref": "contacts", "label": "Contacts"],
             "records": records,
@@ -1476,6 +1472,21 @@ final class RoomStore: ObservableObject {
         guard !Task.isCancelled, let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    static func attachContactPhoto(
+        _ photo: Data,
+        to record: inout [String: Any],
+        core: any ScreenCore,
+        photos: inout HeldContactPhotos,
+        isolation: isolated (any Actor)? = #isolation
+    ) async {
+        let mediaType = FileFollowMime.resolve(prefix: photo, declared: "image/jpeg")
+        guard let handle = await photos.stage(core, photo, mediaType: mediaType) else { return }
+        var fields = record["fields"] as? [String: Any] ?? [:]
+        fields["avatar"] = handle.contentHash.lowercased()
+        record["fields"] = fields
+        record["size"] = Int64(handle.byteSize)
     }
 
     private nonisolated static func contactAvatarData(_ contact: CNContact, in store: CNContactStore) -> Data? {

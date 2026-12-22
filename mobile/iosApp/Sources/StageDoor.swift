@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftProtobuf
 
@@ -48,6 +49,8 @@ enum StageDoor {
         /// A derivative: the original's content hash (64 hex) and the tier.
         var forHash = ""
         var tier = ""
+        /// The BLAKE3 of these bytes; a core that already holds them answers the handle at `begin`.
+        var heldHash = ""
         var exportJobID = ""
         var exportPhotoID = ""
         var exportHash = ""
@@ -65,6 +68,7 @@ enum StageDoor {
         let begun: Centraid_Core_V1_StageBegun
         switch await send(core, owner: begin.ownerVaultID, .begin(frame)) {
         case let .success(.begun(answer)?): begun = answer
+        case let .success(.handle(held)?) where !begin.heldHash.isEmpty: return .staged(held)
         case let .failure(refusal): return .refused(refusal.error)
         default: return .refused(nil)
         }
@@ -146,6 +150,7 @@ enum StageDoor {
         frame.resumeBoundary = begin.resumeBoundary64K
         frame.forHash = raw(begin.forHash)
         frame.tier = begin.tier
+        frame.heldHash = raw(begin.heldHash)
         frame.exportJobID = begin.exportJobID
         frame.exportPhotoID = begin.exportPhotoID
         frame.exportHash = raw(begin.exportHash)
@@ -257,5 +262,31 @@ enum StageDoor {
             index = next
         }
         return bytes
+    }
+}
+
+/// The vault's name for each contact photo, under the SHA-256 of the same bytes. Apple has no
+/// BLAKE3, so only the core can say it, once; a wrong or lost entry only costs one staging.
+struct HeldContactPhotos {
+    static let defaultsKey = "follow.contacts.photos"
+    private let known: [String: String]
+    private(set) var seen: [String: String] = [:]
+
+    init(known: [String: String]) {
+        self.known = known
+    }
+
+    mutating func stage(
+        _ core: any ScreenCore,
+        _ photo: Data,
+        mediaType: String,
+        isolation: isolated (any Actor)? = #isolation
+    ) async -> Centraid_Core_V1_StageHandle? {
+        let key = SHA256.hash(data: photo).map { String(format: "%02x", $0) }.joined()
+        var begin = StageDoor.Begin(mediaType: mediaType)
+        begin.heldHash = seen[key] ?? known[key] ?? ""
+        guard case .staged(let handle) = await StageDoor.stage(core, bytes: photo, begin) else { return nil }
+        seen[key] = handle.contentHash.lowercased()
+        return handle
     }
 }

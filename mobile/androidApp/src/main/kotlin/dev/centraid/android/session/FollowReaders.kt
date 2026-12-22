@@ -21,6 +21,7 @@ import centraid.core.v1.DevicePut
 import centraid.core.v1.DeviceRequest
 import centraid.core.v1.Envelope
 import centraid.core.v1.Request
+import java.security.MessageDigest
 import java.io.ByteArrayInputStream
 import java.time.Instant
 import java.time.Duration
@@ -45,6 +46,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -338,15 +340,25 @@ internal object FollowReaders {
 
     private class FilePageBudgetExceeded : IllegalStateException("files page exceeded its byte budget")
 
-    suspend fun contacts(context: Context, core: CentraidCore? = null): String = contacts(
-        context,
-        query = { uri, projection, selection, args, sort ->
-            context.contentResolver.query(uri, projection, selection, args, sort)
-        },
-        stageAvatar = { contactId, photoUri ->
-            if (core == null) null else stageContactAvatar(context, core, contactId, photoUri)
-        },
-    )
+    suspend fun contacts(context: Context, core: CentraidCore? = null): String {
+        val prefs = context.getSharedPreferences(HeldContactPhotos.FILE, Context.MODE_PRIVATE)
+        val photos = HeldContactPhotos(prefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+        val snapshot = contacts(
+            context,
+            query = { uri, projection, selection, args, sort ->
+                context.contentResolver.query(uri, projection, selection, args, sort)
+            },
+            stageAvatar = { contactId, photoUri ->
+                if (core == null) null else stageContactAvatar(context, core, contactId, photoUri, photos)
+            },
+        )
+        if (core != null) {
+            val editor = prefs.edit().clear()
+            photos.seen.forEach { (key, held) -> editor.putString(key, held) }
+            editor.apply()
+        }
+        return snapshot
+    }
 
     internal fun contacts(context: Context, query: PhoneStoreQuery): String =
         buildContactsSnapshot(context, query).snapshot.toString()
@@ -362,7 +374,7 @@ internal object FollowReaders {
             val staged = stageAvatar(contactId, photoRef)
             if (staged != null) {
                 fields.put("avatar", staged.first)
-                fields.put("avatar_size", staged.second)
+                built.byId.getValue(contactId).put("size", staged.second)
             } else {
                 fields.remove("avatar")
             }
@@ -611,6 +623,7 @@ internal object FollowReaders {
         core: CentraidCore,
         contactId: Long,
         photoUri: String?,
+        photos: HeldContactPhotos,
     ): Pair<String, Long>? {
         val stream = runCatching {
             val contactUri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
@@ -631,14 +644,8 @@ internal object FollowReaders {
         }
         if (bytes.isEmpty()) return null
         val mediaType = sniffMimeType(bytes, "image/jpeg", "avatar.jpg")
-        var offset = 0
-        val staged = Stage.stage(core, mediaType, bytes.size.toLong()) { max ->
-            if (offset >= bytes.size) ByteArray(0)
-            else bytes.copyOfRange(offset, minOf(offset + max, bytes.size)).also { offset = minOf(offset + max, bytes.size) }
-        }
-        return when (staged) {
-            is Stage.Outcome.Staged -> staged.handle.content_hash to staged.handle.byte_size
-            is Stage.Outcome.Refused -> null
+        return photos.stage(bytes) { heldHash, read ->
+            Stage.stage(core, mediaType, bytes.size.toLong(), heldHash = heldHash, read = read)
         }
     }
 
@@ -1476,3 +1483,34 @@ internal typealias PhoneStoreQuery = (
 
 internal fun <T : Any> T?.requireStoreRead(): T =
     this ?: throw IllegalStateException("phone store query failed")
+
+/**
+ * The vault's name for each contact photo, under the SHA-256 of the same bytes. Android has no
+ * BLAKE3, so only the core can say it, once; a wrong or lost entry only costs one staging.
+ */
+internal class HeldContactPhotos(private val known: Map<String, String>) {
+    val seen = linkedMapOf<String, String>()
+
+    suspend fun stage(
+        bytes: ByteArray,
+        door: suspend (heldHash: String, read: suspend (max: Int) -> ByteArray) -> Stage.Outcome,
+    ): Pair<String, Long>? {
+        val key = MessageDigest.getInstance("SHA-256").digest(bytes).toByteString().hex()
+        var offset = 0
+        val staged = door(seen[key] ?: known[key].orEmpty()) { max ->
+            val end = minOf(offset + max, bytes.size)
+            bytes.copyOfRange(offset, end).also { offset = end }
+        }
+        return when (staged) {
+            is Stage.Outcome.Staged -> {
+                seen[key] = staged.handle.content_hash
+                staged.handle.content_hash to staged.handle.byte_size
+            }
+            is Stage.Outcome.Refused -> null
+        }
+    }
+
+    companion object {
+        const val FILE = "follow-contact-photos"
+    }
+}

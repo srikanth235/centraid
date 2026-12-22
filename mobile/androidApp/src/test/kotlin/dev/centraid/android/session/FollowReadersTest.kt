@@ -1,5 +1,11 @@
 package dev.centraid.android.session
 
+import okio.ByteString
+import dev.centraid.core.CoreOutcome
+import centraid.core.v1.StageResponse
+import centraid.core.v1.StageRequest
+import centraid.core.v1.StageHandle
+import centraid.core.v1.StageBegun
 import android.database.ContentObserver
 import android.database.MatrixCursor
 import android.net.Uri
@@ -396,6 +402,75 @@ class FollowReadersTest {
         assertFalse(records.getJSONObject(0).getJSONObject("fields").has("avatar"))
         assertTrue(records.getJSONObject(1).getJSONObject("fields").isNull("avatar"))
         assertTrue(records.getJSONObject(1).getJSONObject("fields").has("avatar"))
+    }
+
+    @Test
+    fun anUnchangedContactPhotoIsOneCoreCallAndItsSizeIsSaidOnTheRecord() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val door = HeldPhotoDoor()
+        var photos = HeldContactPhotos(emptyMap())
+        suspend fun pass(bytes: ByteArray): JSONObject {
+            photos = HeldContactPhotos(photos.seen)
+            val snapshot = FollowReaders.contacts(context, namelessContactsQuery()) { _, _ ->
+                photos.stage(bytes) { heldHash, read ->
+                    Stage.stage(door::send, "image/jpeg", bytes.size.toLong(), heldHash = heldHash, read = read)
+                }
+            }
+            return JSONObject(snapshot).getJSONArray("records").getJSONObject(0)
+        }
+
+        val first = pass(byteArrayOf(1, 2, 3))
+        assertEquals(listOf("begin", "chunk", "end"), door.taken())
+        assertEquals(3L, first.getLong("size"))
+        assertFalse(first.getJSONObject("fields").has("avatar_size"))
+
+        val again = pass(byteArrayOf(1, 2, 3))
+        assertEquals(listOf("begin"), door.taken())
+        assertEquals(first.toString(), again.toString())
+
+        pass(byteArrayOf(4, 5, 6))
+        assertEquals(listOf("begin", "chunk", "end"), door.taken())
+
+        door.held.clear()
+        pass(byteArrayOf(4, 5, 6))
+        assertEquals(listOf("begin", "chunk", "end"), door.taken())
+    }
+
+    private class HeldPhotoDoor {
+        val held = mutableSetOf<ByteString>()
+        private val calls = mutableListOf<String>()
+        private var payload = ByteArray(0)
+        private var minted = 0
+
+        fun taken(): List<String> = calls.toList().also { calls.clear() }
+
+        @Suppress("RedundantSuspendModifier")
+        suspend fun send(request: StageRequest): CoreOutcome<Envelope> {
+            val answer = when {
+                request.begin != null -> {
+                    calls += "begin"
+                    val asked = request.begin!!.held_hash
+                    if (asked in held) {
+                        StageResponse(handle = StageHandle(content_hash = asked.hex(), byte_size = request.begin!!.byte_size))
+                    } else {
+                        payload = ByteArray(0)
+                        StageResponse(begun = StageBegun(staging_id = "s", chunk_bytes = 64))
+                    }
+                }
+                request.chunk != null -> {
+                    calls += "chunk"
+                    payload += request.chunk!!.payload.toByteArray()
+                    StageResponse()
+                }
+                else -> {
+                    calls += "end"
+                    val named = ByteString.of(*ByteArray(32) { (++minted).toByte() })
+                    held += named
+                    StageResponse(handle = StageHandle(content_hash = named.hex(), byte_size = payload.size.toLong()))
+                }
+            }
+            return CoreOutcome.Answered(Envelope(response = Response(stage = answer)))
+        }
     }
 
     private fun namelessContactsQuery(): PhoneStoreQuery = { uri, projection, _, _, _ ->
