@@ -194,6 +194,8 @@ catalog! {
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain error_starts_required = ("Enter a start time.", "Enter a start time.");
+    plain event_canceled = ("Canceled", "Canceled");
+    plain status_event_canceled = ("Event canceled", "Event canceled");
     plain discard_title = ("Discard changes?", "Discard changes?");
     plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
     plain discard_confirm = ("Discard", "Discard");

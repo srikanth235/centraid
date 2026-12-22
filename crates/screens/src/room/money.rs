@@ -1202,9 +1202,10 @@ impl RoomScreen for ActivityRoom {
                     &shared::organize(EN),
                     Handler::Open(super::organize::route(&picked)),
                 ));
-                actions.push(super::organize::move_item(
+                actions.extend(super::organize::move_item(
                     &mut b.sel,
                     "selection/move",
+                    "txn",
                     &picked,
                 ));
             }

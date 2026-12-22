@@ -1,7 +1,7 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 
-use super::room_support::{command, open, phone, text};
+use super::room_support::{change_flag, command, open, phone, tap, text};
 
 fn keys(shown: &wire::RoomShown) -> Vec<String> {
     shown
@@ -119,4 +119,59 @@ fn a_transaction_sets_its_category_on_the_page_and_tags_from_more() {
     for gone in ["#menu/category", "#menu/with"] {
         assert!(!page.contains(gone), "{gone}:\n{page}");
     }
+}
+
+#[test]
+fn a_canceled_event_says_so_and_offers_nothing_that_needs_it_live() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "canceled-event");
+    let event = id_of(&command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Dentist", "starts": "2026-11-27T09:00", "ends": "2026-11-27T10:00", "timing": "floating", "reminders": [30] }),
+        "event",
+    ));
+    let page = open(&handle, &format!("calendar/event/{event}"), true);
+    let live = text(&page);
+    for offered in ["#menu/cancel", "#menu/snooze", "#section/alerts"] {
+        assert!(live.contains(offered), "{offered}: {live}");
+    }
+    let confirm = open(
+        &handle,
+        &format!("calendar/event/{event}/cancel-confirm"),
+        false,
+    );
+    let after = tap(&handle, confirm.instance, "confirm/yes").shown;
+    let after = text(after.last().expect("the page"));
+    assert!(after.contains("Event canceled"), "{after}");
+    assert!(after.contains("#status/undo"), "{after}");
+    assert!(after.contains("Canceled · "), "{after}");
+    for gone in ["#menu/cancel", "#menu/snooze", "#section/alerts"] {
+        assert!(!after.contains(gone), "{gone}: {after}");
+    }
+}
+
+#[test]
+fn editing_one_day_hints_at_no_time_only_all_day_and_asks_before_dropping_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "one-day");
+    let event = id_of(&command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Standup", "starts": "2026-11-27T09:00", "ends": "2026-11-27T10:00", "timing": "floating", "rule": "FREQ=DAILY" }),
+        "event",
+    ));
+    let form = open(
+        &handle,
+        &format!("calendar/event/{event}/occurrence/2026-11-28T09:00/edit"),
+        true,
+    );
+    let timed = text(&form);
+    assert!(!timed.contains("No time set"), "{timed}");
+    let switched = change_flag(&handle, form.instance, "field/all_day", true).shown;
+    let all_day = text(&switched[0]);
+    assert!(all_day.contains("No time set"), "{all_day}");
+    let asked = tap(&handle, form.instance, "form/cancel").shown;
+    let question = text(&asked[0]);
+    assert!(question.contains("Discard changes?"), "{question}");
 }

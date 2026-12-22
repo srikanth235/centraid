@@ -599,14 +599,13 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
-    vec![
+    let mut actions = vec![
         blocks::menu_item(
             sel,
             "selection/organize",
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
-        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",
@@ -617,7 +616,11 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             )),
         ),
         trash,
-    ]
+    ];
+    if let Some(move_to) = super::organize::move_item(sel, "selection/move", "document", ids) {
+        actions.insert(1, move_to);
+    }
+    actions
 }
 
 fn add_key(room: frame::Frame, sel: &mut Sel, route: String) -> frame::Frame {
@@ -1708,7 +1711,7 @@ impl RoomScreen for TrashFolderConfirm {
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
-                    out.nav = super::screen::Nav::Pop;
+                    out.nav = super::screen::Nav::Leave(self.id.clone());
                     out
                 }
                 Err(refused) => Outcome::refuse(&refused.0),

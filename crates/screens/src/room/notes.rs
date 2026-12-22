@@ -689,7 +689,7 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         Handler::Open(super::organize::route(ids)),
     );
     organize.icon = "Tag".to_owned();
-    let move_to = super::organize::move_item(sel, "selection/move", ids);
+    let move_to = super::organize::move_item(sel, "selection/move", "note", ids);
     let mut star = blocks::menu_item(
         sel,
         "selection/star",
@@ -700,7 +700,10 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         )),
     );
     star.icon = "Star".to_owned();
-    vec![organize, move_to, star, trash]
+    let mut actions = vec![organize];
+    actions.extend(move_to);
+    actions.extend([star, trash]);
+    actions
 }
 
 fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
@@ -1667,7 +1670,7 @@ impl RoomScreen for TrashNotebookConfirm {
                     out.nav = if self.leaves_page {
                         super::screen::Nav::Replace(NOTEBOOKS.to_owned())
                     } else {
-                        super::screen::Nav::Pop
+                        super::screen::Nav::Leave(self.id.clone())
                     };
                     out
                 }
@@ -1954,6 +1957,7 @@ struct NoteEditor {
     born_new: bool,
     /// Where the caret stood after the last edit, as a byte offset into `body`.
     caret: usize,
+    confirm_discard: bool,
 }
 
 impl NoteEditor {
@@ -1974,6 +1978,7 @@ impl NoteEditor {
             trigger: None,
             pins: Vec::new(),
             born_new: true,
+            confirm_discard: false,
             caret: 0,
         }
     }
@@ -1994,6 +1999,7 @@ impl NoteEditor {
             trigger: None,
             pins: Vec::new(),
             born_new: false,
+            confirm_discard: false,
             caret: 0,
         }
     }
@@ -2008,6 +2014,25 @@ impl RoomScreen for NoteEditor {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if self.confirm_discard {
+            let confirm = blocks::confirm(
+                &mut b.sel,
+                Confirm {
+                    class: wire::RoomConfirmClass::Outlined,
+                    title: &words::discard_title(EN),
+                    body: &words::discard_body(EN),
+                    warning: "",
+                    confirm_label: &words::discard_confirm(EN),
+                    confirm: Handler::Tag("discard:yes".to_owned()),
+                    cancel_label: &words::discard_keep(EN),
+                    cancel: Handler::Tag("discard:no".to_owned()),
+                },
+            );
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&words::discard_title(EN))
+                .ready(vec![confirm])
+                .build();
+        }
         let mut starred = false;
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
@@ -2246,7 +2271,16 @@ impl RoomScreen for NoteEditor {
 
         let page_title = note_display_title(&self.title, &self.body);
 
-        let mut frame = room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN));
+        let mut frame = if self.holds_unsaved_text() {
+            let label = b.parent_or(&words::title(EN));
+            room(wire::RoomKind::Editor, &self.key()).back_to(
+                &mut b.sel,
+                &label,
+                Handler::Tag("leave".to_owned()),
+            )
+        } else {
+            room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN))
+        };
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);
@@ -2425,6 +2459,23 @@ impl RoomScreen for NoteEditor {
             self.autosave_label.clear();
             return Outcome::default();
         }
+        match tag {
+            "leave" => {
+                let mut saved = self.autosave(e);
+                if self.autosave_phase == wire::RoomAutosavePhase::Refused {
+                    self.confirm_discard = true;
+                    return Outcome::default();
+                }
+                saved.nav = super::screen::Nav::Pop;
+                return saved;
+            }
+            "discard:yes" => return Outcome::pop(),
+            "discard:no" => {
+                self.confirm_discard = false;
+                return Outcome::default();
+            }
+            _ => {}
+        }
         if let Some(line) = tag.strip_prefix("check:") {
             let flipped = line
                 .parse()
@@ -2509,6 +2560,12 @@ impl NoteEditor {
             })
             .and_then(|answer| answer.rows.first().map(|row| row.seq))
             .is_some_and(|head| Some(head) != self.expected_rev)
+    }
+
+    /// Whether leaving now would drop text the vault refused.
+    fn holds_unsaved_text(&self) -> bool {
+        self.autosave_phase == wire::RoomAutosavePhase::Refused
+            && (self.id.is_some() || !self.title.trim().is_empty() || !self.body.trim().is_empty())
     }
 
     fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {

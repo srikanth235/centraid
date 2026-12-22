@@ -33,6 +33,8 @@ pub enum Nav {
     Push(String),
     Ask(String),
     Pop,
+    /// Pop, and close the rooms under it that belong to the record with this id.
+    Leave(String),
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
     Swap(String),

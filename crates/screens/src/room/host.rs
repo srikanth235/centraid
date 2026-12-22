@@ -29,6 +29,8 @@ enum UndoRecord {
         heads: Vec<(String, Option<i64>)>,
     },
     Restore(Vec<(String, i64, i64)>),
+    /// Several steps the member took as one, in the order they were taken.
+    Many(Vec<UndoRecord>),
 }
 
 pub struct RoomRuntime {
@@ -370,6 +372,38 @@ fn dev_fail(what: &str) -> std::result::Result<(), Refused> {
         return Err(Refused(words::act_refused(Locale::En)));
     }
     Ok(())
+}
+
+impl CtxDoor<'_> {
+    fn unchanged_since(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
+        if let UndoRecord::Pair { heads, .. } = record {
+            for (id, expected) in heads {
+                // A failed revision read is not evidence that the row still matches the
+                // command's receipt. Propagate the refusal so the inverse remains available.
+                if latest_revision(self.ctx, id)? != *expected {
+                    return Err(Refused(words::act_changed_since(Locale::En)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn take_back(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
+        match record {
+            UndoRecord::Pair { command, input, .. } => self.run_command(command, input).map(|_| ()),
+            UndoRecord::Restore(pairs) => self
+                .run_command(
+                    "history.restore_many",
+                    &serde_json::json!({
+                        "items": pairs.iter().rev().map(|(id, seq, version)| {
+                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
+                        }).collect::<Vec<_>>()
+                    }),
+                )
+                .map(|_| ()),
+            UndoRecord::Many(steps) => steps.iter().rev().try_for_each(|step| self.take_back(step)),
+        }
+    }
 }
 
 impl Door for CtxDoor<'_> {
@@ -991,6 +1025,30 @@ impl Door for CtxDoor<'_> {
         })
     }
 
+    fn act_together(&self, acts: &[Act]) -> std::result::Result<bool, Refused> {
+        let mut steps = Vec::new();
+        for act in acts {
+            if self.act(act)?.undo {
+                steps.extend(
+                    self.runtime
+                        .last
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take(),
+                );
+            }
+        }
+        let undo = !steps.is_empty();
+        if undo {
+            *self
+                .runtime
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(UndoRecord::Many(steps));
+        }
+        Ok(undo)
+    }
+
     fn undo(&self) -> std::result::Result<Done, Refused> {
         let record = self
             .runtime
@@ -1001,38 +1059,20 @@ impl Door for CtxDoor<'_> {
         let Some(record) = record else {
             return Err(Refused(words::act_refused(Locale::En)));
         };
-        let result = match &record {
-            UndoRecord::Pair {
-                command,
-                input,
-                heads,
-            } => {
-                let mut changed = false;
-                for (id, expected) in heads {
-                    // A failed revision read is not evidence that the row still matches the
-                    // command's receipt. Propagate the refusal so the inverse remains available.
-                    if latest_revision(self.ctx, id)? != *expected {
-                        changed = true;
-                        break;
-                    }
-                }
-                if changed {
-                    Err(Refused(words::act_changed_since(Locale::En)))
-                } else {
-                    self.run_command(command, input).map(|_| ())
-                }
-            }
-            UndoRecord::Restore(pairs) => self
-                .run_command(
-                    "history.restore_many",
-                    &serde_json::json!({
-                        "items": pairs.iter().rev().map(|(id, seq, version)| {
-                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
-                        }).collect::<Vec<_>>()
-                    }),
-                )
-                .map(|_| ()),
+        let mut steps = match record {
+            UndoRecord::Many(steps) => steps,
+            step => vec![step],
         };
+        // Every step is checked before any is taken back, so a changed record leaves all of them.
+        let mut result = steps.iter().try_for_each(|step| self.unchanged_since(step));
+        while result.is_ok()
+            && let Some(step) = steps.pop()
+        {
+            result = self.take_back(&step);
+            if result.is_err() {
+                steps.push(step);
+            }
+        }
         if let Err(refused) = result {
             let mut last = self
                 .runtime
@@ -1040,7 +1080,10 @@ impl Door for CtxDoor<'_> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if last.is_none() {
-                *last = Some(record);
+                *last = match steps.len() {
+                    0 | 1 => steps.pop(),
+                    _ => Some(UndoRecord::Many(steps)),
+                };
             }
             return Err(refused);
         }

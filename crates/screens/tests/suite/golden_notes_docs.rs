@@ -645,3 +645,38 @@ fn a_long_text_document_shows_a_short_card_that_opens_the_viewer() {
         "{prose}"
     );
 }
+
+#[test]
+fn back_from_a_note_whose_save_was_refused_asks_before_the_words_are_dropped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-unsaved");
+    push(&handle, "notes");
+    let created = last(send(
+        &handle,
+        &push(&handle, "notes/new"),
+        note_edit("", "First line", 1),
+    ));
+    let key = created.room.as_ref().expect("a room").key.clone();
+    let id = key.trim_start_matches("notes/note/").to_owned();
+    command(
+        &handle,
+        "note.edit",
+        json!({ "id": id, "title": "", "body": "Newer words", "expected_rev": 0 }),
+        "moved-head",
+    );
+    send(&handle, &created, note_edit("", "Typed words", 2));
+
+    let asked = last(send(&handle, &created, tap("back")));
+    let question = rendered(&asked);
+    assert!(question.contains("This note isn't saved"), "{question}");
+    let swiped = last(send(
+        &handle,
+        &asked,
+        wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+    ));
+    assert!(rendered(&swiped).contains("Typed words"), "{swiped:?}");
+
+    let asked = last(send(&handle, &created, tap("back")));
+    let left = last(send(&handle, &asked, tap("confirm/yes")));
+    assert_eq!(left.room.as_ref().expect("a room").key, "notes");
+}

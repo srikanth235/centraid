@@ -3064,7 +3064,7 @@ impl RoomScreen for TrashAlbumConfirm {
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
-                    out.nav = super::screen::Nav::Pop;
+                    out.nav = super::screen::Nav::Leave(self.id.clone());
                     out
                 }
                 Err(refused) => Outcome::refuse(&refused.0),

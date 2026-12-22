@@ -4,7 +4,7 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 
-use super::promise_support::{command, last, open, phone, rendered, send, stage_bytes, tap};
+use super::promise_support::{command, last, open, phone, push, rendered, send, stage_bytes, tap};
 
 const TINY_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -74,4 +74,30 @@ fn a_photo_deleted_from_a_viewer_that_stood_alone_closes_to_photos_with_undo() {
     assert_eq!(left(&closed), "photos");
     let text = rendered(&closed);
     assert!(text.contains("Undo"), "{text}");
+}
+
+#[test]
+fn back_is_named_for_the_page_it_returns_to() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "back-named");
+    let task = command(&handle, "task.add", json!({ "title": "Pay rent" }), "pay")["id"]
+        .as_str()
+        .expect("a task")
+        .to_owned();
+    let home = open(&handle, "calendar");
+    let title = home
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("a header")
+        .title
+        .clone();
+    let page = push(&handle, &format!("reminders/task/{task}"));
+    let back = page
+        .room
+        .and_then(|room| room.header)
+        .and_then(|header| header.back)
+        .expect("a back key");
+    assert_eq!(back.label, title);
+    assert_ne!(back.label, "Reminders");
 }

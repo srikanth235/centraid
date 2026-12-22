@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::promise_support::{command, phone, rendered, stage_bytes};
+use super::promise_support::{command, last, phone, rendered, send, stage_bytes, tap};
 use super::room_support::{open, passed, unlock_wall};
 
 const TINY_PNG: &[u8] = &[
@@ -97,5 +97,107 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         let page = rendered(&open(&handle, &format!("{app}/trash"), false));
         assert!(!page.contains("Trash is empty"), "{app}: {page}");
         assert!(page.contains("Kept for 30 days"), "{app}: {page}");
+    }
+}
+
+fn header_of(shown: &centraid_api_proto::core_v1::RoomShown) -> String {
+    shown.room.as_ref().expect("a room").key.clone()
+}
+
+#[test]
+fn trashing_from_a_sheet_or_a_page_closes_it_and_offers_undo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-closes");
+    let id_of = |name: &str, input| {
+        command(&handle, name, input, name)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let calendar = id_of(
+        "container.create",
+        json!({ "kind": "calendar", "title": "Work" }),
+    );
+    let list = id_of(
+        "container.create",
+        json!({ "kind": "task_list", "title": "Chores" }),
+    );
+    let folder = id_of(
+        "container.create",
+        json!({ "kind": "folder", "title": "Papers" }),
+    );
+    for (under, page, confirm, yes) in [
+        (
+            "calendar",
+            format!("calendar/calendar/{calendar}/edit"),
+            format!("calendar/calendar/{calendar}/trash-confirm"),
+            "confirm/yes",
+        ),
+        (
+            "reminders",
+            format!("reminders/list/{list}"),
+            format!("reminders/list/{list}/trash-confirm"),
+            "confirm/yes",
+        ),
+        (
+            "docs",
+            format!("docs/folder/{folder}"),
+            format!("docs/folder/{folder}/trash-confirm"),
+            "confirm/yes",
+        ),
+    ] {
+        open(&handle, under, true);
+        open(&handle, &page, false);
+        let sheet = open(&handle, &confirm, false);
+        let after = last(send(&handle, &sheet, tap(yes)));
+        assert_eq!(header_of(&after), under, "{confirm}");
+        let drawn = rendered(&after);
+        assert!(drawn.contains("moved to trash"), "{drawn}");
+        assert!(drawn.contains("#status/undo"), "{drawn}");
+    }
+}
+
+#[test]
+fn the_founding_calendar_is_never_offered_to_the_trash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "founding-calendar");
+    let pages = [
+        "calendar/calendars",
+        "calendar/calendar/calendar:default/edit",
+    ];
+    for page in pages {
+        let drawn = rendered(&open(&handle, page, false));
+        assert!(drawn.contains("Calendar"), "{drawn}");
+        assert!(!drawn.contains("Move to trash"), "{page}: {drawn}");
+    }
+}
+
+#[test]
+fn a_trash_confirm_says_it_cannot_be_undone_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "confirm-once");
+    let made = command(&handle, "task.add", json!({ "title": "Old" }), "old");
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [made["id"]] }),
+        "go",
+    );
+    let event = command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Old", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
+        "event",
+    );
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [event["id"]] }),
+        "off",
+    );
+    for app in ["calendar", "reminders"] {
+        let trash = open(&handle, &format!("{app}/trash"), true);
+        let empty = rendered(&last(send(&handle, &trash, tap("trash/empty"))));
+        assert_eq!(empty.matches("cannot be undone").count(), 1, "{empty}");
     }
 }

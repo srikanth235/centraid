@@ -231,6 +231,8 @@ struct Entry {
     depth: usize,
     hue_key: String,
     parent: Option<String>,
+    /// The room under this one is its own app's first page, whose name the room knows itself.
+    over_own_root: bool,
     screen: Box<dyn RoomScreen>,
     ui: Ui,
     handlers: HandlerMap,
@@ -363,7 +365,7 @@ impl Rooms {
             .map(|entry| entry.hue_key.as_str())
             .unwrap_or_default();
         let hue_key = hue_key_for_room(key, inherited_hue);
-        let parent = (!replace)
+        let beneath = (!replace)
             .then(|| self.stacks.get(tab))
             .flatten()
             .and_then(|stack| {
@@ -372,7 +374,10 @@ impl Rooms {
                     .rev()
                     .filter_map(|entry| entry.last.as_ref())
                     .find(|room| room.kind() != wire::RoomKind::Sheet)
-            })
+            });
+        let over_own_root =
+            beneath.is_some_and(|room| app_first_page(key).as_deref() == Some(room.key.as_str()));
+        let parent = beneath
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
             .filter(|title| !title.is_empty());
@@ -400,6 +405,7 @@ impl Rooms {
             depth: if replace { 1 } else { held + 1 },
             hue_key,
             parent,
+            over_own_root,
             screen,
             ui,
             handlers: HandlerMap::default(),
@@ -806,17 +812,30 @@ impl Rooms {
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
             Nav::Swap(key) => {
+                let parent = self
+                    .stacks
+                    .get(tab)
+                    .and_then(|stack| stack.get(from))
+                    .map(|entry| (entry.parent.clone(), entry.over_own_root));
                 let opened = self.open(door, &key, tab, false)?;
                 if let Some(stack) = self.stacks.get_mut(tab)
                     && from + 2 == stack.len()
                 {
                     stack.remove(from);
+                    if let Some(entry) = stack.last_mut() {
+                        if let Some((parent, over_own_root)) = parent {
+                            entry.parent = parent;
+                            entry.over_own_root = over_own_root;
+                        }
+                        rebuild(entry, door)?;
+                    }
                     self.shown(tab, Move::Push)
                 } else {
                     opened
                 }
             }
             Nav::Pop => self.pop(door, tab)?,
+            Nav::Leave(id) => self.leave(door, tab, &id)?,
             Nav::Stay => self
                 .top(tab)
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
@@ -854,6 +873,19 @@ impl Rooms {
         entry.preserve_status_on_read_failure = true;
         rebuild(entry, door)?;
         Ok(Some(self.shown(tab, Move::Replace)))
+    }
+
+    fn leave(&mut self, door: &dyn Door, tab: &str, id: &str) -> Result<Shown, Refusal> {
+        let about = |entry: &Entry| entry.screen.key().split('/').any(|part| part == id);
+        let stack = self.stacks.get_mut(tab).expect("popped tab exists");
+        while stack.len() > 2 && about(&stack[stack.len() - 2]) {
+            stack.remove(stack.len() - 2);
+        }
+        let shown = self.pop(door, tab)?;
+        if self.stacks[tab].last().is_some_and(about) {
+            return self.pop(door, tab);
+        }
+        Ok(shown)
     }
 
     fn pop(&mut self, door: &dyn Door, tab: &str) -> Result<Shown, Refusal> {
@@ -1393,7 +1425,10 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             None => Then::Nothing,
         },
         Some(E::Tap(tap)) => dispatch(entry, &tap.selector_id, &Input::Tap, door),
-        Some(E::Dismissed(_)) => Then::Go(Nav::Pop),
+        Some(E::Dismissed(_)) => match entry.last.as_ref().and_then(confirm_cancel) {
+            Some(cancel) => dispatch(entry, &cancel, &Input::Tap, door),
+            None => Then::Go(Nav::Pop),
+        },
         Some(E::Change(change)) => {
             let input = match &change.value {
                 Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),
@@ -1426,6 +1461,16 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
         },
         None => Then::Nothing,
     }
+}
+
+fn confirm_cancel(room: &wire::Room) -> Option<String> {
+    let wire::room::State::Ready(ready) = room.state.as_ref()? else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Confirm(confirm)) => Some(confirm.cancel_selector_id.clone()),
+        _ => None,
+    })
 }
 
 fn is_owner_prompt(tag: &str) -> bool {
@@ -1709,6 +1754,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             entry.ui.set_lens(&lens);
             Then::Rebuild
         }
+        Handler::ClearKept(tag) => {
+            entry.ui.clear_filters();
+            own(entry, &tag, input, door)
+        }
         Handler::Field(name) => own(entry, &name, input, door),
         Handler::Tag(tag) if tag == "search:clear-recent" => {
             if let Err(sentence) = super::search_view::clear_recent(door) {
@@ -1885,6 +1934,15 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         }
     }
     let handlers = sel.finish()?;
+    if room.kind() == wire::RoomKind::PushedPage
+        && !entry.over_own_root
+        && let Some(parent) = entry.parent.as_deref()
+        && let Some(back) = room.header.as_mut().and_then(|header| header.back.as_mut())
+        && handlers.get(&back.selector_id) == Some(&Handler::Back)
+    {
+        back.shown = super::frame::back_shown(parent);
+        parent.clone_into(&mut back.label);
+    }
     let loading = matches!(room.state, Some(wire::room::State::Loading(_)));
     if loading && entry.last.is_some() {
         return Ok(());

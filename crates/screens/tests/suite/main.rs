@@ -21,6 +21,7 @@ mod chats_error;
 mod courtyard;
 mod design_rulings;
 mod docs_file_import;
+mod every_screen;
 mod golden_apps;
 mod golden_notes_docs;
 mod health_edit_form;

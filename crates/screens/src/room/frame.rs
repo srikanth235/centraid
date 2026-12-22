@@ -301,16 +301,25 @@ impl Frame {
     }
 
     /// A filter the device keeps (not one of this page's `Ui`): lights the funnel, names itself in
-    /// the chip, and puts "Clear filters" first in the menu.
+    /// the chip, and puts "Clear filters" first in the menu. That one verb clears the page's own
+    /// filters too.
     #[must_use]
-    pub fn kept_filter(mut self, sel: &mut Sel, label: &str, clear: Handler) -> Self {
-        let words = crate::strings::shared::kit_clear_filters(crate::strings::Locale::En);
-        let clear_item = super::blocks::menu_item(sel, "filter/clear", &words, clear);
+    pub fn kept_filter(mut self, sel: &mut Sel, label: &str, tag: &str) -> Self {
+        let clear_item = wire::RoomMenuItem {
+            selector_id: sel.rebind("filter/clear", Handler::ClearKept(tag.to_owned())),
+            label: crate::strings::shared::kit_clear_filters(crate::strings::Locale::En),
+            enabled: true,
+            ..wire::RoomMenuItem::default()
+        };
         if let Some(filter) = self.header().filter.as_mut() {
             filter.filtering = true;
             filter.clear_selector_id.clone_from(&clear_item.selector_id);
+            let label = match filter.chip.take() {
+                Some(chip) => format!("{} · {label}", chip.label),
+                None => label.to_owned(),
+            };
             filter.chip = Some(wire::RoomChip {
-                label: label.to_owned(),
+                label,
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_item.selector_id.clone(),
                 icon: String::new(),
@@ -540,7 +549,7 @@ pub const BACK_SHOWN_MAX: usize = 13;
 /// "‹ Notes" while the parent's name is short; its first word once the name would crowd the top row
 /// ("Passport scan.pdf" reads "‹ Passport"); the chevron alone when even that is long.
 #[must_use]
-pub fn back_shown(label: &str) -> String {
+pub(super) fn back_shown(label: &str) -> String {
     let fits = |text: &str| text.chars().count() <= BACK_SHOWN_MAX;
     if fits(label) {
         return label.to_owned();
@@ -650,6 +659,28 @@ mod funnel_tests {
         let sheet = funnel.filters.expect("a sheet");
         assert_eq!(labels(&sheet), ["Clear filters", "Starred"]);
         assert_eq!(funnel.chip.expect("a chip").label, "Starred");
+    }
+
+    #[test]
+    fn a_kept_filter_and_the_pages_own_share_one_clear_and_one_chip() {
+        let mut ui = Ui::default();
+        ui.toggle_filter("filter/starred");
+        let mut sel = Sel::new();
+        let menu = blocks::menu("filter-menu", Vec::new(), &mut sel);
+        let mut item =
+            blocks::menu_item(&mut sel, "filter/starred", "Starred", Handler::FilterClear);
+        item.checked = true;
+        let filters = vec![blocks::menu_section("Show", vec![item])];
+        let frame = room(wire::RoomKind::AppPlace, "k")
+            .filter(&mut sel, menu, filters, &ui)
+            .kept_filter(&mut sel, "Completed", "view:clear");
+        let funnel = frame.0.header.and_then(|h| h.filter).expect("a funnel");
+        assert_eq!(funnel.chip.expect("a chip").label, "Starred · Completed");
+        let map = sel.finish().expect("one claim each");
+        assert_eq!(
+            map.get("filter/clear"),
+            Some(&Handler::ClearKept("view:clear".to_owned()))
+        );
     }
 
     #[test]

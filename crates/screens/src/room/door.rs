@@ -104,6 +104,13 @@ pub trait Door {
     /// # Errors
     /// The core's sentence for a refusal.
     fn act(&self, act: &Act) -> Result<Done, Refused>;
+    /// Run `acts` in order as one step, and say whether one Undo takes them all back.
+    fn act_together(&self, acts: &[Act]) -> Result<bool, Refused> {
+        for act in acts {
+            self.act(act)?;
+        }
+        Ok(false)
+    }
 
     /// Apply a settled Assist step's guarded revision receipt as one vault transaction.
     ///

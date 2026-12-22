@@ -130,6 +130,8 @@ pub enum Handler {
     Filter(String),
     /// Clear every filter item.
     FilterClear,
+    /// Clear every filter item, then tell the screen the tag.
+    ClearKept(String),
     /// Choose the root lens (view, zoom, list).
     Lens(String),
     /// A text field: its edits land in the field state under this name.
@@ -170,6 +172,15 @@ impl Sel {
         }
         self.handlers.insert(id.clone(), handler);
         id
+    }
+
+    /// Claim `id` for `handler`, or hand an id already claimed to it.
+    pub fn rebind(&mut self, id: &str, handler: Handler) -> String {
+        if !self.used.contains(id) {
+            return self.on(id, handler);
+        }
+        self.handlers.insert(id.to_owned(), handler);
+        id.to_owned()
     }
 
     /// Keep only handlers that cannot write data while a build is showing its read-failure state.

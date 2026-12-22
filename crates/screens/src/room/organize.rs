@@ -18,13 +18,21 @@ use centraid_vault::model::fold_label;
 const EN: Locale = Locale::En;
 const MAX_IDS: usize = centraid_domain::action::MAX_TARGETS;
 
-/// Whether this kind can be filed in at least one declared home.
+fn is_container(kind: &str) -> bool {
+    centraid_vault::model::Kind::parse(kind).is_some_and(centraid_vault::model::Kind::is_container)
+}
+
+/// Whether the Move page has anywhere to offer this kind: a container home, or the top level of a
+/// home.
 #[must_use]
 pub fn can_move(kind: &str) -> bool {
     centraid_domain::KINDS
         .iter()
         .find(|decl| decl.id == kind)
-        .is_some_and(|decl| !decl.home.sits_in.is_empty())
+        .is_some_and(|decl| {
+            decl.home.sits_in.iter().any(|home| is_container(home))
+                || (decl.home.top && !decl.home.sits_in.is_empty())
+        })
 }
 
 /// Whether this kind can wear a tag under the current `tagged('*', 'tag')` edge shape.
@@ -63,9 +71,17 @@ pub fn move_route(ids: &[impl AsRef<str>]) -> String {
     )
 }
 
-/// The "Move to…" menu item for `ids`; a host adds it when its kind sits in a container.
+/// The "Move to…" menu item for `ids`, for a kind with somewhere to go.
 #[must_use]
-pub fn move_item(sel: &mut Sel, key: &str, ids: &[impl AsRef<str>]) -> wire::RoomMenuItem {
+pub fn move_item(
+    sel: &mut Sel,
+    key: &str,
+    kind: &str,
+    ids: &[impl AsRef<str>],
+) -> Option<wire::RoomMenuItem> {
+    if !can_move(kind) {
+        return None;
+    }
     let mut item = blocks::menu_item(
         sel,
         key,
@@ -73,7 +89,7 @@ pub fn move_item(sel: &mut Sel, key: &str, ids: &[impl AsRef<str>]) -> wire::Roo
         Handler::Open(move_route(ids)),
     );
     item.icon = "Folder".to_owned();
-    item
+    Some(item)
 }
 
 fn parse_ids(path: &str) -> Option<Vec<String>> {
@@ -482,10 +498,7 @@ impl RoomScreen for MoveTo {
             let mut seen_targets = BTreeSet::new();
             // Only containers are destinations; a record that sits under another record (a photo
             // on a note, a subtask) is attached from that record, never moved to it from here.
-            let container_homes = common_homes.into_iter().filter(|home| {
-                centraid_vault::model::Kind::parse(home)
-                    .is_some_and(centraid_vault::model::Kind::is_container)
-            });
+            let container_homes = common_homes.into_iter().filter(|home| is_container(home));
             for home in container_homes {
                 let first_of_home = move_rows.len();
                 let mut args = Args::new().text("kind", home);

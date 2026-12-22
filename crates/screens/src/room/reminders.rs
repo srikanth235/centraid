@@ -273,7 +273,7 @@ fn view_chip(
     } else {
         return page;
     };
-    page.kept_filter(sel, &label, Handler::Tag("view:clear".to_owned()))
+    page.kept_filter(sel, &label, "view:clear")
 }
 
 fn store_view(door: &dyn Door, scope: &str, completed_by_default: bool, tag: &str) -> bool {
@@ -618,14 +618,13 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
         Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
-    vec![
+    let mut actions = vec![
         blocks::menu_item(
             sel,
             "selection/organize",
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
-        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",
@@ -644,7 +643,11 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             )),
         ),
         trash,
-    ]
+    ];
+    if let Some(move_to) = super::organize::move_item(sel, "selection/move", "task", ids) {
+        actions.insert(1, move_to);
+    }
+    actions
 }
 
 struct RemindersRoot {
@@ -1412,7 +1415,10 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
             Some(time) => fill(
                 &words::quick_add_understood(EN),
                 &[
-                    ("when", &format!("{day}, {time}")),
+                    (
+                        "when",
+                        &format!("{day}, {}", civil::time_for(EN, time, b.door.hour_cycle())),
+                    ),
                     (
                         "typed",
                         title
@@ -2046,14 +2052,17 @@ impl RoomScreen for CatchUp {
         if tag != "catch-up:all" {
             return Outcome::default();
         }
-        let mut completed = 0_u64;
-        for id in &self.ids {
-            match e.door.act(&Act::new("task.complete", json!({ "id": id }))) {
-                Ok(_) => completed += 1,
-                Err(refused) => return Outcome::refuse(&refused.0),
-            }
-        }
-        let mut outcome = Outcome::say(&words::status_caught_up(EN, completed));
+        let acts: Vec<Act> = self
+            .ids
+            .iter()
+            .map(|id| Act::new("task.complete", json!({ "id": id })))
+            .collect();
+        let undo = match e.door.act_together(&acts) {
+            Ok(undo) => undo,
+            Err(refused) => return Outcome::refuse(&refused.0),
+        };
+        let completed = u64::try_from(acts.len()).unwrap_or(u64::MAX);
+        let mut outcome = Outcome::done(&words::status_caught_up(EN, completed), undo);
         outcome.nav = super::screen::Nav::Pop;
         outcome
     }
@@ -2549,7 +2558,7 @@ impl RoomScreen for TrashListConfirm {
             let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
+                    nav: super::screen::Nav::Leave(self.id.clone()),
                     status: Some(super::screen::Status {
                         sentence: done.sentence,
                         undo: done.undo,
@@ -4819,7 +4828,7 @@ impl RoomScreen for EmptyTrashConfirm {
                 class: wire::RoomConfirmClass::Outlined,
                 title: &shared::trash_empty_title(EN),
                 body: &shared::trash_empty_body(EN),
-                warning: &shared::trash_cannot_undo(EN),
+                warning: "",
                 confirm_label: &shared::trash_empty_action(EN),
                 confirm: Handler::Tag("confirm:empty".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
@@ -4872,7 +4881,7 @@ impl RoomScreen for PurgeConfirm {
                 class: wire::RoomConfirmClass::Outlined,
                 title: &words::purge_title(EN),
                 body: &words::purge_body(EN),
-                warning: &shared::trash_cannot_undo(EN),
+                warning: "",
                 confirm_label: &shared::kit_delete(EN),
                 confirm: Handler::Tag("confirm:purge".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
