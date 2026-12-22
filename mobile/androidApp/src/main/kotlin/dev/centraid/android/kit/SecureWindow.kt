@@ -5,6 +5,7 @@ import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.window.SecureFlagPolicy
 
 /**
  * THE ACTIVITY'S WINDOW SHIELDED WHILE A VIEW SAYS `secure` (#1047 E3): screenshots, screen
@@ -22,6 +23,9 @@ internal fun SecureWindow(secure: Boolean) {
     }
 }
 
+internal fun sheetPolicy(secure: Boolean): SecureFlagPolicy =
+    if (secure && !DevOwner.present) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit
+
 /**
  * Who holds `FLAG_SECURE` on which window, COUNTED, because two holders may hold it at once (an
  * unlocked Locker under the words, a `ScreenshotShield` effect): the flag is cleared only when the
@@ -33,7 +37,7 @@ internal object SecureHolds {
     fun take(window: Window) {
         val count = holds[window] ?: 0
         holds[window] = count + 1
-        if (count == 0) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (count == 0 && !DevOwner.present) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     fun release(window: Window) {

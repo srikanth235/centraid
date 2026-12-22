@@ -79,7 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.SecureFlagPolicy
 import centraid.core.v1.StatusLine as StatusLineMessage
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
@@ -556,7 +555,7 @@ public fun SheetRoom(
         containerColor = Surface.sheet,
         scrimColor = sheetScrim,
         properties = ModalBottomSheetProperties(
-            securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            securePolicy = sheetPolicy(secure),
             shouldDismissOnBackPress = swipeable,
             shouldDismissOnClickOutside = swipeable,
         ),

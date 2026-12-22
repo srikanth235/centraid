@@ -23,6 +23,9 @@
 #   - $CENTRAID_SIMULATOR names the iOS simulator (default `booted`); $ANDROID_HOME locates adb;
 #   - the boards are drawn to target/design-render/ (`cargo xtask design render`); missing ones are
 #     drawn here for the boards asked for.
+# $CENTRAID_DEV_OWNER=1 answers the phone's owner check for the run, so Locker's pages open and, on
+# Android, can be captured. Only a debug build launched on the demo vault honours it.
+# $CENTRAID_DEV_FAIL=read or =save makes a debug core refuse every read or save, for the error pages.
 # The one thing done in the loop is a world change: when a board's `world` differs from the vault
 # on the device, `demo-vault.sh` places that world (a seed in $outdir/.demo-<world>, which is
 # deleted at the end), so boards are run demo first, then the rest.
@@ -115,14 +118,16 @@ launch() {
   : > "$ready_log"
   if [ "$platform" = ios ]; then
     local -a env=(SIMCTL_CHILD_CENTRAID_DEV_SEED="$seed" SIMCTL_CHILD_CENTRAID_MOCK_MODEL=1)
-    env+=(SIMCTL_CHILD_CENTRAID_DEV_ROOM="$room")
+    env+=(SIMCTL_CHILD_CENTRAID_DEV_ROOM="$room" SIMCTL_CHILD_CENTRAID_DEV_OWNER="${CENTRAID_DEV_OWNER:-0}")
+    env+=(SIMCTL_CHILD_CENTRAID_DEV_FAIL="${CENTRAID_DEV_FAIL:-}")
     [ "$events" = - ] || env+=(SIMCTL_CHILD_CENTRAID_DEV_EVENTS="$events")
     [ -z "$console_pid" ] || kill "$console_pid" 2>/dev/null || true
     env "${env[@]}" xcrun simctl launch --console --terminate-running-process "$udid" dev.centraid.Centraid > "$ready_log" 2>&1 &
     console_pid=$!
   else
     local -a extras=(--es dev.centraid.DEV_SEED "$seed" --es dev.centraid.MOCK_MODEL 1)
-    extras+=(--es dev.centraid.DEV_ROOM "$room")
+    extras+=(--es dev.centraid.DEV_ROOM "$room" --es dev.centraid.DEV_OWNER "${CENTRAID_DEV_OWNER:-0}")
+    [ -z "${CENTRAID_DEV_FAIL:-}" ] || extras+=(--es dev.centraid.DEV_FAIL "$CENTRAID_DEV_FAIL")
     [ "$events" = - ] || extras+=(--es dev.centraid.DEV_EVENTS "'$events'")
     "$adb" logcat -c </dev/null
     "$adb" shell am start -S -n dev.centraid/dev.centraid.android.MainActivity "${extras[@]}" >/dev/null </dev/null

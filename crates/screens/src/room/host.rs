@@ -334,6 +334,7 @@ impl CtxDoor<'_> {
         command: &str,
         input: &serde_json::Value,
     ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
+        dev_fail("save")?;
         Self::settle(self.ctx.command(command, input, &self.key()))
     }
 
@@ -359,6 +360,16 @@ impl CtxDoor<'_> {
         self.run_command_outcome(command, input)
             .map(|outcome| outcome.output)
     }
+}
+
+/// A debug build run with `CENTRAID_DEV_FAIL=read` or `=save` refuses every read or save, so a
+/// screen's failure can be looked at on a phone.
+fn dev_fail(what: &str) -> std::result::Result<(), Refused> {
+    if cfg!(debug_assertions) && std::env::var("CENTRAID_DEV_FAIL").is_ok_and(|asked| asked == what)
+    {
+        return Err(Refused(words::act_refused(Locale::En)));
+    }
+    Ok(())
 }
 
 impl Door for CtxDoor<'_> {
@@ -600,6 +611,7 @@ impl Door for CtxDoor<'_> {
             })
             .flatten();
         let outcome = if act.quiet {
+            dev_fail("save")?;
             Self::settle(
                 self.ctx
                     .autosave_command(decl.command, &act.input, &self.key()),
@@ -1117,6 +1129,7 @@ impl Door for CtxDoor<'_> {
     }
 
     fn reader(&self) -> std::result::Result<centraid_domain::read::Reader, Refused> {
+        dev_fail("read")?;
         self.ctx.reader().map_err(|error| Refused::of(&error))
     }
 

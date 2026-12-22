@@ -182,7 +182,7 @@ internal fun HostScreenEffects(
                     val check = ownerCheckRequest(requested)
                     val checked = OwnerPrompt.check(context, check)
                     val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-                    shellOwnerAnswer(requested.cancel, checked, noPasscode = keyguard?.isDeviceSecure == false)
+                    shellOwnerAnswer(requested.cancel, checked, noPasscode = !DevOwner.present && keyguard?.isDeviceSecure == false)
                 }
                 effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
                 effect.save_file != null -> saveRoomFile(context, effect.save_file!!, asks.save.ask(effect.save_file!!.name))

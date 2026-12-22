@@ -13,6 +13,23 @@ import UniformTypeIdentifiers
 // the phone's own owner check, a file the member picks, and a file the member
 // saves. None of it decides anything: the answer is an event, and Rust words it.
 
+/// A Debug test run over the demo vault answers the owner check itself. Release has no such switch.
+enum DevOwner {
+    static let present: Bool = {
+        #if DEBUG
+        return isOn(ProcessInfo.processInfo.environment)
+        #else
+        return false
+        #endif
+    }()
+
+    #if DEBUG
+    static func isOn(_ environment: [String: String]) -> Bool {
+        environment["CENTRAID_DEV_OWNER"] == "1" && !(environment["CENTRAID_DEV_SEED"] ?? "").isEmpty
+    }
+    #endif
+}
+
 /// `OwnerCheck`: `LAContext().evaluatePolicy(.deviceOwnerAuthentication, …)`.
 /// With `ask` false it only reads what this phone can do and raises nothing.
 @MainActor
@@ -31,7 +48,7 @@ enum OwnerCheckPerformer {
         }
         let context = LAContext()
         var error: NSError?
-        let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) || DevOwner.present
         var checked = Centraid_Core_V1_OwnerChecked()
         checked.available = available
         switch context.biometryType {
@@ -46,6 +63,10 @@ enum OwnerCheckPerformer {
         }
         guard available else {
             checked.outcome = .unavailable
+            return .ownerChecked(checked)
+        }
+        if DevOwner.present {
+            checked.outcome = .succeeded
             return .ownerChecked(checked)
         }
         pending?.invalidate()

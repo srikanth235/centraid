@@ -95,11 +95,13 @@ internal object OwnerPrompt {
             cancelPending()
             return EffectResult(done = EffectDone())
         }
-        val (available, biometry) = capability(context)
+        val (capable, biometry) = capability(context)
+        val available = capable || DevOwner.present
         fun answer(outcome: OwnerChecked.Outcome) =
             EffectResult(owner_checked = OwnerChecked(available = available, biometry = biometry, outcome = outcome))
         if (!ask.ask) return answer(OwnerChecked.Outcome.OUTCOME_NOT_ASKED)
         if (!available) return answer(OwnerChecked.Outcome.OUTCOME_UNAVAILABLE)
+        if (DevOwner.present) return answer(OwnerChecked.Outcome.OUTCOME_SUCCEEDED)
         val activity = activityOf(context) ?: return answer(OwnerChecked.Outcome.OUTCOME_UNAVAILABLE)
         val outcome = CompletableDeferred<OwnerChecked.Outcome>()
         val callback = object : BiometricPrompt.AuthenticationCallback() {

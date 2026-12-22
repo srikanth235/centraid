@@ -89,7 +89,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.SecureFlagPolicy
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
@@ -144,6 +143,7 @@ import dev.centraid.android.kit.LocalBandOpaqueFallback
 import dev.centraid.android.kit.rememberHighTextContrast
 import dev.centraid.android.kit.RowSkeleton
 import dev.centraid.android.kit.SecureWindow
+import dev.centraid.android.kit.sheetPolicy
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.sheetScrim
 import androidx.compose.foundation.rememberScrollState
@@ -704,7 +704,7 @@ internal fun RoomSheetModal(
         containerColor = Surface.sheet,
         scrimColor = sheetScrim,
         properties = ModalBottomSheetProperties(
-            securePolicy = if (room.secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            securePolicy = sheetPolicy(room.secure),
         ),
     ) {
         RoomSheetBody(room, onTap, onChange, onCanvas, modifier)

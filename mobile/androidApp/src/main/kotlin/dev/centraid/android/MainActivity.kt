@@ -160,6 +160,8 @@ public class MainActivity : FragmentActivity() {
         } else {
             null
         }
+        // A restored task brings its first launch's extras back; only a fresh launch may turn this on.
+        if (savedInstanceState == null) dev.centraid.android.kit.DevOwner.read(intent, devSeed)
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             intent?.getStringExtra(DEBUG_FACTS_EXTRA)?.let { dev.centraid.android.kit.ChatDeviceFacts.debugText = it }
             intent?.getStringExtra(UI_TEST_RUN_EXTRA)?.let { AppSession.uiTestRun = it }
@@ -168,6 +170,7 @@ public class MainActivity : FragmentActivity() {
                 .split(',').map(String::trim).filter(String::isNotEmpty)
             intent?.getStringExtra(MOCK_MODEL_EXTRA)?.let { android.system.Os.setenv("CENTRAID_MOCK_MODEL", it, true) }
             intent?.getStringExtra(MOCK_MODEL_PACE_EXTRA)?.let { android.system.Os.setenv("CENTRAID_MOCK_MODEL_PACE_MS", it, true) }
+            intent?.getStringExtra(DEV_FAIL_EXTRA)?.let { android.system.Os.setenv("CENTRAID_DEV_FAIL", it, true) }
         }
         setContent {
             // THE MEMBER'S APPEARANCE (R-CHROME-7) is Rust's: Home's header key flips it.
@@ -284,6 +287,9 @@ public class MainActivity : FragmentActivity() {
         /** Launch extras a debug build hands to the core's stand-in model (`CENTRAID_MOCK_MODEL`, its pace). */
         const val MOCK_MODEL_EXTRA: String = "dev.centraid.MOCK_MODEL"
         const val MOCK_MODEL_PACE_EXTRA: String = "dev.centraid.MOCK_MODEL_PACE_MS"
+
+        /** `read` or `save`: a debug core refuses every one, so a page's failure can be looked at. */
+        const val DEV_FAIL_EXTRA: String = "dev.centraid.DEV_FAIL"
 
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"
