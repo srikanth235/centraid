@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import org.junit.Assert.assertNull
+import dev.centraid.core.CoreFailure
 import android.graphics.BitmapFactory
 import centraid.core.v1.ContentRef
 import centraid.core.v1.ContentSource
@@ -55,11 +57,29 @@ class RoomClientPhotoContentTest {
             "photo" to "content://media/external/images/media/11",
             "clip" to "content://media/external/video/media/22",
         )
-        assertEquals(paths, client.resolvePhotoPaths(scope, refs, tile = true))
+        assertEquals(paths, client.resolveTilePaths(scope, refs))
         assertEquals(paths, client.resolvePhotoPaths(scope, refs))
         assertEquals(mapOf("clip" to paths.getValue("clip")), client.resolvePhotoPaths(
             scope, refs, accepts = { it.startsWith("video/") }, picture = false, library = true,
         ))
+    }
+
+    @Test
+    fun aTileLookupThatWasNotAnsweredSaysSoAndAnAnsweredOneMayBeEmpty() = runTest {
+        var failing = false
+        val client = RoomClient({
+            if (failing) {
+                CoreOutcome.Failed(CoreFailure.VaultDamaged)
+            } else {
+                failing = true
+                CoreOutcome.Answered(Envelope(response = Response(content_urls = ContentUrls())))
+            }
+        }, this)
+        assertNull(client.resolveTilePaths("photos", listOf("one")))
+        client.activatePhotoResolutionScope("photos")
+        assertEquals(emptyMap<String, String>(), client.resolveTilePaths("photos", listOf("one")))
+        assertNull(client.resolveTilePaths("photos", listOf("one")))
+        assertEquals(emptyMap<String, String>(), client.resolvePhotoPaths("photos", listOf("one")))
     }
 
     @Test

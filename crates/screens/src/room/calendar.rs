@@ -1140,8 +1140,13 @@ impl RoomScreen for CalendarRoot {
         if !self.lens_loaded {
             self.lens_loaded = true;
             if b.ui.lens().is_none() {
-                let saved = load_lens(b.door);
-                b.ui.set_lens(&saved);
+                // Without events Day is the only view that offers to connect or fix access.
+                let opening = if first::holds(b, "event") {
+                    load_lens(b.door)
+                } else {
+                    "day".to_owned()
+                };
+                b.ui.set_lens(&opening);
             }
         }
         let anchor = self.anchor_day.clone().unwrap_or_else(|| today.clone());

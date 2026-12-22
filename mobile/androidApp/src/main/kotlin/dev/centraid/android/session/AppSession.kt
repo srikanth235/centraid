@@ -1,7 +1,6 @@
 package dev.centraid.android.session
 
 import android.content.Context
-import androidx.lifecycle.LifecycleOwner
 import centraid.core.v1.Room
 import dev.centraid.android.kit.OwnerPrompt
 import android.database.ContentObserver
@@ -75,6 +74,23 @@ internal object AppSession {
     fun credentialHandoff(room: Room?, confirming: Boolean): Boolean =
         confirming && room?.secure == true && room.ready?.blocks?.any { it.wall != null } == true
 
+    enum class Presence { Front, HandedOff, Back }
+
+    /** A hand-off to the system's passcode screen leaves the rooms alone: the locked page's request is live. */
+    class PresenceSteps(
+        private val leave: suspend (rooms: Boolean) -> Unit,
+        private val comeBack: suspend (rooms: Boolean) -> Unit,
+    ) {
+        private var at: Presence? = null
+
+        suspend fun move(to: Presence) {
+            val from = at
+            if (from == to || (from == Presence.Back && to == Presence.HandedOff)) return
+            if (to == Presence.Front) comeBack(from != Presence.HandedOff) else leave(to == Presence.Back)
+            at = to
+        }
+    }
+
     /** One open session: the front core, the runtime over it and the shell's performers. */
     class Open(
         val core: CentraidCore,
@@ -88,12 +104,12 @@ internal object AppSession {
         val uiAsks = UiEffectAsks()
         @Volatile private var currentVaultOwnerId: String = ""
         private val initialOwnerReady = CompletableDeferred<Unit>()
-        private val foregroundChanges = Channel<Boolean>(Channel.UNLIMITED)
-        private var foregroundState: Boolean? = null
+        private val presenceChanges = Channel<Presence>(Channel.UNLIMITED)
+        private val presence = PresenceSteps(::leave, ::comeBack)
 
         init {
             scope.launch {
-                for (foreground in foregroundChanges) transitionForeground(foreground)
+                for (next in presenceChanges) presence.move(next)
             }
         }
 
@@ -151,34 +167,36 @@ internal object AppSession {
             )
         }
 
-        fun leaving(owner: LifecycleOwner) {
+        fun leaving() {
             val room = rooms.tabs.value[rooms.activeTab.value]?.room
             // Android 10 opens Settings for a passcode. Backgrounding cancels the locked wall's own request.
-            if (credentialHandoff(room, OwnerPrompt.confirmingPasscode(owner))) return
-            rooms.coverSecureRoomsImmediately()
-            foreground(false)
-        }
-
-        fun foreground(on: Boolean) {
-            foregroundChanges.trySend(on)
-        }
-
-        private suspend fun transitionForeground(on: Boolean) {
-            if (foregroundState == on) return
-            if (on) {
-                effects.resetThumbnails(true)
-                effects.shareReturned()
-                rooms.foreground()
-                AppSession.environment(context, screens)
-                AppSession.drainShareInbox(context, rooms)
-                refreshWidgets(refreshNotifications = true)
-            } else {
-                effects.backgrounded()
-                rooms.background()
-                unloadAssistModel()
+            if (credentialHandoff(room, OwnerPrompt.confirmingPasscode)) {
+                presenceChanges.trySend(Presence.HandedOff)
+                return
             }
-            screens.lifecycle(foreground = on)
-            foregroundState = on
+            rooms.coverSecureRoomsImmediately()
+            presenceChanges.trySend(Presence.Back)
+        }
+
+        fun foreground() {
+            presenceChanges.trySend(Presence.Front)
+        }
+
+        private suspend fun comeBack(withRooms: Boolean) {
+            effects.resetThumbnails(true)
+            effects.shareReturned()
+            if (withRooms) rooms.foreground()
+            AppSession.environment(context, screens)
+            AppSession.drainShareInbox(context, rooms)
+            refreshWidgets(refreshNotifications = true)
+            screens.lifecycle(foreground = true)
+        }
+
+        private suspend fun leave(withRooms: Boolean) {
+            effects.backgrounded()
+            if (withRooms) rooms.background()
+            unloadAssistModel()
+            screens.lifecycle(foreground = false)
         }
     }
 

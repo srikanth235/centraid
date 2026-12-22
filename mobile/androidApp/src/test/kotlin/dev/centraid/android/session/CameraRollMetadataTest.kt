@@ -27,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowMediaStore
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -167,6 +168,23 @@ class CameraRollMetadataTest {
         }
     }
 
+    @Test
+    @Config(sdk = [27, 28])
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun legacyPortraitThumbnailsAreTurnedByTheStoredOrientation() {
+        val context = RuntimeEnvironment.getApplication()
+        val provider = MetadataProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", provider)
+        val path = "content://media/external/images/media/17"
+        ShadowMediaStore.setStubBitmapForThumbnails(Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888))
+        for ((degrees, size) in listOf(0 to (24 to 16), 90 to (16 to 24), 180 to (24 to 16), 270 to (16 to 24))) {
+            provider.storedOrientation = degrees
+            val bitmap = requireNotNull(mediaThumbnail(context.contentResolver, path, 128))
+            assertEquals(size, bitmap.width to bitmap.height)
+        }
+    }
+
     private data class Row(val id: Long, val generation: Long)
 
     private class MetadataProvider : ContentProvider() {
@@ -174,6 +192,7 @@ class CameraRollMetadataTest {
         val byVolume = mutableMapOf<String, MutableList<Row>>()
         var preview: File? = null
         var previewReads = 0
+        var storedOrientation = 0
         override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
             previewReads++
             val fd = ParcelFileDescriptor.open(requireNotNull(preview), ParcelFileDescriptor.MODE_READ_ONLY)
@@ -192,7 +211,7 @@ class CameraRollMetadataTest {
             error("Metadata discovery must not open an original")
         }
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
-            query(uri, projection, Bundle().apply {
+            if (sortOrder == null) MatrixCursor(projection).apply { addRow(arrayOf<Any?>(storedOrientation)) } else query(uri, projection, Bundle().apply {
                 putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
                 putInt(ContentResolver.QUERY_ARG_LIMIT, requireNotNull(sortOrder).substringAfterLast("LIMIT ").toInt())
             }, null)

@@ -37,6 +37,7 @@ import centraid.core.v1.RoomPhotoShelf
 import centraid.core.v1.RoomPhotoShelves
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ContentImage
+import dev.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
@@ -110,7 +111,7 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
         ) {
             val path = shelf.cover?.ref?.let { resolved[it] }
             if (!path.isNullOrEmpty()) {
-                ContentImage(path = path)
+                ContentImage(path = path, maxDimension = TILE_IMAGE_MAX_DIMENSION)
             } else {
                 val glyph = shelf.glyph
                 CentraidIcon(

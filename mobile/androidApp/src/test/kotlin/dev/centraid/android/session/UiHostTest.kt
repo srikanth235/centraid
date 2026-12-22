@@ -1,5 +1,11 @@
 package dev.centraid.android.session
 
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.async
+import dev.centraid.android.session.AppSession.Presence.HandedOff
+import dev.centraid.android.session.AppSession.Presence.Front
+import dev.centraid.android.session.AppSession.Presence.Back
 import centraid.core.v1.EffectDone
 import centraid.core.v1.EffectRequest
 import centraid.core.v1.EffectResult
@@ -33,6 +39,60 @@ class UiHostTest {
         assertEquals(false, AppSession.credentialHandoff(wall.copy(ready = RoomReady()), confirming = true))
         assertEquals(false, AppSession.credentialHandoff(wall.copy(secure = false), confirming = true))
         assertEquals(false, AppSession.credentialHandoff(null, confirming = true))
+    }
+
+    @Test
+    fun aPasscodeSuccessWaitsForWhicheverActivityResumes() = runTest {
+        val succeeded = OwnerChecked.Outcome.OUTCOME_SUCCEEDED
+        var pending = true
+        OwnerPrompt.resumed.value = false
+        val answer = async { OwnerPrompt.settled(succeeded, true) { pending } }
+        runCurrent()
+        assertEquals(false, answer.isCompleted)
+        OwnerPrompt.resumed.value = true
+        assertEquals(succeeded, answer.await())
+        pending = false
+        assertEquals(OwnerChecked.Outcome.OUTCOME_CANCELLED, OwnerPrompt.settled(succeeded, true) { pending })
+        OwnerPrompt.resumed.value = false
+        assertEquals(succeeded, OwnerPrompt.settled(succeeded, false) { pending })
+    }
+
+    @Test
+    fun aPasscodeHandOffLeavesTheRoomsAloneAndARealLeavingStillClosesThem() = runTest {
+        val steps = mutableListOf<String>()
+        val presence = AppSession.PresenceSteps({ steps += "leave rooms=$it" }, { steps += "return rooms=$it" })
+        for (next in listOf(Front, HandedOff, HandedOff, Front, HandedOff, Back, HandedOff, Back, Front)) {
+            presence.move(next)
+        }
+        assertEquals(
+            listOf(
+                "return rooms=true",
+                "leave rooms=false",
+                "return rooms=false",
+                "leave rooms=false",
+                "leave rooms=true",
+                "return rooms=true",
+            ),
+            steps,
+        )
+    }
+
+    @Test
+    fun aBurstOfLibraryChangesResetsOnceAndOnceMoreAfterTheLast() = runTest {
+        var runs = 0
+        val coalesced = CoalescedRuns(backgroundScope, 500) { runs += 1 }
+        coalesced.ask()
+        runCurrent()
+        assertEquals(1, runs)
+        repeat(20) { coalesced.ask() }
+        runCurrent()
+        assertEquals(1, runs)
+        advanceTimeBy(501)
+        runCurrent()
+        assertEquals(2, runs)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(2, runs)
     }
 
     @Test

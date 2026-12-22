@@ -179,6 +179,52 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun aNewThumbnailCacheKeepsTheTilesOnScreenAndAsksForEveryOneAgain() {
+        val first = LibraryThumbnails()
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val path = "content://media/external/images/media/1"
+        runBlocking { first.load("one", path, 288) { bitmap } }
+        val asked = mutableListOf<List<String>>()
+        var answers = true
+        var cache by mutableStateOf(first)
+        var photos by mutableStateOf(1)
+        rule.setContent {
+            val resolver = RoomPhotoContentResolver(
+                "photos",
+                thumbnails = cache,
+                tileResolver = { refs ->
+                    asked.add(refs)
+                    if (answers) refs.associateWith { path } else null
+                },
+            ) { emptyMap() }
+            CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
+                CentraidTheme(dark = false) {
+                    PhotoGridCanvas(
+                        grid = RoomPhotoGrid(
+                            library = true,
+                            sections = listOf(RoomPhotoSection(tiles = List(photos - 1) {
+                                RoomPhotoTile(selector_id = "tile/new$it", thumb = RoomThumb(ref = "new$it"))
+                            } + RoomPhotoTile(selector_id = "tile/one", thumb = RoomThumb(ref = "one")))),
+                        ),
+                        onTap = {}, onChange = {}, onCanvas = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("photo-image-thumbnail", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle {
+            answers = false
+            photos = 7
+            cache = first.renewed()
+        }
+        rule.onNodeWithTag("photo-image-thumbnail", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(2, asked.count { "one" in it })
+            cache.close()
+        }
+    }
+
+    @Test
     fun gridTilesAskForTheirThumbnailAndNeverThePreview() {
         val tiles = (0 until 6).map { RoomPhotoTile(selector_id = "photo/$it", thumb = RoomThumb(ref = "p$it")) }
         val tileRequests = mutableListOf<String>()

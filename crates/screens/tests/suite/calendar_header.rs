@@ -158,3 +158,29 @@ fn the_chosen_day_is_carried_across_views_and_over_month_and_year_ends() {
     assert!(text(&picked).contains("calendar_grid month"));
     assert_eq!(anchor(&picked), "2027-04-30");
 }
+
+#[test]
+fn an_empty_calendar_opens_on_the_offer_to_connect_whatever_view_was_chosen() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-empty-reopened");
+    let shown = open(&handle, "calendar", true);
+    let month = then(&handle, shown.instance, "header/period");
+    assert!(text(&month).contains("calendar_grid month"));
+
+    let reopened = text(&open(&handle, "calendar", true));
+    assert!(reopened.contains("#first/calendar/action"), "{reopened}");
+
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "title": "Dentist",
+            "starts": "2026-11-27T09:00",
+            "ends": "2026-11-27T10:00",
+            "timing": "floating",
+        }),
+        "event",
+    );
+    let held = text(&open(&handle, "calendar", true));
+    assert!(held.contains("calendar_grid month"), "{held}");
+}

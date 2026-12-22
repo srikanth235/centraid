@@ -219,8 +219,7 @@ internal class RoomClient internal constructor(
 
     /**
      * Resolve photo owner refs to existing, explicitly embeddable Store image paths. A [picture] lookup
-     * takes the photo's preview while its original is not on this phone (a restore in progress), and
-     * a [tile] lookup its thumbnail.
+     * takes the photo's preview while its original is not on this phone (a restore in progress).
      */
     suspend fun resolvePhotoPaths(
         scopeKey: String,
@@ -228,11 +227,25 @@ internal class RoomClient internal constructor(
         accepts: (String) -> Boolean = ::drawsWhole,
         supersedes: Boolean = true,
         picture: Boolean = true,
-        tile: Boolean = false,
         library: Boolean = false,
-    ): Map<String, String> {
+    ): Map<String, String> =
+        lookupPhotoPaths(scopeKey, refs, accepts, supersedes, picture, tile = false, library) ?: emptyMap()
+
+    /** The grid's tiles, a restore's stand-in being the thumbnail; null when the lookup was not answered. */
+    suspend fun resolveTilePaths(scopeKey: String, refs: List<String>): Map<String, String>? =
+        lookupPhotoPaths(scopeKey, refs, ::drawsWhole, supersedes = true, picture = true, tile = true, library = false)
+
+    private suspend fun lookupPhotoPaths(
+        scopeKey: String,
+        refs: List<String>,
+        accepts: (String) -> Boolean,
+        supersedes: Boolean,
+        picture: Boolean,
+        tile: Boolean,
+        library: Boolean,
+    ): Map<String, String>? {
         val revision = synchronized(photoResolutionLock) {
-            val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
+            val state = activePhotoResolutionScopes[scopeKey] ?: return null
             if (supersedes) ++state.requestRevision
             state.scopeRevision to state.requestRevision
         }
@@ -255,10 +268,10 @@ internal class RoomClient internal constructor(
             ) {
                 is CoreOutcome.Answered -> outcome.value.response?.content_urls
                 is CoreOutcome.Failed -> null
-            } ?: break
+            } ?: return null
 
             currentCoroutineContext().ensureActive()
-            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return emptyMap()
+            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return null
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
                 if (url.content_id !in asked || !url.embeddable) return@forEach
@@ -284,7 +297,7 @@ internal class RoomClient internal constructor(
                 }
             }
         }
-        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) paths else emptyMap()
+        return paths.takeIf { isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes) }
     }
 
     /** The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there. */

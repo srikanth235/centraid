@@ -109,6 +109,7 @@ import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.LibraryThumbnails
 import dev.centraid.android.kit.LibraryTile
+import dev.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.bandGround
@@ -120,7 +121,6 @@ import kotlinx.coroutines.flow.map
 
 private val GRID_GAP = 2.dp
 private const val PHOTO_DISMISS_PULL_PX = 300f
-private const val PHOTO_TILE_MAX_DIMENSION = 512
 private const val LIBRARY_EDGE = 288
 
 internal suspend fun RoomPhotoViewer.runSlideshow(pageTo: (Int) -> Unit) {
@@ -145,12 +145,13 @@ internal data class RoomPhotoContentResolver(
     val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val documentFile: suspend (String) -> String? = { null },
     /** The grid's tiles: a restore's stand-in is the thumbnail, not the preview; null uses [resolve]. */
-    val tileResolver: (suspend (List<String>) -> Map<String, String>)? = null,
+    val tileResolver: (suspend (List<String>) -> Map<String, String>?)? = null,
     val resolve: suspend (List<String>) -> Map<String, String>,
 ) {
     suspend fun resolveCovers(refs: List<String>): Map<String, String> = (coversResolver ?: resolve)(refs)
 
-    suspend fun resolveTiles(refs: List<String>): Map<String, String> = (tileResolver ?: resolve)(refs)
+    suspend fun resolveTiles(refs: List<String>): Map<String, String>? =
+        if (tileResolver != null) tileResolver.invoke(refs) else resolve(refs)
 }
 
 internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
@@ -247,7 +248,8 @@ internal fun PhotoGridCanvas(
         }.distinct()
     }
     val coming = remember(grid.sections, viewer) { comingRefs(grid) }
-    var resolvedPaths by remember(resolver.scopeKey, resolver.thumbnails) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val answered = remember(resolver.scopeKey, resolver.thumbnails) { HashSet<String>() }
     var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
     var resolvedInViewer by remember(resolver.scopeKey) { mutableStateOf(viewer != null) }
     LaunchedEffect(resolver.scopeKey, refs, coming, viewer != null) {
@@ -267,10 +269,11 @@ internal fun PhotoGridCanvas(
         val viewerRefs = refs.filter(::shouldResolvePhotoReference)
         LaunchedEffect(resolver.scopeKey, resolver.thumbnails, viewerRefs, coming) {
             if (resolver.scopeKey.isNotEmpty()) {
-                val missing = viewerRefs.filter { resolvedPaths[it].isNullOrEmpty() }
-                if (missing.isNotEmpty()) {
-                    val resolved = resolver.resolve(missing)
-                    resolvedPaths = resolvedPaths + resolved.filterKeys { it in missing }
+                val asked = viewerRefs.filter { resolvedPaths[it].isNullOrEmpty() || it !in answered }
+                if (asked.isNotEmpty()) {
+                    val resolved = resolver.resolve(asked).filterKeys { it in asked }
+                    answered.addAll(resolved.keys)
+                    resolvedPaths = resolvedPaths + resolved
                 }
             }
         }
@@ -388,14 +391,15 @@ internal fun PhotoGridCanvas(
                 .distinctUntilChanged()
                 .collect { visibleRefs ->
                     if (resolver.scopeKey.isEmpty()) return@collect
-                    val missing = visibleRefs.filter { resolvedPaths[it].isNullOrEmpty() }
-                    if (missing.isNotEmpty()) {
-                        val resolved = resolver.resolveTiles(missing)
+                    val asked = visibleRefs.filter { resolvedPaths[it].isNullOrEmpty() || it !in answered }
+                    if (asked.isNotEmpty()) {
+                        val resolved = resolver.resolveTiles(asked) ?: return@collect
+                        answered.addAll(asked)
                         if (grid.library && resolver.thumbnails != null) {
-                            missing.forEach { resolver.thumbnails.reconcile(it, resolved[it]) }
-                            resolvedPaths = resolvedPaths + missing.associateWith { resolved[it].orEmpty() }
+                            asked.forEach { resolver.thumbnails.reconcile(it, resolved[it]) }
+                            resolvedPaths = resolvedPaths + asked.associateWith { resolved[it].orEmpty() }
                         } else {
-                            resolvedPaths = resolvedPaths + resolved.filterKeys { it in missing }
+                            resolvedPaths = resolvedPaths - asked.toSet() + resolved.filterKeys { it in asked }
                         }
                     }
                 }
@@ -695,7 +699,7 @@ private fun PhotoTileCell(
         if (thumbnails != null && fromLibrary) {
             LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag))
         } else if (!imagePath.isNullOrEmpty()) {
-            ContentImage(imagePath, Modifier.testTag(tag), maxDimension = PHOTO_TILE_MAX_DIMENSION)
+            ContentImage(imagePath, Modifier.testTag(tag), maxDimension = TILE_IMAGE_MAX_DIMENSION)
         } else {
             val icon = when (tile.kind) {
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO -> "Play"
@@ -1072,7 +1076,7 @@ private fun PhotoViewerCanvas(
                 if (video != null) {
                     PhotoVideoStage(video, current?.thumb?.alt.orEmpty())
                 } else if (imagePath != null) {
-                    ContentImage(imagePath, fit = true)
+                    ContentImage(imagePath, fit = true, revision = resolver.thumbnails)
                 } else {
                     val icon = when (current?.kind) {
                         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"

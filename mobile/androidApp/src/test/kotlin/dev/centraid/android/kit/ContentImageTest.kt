@@ -1,5 +1,33 @@
 package dev.centraid.android.kit
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.size
+import androidx.activity.ComponentActivity
+import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import android.os.ParcelFileDescriptor
+import android.os.Bundle
+import android.os.Build
+import android.net.Uri
+import android.media.ExifInterface
+import android.database.Cursor
+import android.content.res.AssetFileDescriptor
+import android.content.pm.ProviderInfo
+import android.content.ContentValues
+import android.content.ContentProvider
+import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Looper
@@ -23,6 +51,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ContentImageTest {
     @get:Rule val temporary = TemporaryFolder()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun contentImageDecoderRunsOffTheMainLooperAndReadsAValidImage() = runBlocking {
@@ -91,10 +120,134 @@ class ContentImageTest {
     }
 
     @Test
+    fun aRenewedLibraryShowsTheOldBitmapUntilItsNewOneIsRead() = runBlocking {
+        val first = LibraryThumbnails()
+        val path = "content://media/external/images/media/42"
+        val old = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val new = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImageBitmap()
+        first.load("photo", path, 288) { old }
+        first.load("gone", path + "0", 288) { old }
+
+        val second = first.renewed()
+        assertNull(first.load("late", path + "1", 288) { new })
+        assertSame(old, second.peek("photo", 288, path))
+        assertSame(old, second.renewed().peek("photo", 288, path))
+        second.reconcile("gone", null)
+        assertNull(second.peek("gone", 288))
+
+        val third = second.renewed()
+        assertSame(new, third.load("photo", path, 288) { new })
+        assertSame(new, third.peek("photo", 288, path))
+        third.close()
+        assertNull(third.peek("photo", 288))
+    }
+
+    @Test
     fun largeImagesAreSampledWithinTheBoundedDimension() {
         assertEquals(2, contentImageSampleSize(4000, 3000))
         assertEquals(8, contentImageSampleSize(9000, 6000))
         assertEquals(1, contentImageSampleSize(1500, 1200))
         assertEquals(64, contentImageSampleSize(4000, 3000, maxDimension = 68))
     }
+
+    @Test
+    @Config(sdk = [27, 28, 34])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aFullScreenPhotoIsDecodedFromItsOriginalAndATileFromItsThumbnail() {
+        val provider = register()
+        provider.original = picture(1200, 800)
+        provider.thumbnail = picture(24, 16)
+        val resolver = RuntimeEnvironment.getApplication().contentResolver
+        val full = requireNotNull(mediaImage(resolver, IMAGE, 600))
+        assertEquals(600 to 400, full.width to full.height)
+        if (Build.VERSION.SDK_INT >= 29) {
+            assertEquals(24, requireNotNull(mediaImage(resolver, IMAGE, TILE_IMAGE_MAX_DIMENSION)).width)
+            assertEquals(24, requireNotNull(mediaImage(resolver, VIDEO, 2048)).width)
+            provider.original = temporary.newFile().apply { writeText("not a picture") }
+            assertEquals(24, requireNotNull(mediaImage(resolver, IMAGE, 2048)).width)
+        }
+        assertNull(mediaImage(resolver, "content://media/external/file/17", 2048))
+    }
+
+    @Test
+    @Config(sdk = [27])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun anOriginalIsTurnedUprightBeforeImageDecoderExists() {
+        val provider = register()
+        provider.original = picture(1200, 800, Bitmap.CompressFormat.JPEG).also { file ->
+            ExifInterface(file.absolutePath).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                saveAttributes()
+            }
+        }
+        val upright = requireNotNull(mediaImage(RuntimeEnvironment.getApplication().contentResolver, IMAGE, 2048))
+        assertEquals(800 to 1200, upright.width to upright.height)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aNewRevisionReadsTheSameAddressAgainWithoutBlankingIt() {
+        val provider = register()
+        provider.original = picture(1200, 800)
+        var revision by mutableStateOf(0)
+        compose.setContent { ContentImage(IMAGE, Modifier.size(50.dp).testTag("open"), revision = revision) }
+        compose.waitUntil { compose.onAllNodesWithTag("open").fetchSemanticsNodes().isNotEmpty() }
+        val release = CountDownLatch(1)
+        provider.hold = release
+        val before = provider.originalReads.get()
+        compose.runOnIdle { revision = 1 }
+        try {
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                provider.originalReads.get() > before
+            }
+            compose.onNodeWithTag("open").assertExists()
+        } finally {
+            release.countDown()
+        }
+    }
+
+    private fun picture(width: Int, height: Int, format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG): File =
+        temporary.newFile().also { file ->
+            file.outputStream().use { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).compress(format, 90, it) }
+        }
+
+    private fun register() = PictureProvider().also {
+        it.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", it)
+    }
+
+    private companion object {
+        const val IMAGE = "content://media/external/images/media/17"
+        const val VIDEO = "content://media/external/video/media/17"
+    }
+}
+
+internal class PictureProvider : ContentProvider() {
+    @Volatile var original: File? = null
+    @Volatile var thumbnail: File? = null
+    @Volatile var hold: CountDownLatch? = null
+    val originalReads = AtomicInteger()
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        originalReads.incrementAndGet()
+        hold?.await()
+        return ParcelFileDescriptor.open(requireNotNull(original), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor? {
+        if (opts?.containsKey(ContentResolver.EXTRA_SIZE) != true) return super.openTypedAssetFile(uri, mimeTypeFilter, opts)
+        return AssetFileDescriptor(
+            ParcelFileDescriptor.open(requireNotNull(thumbnail), ParcelFileDescriptor.MODE_READ_ONLY),
+            0,
+            AssetFileDescriptor.UNKNOWN_LENGTH,
+        )
+    }
+
+    override fun onCreate() = true
+    override fun getType(uri: Uri) = "image/png"
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 }

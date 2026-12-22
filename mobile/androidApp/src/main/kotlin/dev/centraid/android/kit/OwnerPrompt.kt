@@ -11,13 +11,14 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.withResumed
 import centraid.core.v1.Biometry
 import centraid.core.v1.EffectDone
 import centraid.core.v1.EffectResult
 import centraid.core.v1.OwnerCheck
 import centraid.core.v1.OwnerChecked
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * THE PHONE'S OWNER CHECK ON ANDROID (#1047, D-5; #1135): the `OwnerCheck`
@@ -117,26 +118,20 @@ internal object OwnerPrompt {
             // itself is the way out of a biometric that fails.
             .setAllowedAuthenticators(authenticators())
             .build()
+        val throughPasscodeScreen =
+            Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && biometry == Biometry.BIOMETRY_PASSCODE
         var prompt: BiometricPrompt? = null
         val raised = runCatching {
             // The prompt is the main thread's: this effect is performed from composition's scope.
             val current = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
             prompt = current
             pending = current
-            credentialActivity = activity.takeIf {
-                Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && biometry == Biometry.BIOMETRY_PASSCODE
-            }
+            handedOff = throughPasscodeScreen
             current.authenticate(info)
         }
         if (raised.isFailure) outcome.complete(OwnerChecked.Outcome.OUTCOME_UNAVAILABLE)
         try {
-            val result = outcome.await()
-            if (result == OwnerChecked.Outcome.OUTCOME_SUCCEEDED && credentialActivity === activity) {
-                return activity.lifecycle.withResumed {
-                    answer(if (pending === prompt) result else OwnerChecked.Outcome.OUTCOME_CANCELLED)
-                }
-            }
-            return answer(result)
+            return answer(settled(outcome.await(), throughPasscodeScreen) { pending === prompt })
         } finally {
             if (pending === prompt) clearPending()
         }
@@ -145,9 +140,21 @@ internal object OwnerPrompt {
     /** The prompt that is up, so a `cancel` can take it down. Main thread only. */
     private var pending: BiometricPrompt? = null
 
-    private var credentialActivity: FragmentActivity? = null
+    private var handedOff = false
 
-    fun confirmingPasscode(owner: androidx.lifecycle.LifecycleOwner): Boolean = credentialActivity === owner
+    val confirmingPasscode: Boolean get() = handedOff
+
+    val resumed = MutableStateFlow(false)
+
+    suspend fun settled(
+        result: OwnerChecked.Outcome,
+        throughPasscodeScreen: Boolean,
+        stillPending: () -> Boolean,
+    ): OwnerChecked.Outcome {
+        if (result != OwnerChecked.Outcome.OUTCOME_SUCCEEDED || !throughPasscodeScreen) return result
+        resumed.first { it }
+        return if (stillPending()) result else OwnerChecked.Outcome.OUTCOME_CANCELLED
+    }
 
     private fun cancelPending() {
         pending?.cancelAuthentication()
@@ -155,7 +162,7 @@ internal object OwnerPrompt {
     }
 
     private fun clearPending() {
-        credentialActivity = null
+        handedOff = false
         pending = null
     }
 

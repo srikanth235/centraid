@@ -50,6 +50,7 @@ import dev.centraid.core.CentraidCore
 import dev.centraid.core.Screens
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +127,13 @@ internal class ShellEffects(
         thumbnails.value?.close()
         thumbnails.value = if (keep) LibraryThumbnails() else null
     }
+
+    @Synchronized
+    private fun renewThumbnails() {
+        thumbnails.value = thumbnails.value?.renewed()
+    }
+
+    private val observedReset = CoalescedRuns(scope, OBSERVED_RESET_GAP_MS) { renewThumbnails() }
 
     private val rollChanged = java.util.concurrent.atomic.AtomicLong(1)
     private val rollChecked = java.util.concurrent.atomic.AtomicLong(0)
@@ -496,7 +504,7 @@ internal class ShellEffects(
             val watching = watches.start(system, uris) {
                 if (system == "camera_roll") {
                     rollChanged.incrementAndGet()
-                    resetThumbnails()
+                    observedReset.ask()
                 }
                 if (pendingWatchTriggers.add(system)) scope.launch {
                     try {
@@ -851,5 +859,25 @@ internal class EffectRequestQueues(
         Channel<EffectRequest>(Channel.UNLIMITED).also { queue ->
             scope.launch { for (request in queue) perform(request) }
         }
+    }
+}
+
+private const val OBSERVED_RESET_GAP_MS = 500L
+
+/** Runs [action] at once, then at most once per [gapMs]; asks made in between end in one run. */
+internal class CoalescedRuns(scope: CoroutineScope, gapMs: Long, action: () -> Unit) {
+    private val asks = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            for (ask in asks) {
+                action()
+                delay(gapMs)
+            }
+        }
+    }
+
+    fun ask() {
+        asks.trySend(Unit)
     }
 }

@@ -51,6 +51,7 @@ import centraid.core.v1.RoomWidgets
 import dev.centraid.android.R
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ContentImage
+import dev.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.rememberLargestText
@@ -381,7 +382,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
         Box(modifier.background(Surface.line)) {
             val ref = thumbs.getOrNull(index)?.ref.orEmpty()
             val path = ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolved[ref]
-            if (!path.isNullOrEmpty()) ContentImage(path = path)
+            if (!path.isNullOrEmpty()) ContentImage(path = path, maxDimension = TILE_IMAGE_MAX_DIMENSION)
         }
     }
     Box(Modifier.fillMaxSize().heightIn(min = floorOf(2))) {

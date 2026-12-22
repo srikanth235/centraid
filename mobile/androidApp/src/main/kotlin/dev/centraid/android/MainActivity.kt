@@ -93,12 +93,18 @@ public class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        AppSession.current.value?.leaving(this)
+        AppSession.current.value?.leaving()
     }
 
     override fun onResume() {
         super.onResume()
-        AppSession.current.value?.foreground(true)
+        OwnerPrompt.resumed.value = true
+        AppSession.current.value?.foreground()
+    }
+
+    override fun onPause() {
+        OwnerPrompt.resumed.value = false
+        super.onPause()
     }
 
     /**
