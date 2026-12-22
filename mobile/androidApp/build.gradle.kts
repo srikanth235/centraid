@@ -59,9 +59,19 @@ val filterReleaseAssets = tasks.register<FilterReleaseAssets>("filterReleaseAsse
 val debugAbi = providers.gradleProperty("centraid.android.debugAbi").getOrElse("arm64-v8a")
 require(debugAbi == "arm64-v8a" || debugAbi == "x86_64") { "Unsupported debug ABI: $debugAbi" }
 if (debugAbi == "x86_64") {
-    require(file("src/main/jniLibs/$debugAbi/libcentraid_core_ffi.so").isFile) {
+    require(file("src/debug/jniLibs/$debugAbi/libcentraid_core_ffi.so").isFile) {
         "Build the emulator core with mobile/scripts/android-core.sh x86_64 first"
     }
+}
+
+val checkReleaseCore = tasks.register("checkReleaseCore") {
+    val core = file("src/release/jniLibs/arm64-v8a/libcentraid_core_ffi.so")
+    doLast {
+        check(core.isFile) { "No release core. Run mobile/scripts/android-core.sh --release first" }
+    }
+}
+tasks.configureEach {
+    if (name == "mergeReleaseJniLibFolders") dependsOn(checkReleaseCore)
 }
 
 android {

@@ -25,7 +25,7 @@ jobs:
         run: |
           IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
           export IPHONEOS_DEPLOYMENT_TARGET
-          mobile/scripts/ios-core.sh aarch64-apple-ios
+          mobile/scripts/ios-core.sh --release aarch64-apple-ios
       - name: Generate the Xcode project
         working-directory: mobile/iosApp
         run: |

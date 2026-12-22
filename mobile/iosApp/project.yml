@@ -79,7 +79,8 @@ targets:
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/CoreBridge
         # THE CORE, LINKED BY THE APP ITSELF (#1135): `libcentraid_core_ffi.a`,
         # the slice `mobile/scripts/ios-core.sh` builds for the SDK and
-        # architecture being built (`target/<triple>/debug/`).
+        # architecture being built (`target/<triple>/debug/` for Debug, `dist/`
+        # for Release, from `ios-core.sh --release`).
         #
         # `-u` ON EACH OF THE FIVE SYMBOLS, NOT `-force_load` OF THE ARCHIVE.
         # Apple's linker drops the members of a static archive nothing in the
@@ -106,11 +107,16 @@ targets:
           -Wl,-u,_centraid_open -Wl,-u,_centraid_call -Wl,-u,_centraid_next_event -Wl,-u,_centraid_free -Wl,-u,_centraid_close -framework SystemConfiguration -framework Network -framework Security -framework Metal -framework MetalKit -framework Foundation -framework Accelerate -lc++ -lresolv
         CENTRAID_CORE_TARGET: $(SRCROOT)/../../target
         "OTHER_LDFLAGS[sdk=iphoneos*]": >-
-          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/debug/libcentraid_core_ffi.a
+          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=arm64]": >-
-          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/debug/libcentraid_core_ffi.a
+          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=x86_64]": >-
-          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/debug/libcentraid_core_ffi.a
+          $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
+      configs:
+        Debug:
+          CENTRAID_CORE_PROFILE: debug
+        Release:
+          CENTRAID_CORE_PROFILE: dist
     sources:
       - path: Sources
       - path: Design
