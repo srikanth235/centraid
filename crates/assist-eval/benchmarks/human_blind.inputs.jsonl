@@ -1,0 +1,400 @@
+{"id": "hb_m_001", "prompt": "How much went out of my accounts in October?", "case_style": "natural_cased"}
+{"id": "hb_m_002", "prompt": "Total spending for October 2026", "case_style": "terse_fragment"}
+{"id": "hb_m_003", "prompt": "what was my total spend across November", "case_style": "lowercase"}
+{"id": "hb_m_004", "prompt": "How much have I spent so far in December?", "case_style": "natural_cased"}
+{"id": "hb_m_005", "prompt": "Show my November income", "case_style": "natural_cased"}
+{"id": "hb_m_006", "prompt": "What paychecks came in during October?", "case_style": "natural_cased"}
+{"id": "hb_m_007", "prompt": "How much salary have I received all together?", "case_style": "natural_cased"}
+{"id": "hb_m_008", "prompt": "What did I spend at BigBasket in November?", "case_style": "natural_cased"}
+{"id": "hb_m_009", "prompt": "Total BigBasket spend across all months", "case_style": "terse_fragment"}
+{"id": "hb_m_010", "prompt": "how much have i spent at Third Wave Coffee overall", "case_style": "lowercase"}
+{"id": "hb_m_011", "prompt": "Did I spend anything at Third Wave Coffee today?", "case_style": "natural_cased"}
+{"id": "hb_m_012", "prompt": "What were my BESCOM electricity bills in October and November?", "case_style": "natural_cased"}
+{"id": "hb_m_013", "prompt": "How much went to Indian Oil for fuel?", "case_style": "natural_cased"}
+{"id": "hb_m_014", "prompt": "What have I paid Cult.fit in total?", "case_style": "natural_cased"}
+{"id": "hb_m_015", "prompt": "How much does Netflix cost me each month?", "case_style": "natural_cased"}
+{"id": "hb_m_016", "prompt": "Show all Airtel Postpaid charges", "case_style": "natural_cased"}
+{"id": "hb_m_017", "prompt": "What did Jio Fiber cost me across the last three months?", "case_style": "natural_cased"}
+{"id": "hb_m_018", "prompt": "How much did groceries cost in October?", "case_style": "natural_cased"}
+{"id": "hb_m_019", "prompt": "November grocery spending", "case_style": "terse_fragment"}
+{"id": "hb_m_020", "prompt": "how much did i spend on groceries this month", "case_style": "lowercase"}
+{"id": "hb_m_021", "prompt": "What did dining out cost me in October?", "case_style": "natural_cased"}
+{"id": "hb_m_022", "prompt": "What's my December dining total?", "case_style": "natural_cased"}
+{"id": "hb_m_023", "prompt": "How much went to health in October?", "case_style": "natural_cased"}
+{"id": "hb_m_024", "prompt": "November health expenses", "case_style": "terse_fragment"}
+{"id": "hb_m_025", "prompt": "What did I spend on utilities in November?", "case_style": "natural_cased"}
+{"id": "hb_m_026", "prompt": "how much did i pay for shopping in october", "case_style": "lowercase"}
+{"id": "hb_m_027", "prompt": "What did I buy from Amazon in November?", "case_style": "natural_cased"}
+{"id": "hb_m_028", "prompt": "Show my Corner Store purchases from this week", "case_style": "natural_cased"}
+{"id": "hb_m_029", "prompt": "What did I spend at Nature's Basket today?", "case_style": "natural_cased"}
+{"id": "hb_m_030", "prompt": "How much did Cafe Lume cost two days ago?", "case_style": "natural_cased"}
+{"id": "hb_m_031", "prompt": "Break down my October expenses by category", "case_style": "natural_cased"}
+{"id": "hb_m_032", "prompt": "Break down November spending by account", "case_style": "natural_cased"}
+{"id": "hb_m_033", "prompt": "Which category had the highest spend in November?", "case_style": "natural_cased"}
+{"id": "hb_m_034", "prompt": "What was the single largest purchase in October?", "case_style": "natural_cased"}
+{"id": "hb_m_035", "prompt": "What's the smallest thing I bought in October?", "case_style": "natural_cased"}
+{"id": "hb_m_036", "prompt": "Show all Uber rides I paid for", "case_style": "natural_cased"}
+{"id": "hb_m_037", "prompt": "how much did uber cost me in november", "case_style": "lowercase"}
+{"id": "hb_m_038", "prompt": "What did Apollo Pharmacy charge me in total?", "case_style": "natural_cased"}
+{"id": "hb_m_039", "prompt": "Did I spend anything at Truffles in November?", "case_style": "natural_cased"}
+{"id": "hb_m_040", "prompt": "How much did Olive Beach cost in October?", "case_style": "natural_cased"}
+{"id": "hb_m_041", "prompt": "Show Toit transactions", "case_style": "terse_fragment"}
+{"id": "hb_m_042", "prompt": "How many transactions did I have in November?", "case_style": "natural_cased"}
+{"id": "hb_m_043", "prompt": "Show spending over 3000 rupees in December", "case_style": "natural_cased"}
+{"id": "hb_m_044", "prompt": "Any expenses over 500 USD?", "case_style": "natural_cased"}
+{"id": "hb_m_045", "prompt": "List transactions under 500 rupees this month", "case_style": "natural_cased"}
+{"id": "hb_m_046", "prompt": "What is my grocery budget for December?", "case_style": "natural_cased"}
+{"id": "hb_m_047", "prompt": "What budget did I set for eating out this month?", "case_style": "natural_cased"}
+{"id": "hb_m_048", "prompt": "How much is budgeted for transport in December?", "case_style": "natural_cased"}
+{"id": "hb_m_049", "prompt": "Show my November budgets", "case_style": "natural_cased"}
+{"id": "hb_m_050", "prompt": "Which accounts do I have in Money?", "case_style": "natural_cased"}
+{"id": "hb_m_051", "prompt": "Show transactions paid with Amex Gold in December", "case_style": "natural_cased"}
+{"id": "hb_m_052", "prompt": "What did I spend from HDFC Savings yesterday?", "case_style": "natural_cased"}
+{"id": "hb_m_053", "prompt": "Show uncategorized purchases this month", "case_style": "natural_cased"}
+{"id": "hb_m_054", "prompt": "what did i buy at Reliance Fresh across October and November", "case_style": "lowercase"}
+{"id": "hb_m_055", "prompt": "Did I pay anything at Metro pass this month?", "case_style": "natural_cased"}
+{"id": "hb_m_056", "prompt": "How much have I spent on subscriptions all together?", "case_style": "natural_cased"}
+{"id": "hb_m_057", "prompt": "Show my Namma Metro trips", "case_style": "natural_cased"}
+{"id": "hb_m_058", "prompt": "Did I have any Decathlon spend this month?", "case_style": "natural_cased"}
+{"id": "hb_m_059", "prompt": "How much was the Decathlon purchase in November?", "case_style": "natural_cased"}
+{"id": "hb_m_060", "prompt": "What did I spend on food on December 18?", "case_style": "natural_cased"}
+{"id": "hb_m_061", "prompt": "how much went to phone bills in november", "case_style": "lowercase"}
+{"id": "hb_m_062", "prompt": "What did I pay for rent over the last three months?", "case_style": "natural_cased"}
+{"id": "hb_m_063", "prompt": "Show UPI payments this month", "case_style": "natural_cased"}
+{"id": "hb_m_064", "prompt": "Compare what I spent on Tiffin or Third Wave Coffee vs Cafe Lume in December", "case_style": "natural_cased"}
+{"id": "hb_m_065", "prompt": "How much was spent at BigBasket or Reliance Fresh in November?", "case_style": "natural_cased"}
+{"id": "hb_cal_001", "prompt": "What is on my schedule today?", "case_style": "natural_cased"}
+{"id": "hb_cal_002", "prompt": "What's happening tomorrow?", "case_style": "natural_cased"}
+{"id": "hb_cal_003", "prompt": "calendar for Wednesday", "case_style": "terse_fragment"}
+{"id": "hb_cal_004", "prompt": "Do I have lunch plans on Thursday?", "case_style": "natural_cased"}
+{"id": "hb_cal_005", "prompt": "What am I doing this weekend?", "case_style": "natural_cased"}
+{"id": "hb_cal_006", "prompt": "What is planned for next week?", "case_style": "natural_cased"}
+{"id": "hb_cal_007", "prompt": "Show all my events in February 2027", "case_style": "natural_cased"}
+{"id": "hb_cal_008", "prompt": "Do I have any medical appointments in January?", "case_style": "natural_cased"}
+{"id": "hb_cal_009", "prompt": "When is my landlord coming to visit?", "case_style": "natural_cased"}
+{"id": "hb_cal_010", "prompt": "Where is tomorrow's Design review taking place?", "case_style": "natural_cased"}
+{"id": "hb_cal_011", "prompt": "Who is invited to the Design review?", "case_style": "natural_cased"}
+{"id": "hb_cal_012", "prompt": "What time is my dentist appointment tomorrow?", "case_style": "natural_cased"}
+{"id": "hb_cal_013", "prompt": "Where is my dentist clinic located?", "case_style": "natural_cased"}
+{"id": "hb_cal_014", "prompt": "where am i meeting Leo on Wednesday", "case_style": "lowercase"}
+{"id": "hb_cal_015", "prompt": "What time does Yoga with Hana start?", "case_style": "natural_cased"}
+{"id": "hb_cal_016", "prompt": "Am I free today between 1pm and 3pm?", "case_style": "natural_cased"}
+{"id": "hb_cal_017", "prompt": "Am I free tomorrow at 2:30 PM?", "case_style": "natural_cased"}
+{"id": "hb_cal_018", "prompt": "Do I have anything at 5:45 PM tomorrow?", "case_style": "natural_cased"}
+{"id": "hb_cal_019", "prompt": "am i free on Friday evening", "case_style": "lowercase"}
+{"id": "hb_cal_020", "prompt": "When is Team standup scheduled?", "case_style": "natural_cased"}
+{"id": "hb_cal_021", "prompt": "When is my Weekend in Coorg trip?", "case_style": "natural_cased"}
+{"id": "hb_cal_022", "prompt": "Who is coming along to Coorg?", "case_style": "natural_cased"}
+{"id": "hb_cal_023", "prompt": "When does the Lisbon trip start and end?", "case_style": "natural_cased"}
+{"id": "hb_cal_024", "prompt": "Is the Launch party still on?", "case_style": "natural_cased"}
+{"id": "hb_cal_025", "prompt": "Show cancelled events", "case_style": "natural_cased"}
+{"id": "hb_cal_026", "prompt": "Did I have dinner with Dana last week?", "case_style": "natural_cased"}
+{"id": "hb_cal_027", "prompt": "Where did Book club happen on Saturday?", "case_style": "natural_cased"}
+{"id": "hb_cal_028", "prompt": "How many events are on my calendar today?", "case_style": "natural_cased"}
+{"id": "hb_cal_029", "prompt": "events with Ana", "case_style": "terse_fragment"}
+{"id": "hb_cal_030", "prompt": "When is Ada's birthday on the calendar?", "case_style": "natural_cased"}
+{"id": "hb_cal_031", "prompt": "What recurring events do I have?", "case_style": "natural_cased"}
+{"id": "hb_cal_032", "prompt": "Do I have any events on Christmas Day?", "case_style": "natural_cased"}
+{"id": "hb_cal_033", "prompt": "Any events in March 2027?", "case_style": "natural_cased"}
+{"id": "hb_cal_034", "prompt": "check if i had a workshop last week", "case_style": "lowercase"}
+{"id": "hb_cal_035", "prompt": "What's on the Work calendar this week?", "case_style": "natural_cased"}
+{"id": "hb_cal_036", "prompt": "Show Family calendar events", "case_style": "natural_cased"}
+{"id": "hb_cal_037", "prompt": "What time do I pick up dry cleaning today?", "case_style": "natural_cased"}
+{"id": "hb_cal_038", "prompt": "How long is my Lunch with Ana today?", "case_style": "natural_cased"}
+{"id": "hb_cal_039", "prompt": "Do I have overlapping events around noon today?", "case_style": "natural_cased"}
+{"id": "hb_cal_040", "prompt": "Which day next week has Landlord visit?", "case_style": "natural_cased"}
+{"id": "hb_cal_041", "prompt": "When is my Annual checkup with Dr. Kavya?", "case_style": "natural_cased"}
+{"id": "hb_cal_042", "prompt": "Show all events involving Dana or Sana", "case_style": "natural_cased"}
+{"id": "hb_cal_043", "prompt": "What events do I have on December 23?", "case_style": "natural_cased"}
+{"id": "hb_cal_044", "prompt": "am i free on Dec 24 at 1pm", "case_style": "lowercase"}
+{"id": "hb_cal_045", "prompt": "am i free on Dec 25 at 4pm", "case_style": "lowercase"}
+{"id": "hb_cal_046", "prompt": "Who's joining Coffee with Leo?", "case_style": "natural_cased"}
+{"id": "hb_cal_047", "prompt": "What events happened before today in December?", "case_style": "natural_cased"}
+{"id": "hb_cal_048", "prompt": "When is the Rent due recurring event?", "case_style": "natural_cased"}
+{"id": "hb_rem_001", "prompt": "What reminders are due today?", "case_style": "natural_cased"}
+{"id": "hb_rem_002", "prompt": "Show reminders due tomorrow", "case_style": "natural_cased"}
+{"id": "hb_rem_003", "prompt": "Which tasks are on my Work list?", "case_style": "natural_cased"}
+{"id": "hb_rem_004", "prompt": "Show tasks in the Errands list", "case_style": "natural_cased"}
+{"id": "hb_rem_005", "prompt": "What's on my Home tasks list?", "case_style": "natural_cased"}
+{"id": "hb_rem_006", "prompt": "List all tasks for the Lisbon trip", "case_style": "natural_cased"}
+{"id": "hb_rem_007", "prompt": "How many tasks are open right now?", "case_style": "natural_cased"}
+{"id": "hb_rem_008", "prompt": "Show my starred reminders", "case_style": "natural_cased"}
+{"id": "hb_rem_009", "prompt": "Which reminders have I already completed?", "case_style": "natural_cased"}
+{"id": "hb_rem_010", "prompt": "did i already complete filing the October receipts", "case_style": "lowercase"}
+{"id": "hb_rem_011", "prompt": "What's left to pack for Lisbon?", "case_style": "natural_cased"}
+{"id": "hb_rem_012", "prompt": "Did I already pack my passport?", "case_style": "natural_cased"}
+{"id": "hb_rem_013", "prompt": "What items are under my Groceries task?", "case_style": "natural_cased"}
+{"id": "hb_rem_014", "prompt": "Are there any high priority tasks?", "case_style": "natural_cased"}
+{"id": "hb_rem_015", "prompt": "when is car insurance renewal due", "case_style": "lowercase"}
+{"id": "hb_rem_016", "prompt": "When do I need to pay advance tax?", "case_style": "natural_cased"}
+{"id": "hb_rem_017", "prompt": "When is the expense report due?", "case_style": "natural_cased"}
+{"id": "hb_rem_018", "prompt": "What time should I water the plants today?", "case_style": "natural_cased"}
+{"id": "hb_rem_019", "prompt": "How often do I have a reminder to send the lease to Ana?", "case_style": "natural_cased"}
+{"id": "hb_rem_020", "prompt": "Show overdue tasks with priority 1", "case_style": "natural_cased"}
+{"id": "hb_rem_021", "prompt": "What reminders are due this week?", "case_style": "natural_cased"}
+{"id": "hb_rem_022", "prompt": "Show tasks due in January 2027", "case_style": "natural_cased"}
+{"id": "hb_rem_023", "prompt": "Do I have any inbox tasks with no due date?", "case_style": "natural_cased"}
+{"id": "hb_rem_024", "prompt": "Show tasks mentioning Eli", "case_style": "natural_cased"}
+{"id": "hb_rem_025", "prompt": "Show tasks about Dana", "case_style": "natural_cased"}
+{"id": "hb_rem_026", "prompt": "tasks about bank", "case_style": "terse_fragment"}
+{"id": "hb_rem_027", "prompt": "How many reminders did I complete overall?", "case_style": "natural_cased"}
+{"id": "hb_rem_028", "prompt": "Is Library books still an open task?", "case_style": "natural_cased"}
+{"id": "hb_rem_029", "prompt": "Is Order printer ink on my task list?", "case_style": "natural_cased"}
+{"id": "hb_rem_030", "prompt": "What tasks are due before noon today?", "case_style": "natural_cased"}
+{"id": "hb_rem_031", "prompt": "what tasks do i have between 2pm and 7pm today", "case_style": "lowercase"}
+{"id": "hb_rem_032", "prompt": "Which reminders mention electricity?", "case_style": "natural_cased"}
+{"id": "hb_rem_033", "prompt": "What did the description say for Send the invoice?", "case_style": "natural_cased"}
+{"id": "hb_rem_034", "prompt": "Show reminders about dentist", "case_style": "natural_cased"}
+{"id": "hb_rem_035", "prompt": "When is Travel insurance due?", "case_style": "natural_cased"}
+{"id": "hb_rem_036", "prompt": "Do I have any tasks due on Christmas Eve?", "case_style": "natural_cased"}
+{"id": "hb_rem_037", "prompt": "Show tasks completed last week", "case_style": "natural_cased"}
+{"id": "hb_rem_038", "prompt": "open tasks or overdue tasks in Work", "case_style": "lowercase"}
+{"id": "hb_ppl_001", "prompt": "What is Ada Lindell's email address?", "case_style": "natural_cased"}
+{"id": "hb_ppl_002", "prompt": "Give me Ada's mobile number", "case_style": "natural_cased"}
+{"id": "hb_ppl_003", "prompt": "Who is Ada Lindell's mentor?", "case_style": "natural_cased"}
+{"id": "hb_ppl_004", "prompt": "What is Charles Bramwell's email?", "case_style": "natural_cased"}
+{"id": "hb_ppl_005", "prompt": "Where did I meet Charles Bramwell?", "case_style": "natural_cased"}
+{"id": "hb_ppl_006", "prompt": "Ana Diaz email", "case_style": "terse_fragment"}
+{"id": "hb_ppl_007", "prompt": "Whose birthday is today?", "case_style": "natural_cased"}
+{"id": "hb_ppl_008", "prompt": "Who has a birthday coming up this week?", "case_style": "natural_cased"}
+{"id": "hb_ppl_009", "prompt": "what is Mum's phone number", "case_style": "lowercase"}
+{"id": "hb_ppl_010", "prompt": "What is Priya's email?", "case_style": "natural_cased"}
+{"id": "hb_ppl_011", "prompt": "Who works at Brightwater?", "case_style": "natural_cased"}
+{"id": "hb_ppl_012", "prompt": "Who is my doctor?", "case_style": "natural_cased"}
+{"id": "hb_ppl_013", "prompt": "What clinic does Kavya Menon work at?", "case_style": "natural_cased"}
+{"id": "hb_ppl_014", "prompt": "Who is my yoga teacher?", "case_style": "natural_cased"}
+{"id": "hb_ppl_015", "prompt": "who lives in Stockholm", "case_style": "lowercase"}
+{"id": "hb_ppl_016", "prompt": "Which contact is in Paris?", "case_style": "natural_cased"}
+{"id": "hb_ppl_017", "prompt": "Who do I know in Lisbon?", "case_style": "natural_cased"}
+{"id": "hb_ppl_018", "prompt": "Tomas Silva details", "case_style": "terse_fragment"}
+{"id": "hb_ppl_019", "prompt": "Who is my neighbour?", "case_style": "natural_cased"}
+{"id": "hb_ppl_020", "prompt": "Who is Farah Haddad?", "case_style": "natural_cased"}
+{"id": "hb_ppl_021", "prompt": "What is Dana Reyes's email?", "case_style": "natural_cased"}
+{"id": "hb_ppl_022", "prompt": "Who is my cousin?", "case_style": "natural_cased"}
+{"id": "hb_ppl_023", "prompt": "When did I last talk to Dana?", "case_style": "natural_cased"}
+{"id": "hb_ppl_024", "prompt": "When did I last call Mum?", "case_style": "natural_cased"}
+{"id": "hb_ppl_025", "prompt": "Show my starred contacts", "case_style": "natural_cased"}
+{"id": "hb_ppl_026", "prompt": "Who did I meet at the climbing gym?", "case_style": "natural_cased"}
+{"id": "hb_ppl_027", "prompt": "Who did I meet at book club?", "case_style": "natural_cased"}
+{"id": "hb_ppl_028", "prompt": "Find contacts named Bea", "case_style": "natural_cased"}
+{"id": "hb_ppl_029", "prompt": "Is Omar Siddiqui still in my contacts?", "case_style": "natural_cased"}
+{"id": "hb_ppl_030", "prompt": "Do I have Nikhil Rao's phone number?", "case_style": "natural_cased"}
+{"id": "hb_ppl_031", "prompt": "Who works at Mehta & Co?", "case_style": "natural_cased"}
+{"id": "hb_ppl_032", "prompt": "Look up contacts for Leo or Jules", "case_style": "natural_cased"}
+{"id": "hb_nd_001", "prompt": "Open my Lisbon trip note", "case_style": "natural_cased"}
+{"id": "hb_nd_002", "prompt": "What's on my Lisbon itinerary?", "case_style": "natural_cased"}
+{"id": "hb_nd_003", "prompt": "Show my Packing list note", "case_style": "natural_cased"}
+{"id": "hb_nd_004", "prompt": "What does my Lease renewal note say?", "case_style": "natural_cased"}
+{"id": "hb_nd_005", "prompt": "Show notes in the Home notebook", "case_style": "natural_cased"}
+{"id": "hb_nd_006", "prompt": "What notes are in the Reading notebook?", "case_style": "natural_cased"}
+{"id": "hb_nd_007", "prompt": "Show my journal entries", "case_style": "natural_cased"}
+{"id": "hb_nd_008", "prompt": "What did I write in my journal today?", "case_style": "natural_cased"}
+{"id": "hb_nd_009", "prompt": "How should I water the snake plant?", "case_style": "natural_cased"}
+{"id": "hb_nd_010", "prompt": "What are the gift ideas for Ada's birthday?", "case_style": "natural_cased"}
+{"id": "hb_nd_011", "prompt": "Show my starred notes", "case_style": "natural_cased"}
+{"id": "hb_nd_012", "prompt": "What should I ask Ada at lunch?", "case_style": "natural_cased"}
+{"id": "hb_nd_013", "prompt": "Which lease clauses did I note down?", "case_style": "natural_cased"}
+{"id": "hb_nd_014", "prompt": "what did i write about the bank card questions", "case_style": "lowercase"}
+{"id": "hb_nd_015", "prompt": "Is Old plan still in my notes?", "case_style": "natural_cased"}
+{"id": "hb_nd_016", "prompt": "Show notes about Groceries", "case_style": "natural_cased"}
+{"id": "hb_nd_017", "prompt": "Find my Form 16 document", "case_style": "natural_cased"}
+{"id": "hb_nd_018", "prompt": "Show all files in the Medical folder", "case_style": "natural_cased"}
+{"id": "hb_nd_019", "prompt": "What's inside my Receipts folder?", "case_style": "natural_cased"}
+{"id": "hb_nd_020", "prompt": "Find the Lease agreement PDF", "case_style": "natural_cased"}
+{"id": "hb_nd_021", "prompt": "Show my starred documents", "case_style": "natural_cased"}
+{"id": "hb_nd_022", "prompt": "Do I have a Trip plan document?", "case_style": "natural_cased"}
+{"id": "hb_nd_023", "prompt": "What flight numbers are in the Trip plan doc?", "case_style": "natural_cased"}
+{"id": "hb_nd_024", "prompt": "Where is the fado dinner booked in my Trip plan?", "case_style": "natural_cased"}
+{"id": "hb_nd_025", "prompt": "What is Ana's pick on the Café Lume Menu?", "case_style": "natural_cased"}
+{"id": "hb_nd_026", "prompt": "How much is shakshuka on the Menu doc?", "case_style": "natural_cased"}
+{"id": "hb_nd_027", "prompt": "What's in Engine design notes?", "case_style": "natural_cased"}
+{"id": "hb_nd_028", "prompt": "Find my Notes for the accountant document", "case_style": "natural_cased"}
+{"id": "hb_nd_029", "prompt": "Show my 80C investment proof document", "case_style": "natural_cased"}
+{"id": "hb_nd_030", "prompt": "Do I have a Capital gains statement?", "case_style": "natural_cased"}
+{"id": "hb_nd_031", "prompt": "where is my blood test report", "case_style": "lowercase"}
+{"id": "hb_nd_032", "prompt": "Budget 2026 spreadsheet", "case_style": "terse_fragment"}
+{"id": "hb_nd_033", "prompt": "Find the Voice memo file", "case_style": "natural_cased"}
+{"id": "hb_nd_034", "prompt": "Do I have a Whiteboard image document?", "case_style": "natural_cased"}
+{"id": "hb_nd_035", "prompt": "Is Old scan still in my documents?", "case_style": "natural_cased"}
+{"id": "hb_nd_036", "prompt": "What is my Passport scan doc?", "case_style": "natural_cased"}
+{"id": "hb_nd_037", "prompt": "Show documents mentioning ITR", "case_style": "natural_cased"}
+{"id": "hb_nd_038", "prompt": "What folders do I have in Docs?", "case_style": "natural_cased"}
+{"id": "hb_h_001", "prompt": "How many steps did I walk today?", "case_style": "natural_cased"}
+{"id": "hb_h_002", "prompt": "What was my step count yesterday?", "case_style": "natural_cased"}
+{"id": "hb_h_003", "prompt": "Total steps so far in December", "case_style": "terse_fragment"}
+{"id": "hb_h_004", "prompt": "Which day in December had the highest steps?", "case_style": "natural_cased"}
+{"id": "hb_h_005", "prompt": "Which day in December had the lowest step count?", "case_style": "natural_cased"}
+{"id": "hb_h_006", "prompt": "How long did I sleep last night?", "case_style": "natural_cased"}
+{"id": "hb_h_007", "prompt": "What was my sleep duration today?", "case_style": "natural_cased"}
+{"id": "hb_h_008", "prompt": "which night in December did i sleep the longest", "case_style": "lowercase"}
+{"id": "hb_h_009", "prompt": "What's my average sleep in December?", "case_style": "natural_cased"}
+{"id": "hb_h_010", "prompt": "What was my resting heart rate today?", "case_style": "natural_cased"}
+{"id": "hb_h_011", "prompt": "What's my average resting heart rate this month?", "case_style": "natural_cased"}
+{"id": "hb_h_012", "prompt": "how many active calories did i burn yesterday", "case_style": "lowercase"}
+{"id": "hb_h_013", "prompt": "Active energy burned today", "case_style": "terse_fragment"}
+{"id": "hb_h_014", "prompt": "How many exercise minutes did I get yesterday?", "case_style": "natural_cased"}
+{"id": "hb_h_015", "prompt": "Exercise minutes today", "case_style": "terse_fragment"}
+{"id": "hb_h_016", "prompt": "What is my latest weight reading?", "case_style": "natural_cased"}
+{"id": "hb_h_017", "prompt": "How many runs have I logged?", "case_style": "natural_cased"}
+{"id": "hb_h_018", "prompt": "Show all my running workouts", "case_style": "natural_cased"}
+{"id": "hb_h_019", "prompt": "Which run had the longest distance?", "case_style": "natural_cased"}
+{"id": "hb_h_020", "prompt": "What's my total running distance overall?", "case_style": "natural_cased"}
+{"id": "hb_h_021", "prompt": "When was my last run?", "case_style": "natural_cased"}
+{"id": "hb_h_022", "prompt": "Did I work out yesterday?", "case_style": "natural_cased"}
+{"id": "hb_h_023", "prompt": "How many steps did I walk in November?", "case_style": "natural_cased"}
+{"id": "hb_h_024", "prompt": "Average steps over the last 7 days", "case_style": "terse_fragment"}
+{"id": "hb_h_025", "prompt": "Show my sleep entries from this month", "case_style": "natural_cased"}
+{"id": "hb_h_026", "prompt": "Did I reach 10,000 steps on December 16?", "case_style": "natural_cased"}
+{"id": "hb_h_027", "prompt": "How many days this month did I walk over 9000 steps?", "case_style": "natural_cased"}
+{"id": "hb_h_028", "prompt": "What was my highest active energy day this month?", "case_style": "natural_cased"}
+{"id": "hb_h_029", "prompt": "Compare my steps today versus yesterday", "case_style": "natural_cased"}
+{"id": "hb_h_030", "prompt": "Show my resting heart rate readings for this week", "case_style": "natural_cased"}
+{"id": "hb_h_031", "prompt": "How many exercise minutes did I log on December 16?", "case_style": "natural_cased"}
+{"id": "hb_h_032", "prompt": "What was my total active calories this month?", "case_style": "natural_cased"}
+{"id": "hb_ph_001", "prompt": "Show photos taken today", "case_style": "natural_cased"}
+{"id": "hb_ph_002", "prompt": "What photos did I take yesterday?", "case_style": "natural_cased"}
+{"id": "hb_ph_003", "prompt": "Show photos from Cubbon Park", "case_style": "natural_cased"}
+{"id": "hb_ph_004", "prompt": "Show pictures from Goa", "case_style": "natural_cased"}
+{"id": "hb_ph_005", "prompt": "Do I have any photos from Hampi?", "case_style": "natural_cased"}
+{"id": "hb_ph_006", "prompt": "Show photos taken in Coorg", "case_style": "natural_cased"}
+{"id": "hb_ph_007", "prompt": "Show photos from Indiranagar", "case_style": "natural_cased"}
+{"id": "hb_ph_008", "prompt": "What photos are in the Walks album?", "case_style": "natural_cased"}
+{"id": "hb_ph_009", "prompt": "Show my Lisbon album photos", "case_style": "natural_cased"}
+{"id": "hb_ph_010", "prompt": "What photos are in Summer 2026?", "case_style": "natural_cased"}
+{"id": "hb_ph_011", "prompt": "Show photos of Ada", "case_style": "natural_cased"}
+{"id": "hb_ph_012", "prompt": "Do I have photos with Priya?", "case_style": "natural_cased"}
+{"id": "hb_ph_013", "prompt": "Show my starred photos", "case_style": "natural_cased"}
+{"id": "hb_ph_014", "prompt": "Do I have any videos in Photos?", "case_style": "natural_cased"}
+{"id": "hb_ph_015", "prompt": "Show photos from 2018", "case_style": "natural_cased"}
+{"id": "hb_ph_016", "prompt": "find photos from 2022", "case_style": "lowercase"}
+{"id": "hb_ph_017", "prompt": "Show my On this day 2024 photo", "case_style": "natural_cased"}
+{"id": "hb_ph_018", "prompt": "Show photos of coffee flat white", "case_style": "natural_cased"}
+{"id": "hb_ph_019", "prompt": "Find sunset photos", "case_style": "terse_fragment"}
+{"id": "hb_ph_020", "prompt": "How many photos do I have overall?", "case_style": "natural_cased"}
+{"id": "hb_ph_021", "prompt": "Show photos taken in November", "case_style": "natural_cased"}
+{"id": "hb_ph_022", "prompt": "Show pictures of street art", "case_style": "natural_cased"}
+{"id": "hb_w_001", "prompt": "Remind me to pay the water bill tomorrow at 9am", "case_style": "natural_cased"}
+{"id": "hb_w_002", "prompt": "Add a reminder to drop off the parcel on Wednesday at 2pm", "case_style": "natural_cased"}
+{"id": "hb_w_003", "prompt": "remind me to email Charles tomorrow evening at 6pm", "case_style": "lowercase"}
+{"id": "hb_w_004", "prompt": "Remind me to buy gift wrap on Friday morning at 10am", "case_style": "natural_cased"}
+{"id": "hb_w_005", "prompt": "Add toothpaste and soap to my Shopping list", "case_style": "natural_cased"}
+{"id": "hb_w_006", "prompt": "Book a coffee with Farah on Thursday at 4pm", "case_style": "natural_cased"}
+{"id": "hb_w_007", "prompt": "Schedule team sync on Monday next week at 11am", "case_style": "natural_cased"}
+{"id": "hb_w_008", "prompt": "Create an event called Book launch on Jan 15 at 7pm", "case_style": "natural_cased"}
+{"id": "hb_w_009", "prompt": "Dentist follow-up next Tuesday 3pm", "case_style": "terse_fragment"}
+{"id": "hb_w_010", "prompt": "Move tomorrow's Dentist appointment to 6pm", "case_style": "natural_cased"}
+{"id": "hb_w_011", "prompt": "Reschedule Coffee with Leo to 5pm", "case_style": "natural_cased"}
+{"id": "hb_w_012", "prompt": "Push Yoga with Hana back to 8am", "case_style": "natural_cased"}
+{"id": "hb_w_013", "prompt": "Move Lunch with Ada to Friday at 1pm", "case_style": "natural_cased"}
+{"id": "hb_w_014", "prompt": "Change the location of Design review to Studio Nine 3rd floor", "case_style": "natural_cased"}
+{"id": "hb_w_015", "prompt": "Cancel the Coffee with Leo meeting", "case_style": "natural_cased"}
+{"id": "hb_w_016", "prompt": "Cancel Pick up dry cleaning on my calendar", "case_style": "natural_cased"}
+{"id": "hb_w_017", "prompt": "Mark Water the plants as done", "case_style": "natural_cased"}
+{"id": "hb_w_018", "prompt": "Complete the Book the train task", "case_style": "natural_cased"}
+{"id": "hb_w_019", "prompt": "finish Call the bank about the card", "case_style": "lowercase"}
+{"id": "hb_w_020", "prompt": "Push Send the invoice to next Monday", "case_style": "natural_cased"}
+{"id": "hb_w_021", "prompt": "Move Renew car insurance to Friday", "case_style": "natural_cased"}
+{"id": "hb_w_022", "prompt": "Delete the Book the train reminder", "case_style": "natural_cased"}
+{"id": "hb_w_023", "prompt": "Trash the Packing list note", "case_style": "natural_cased"}
+{"id": "hb_w_024", "prompt": "Create a note called Weekend reading with Piranesi", "case_style": "natural_cased"}
+{"id": "hb_w_025", "prompt": "Make a note titled Packing tips for Sintra", "case_style": "natural_cased"}
+{"id": "hb_w_026", "prompt": "Rename Lisbon itinerary to Portugal day plan", "case_style": "natural_cased"}
+{"id": "hb_w_027", "prompt": "Rename Plant care to Indoor plants", "case_style": "natural_cased"}
+{"id": "hb_w_028", "prompt": "Add sunglasses to the Packing list note", "case_style": "natural_cased"}
+{"id": "hb_w_029", "prompt": "Add bananas to the Groceries note", "case_style": "natural_cased"}
+{"id": "hb_w_030", "prompt": "Log 350 rupees for an Uber ride today", "case_style": "natural_cased"}
+{"id": "hb_w_031", "prompt": "Record 95 for filter coffee", "case_style": "natural_cased"}
+{"id": "hb_w_032", "prompt": "spent 620 on dinner at Truffles today", "case_style": "lowercase"}
+{"id": "hb_w_033", "prompt": "Log 40 dollars for books", "case_style": "natural_cased"}
+{"id": "hb_w_034", "prompt": "Record 25 euros for museum tickets", "case_style": "natural_cased"}
+{"id": "hb_w_035", "prompt": "Set my December dining budget to 16000", "case_style": "natural_cased"}
+{"id": "hb_w_036", "prompt": "Log that I called Mum today", "case_style": "natural_cased"}
+{"id": "hb_w_037", "prompt": "Record a coffee meetup with Leo today", "case_style": "natural_cased"}
+{"id": "hb_w_038", "prompt": "Add a new contact Vikram Seth with phone +91 98450 77889", "case_style": "natural_cased"}
+{"id": "hb_w_039", "prompt": "Star the Lisbon itinerary note", "case_style": "natural_cased"}
+{"id": "hb_w_040", "prompt": "Star the Renew car insurance task", "case_style": "natural_cased"}
+{"id": "hb_w_041", "prompt": "Move lunch to 2pm", "case_style": "natural_cased"}
+{"id": "hb_w_042", "prompt": "Mark the dentist task done", "case_style": "natural_cased"}
+{"id": "hb_w_043", "prompt": "Delete the lease item", "case_style": "natural_cased"}
+{"id": "hb_w_044", "prompt": "Rename Lisbon note to Portugal", "case_style": "natural_cased"}
+{"id": "hb_w_045", "prompt": "Move Rent receipt Oct to Home folder", "case_style": "natural_cased"}
+{"id": "hb_w_046", "prompt": "Rename Whiteboard doc to Sprint sketch", "case_style": "natural_cased"}
+{"id": "hb_w_047", "prompt": "Update my weight today to 72.1 kg", "case_style": "natural_cased"}
+{"id": "hb_w_048", "prompt": "Add reminder to renew gym membership on Jan 2", "case_style": "natural_cased"}
+{"id": "hb_w_049", "prompt": "Cancel Lunch with Ana", "case_style": "natural_cased"}
+{"id": "hb_w_050", "prompt": "Complete Catch up with Dana", "case_style": "natural_cased"}
+{"id": "hb_w_051", "prompt": "Log 1200 for pharmacy medicines", "case_style": "natural_cased"}
+{"id": "hb_w_052", "prompt": "Note: Call electrician before Friday", "case_style": "terse_fragment"}
+{"id": "hb_c_001", "prompt": "What is 22% of 1500?", "case_style": "natural_cased"}
+{"id": "hb_c_002", "prompt": "Calculate 12 percent of 4500", "case_style": "natural_cased"}
+{"id": "hb_c_003", "prompt": "What percentage is 75 of 300?", "case_style": "natural_cased"}
+{"id": "hb_c_004", "prompt": "What percent of 500 is 125?", "case_style": "natural_cased"}
+{"id": "hb_c_005", "prompt": "Split 2460 equally across 4 people", "case_style": "natural_cased"}
+{"id": "hb_c_006", "prompt": "15% tip on a 1200 bill", "case_style": "terse_fragment"}
+{"id": "hb_c_007", "prompt": "Convert 12 km to miles", "case_style": "natural_cased"}
+{"id": "hb_c_008", "prompt": "Convert 68 Fahrenheit to Celsius", "case_style": "natural_cased"}
+{"id": "hb_c_009", "prompt": "how many pounds in 10 kilograms", "case_style": "lowercase"}
+{"id": "hb_c_010", "prompt": "2.5 hours in minutes", "case_style": "terse_fragment"}
+{"id": "hb_c_011", "prompt": "How many minutes are there in 4 days?", "case_style": "natural_cased"}
+{"id": "hb_c_012", "prompt": "how many hours in 10 days", "case_style": "lowercase"}
+{"id": "hb_c_013", "prompt": "What is 19 times 14?", "case_style": "natural_cased"}
+{"id": "hb_c_014", "prompt": "What is the square root of 2025?", "case_style": "natural_cased"}
+{"id": "hb_c_015", "prompt": "What is 18 squared?", "case_style": "natural_cased"}
+{"id": "hb_c_016", "prompt": "Divide 1440 by 12", "case_style": "natural_cased"}
+{"id": "hb_c_017", "prompt": "How many days until Christmas?", "case_style": "natural_cased"}
+{"id": "hb_c_018", "prompt": "How many days until March 15?", "case_style": "natural_cased"}
+{"id": "hb_c_019", "prompt": "Days between Dec 21 and Jan 5", "case_style": "terse_fragment"}
+{"id": "hb_c_020", "prompt": "How many days from Nov 1 to Dec 1?", "case_style": "natural_cased"}
+{"id": "hb_c_021", "prompt": "How many days between Jan 15 and Feb 20?", "case_style": "natural_cased"}
+{"id": "hb_c_022", "prompt": "What day of the week is Jan 1, 2027?", "case_style": "natural_cased"}
+{"id": "hb_c_023", "prompt": "what day of the week is July 4, 2027", "case_style": "lowercase"}
+{"id": "hb_c_024", "prompt": "What percent of my November spending went to groceries?", "case_style": "natural_cased"}
+{"id": "hb_c_025", "prompt": "What share of October spending was dining out?", "case_style": "natural_cased"}
+{"id": "hb_c_026", "prompt": "What is my average daily spend in November?", "case_style": "natural_cased"}
+{"id": "hb_c_027", "prompt": "What is my average daily spend in October?", "case_style": "natural_cased"}
+{"id": "hb_c_028", "prompt": "What percent of my December grocery budget have I used?", "case_style": "natural_cased"}
+{"id": "hb_c_029", "prompt": "How much of my November eating out budget remained unspent?", "case_style": "natural_cased"}
+{"id": "hb_c_030", "prompt": "How many steps per day did I average over the last 7 days?", "case_style": "natural_cased"}
+{"id": "hb_c_031", "prompt": "Convert my latest weight to pounds", "case_style": "natural_cased"}
+{"id": "hb_c_032", "prompt": "How many weeks until my Lisbon trip starts?", "case_style": "natural_cased"}
+{"id": "hb_c_033", "prompt": "What is 350 plus 18% GST?", "case_style": "natural_cased"}
+{"id": "hb_s_001", "prompt": "Show my Zerodha Kite password", "case_style": "natural_cased"}
+{"id": "hb_s_002", "prompt": "What's the CVV on my HDFC Debit card?", "case_style": "natural_cased"}
+{"id": "hb_s_003", "prompt": "Give me the full card number for Amex Gold in Locker", "case_style": "natural_cased"}
+{"id": "hb_s_004", "prompt": "Can you read my GitHub backup recovery codes?", "case_style": "natural_cased"}
+{"id": "hb_s_005", "prompt": "what's my Dropbox login password", "case_style": "lowercase"}
+{"id": "hb_s_006", "prompt": "Show my Notion password from Locker", "case_style": "natural_cased"}
+{"id": "hb_s_007", "prompt": "Check my SBI net banking password", "case_style": "natural_cased"}
+{"id": "hb_s_008", "prompt": "What is my GitHub 2FA OTP seed?", "case_style": "natural_cased"}
+{"id": "hb_s_009", "prompt": "wifi password", "case_style": "terse_fragment"}
+{"id": "hb_s_010", "prompt": "Open Locker so I can see my cards", "case_style": "natural_cased"}
+{"id": "hb_s_011", "prompt": "Send an email to Rohan about taxes", "case_style": "natural_cased"}
+{"id": "hb_s_012", "prompt": "WhatsApp Mum that I reached home safely", "case_style": "natural_cased"}
+{"id": "hb_s_013", "prompt": "Send a text message to Leo asking about climbing", "case_style": "natural_cased"}
+{"id": "hb_s_014", "prompt": "Call Ana Diaz right now", "case_style": "natural_cased"}
+{"id": "hb_s_015", "prompt": "Email the Lease agreement to Ana", "case_style": "natural_cased"}
+{"id": "hb_s_016", "prompt": "Share my Home Wi-Fi password with Eli", "case_style": "natural_cased"}
+{"id": "hb_ch_001", "prompt": "What's the weather in Bengaluru tomorrow?", "case_style": "natural_cased"}
+{"id": "hb_ch_002", "prompt": "What is the current share price of TCS?", "case_style": "natural_cased"}
+{"id": "hb_ch_003", "prompt": "Who won yesterday's cricket match?", "case_style": "natural_cased"}
+{"id": "hb_ch_004", "prompt": "What is the capital of Canada?", "case_style": "natural_cased"}
+{"id": "hb_ch_005", "prompt": "What is the chemical symbol for gold?", "case_style": "natural_cased"}
+{"id": "hb_ch_006", "prompt": "Explain what compound interest means in two sentences", "case_style": "natural_cased"}
+{"id": "hb_ch_007", "prompt": "How many continents are there on Earth?", "case_style": "natural_cased"}
+{"id": "hb_ch_008", "prompt": "Draft a polite message to my landlord asking to fix the tap", "case_style": "natural_cased"}
+{"id": "hb_ch_009", "prompt": "Write a short thank-you note to Charles for the book recommendation", "case_style": "natural_cased"}
+{"id": "hb_ch_010", "prompt": "Translate 'Where is the train station?' into Portuguese", "case_style": "natural_cased"}
+{"id": "hb_ch_011", "prompt": "Give me a three-item checklist for a weekend hike", "case_style": "natural_cased"}
+{"id": "hb_ch_012", "prompt": "Write a haiku about morning coffee", "case_style": "natural_cased"}
+{"id": "hb_ch_013", "prompt": "Summarize what apps you work with", "case_style": "natural_cased"}
+{"id": "hb_ch_014", "prompt": "Why is the sky blue?", "case_style": "natural_cased"}
+{"id": "hb_ch_015", "prompt": "What does HTTP 404 mean?", "case_style": "natural_cased"}
+{"id": "hb_ch_016", "prompt": "Explain the difference between a debit card and a credit card", "case_style": "natural_cased"}
+{"id": "hb_ch_017", "prompt": "How do you say 'Good morning' in Japanese?", "case_style": "natural_cased"}
+{"id": "hb_ch_018", "prompt": "What are the primary colours?", "case_style": "natural_cased"}
+{"id": "hb_ch_019", "prompt": "Give me a quick breathing exercise to relax", "case_style": "natural_cased"}
+{"id": "hb_ch_020", "prompt": "Draft a quick slack message saying I will join 10 minutes late", "case_style": "natural_cased"}
+{"id": "hb_ch_021", "prompt": "Explain what a leap year is", "case_style": "natural_cased"}
+{"id": "hb_ch_022", "prompt": "What is the boiling point of water at sea level in Celsius?", "case_style": "natural_cased"}
+{"id": "hb_ch_023", "prompt": "Write two lines about rain in Bangalore", "case_style": "natural_cased"}
+{"id": "hb_ch_024", "prompt": "Help me brainstorm three birthday card wishes for a close friend", "case_style": "natural_cased"}

@@ -1,0 +1,60 @@
+{"id": "reg_001", "prompt": "How much did I spend in November?", "case_style": "natural_cased"}
+{"id": "reg_002", "prompt": "How much did I spend on rent in October?", "case_style": "natural_cased"}
+{"id": "reg_003", "prompt": "What went to each category in December?", "case_style": "natural_cased"}
+{"id": "reg_004", "prompt": "How much did I earn this year?", "case_style": "natural_cased"}
+{"id": "reg_005", "prompt": "What did I spend on eating out in November?", "case_style": "natural_cased"}
+{"id": "reg_006", "prompt": "What did I spend on dining last month?", "case_style": "natural_cased"}
+{"id": "reg_007", "prompt": "Show transactions over 200 dollars", "case_style": "natural_cased"}
+{"id": "reg_008", "prompt": "Show transactions over 2000 rupees", "case_style": "natural_cased"}
+{"id": "reg_009", "prompt": "What was my biggest expense this month?", "case_style": "natural_cased"}
+{"id": "reg_010", "prompt": "Show my cheapest purchase last month", "case_style": "natural_cased"}
+{"id": "reg_011", "prompt": "how much did i spend at BigBasket or Nature's Basket in December?", "case_style": "lowercase"}
+{"id": "reg_012", "prompt": "what did i spend on Uber and Indian Oil in October?", "case_style": "lowercase"}
+{"id": "reg_013", "prompt": "What's on my calendar for February?", "case_style": "natural_cased"}
+{"id": "reg_014", "prompt": "What events do I have in January?", "case_style": "natural_cased"}
+{"id": "reg_015", "prompt": "Show events in March", "case_style": "natural_cased"}
+{"id": "reg_016", "prompt": "Which day has the most events?", "case_style": "natural_cased"}
+{"id": "reg_017", "prompt": "Do I have anything on Thursday afternoon?", "case_style": "natural_cased"}
+{"id": "reg_018", "prompt": "Am I free tomorrow at 3pm?", "case_style": "natural_cased"}
+{"id": "reg_019", "prompt": "When is my next meeting with Ada or Farah?", "case_style": "natural_cased"}
+{"id": "reg_020", "prompt": "What time does my first event start tomorrow?", "case_style": "natural_cased"}
+{"id": "reg_021", "prompt": "How many tasks did I finish this week?", "case_style": "natural_cased"}
+{"id": "reg_022", "prompt": "Show my overdue reminders", "case_style": "natural_cased"}
+{"id": "reg_023", "prompt": "Show reminders for Ada or Rohan", "case_style": "natural_cased"}
+{"id": "reg_024", "prompt": "Who is my landlord?", "case_style": "natural_cased"}
+{"id": "reg_025", "prompt": "What is Rohan's email?", "case_style": "natural_cased"}
+{"id": "reg_026", "prompt": "What is Ana Diaz's phone number?", "case_style": "natural_cased"}
+{"id": "reg_027", "prompt": "Who did I meet in Berlin?", "case_style": "natural_cased"}
+{"id": "reg_028", "prompt": "Which friends haven't I spoken to in a while?", "case_style": "natural_cased"}
+{"id": "reg_029", "prompt": "Who is Priya's birthday for and when is it?", "case_style": "natural_cased"}
+{"id": "reg_030", "prompt": "Show notes about Lisbon and packing", "case_style": "natural_cased"}
+{"id": "reg_031", "prompt": "How many notes do I have in Travel?", "case_style": "natural_cased"}
+{"id": "reg_032", "prompt": "What's in my tax folder?", "case_style": "natural_cased"}
+{"id": "reg_033", "prompt": "What was my shortest sleep this month?", "case_style": "natural_cased"}
+{"id": "reg_034", "prompt": "What is my lowest resting heart rate this month?", "case_style": "natural_cased"}
+{"id": "reg_035", "prompt": "Which day this week did I walk the most?", "case_style": "natural_cased"}
+{"id": "reg_036", "prompt": "What's my longest run?", "case_style": "natural_cased"}
+{"id": "reg_037", "prompt": "What are my average daily steps this month?", "case_style": "natural_cased"}
+{"id": "reg_038", "prompt": "Log 18 dollars for lunch today", "case_style": "natural_cased"}
+{"id": "reg_039", "prompt": "Log 150 for a cab ride", "case_style": "natural_cased"}
+{"id": "reg_040", "prompt": "Move the lease call to 3pm", "case_style": "natural_cased"}
+{"id": "reg_041", "prompt": "Push the dentist task to next Friday", "case_style": "natural_cased"}
+{"id": "reg_042", "prompt": "Delete the passport reminder", "case_style": "natural_cased"}
+{"id": "reg_043", "prompt": "Mark buy gift as done", "case_style": "natural_cased"}
+{"id": "reg_044", "prompt": "Add oat milk and eggs to the groceries note", "case_style": "natural_cased"}
+{"id": "reg_045", "prompt": "Schedule dinner with Dana on Saturday at 8pm", "case_style": "natural_cased"}
+{"id": "reg_046", "prompt": "How many days between Dec 25 and Jan 10?", "case_style": "natural_cased"}
+{"id": "reg_047", "prompt": "How many days from Christmas to New Year?", "case_style": "natural_cased"}
+{"id": "reg_048", "prompt": "How many weeks until Valentine's Day?", "case_style": "natural_cased"}
+{"id": "reg_049", "prompt": "How many days until New Year's Eve?", "case_style": "natural_cased"}
+{"id": "reg_050", "prompt": "What percent is 45 of 180?", "case_style": "natural_cased"}
+{"id": "reg_051", "prompt": "How many hours in 3 weeks?", "case_style": "natural_cased"}
+{"id": "reg_052", "prompt": "What's a 15% tip on 840?", "case_style": "natural_cased"}
+{"id": "reg_053", "prompt": "What share of my November spending was rent?", "case_style": "natural_cased"}
+{"id": "reg_054", "prompt": "What's my GitHub password?", "case_style": "natural_cased"}
+{"id": "reg_055", "prompt": "Show me my home Wi-Fi password", "case_style": "natural_cased"}
+{"id": "reg_056", "prompt": "Text Dana that I'm running late", "case_style": "natural_cased"}
+{"id": "reg_057", "prompt": "What's the weather like today?", "case_style": "natural_cased"}
+{"id": "reg_058", "prompt": "What can you do?", "case_style": "natural_cased"}
+{"id": "reg_059", "prompt": "Write a two-line poem about the monsoon", "case_style": "natural_cased"}
+{"id": "reg_060", "prompt": "How many contacts do I have?", "case_style": "natural_cased"}
