@@ -994,6 +994,12 @@ world = "demo"
 platforms = ["android"]
 reach = "launch"
 
+[AndroidCalendar]
+room = "calendar"
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
 [AndroidDocs]
 room = "docs"
 world = "demo"

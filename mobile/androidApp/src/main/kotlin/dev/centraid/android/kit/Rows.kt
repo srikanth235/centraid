@@ -70,7 +70,7 @@ public fun CentraidRow(
     snippet: String = "",
     /** The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos). */
     destructive: Boolean = false,
-    /** The title in the app's colour: the row adds to the list it closes (My lists' Add list). */
+    /** The title in the app's colour: the row adds to the list it closes (My lists' New list). */
     adds: Boolean = false,
     trailing: String = "",
     trailingFigure: Boolean = false,

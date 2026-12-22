@@ -317,7 +317,8 @@ extension NSAttributedString.Key {
 
 enum NoteChipGlyph {
     static let size: CGFloat = 16
-    static let room: CGFloat = 22
+    static let room: CGFloat = 20
+    static let pad: CGFloat = 8
 }
 
 /// Draws the rounded pill behind each run carrying `centraidChipFill`, as the boards draw a mention.
@@ -337,7 +338,7 @@ final class NoteChipLayoutManager: NSLayoutManager {
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                 in: container
             ) { rect, _ in
-                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -4, dy: -1)
+                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -NoteChipGlyph.pad, dy: -1)
                 let lead = first && glyph != nil
                 if lead {
                     pill.origin.x -= NoteChipGlyph.room
@@ -348,7 +349,7 @@ final class NoteChipLayoutManager: NSLayoutManager {
                 UIBezierPath(roundedRect: pill, cornerRadius: min(10, pill.height / 2)).fill()
                 if lead, let glyph {
                     glyph.draw(in: CGRect(
-                        x: pill.minX + 6,
+                        x: pill.minX + NoteChipGlyph.pad,
                         y: pill.midY - NoteChipGlyph.size / 2,
                         width: NoteChipGlyph.size,
                         height: NoteChipGlyph.size
@@ -357,6 +358,15 @@ final class NoteChipLayoutManager: NSLayoutManager {
             }
         }
     }
+}
+
+enum NoteChecklistMetrics {
+    static let circle: CGFloat = 22
+    static let gap: CGFloat = 12
+    static let indent: CGFloat = circle + gap
+    static let rowPad: CGFloat = 6
+    static let stackGap: CGFloat = 4
+    static let separator: CGFloat = 6
 }
 
 struct NoteChipStyle: Equatable {
@@ -385,6 +395,11 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     let accessibilityID: String
     @Binding var caret: CGRect?
     var chipStyles: [String: NoteChipStyle] = [:]
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var rowType: CentraidResolvedType { Theme.resolve("kitRow", scheme, typeSize) }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -444,11 +459,25 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             centraidTypeFaces["sans"]?[weight].flatMap { UIFont(name: $0, size: size) }
         }
         let clip: (NSRange) -> NSRange = { NSIntersectionRange($0, whole) }
-        let indent: CGFloat = 32
         storage.beginEditing()
         storage.setAttributes([:], range: whole)
         storage.addAttribute(.foregroundColor, value: ink, range: whole)
         if let font = view.font { storage.addAttribute(.font, value: font, range: whole) }
+        let lineHeight = rowType.lineHeight
+        let ordinary = NoteBodyTextEditor.ordinaryParagraphStyle(lineHeight: lineHeight)
+        storage.addAttribute(.paragraphStyle, value: ordinary, range: whole)
+        let separator = NoteBodyTextEditor.separatorParagraphStyle()
+        let source = storage.string as NSString
+        var cursor = 0
+        while cursor < source.length {
+            let line = source.paragraphRange(for: NSRange(location: cursor, length: 0))
+            let body = source.substring(with: line).trimmingCharacters(in: .newlines)
+            let holdsCaret = view.selectedRange.length == 0 && view.selectedRange.location == line.location
+            if body.isEmpty, line.length > 0, !holdsCaret {
+                storage.addAttribute(.paragraphStyle, value: separator, range: line)
+            }
+            cursor = NSMaxRange(line)
+        }
         for range in plan.chips.map(clip) where range.length > 0 {
             let spoken = storage.string as NSString
             var title = spoken.substring(with: range)
@@ -460,6 +489,11 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             let prefixHidden = bracketed && plan.hidden.contains {
                 NSIntersectionRange($0, NSRange(location: range.location, length: 2)).length == 2
             }
+            let kernAt: (Int, CGFloat) -> Void = { index, width in
+                guard index >= 0, index < whole.length else { return }
+                storage.addAttribute(.kern, value: width, range: NSRange(location: index, length: 1))
+            }
+            kernAt(NSMaxRange(range) - 1, NoteChipGlyph.pad)
             let style = chipStyles[title]
             let glyphKey = style.flatMap { $0.kind == .mention ? "User" : CentraidCatalog.byID[$0.hueKey]?.iconKey }
             if prefixHidden, style?.kind != .missing, style?.kind != .trashed, let glyphKey,
@@ -467,9 +501,12 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                 let inner = NSRange(location: range.location + 2, length: range.length - 4)
                 storage.addAttribute(.centraidChipFill, value: pill.fill, range: inner)
                 storage.addAttribute(.centraidChipGlyph, value: image, range: inner)
-                storage.addAttribute(.kern, value: NoteChipGlyph.room, range: NSRange(location: range.location + 1, length: 1))
+                kernAt(range.location + 1, NoteChipGlyph.pad + NoteChipGlyph.room)
             } else {
                 storage.addAttribute(.centraidChipFill, value: pill.fill, range: range)
+                if range.location > 0, spoken.character(at: range.location - 1) == 0x20 {
+                    kernAt(range.location - 1, NoteChipGlyph.pad)
+                }
             }
         }
         for range in plan.bold.map(clip) {
@@ -490,9 +527,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             }
         }
         for check in plan.checks {
-            let style = NSMutableParagraphStyle()
-            style.firstLineHeadIndent = indent
-            style.headIndent = indent
+            let style = Self.checklistParagraphStyle(lineHeight: lineHeight)
             storage.addAttribute(.paragraphStyle, value: style, range: clip(check.line))
             if check.checked {
                 let rest = NSRange(location: NSMaxRange(check.prefix), length: max(NSMaxRange(check.line) - NSMaxRange(check.prefix), 0))
@@ -510,6 +545,31 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         view.typingAttributes[.foregroundColor] = ink
         if let font = view.font { view.typingAttributes[.font] = font }
         coordinator.placeBoxes(plan.checks, in: view)
+    }
+
+    static func ordinaryParagraphStyle(lineHeight: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = lineHeight
+        style.paragraphSpacing = NoteChecklistMetrics.stackGap
+        return style
+    }
+
+    static func separatorParagraphStyle() -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = NoteChecklistMetrics.separator
+        style.maximumLineHeight = NoteChecklistMetrics.separator
+        style.paragraphSpacing = NoteChecklistMetrics.stackGap
+        return style
+    }
+
+    static func checklistParagraphStyle(lineHeight: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = NoteChecklistMetrics.indent
+        style.headIndent = NoteChecklistMetrics.indent
+        style.minimumLineHeight = lineHeight
+        style.paragraphSpacingBefore = NoteChecklistMetrics.rowPad
+        style.paragraphSpacing = NoteChecklistMetrics.rowPad + NoteChecklistMetrics.stackGap + max(0, NoteChecklistMetrics.circle - lineHeight)
+        return style
     }
 
     private func chipGlyphImage(_ key: String, tint: UIColor) -> UIImage? {
@@ -534,9 +594,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     }
 
     private func applyStyle(to view: UITextView) {
-        let face = centraidTypeFaces["sans"]?[400] ?? "InstrumentSans-Book"
-        let base = UIFont(name: face, size: CentraidScale.rowSize) ?? UIFont.preferredFont(forTextStyle: .body)
-        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+        view.font = rowType.font
         view.textColor = UIColor(named: "CentraidTextInk") ?? .label
         view.accessibilityIdentifier = accessibilityID
     }
@@ -545,7 +603,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         var parent: NoteBodyTextEditor
         private var scrollObservation: NSKeyValueObservation?
 
-        private var boxes: [UIHostingController<KitCheckBox>] = []
+        private var boxes: [UIHostingController<NoteEditCheck>] = []
 
         init(_ parent: NoteBodyTextEditor) { self.parent = parent }
 
@@ -553,7 +611,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             let layout = view.layoutManager
             layout.ensureLayout(for: view.textContainer)
             while boxes.count < checks.count {
-                let host = UIHostingController(rootView: KitCheckBox(state: .off, label: "", round: true, action: {}))
+                let host = UIHostingController(rootView: NoteEditCheck(done: false, label: "", identifier: "", action: {}))
                 host.view.backgroundColor = .clear
                 host.view.frame.size = CGSize(width: 44, height: 44)
                 view.addSubview(host.view)
@@ -563,16 +621,14 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                 guard index < checks.count else { host.view.isHidden = true; continue }
                 let check = checks[index]
                 let glyph = layout.glyphIndexForCharacter(at: check.line.location)
-                let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let rect = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
                 host.view.isHidden = false
-                host.view.frame.origin = CGPoint(x: -12, y: rect.midY - 22 + view.textContainerInset.top)
+                host.view.frame.origin = CGPoint(x: -11, y: rect.minY + NoteChecklistMetrics.circle / 2 - 22 + view.textContainerInset.top)
                 let at = check.prefix.location
-                host.rootView = KitCheckBox(
-                    state: check.checked ? .on : .off,
+                host.rootView = NoteEditCheck(
+                    done: check.checked,
                     label: KitWords.DONE,
                     identifier: "note-check/\(check.line.location)",
-                    round: true,
-                    tint: KitHue.color("app.notes", scheme: view.traitCollection.userInterfaceStyle == .dark ? .dark : .light),
                     action: { [weak self, weak view] in
                         guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
                         view.text = next
@@ -637,7 +693,16 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     }
 }
 
+extension Centraid_Core_V1_RoomNoteEditor {
+    func autosaveWordsInBar(reflowed: Bool) -> String? {
+        guard hasAutosave, !readOnly, !reflowed, !autosave.refused, autosave.reloadLabel.isEmpty,
+              !autosave.label.isEmpty else { return nil }
+        return autosave.label
+    }
+}
+
 struct NoteEditorCanvasView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let editor: Centraid_Core_V1_RoomNoteEditor
     let onTap: (String) -> Void
     let onCanvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
@@ -720,7 +785,7 @@ struct NoteEditorCanvasView: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
 
-                if editor.hasAutosave {
+                if editor.hasAutosave, editor.autosaveWordsInBar(reflowed: typeSize >= Theme.reflowSize) == nil {
                     autosaveStrip(editor.autosave)
                 }
 
@@ -795,7 +860,7 @@ struct NoteEditorCanvasView: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
             }
-            tagChipsView
+            tagChipsView(titleGap: 12)
             if !editor.rich.isEmpty {
                 KitRichText(lines: editor.rich, onTap: onTap)
             } else if !localBody.isEmpty {
@@ -816,20 +881,22 @@ struct NoteEditorCanvasView: View {
     private var bylineView: some View {
         if !editor.byline.isEmpty {
             HStack(spacing: 4) {
-                Spacer(minLength: 0)
                 if editor.starred {
                     CentraidIconView(iconKey: "Star", tint: AppAccent("notes").text, size: 14)
                 }
                 Text(editor.byline).kitType(.meta).foregroundStyle(Surface.meta)
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("note-byline")
         }
     }
 
     @ViewBuilder
-    private var tagChipsView: some View {
+    private func tagChipsView(titleGap: CGFloat) -> some View {
         bylineView
+            .padding(.top, editor.byline.isEmpty ? 0 : 4 - titleGap)
         if editor.hasTags, let callbacks {
             RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
                 .accessibilityIdentifier("note-editor-tags")
@@ -849,7 +916,7 @@ struct NoteEditorCanvasView: View {
                     .accessibilityIdentifier("\(editor.selectorID)-title")
             }
 
-            tagChipsView
+            tagChipsView(titleGap: 10)
             if !bodyEditing && !localBody.isEmpty && !editor.rich.isEmpty && localBody == editor.body {
                 KitRichText(lines: editor.rich, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)

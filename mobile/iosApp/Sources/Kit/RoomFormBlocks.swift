@@ -859,8 +859,8 @@ private struct RoomRepeatView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !repeatGroup.label.isEmpty {
                 Text(repeatGroup.label)
-                    .kitType(.group)
-                    .foregroundStyle(Surface.body)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
             if !repeatGroup.rows.isEmpty {

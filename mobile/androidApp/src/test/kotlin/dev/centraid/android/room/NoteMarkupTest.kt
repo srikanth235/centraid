@@ -73,6 +73,7 @@ class NoteMarkupTest {
             val caret = row.getInt("caret")
             val transform = MarkdownHighlightTransformation(
                 Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, caret..caret,
+                androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
             )
             val shown = transform.filter(AnnotatedString(body)).text
             assertEquals(body, row.getString("shown"), shown.text)
@@ -80,6 +81,22 @@ class NoteMarkupTest {
                 .map { shown.text.substring(it.start, it.end).trim('*') }
             val expected = row.getJSONArray("italic")
             assertEquals(body, List(expected.length()) { expected.getString(it) }, italic)
+        }
+    }
+
+    @Test
+    fun aChecklistLineEditsAtTheReadingRowPitch() {
+        val density = androidx.compose.ui.unit.Density(1f)
+        val transform = MarkdownHighlightTransformation(
+            Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
+            density, androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+        )
+        val shown = transform.filter(AnnotatedString("- [ ] one\n- [x] two\nplain")).text
+        val paragraphs = shown.paragraphStyles
+        assertEquals(2, paragraphs.count { it.item.textIndent != null })
+        paragraphs.filter { it.item.textIndent != null }.forEach {
+            assertEquals(NOTE_CHECK_PITCH.value - 2f * NOTE_CHECK_SEAM_HEIGHT.value, it.item.lineHeight.value, 0.01f)
+            assertEquals(NOTE_CHECK_TEXT_START.value, it.item.textIndent!!.restLine.value, 0.01f)
         }
     }
 

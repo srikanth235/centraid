@@ -1161,6 +1161,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             &words::more_export(EN),
             Handler::Tag("collections:export".to_owned()),
         )
+        .meta(&words::more_export_meta(EN))
         .mark(blocks::glyph_mark("Upload", "slate"))
         .chevron()
         .into_block(),
@@ -2085,7 +2086,7 @@ impl RoomScreen for PhotoViewer {
         let mut built = room(wire::RoomKind::PushedPage, &self.key())
             .title(&page_title)
             .back(&mut b.sel, &words::title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .build();
         let close_selector_id = built
             .header
@@ -2712,7 +2713,7 @@ impl RoomScreen for AlbumDetail {
                 &words::add_to_album(EN),
                 Handler::Open(add_route),
             )
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .key(
                 &mut b.sel,
                 "header/select",
@@ -3686,7 +3687,7 @@ impl RoomScreen for PlaceDetail {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&place.title)
             .back(&mut b.sel, &words::places_title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .ready(content)
             .build()
     }

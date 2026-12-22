@@ -39,7 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import centraid.core.v1.BackupCondition
-import centraid.core.v1.BackupLine
+import centraid.core.v1.BackupMarkTone
 import dev.centraid.android.kit.KitSwitch
 import dev.centraid.android.R
 import dev.centraid.android.kit.readableColumn
@@ -54,7 +54,7 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.tokenSp
 import dev.centraid.android.screens.words.WordsCallout
-import dev.centraid.android.screens.words.WordsTonalButton
+import dev.centraid.android.kit.KitTonalButton
 import dev.centraid.android.theme.centraidDark
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -281,40 +281,23 @@ private fun BackupPage(
                 onDecline = { onEvent(BackupHomeEvent(notify_not_now = BackupHomeEvent.NotifyNotNow())) },
             )
         }
-        // WHEN BACKUP ALERTS CANNOT ARRIVE, the phone's sentence, with Settings when Settings mends it.
-        if (model.notify_off.isNotEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Sentence(model.notify_off, "backup-notify-off")
-                if (model.notify_settings_label.isNotEmpty()) {
-                    Text(
-                        model.notify_settings_label,
-                        style = centraidType("body"),
-                        color = appAccent("").text,
-                        modifier = Modifier
-                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                            .clickable(role = Role.Button) { onEvent(BackupHomeEvent(notify_open_settings = BackupHomeEvent.NotifyOpenSettings())) }
-                            .testTag("backup-notify-settings"),
-                    )
-                }
-            }
-        }
+        val running = model.condition == BackupCondition.BACKUP_CONDITION_RUNNING && model.progress.isNotEmpty()
+        val compact = model.condition == BackupCondition.BACKUP_CONDITION_UP_TO_DATE && !rememberLargestText()
+        val inRow = running || compact
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            horizontalAlignment = if (inRow) Alignment.Start else Alignment.CenterHorizontally,
         ) {
-            // WHEN ALL IS WELL the card is one compact line, the mark beside its words (BackupSettings), and at the
-            // largest text the mark goes back over the words; any other state keeps the mark over centred words (BackupBehind, BackupRunning, BackupFailed).
-            val compact = model.condition == BackupCondition.BACKUP_CONDITION_UP_TO_DATE && !rememberLargestText()
-            val mark: @Composable () -> Unit = {
+            // WHEN ALL IS WELL, and while a pass runs, the card is a row: the mark beside its words
+            // (BackupSettings, BackupRunning); any other state keeps the mark over centred words
+            // (BackupBehind, BackupFailed). At the largest text the up-to-date mark goes back over the words.
+            val mark: @Composable (Int) -> Unit = { size ->
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(conditionGround(model)).clearAndSetSemantics { },
+                    Modifier.size(size.dp).clip(CircleShape).background(markGround(model.mark_tone)).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
-                    CentraidIcon(iconKey = model.mark, tint = conditionTint(model), size = 20.dp)
+                    CentraidIcon(iconKey = model.mark, tint = markInk(model.mark_tone), size = (size / 2).dp)
                 }
             }
             val words: @Composable (Boolean) -> Unit = { centred ->
@@ -324,7 +307,7 @@ private fun BackupPage(
                 ) {
                     Text(
                         line?.sentence.orEmpty(),
-                        style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
+                        style = centraidType("title").copy(fontSize = tokenSp(if (centred) R.dimen.centraid_text_section else R.dimen.centraid_text_sheetTitle)),
                         color = Surface.ink,
                         textAlign = if (centred) TextAlign.Center else TextAlign.Start,
                     )
@@ -332,41 +315,42 @@ private fun BackupPage(
                     if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good", centred = centred)
                 }
             }
-            if (compact) {
+            if (inRow) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    mark()
+                    mark(if (compact) 40 else 36)
                     Box(Modifier.weight(1f)) { words(false) }
                 }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    mark()
+                    mark(52)
                     words(true)
                 }
             }
             // WHY THE DEVICE IS NOT ANSWERING is an amber callout of its own, not a quiet line.
             if (model.reason.isNotEmpty()) WordsCallout(model.reason, StateColor.Amber, testTag = "backup-reason")
             val waiting = line?.waiting.orEmpty().map { it.sentence }.filter { it.isNotEmpty() }
-            val besideBar = model.progress.isNotEmpty() && model.progress_known
             if (model.progress.isNotEmpty()) {
                 if (model.progress_known) {
-                    // THE RUN'S BAR (BackupRunning): what a gateway has acknowledged of the whole,
-                    // and the bytes still to go under it.
+                    // THE RUN'S BAR (BackupRunning): what a gateway has acknowledged of the whole, the
+                    // bytes still to go under it on the left and what waits on the right.
                     Column(
                         Modifier.padding(top = 6.dp).testTag("backup-progress").semantics(mergeDescendants = true) { },
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        KitProgressBar(model.progress_fraction, height = 6.dp, fill = appAccent("").text)
+                        KitProgressBar(model.progress_fraction, height = 6.dp, fill = Surface.ink)
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
                                 model.progress,
                                 style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                                color = appAccent("").text,
+                                color = Surface.ink,
                             )
-                            waiting.forEach { Text(it, style = kitTextStyle(KitType.Meta), color = Surface.meta) }
+                            if (model.progress_waiting.isNotEmpty()) {
+                                Text(model.progress_waiting, style = kitTextStyle(KitType.Meta), color = Surface.meta)
+                            }
                         }
                     }
                 } else {
@@ -377,7 +361,7 @@ private fun BackupPage(
                     ) { KitSpinner(model.progress) }
                 }
             }
-            if (!besideBar) waiting.forEach { Sentence(it) }
+            if (!(model.progress.isNotEmpty() && model.progress_known)) waiting.forEach { Sentence(it, centred = !inRow) }
             if (model.background_notice.isNotEmpty()) Sentence(model.background_notice, "backup-background-notice")
             if (batteryHeld) {
                 Sentence(model.battery_sentence)
@@ -387,14 +371,14 @@ private fun BackupPage(
             }
             if (model.notice.isNotEmpty()) Sentence(model.notice, "backup-notice")
             if (model.card_back_up_now) {
-                CardPill(label = model.back_up_now_label, testTag = "backup-card-now", onPress = onBackUpNow)
+                KitTonalButton(label = model.back_up_now_label, testTag = "backup-card-now", onPress = onBackUpNow)
             } else if (model.back_up_now_label.isEmpty() && model.destinations.isEmpty() && model.add_destination_label.isNotEmpty()) {
-                CardPill(label = model.add_destination_label, testTag = "backup-add-destination", onPress = onAddDestination)
+                KitTonalButton(label = model.add_destination_label, testTag = "backup-add-destination", onPress = onAddDestination)
             }
             // A DEVICE THAT NO LONGER KNOWS THIS PHONE (ruling 28): the card that says "Pair it again" carries
             // the way back, the same pairing page as the row below.
             if (model.pair_again_label.isNotEmpty()) {
-                CardPill(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
+                KitTonalButton(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
             }
             // THE WAY BACK ON A VAULT ANOTHER PHONE TOOK (BackupMovedOn, #1301): an outlined verb that
             // asks first. Cancel, a swipe away and Back are one answer.
@@ -415,9 +399,26 @@ private fun BackupPage(
                 )
             }
         }
+        // WHEN BACKUP ALERTS CANNOT ARRIVE, the phone's sentence in the attention tone under the card,
+        // with Settings when Settings mends it (BackupNotifyOff).
+        if (model.notify_off.isNotEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Sentence(model.notify_off, "backup-notify-off", amber = true)
+                if (model.notify_settings_label.isNotEmpty()) {
+                    OutlineButton(
+                        label = model.notify_settings_label,
+                        testTag = "backup-notify-settings",
+                        onPress = { onEvent(BackupHomeEvent(notify_open_settings = BackupHomeEvent.NotifyOpenSettings())) },
+                    )
+                }
+            }
+        }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
         if (model.destinations.isNotEmpty()) {
-            Group(model.devices_heading) { Destinations(model, onEvent, onOpen, onAddDestination) }
+            Group(model.devices_heading) { Destinations(model, onEvent, onOpen) }
         } else if (model.add_destination_label.isNotEmpty()) {
             Group("") { AddDevice(model.add_destination_label, onAddDestination) }
         }
@@ -479,11 +480,11 @@ private fun BackupPage(
             if (model.ink == BackupInk.BACKUP_INK_BACK_UP_NOW) {
                 InkButton(label = model.back_up_now_label, testTag = "backup-now", onPress = onBackUpNow)
             } else {
-                WordsTonalButton(label = model.back_up_now_label, testTag = "backup-now", onPress = onBackUpNow)
+                KitTonalButton(label = model.back_up_now_label, modifier = Modifier.fillMaxWidth(), testTag = "backup-now", onPress = onBackUpNow)
             }
         }
         if (model.key_heading.isNotEmpty() || model.restore_label.isNotEmpty() || model.check_label.isNotEmpty()) {
-            Group(model.recovery_heading.ifEmpty { model.key_heading }) {
+            Group(model.recovery_heading) {
                 if (model.key_heading.isNotEmpty()) {
                     val open = model.key_show_label.isNotEmpty()
                     Row(
@@ -497,7 +498,7 @@ private fun BackupPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        KitTile(iconKey = "Key", size = 32.dp)
+                        KitTile(iconKey = "Key", size = 32.dp, fill = StateColor.Amber.fill)
                         Column(Modifier.weight(1f)) {
                             Text(model.key_heading, style = centraidType("body"), color = Surface.ink)
                             Text(
@@ -595,19 +596,21 @@ private val CardRadius = 16.dp
 internal val LocalUnderSheet = androidx.compose.runtime.compositionLocalOf { false }
 
 @Composable
-private fun conditionGround(model: BackupHomeData) = when (model.condition) {
-    BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.tint
-    BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> Surface.fill
-    BackupCondition.BACKUP_CONDITION_NOT_REACHED, BackupCondition.BACKUP_CONDITION_ATTENTION -> StateColor.Amber.tint
-    else -> if (model.line?.tone == BackupLine.Tone.TONE_URGENT) StateColor.Red.tint else StateColor.Amber.tint
+private fun markGround(tone: BackupMarkTone) = when (tone) {
+    BackupMarkTone.BACKUP_MARK_TONE_GOOD -> StateColor.Green.tint
+    BackupMarkTone.BACKUP_MARK_TONE_QUIET -> Surface.fill
+    BackupMarkTone.BACKUP_MARK_TONE_WORKING -> appAccent("").wash(centraidDark())
+    BackupMarkTone.BACKUP_MARK_TONE_URGENT -> StateColor.Red.tint
+    else -> StateColor.Amber.tint
 }
 
 @Composable
-private fun conditionTint(model: BackupHomeData) = when (model.condition) {
-    BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.text
-    BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> Surface.meta
-    BackupCondition.BACKUP_CONDITION_NOT_REACHED, BackupCondition.BACKUP_CONDITION_ATTENTION -> StateColor.Amber.text
-    else -> if (model.line?.tone == BackupLine.Tone.TONE_URGENT) StateColor.Red.text else StateColor.Amber.text
+private fun markInk(tone: BackupMarkTone) = when (tone) {
+    BackupMarkTone.BACKUP_MARK_TONE_GOOD -> StateColor.Green.text
+    BackupMarkTone.BACKUP_MARK_TONE_QUIET -> Surface.meta
+    BackupMarkTone.BACKUP_MARK_TONE_WORKING -> appAccent("").text
+    BackupMarkTone.BACKUP_MARK_TONE_URGENT -> StateColor.Red.text
+    else -> StateColor.Amber.text
 }
 
 /**
@@ -733,25 +736,6 @@ private fun Sentence(text: String, testTag: String? = null, centred: Boolean = f
     }
 }
 
-/** THE CARD'S ONE ACT: a compact pill in the shell's wash (BackupBehind, BackupPairAgain). */
-@Composable
-private fun CardPill(label: String, testTag: String, onPress: () -> Unit) {
-    val accent = appAccent("")
-    Box(
-        Modifier
-            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-            .clip(CircleShape)
-            .background(accent.wash(centraidDark()))
-            .clickable(onClick = onPress)
-            .padding(horizontal = 18.dp)
-            .testTag(testTag)
-            .semantics { role = Role.Button },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = kitTextStyle(KitType.Action), color = accent.text)
-    }
-}
-
 @Composable
 private fun AddDevice(label: String, onAddDestination: () -> Unit) {
     Row(
@@ -795,7 +779,7 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
                 if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
                 row.notes.forEach { note -> Sentence(note, amber = true) }
                 if (row.undo_label.isNotEmpty()) {
-                    WordsTonalButton(label = row.undo_label, testTag = "backup-undo-" + row.gateway_id) {
+                    KitTonalButton(label = row.undo_label, modifier = Modifier.fillMaxWidth(), testTag = "backup-undo-" + row.gateway_id) {
                         onEvent(BackupHomeEvent(undo_held = BackupHomeEvent.UndoHeld(gateway_id = row.gateway_id)))
                     }
                 }
@@ -874,10 +858,9 @@ private fun DeviceKey(row: BackupDestinationRow, last: Boolean, onOpen: (Route) 
 }
 
 @Composable
-private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Unit, onOpen: (Route) -> Unit, onAddDestination: () -> Unit) {
-    val addRow = model.add_destination_label.isNotEmpty() && model.add_destination_label != model.pair_again_label
+private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Unit, onOpen: (Route) -> Unit) {
     model.destinations.forEachIndexed { index, row ->
-        val last = index == model.destinations.lastIndex && !addRow
+        val last = index == model.destinations.lastIndex
         if (row.open_ != null) {
             DeviceKey(row, last, onOpen)
             return@forEachIndexed
@@ -942,9 +925,6 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
         }
         if (!last) RowRule()
     }
-    if (addRow) {
-        AddDevice(model.add_destination_label, onAddDestination)
-    }
 }
 
 /** "IN THIS BACKUP": one row per class (records, photo previews, photos and files): its mark, what it holds, what waits, whether it is backed up. */
@@ -970,7 +950,7 @@ private fun Apps(rows: List<BackupAppRow>) {
                     Text(
                         unitsJoined(row.status),
                         style = centraidType("annotLabel"),
-                        color = if (row.waiting) StateColor.Amber.text else Surface.meta,
+                        color = if (row.attention) StateColor.Amber.text else Surface.meta,
                     )
                 }
             }

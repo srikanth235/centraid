@@ -9,11 +9,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -139,13 +140,7 @@ internal fun RoomTextField(
     var focused by remember(field.selector_id) { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val density = LocalDensity.current
-    val dockedList = text.suggest?.takeIf { suggestionListOpen(it) && !(field.preview != null && field.info_selector_id.isNotEmpty()) }
-    val dockPx = with(density) {
-        if (dockedList == null) 0f
-        else (minOf(SuggestionRowHeight * maxOf(dockedList.candidates.size, 1), SuggestionRowHeight * 3 + 24.dp) + 16.dp).toPx()
-    }
-    val bottomInsetPx = with(density) { bringIntoViewBottomInset.toPx() } + dockPx
+    val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset.toPx() }
     LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
         if (focused) {
             androidx.compose.runtime.withFrameNanos { }
@@ -168,6 +163,7 @@ internal fun RoomTextField(
     val multiline = text.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH
     val search = text.kind == RoomTextKind.ROOM_TEXT_KIND_SEARCH
     val inlineCapture = field.preview != null && field.info_selector_id.isNotEmpty()
+    val bare = LocalBareField.current
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
     val quietNote = field.selector_id == "field/capture_notes"
@@ -227,7 +223,7 @@ internal fun RoomTextField(
         // A unit field reads along one line: "Every [2] weeks".
         val unit = field.suffix.isNotEmpty()
         val rowMode = text.row
-        if (field.label.isNotEmpty() && !unit && !rowMode && !LocalLabelHidden.current && !(plain && field.preview != null && !inlineCapture)) {
+        if (field.label.isNotEmpty() && !bare && !unit && !rowMode && !LocalLabelHidden.current && !(plain && field.preview != null && !inlineCapture)) {
             KitText(field.label, KitType.Meta, Surface.meta, Modifier.clearAndSetSemantics {})
         }
         Row(
@@ -257,6 +253,7 @@ internal fun RoomTextField(
                 .then(if (unit) Modifier.width(64.dp).clip(RoundedCornerShape(10.dp)).background(Surface.fill) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        bare -> 32.dp
                         unit -> 36.dp
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
@@ -267,7 +264,13 @@ internal fun RoomTextField(
                     },
                 )
                 .then(
-                    if (inlineCapture || plain || rowMode) Modifier
+                    if (bare) {
+                        val line = appAccent().fill
+                        Modifier.drawBehind {
+                            val stroke = 1.5.dp.toPx()
+                            drawLine(line, Offset(0f, size.height - stroke / 2), Offset(size.width, size.height - stroke / 2), stroke)
+                        }
+                    } else if (inlineCapture || plain || rowMode) Modifier
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             contentAlignment = when {
@@ -369,20 +372,8 @@ internal fun RoomTextField(
             }
         }
         val suggest = text.suggest
-        if (suggest != null && suggestionListOpen(suggest)) {
-            if (inlineCapture) {
-                val reveal = remember { BringIntoViewRequester() }
-                LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
-                KitSuggestionList(
-                    suggest = suggest,
-                    tagPrefix = "${field.selector_id}-suggest",
-                    onTap = onTap,
-                    modifier = Modifier.bringIntoViewRequester(reveal),
-                )
-            } else {
-                DockedSuggestionList(suggest, "${field.selector_id}-suggest", onTap)
-                Spacer(Modifier.height(with(density) { dockPx.toDp() }))
-            }
+        if (!bare && suggest != null && suggestionListOpen(suggest)) {
+            KitSuggestionList(suggest = suggest, tagPrefix = "${field.selector_id}-suggest", onTap = onTap)
         }
         if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
             KitText(

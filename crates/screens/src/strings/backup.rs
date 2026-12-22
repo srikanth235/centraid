@@ -36,7 +36,6 @@ catalog! {
     counted backup_class_originals_count = ("{count} photo or file", "{count} photos and files");
     plain backup_class_originals_part = ("{held} of {total} backed up", "{held} of {total} backed up");
     plain backup_class_previews_part = ("{held} of {total} photos", "{held} of {total} photos");
-    plain backup_class_detail = ("{what} \u{b7} {size}", "{what} \u{b7} {size}");
     counted backup_class_left_out = ("{count} video, {size}, left out", "{count} videos, {size}, left out");
     counted backup_class_left_out_count = ("{count} video left out", "{count} videos left out");
     plain backup_battery = ("Battery saving can pause backups while Centraid is closed.", "Battery saving can pause backups while Centraid is closed.");
@@ -56,7 +55,7 @@ catalog! {
     plain backup_last_good = ("Last good backup {when}", "Last good backup {when}");
     plain backup_unreachable = ("{name} hasn’t answered. Check it’s awake and on the same network as this phone.", "{name} hasn’t answered. Check it’s awake and on the same network as this phone.");
     plain backup_travel_heading = ("Wi-Fi and cellular", "Wi-Fi and cellular");
-    plain backup_recovery_heading = ("Recovery key", "Recovery key");
+    plain backup_recovery_heading = ("Recovery", "Recovery");
     plain backup_forget = ("Forget", "Forget");
     plain backup_forget_failed = ("Couldn’t forget {name}. Try again.", "Couldn’t forget {name}. Try again.");
     plain backup_forgotten_not_revoked = ("Forgot {name}, but couldn’t tell it. It may still accept this phone until you remove this phone on {name}.", "Forgot {name}, but couldn’t tell it. It may still accept this phone until you remove this phone on {name}.");
@@ -81,10 +80,18 @@ catalog! {
     plain backup_line_never = ("Not backed up yet.", "Not backed up yet.");
     plain backup_line_damaged = ("This phone’s vault is damaged. No new backup is made.", "This phone’s vault is damaged. No new backup is made.");
     plain backup_detail_damaged = ("The backups already on your backup devices are untouched.", "The backups already on your backup devices are untouched.");
+    plain key_missing_title = ("Vault locked", "Vault locked");
+    plain key_missing_line = ("This phone can’t find the key for your vault. Restore a separate copy from your backup.", "This phone can’t find the key for your vault. Restore a separate copy from your backup.");
+    plain storage_unavailable_title = ("Vault unavailable", "Vault unavailable");
+    plain partial_damage_line = ("A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.", "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault.");
+    plain partial_unavailable_line = ("A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.", "A vault couldn’t open. You can still use your other data. Check free space on this phone and reopen the app.");
+    plain continue_to_vault = ("Continue", "Continue");
+    plain storage_unavailable_line = ("Couldn’t open your vault. Unlock your phone and check its storage, then try again.", "Couldn’t open your vault. Unlock your phone and check its storage, then try again.");
     plain backup_status_damaged = ("Vault damaged", "Vault damaged");
     plain backup_line_pair_again = ("Your backup device doesn’t know this phone. Pair it again.", "Your backup device doesn’t know this phone. Pair it again.");
     plain backup_line_records = ("Records backed up {when}.", "Records backed up {when}.");
-    plain backup_detail_records = ("Records backed up {when}", "Records backed up {when}");
+    plain backup_detail_records = ("Records backed up {when}.", "Records backed up {when}.");
+    plain backup_card_acked = ("Last backup {when}.", "Last backup {when}.");
     plain backup_line_unpaired = ("Not backed up. Pair a backup device.", "Not backed up. Pair a backup device.");
     plain backup_now = ("Back up now", "Back up now");
     plain backup_now_running = ("Backing up…", "Backing up…");

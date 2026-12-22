@@ -1,7 +1,7 @@
 room pushed_page key="locker/item/019a1111-1111-7111-8111-111111111111" secure
   header title="GitHub"
     back "Locker" #back
-    key menu sym="MoreHoriz" "Details" #key/menu
+    key menu sym="MoreHoriz" "More" #key/menu
       menu #header/menu
         section
           item "Add field" #menu/field_add

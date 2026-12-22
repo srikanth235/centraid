@@ -34,7 +34,8 @@ def size(path: Path) -> tuple[int, int]:
     head = Path(path).read_bytes()[:24]
     if head[:8] != b"\x89PNG\r\n\x1a\n":
         sys.exit(f"{path}: not a PNG")
-    return struct.unpack(">II", head[16:24])
+    width, height = struct.unpack(">II", head[16:24])
+    return width, height
 
 
 def main() -> None:

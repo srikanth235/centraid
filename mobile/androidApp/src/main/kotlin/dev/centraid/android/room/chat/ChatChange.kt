@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -48,7 +49,10 @@ internal fun ChatChangeView(change: RoomChatChange, onTap: (String) -> Unit) {
     }
     val steps = change.steps.filter { it.receipt.isNotEmpty() }
     val lines: @Composable () -> Unit = {
-        steps.forEach { ChatReceipt(it, change.state, onTap) }
+        steps.forEachIndexed { index, step ->
+            if (index > 0 && steps.size > 1) Box(Modifier.fillMaxWidth().height(1.dp).background(Surface.border))
+            ChatReceipt(step, change.state, onTap)
+        }
         if (change.note.isNotEmpty()) Text(change.note, color = Surface.meta, fontSize = 13.sp)
     }
     if (steps.size > 1) {

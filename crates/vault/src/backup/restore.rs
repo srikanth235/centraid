@@ -566,6 +566,7 @@ impl<'a> Restore<'a> {
                                 file.write_all(&bytes)?;
                                 complete_range(&mut completed, *index, true);
                             }
+                            progress(restored_bytes(&completed, count, total), total);
                             Ok(())
                         })();
                         if let Err(error) = result {
@@ -587,7 +588,6 @@ impl<'a> Restore<'a> {
                 }
                 file.sync_data()?;
                 save_partial(&checkpoint, &self.root_ref.name, total, count, &completed)?;
-                progress(restored_bytes(&completed, count, total), total);
             }
             Ok(())
         })?;

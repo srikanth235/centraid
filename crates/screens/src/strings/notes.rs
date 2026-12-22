@@ -13,8 +13,10 @@ catalog! {
 
     plain more_tags = ("Tags", "Tags");
     plain more_import = ("Import", "Import");
+    plain more_import_meta = ("Markdown or text files", "Markdown or text files");
     plain more_tags_meta = ("Every tag and its notes", "Every tag and its notes");
     plain more_export = ("Export", "Export");
+    plain more_export_meta = ("Notes as Markdown files", "Notes as Markdown files");
 
     plain search_placeholder = ("Search notes", "Search notes");
     plain add_note = ("New note", "New note");
@@ -56,7 +58,7 @@ catalog! {
     plain empty_search_body = ("No note matches “{term}”.", "No note matches “{term}”.");
 
     plain not_found = ("This note isn’t here.", "This note isn’t here.");
-    plain notebook_not_found = ("This notebook isn’t here.", "This notebook isn’t here.");
+    plain notebook_not_found = ("This notebook isn’t here", "This notebook isn’t here");
     plain tag_not_found = ("This tag isn’t here.", "This tag isn’t here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
@@ -84,7 +86,6 @@ catalog! {
     counted tags_count = ("1 tag", "{n} tags");
     counted selected_count = ("1 selected", "{n} selected");
 
-    plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");

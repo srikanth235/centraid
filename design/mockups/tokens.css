@@ -12,6 +12,7 @@
   --surface-fill: #E9E5DE;
   --surface-line: #EEEBE5;
   --surface-border: #E4E0D8;
+  --surface-stroke: #8E897F;
   --surface-tile: #1C1B19;
   --text-ink: #1C1B19;
   --text-body: #4A4741;
@@ -178,6 +179,7 @@
   --surface-fill: #2A2826;
   --surface-line: #2C2A27;
   --surface-border: #3A3733;
+  --surface-stroke: #5C5852;
   --surface-tile: #1C1B19;
   --text-ink: #F2EFEA;
   --text-body: #C9C4BA;

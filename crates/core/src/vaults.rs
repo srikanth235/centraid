@@ -44,6 +44,9 @@ pub struct HeldVault {
 /// gateway; a door that does is run by the caller on a worker thread with the
 /// [`Handle`] [`Self::core_of`] answered.
 pub trait Vaults: Send + Sync {
+    fn recovery_directory(&self) -> Option<&std::path::Path> {
+        None
+    }
     /// The id of the vault in front, if the phone holds any.
     fn foreground_id(&self) -> Option<String>;
 

@@ -8,8 +8,8 @@ room app_place key="people/touch"
       section
         item "Connect Contacts" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
-        item "Import" sym="Download" chevron #more/import
-        item "Export" sym="Upload" chevron #more/export
+        item "Import" secondary="A vCard or CSV file" sym="Download" chevron #more/import
+        item "Export" secondary="People as a vCard file" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     tiles

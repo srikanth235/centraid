@@ -201,6 +201,8 @@ pub struct RestoreAnswer {
     /// A vault whose copy on this phone holds changes no backup has, and that this restore would
     /// replace (#1301). When set, nothing was restored or claimed; the member decides.
     pub unsent: Vec<UnsentAt>,
+    /// The backup device the restore reached, as its pairing code names it.
+    pub device: String,
     /// The tokens the restore's claims minted. The shell keeps them in the device store (#1191 E12);
     /// the core holds none on disk.
     pub tokens: Vec<MintedToken>,
@@ -236,6 +238,7 @@ pub struct UnsentAt {
     pub items: Option<u64>,
     /// When the backup that would replace the copy was taken.
     pub taken_at_ms: i64,
+    pub device: String,
 }
 
 /// One vault whose newest backup would not open and whose older one does.
@@ -299,6 +302,7 @@ impl RestoreAnswer {
             offers: self.offers.clone(),
             unproven: self.unproven.clone(),
             unsent: self.unsent.clone(),
+            device: self.device.clone(),
             tokens: self.tokens.clone(),
             credentials_to_store: self.credentials_to_store.clone(),
         }
@@ -317,6 +321,11 @@ impl RestoreAnswer {
             offers: answers.iter().flat_map(|a| a.offers.clone()).collect(),
             unproven: answers.iter().flat_map(|a| a.unproven.clone()).collect(),
             unsent: answers.iter().flat_map(|a| a.unsent.clone()).collect(),
+            device: answers
+                .iter()
+                .map(|a| a.device.clone())
+                .find(|device| !device.is_empty())
+                .unwrap_or_default(),
             tokens: answers.iter().flat_map(|a| a.tokens.clone()).collect(),
             credentials_to_store: answers
                 .iter()
@@ -366,6 +375,7 @@ pub fn restore_request(source: &Source, payload: &str) -> Option<wire::RestoreRe
 pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
     RestoreAnswer {
         credentials_to_store: response.credentials_to_store.clone(),
+        device: response.device.clone(),
         vaults: response
             .vaults
             .iter()
@@ -425,6 +435,7 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                 index: local.index,
                 items: local.items,
                 taken_at_ms: local.taken_at_ms,
+                device: response.device.clone(),
             })
             .collect(),
         // A VAULT THAT STAYED WITH THE OLD PHONE (R-1047-R5), by index and id.

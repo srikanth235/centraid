@@ -116,6 +116,8 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     ),
     key("centraid.store-asked", "D8", Shell, Settings, Opaque),
     key("centraid.clipboard", "D10", Shell, Settings, Opaque),
+    key("sqlcipher-recovery-v1", "D8", Shell, Keychain, Opaque),
+    key("sqlcipher-root-v1", "D8", Shell, Keychain, Opaque),
     key("recovery-seed", "D8", Shell, Keychain, Opaque),
     key("recovery-seed.this-device", "D8", Shell, Keychain, Opaque),
     key("recovery-words.this-device", "D8", Shell, Keychain, Opaque),

@@ -722,8 +722,8 @@ struct RoomSectionBlock: View {
         }
     }
 
-    /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
-    /// bold day (DAY).
+    /// The heading in sentence case: a semibold key-rung line in ink by default and as an eyebrow, a
+    /// page title in ink (TITLE), or a bold day (DAY).
     private var heading: some View {
         HStack(spacing: 6) {
             if !section.icon.isEmpty {
@@ -747,13 +747,13 @@ struct RoomSectionBlock: View {
                 .accessibilityAddTraits(.isHeader)
         case .eyebrow:
             Text(section.heading)
-                .kitType(.group)
-                .foregroundStyle(headingInk(Surface.meta))
+                .kitType(.key)
+                .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         default:
             Text(section.heading)
                 .kitType(.key)
-                .foregroundStyle(headingInk(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta))
+                .foregroundStyle(headingInk(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -1570,7 +1570,7 @@ struct RoomFactsBlock: View {
                     onTap(fact.openSelectorID)
                 }
             } else {
-                Text(fact.value)
+                Text(fact.sealed && fact.value.isEmpty ? "••••••" : fact.value)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .monospacedDigit()
@@ -2265,6 +2265,17 @@ struct RoomProseBlock: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.vertical, 8)
+        } else if prose.carded {
+            Text(prose.text)
+                .kitType(.row)
+                .foregroundStyle(Surface.meta)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+                .padding(.horizontal, 16)
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 4)
         } else if prose.centred {
             Text(prose.text)
                 .kitType(.meta)

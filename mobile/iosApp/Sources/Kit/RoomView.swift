@@ -164,7 +164,7 @@ struct RoomView: View {
         }
     }
 
-    private var plainGround: Bool { room.kind == .systemPlace || room.kind == .chat || room.plainPage }
+    private var plainGround: Bool { room.kind == .chat }
 
     @State private var keyboardUp = false
 
@@ -183,7 +183,7 @@ struct RoomView: View {
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
 
     private var largeRootTitleInContent: Bool {
-        room.key == "calendar" && room.kind == .appPlace && room.hasHeader && !room.header.hasBack && !room.header.hasLead
+        room.key == "calendar" && room.kind == .appPlace && room.hasHeader && !room.header.hasBack
             && !room.header.title.isEmpty && bandTypeSize >= Theme.reflowSize
     }
 
@@ -222,7 +222,14 @@ struct RoomView: View {
             return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
         }
         if largeRootTitleInContent {
-            return AnyView(KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true))
+            return AnyView(
+                VStack(alignment: .leading, spacing: 0) {
+                    KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true)
+                    if room.header.hasLead {
+                        RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                    }
+                }
+            )
         }
         if editorTitleBelow { return AnyView(KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true)) }
         guard titleInContent else { return nil }
@@ -359,7 +366,8 @@ struct RoomView: View {
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
-            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !shownHeader.subtitle.isEmpty {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary,
+               !shownHeader.subtitle.isEmpty || (shownHeader.hasLead && !largeRootTitleInContent) {
                 RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
@@ -494,6 +502,16 @@ struct RoomView: View {
         }
     }
 
+    private var barAutosaveWords: String? {
+        guard room.kind == .editor, case .ready(let ready)? = room.state else { return nil }
+        for block in ready.blocks {
+            if case .noteEditor(let editor)? = block.kind {
+                return editor.autosaveWordsInBar(reflowed: bandTypeSize >= Theme.reflowSize)
+            }
+        }
+        return nil
+    }
+
     private var editorRoom: some View {
         let save = headerSave ?? editorHeaderSave
         return VStack(spacing: 0) {
@@ -510,11 +528,20 @@ struct RoomView: View {
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
-        .navigationTitle(editorTitleBelow ? "" : room.header.title)
+        .navigationTitle(editorTitleBelow || barAutosaveWords != nil ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
             if save == nil { roomToolbar(largeLeadingTitle: false) }
+            if save == nil, let words = barAutosaveWords {
+                ToolbarItem(placement: .principal) {
+                    Text(words)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("note-autosave-status")
+                }
+            }
         }
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -643,14 +670,7 @@ struct RoomView: View {
         if header.hasBack {
             RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, roomScheme: scheme, onTap: callbacks.tap)
         }
-        if !header.hasBack && header.hasLead {
-            RoomLeadChip(
-                key: header.lead,
-                onTap: callbacks.tap,
-                accessibilityHidden: moreMenuPresented
-            )
-        }
-        if largeLeadingTitle && !header.hasBack && !header.hasLead && !header.title.isEmpty
+        if largeLeadingTitle && !header.hasBack && !header.title.isEmpty
             && !largeRootTitleInContent {
             RootBarTitle(title: header.title, accessibilityHidden: moreMenuPresented)
         }
@@ -973,12 +993,34 @@ private struct RoomReadyContent: View {
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .id(anchor)
+            } else if isLooseRow(at: index) {
+                let first = !isLooseRow(at: index - 1)
+                let last = !isLooseRow(at: index + 1)
+                let shape = UnevenRoundedRectangle(
+                    topLeadingRadius: first ? CentraidScale.cardRadius : 0,
+                    bottomLeadingRadius: last ? CentraidScale.cardRadius : 0,
+                    bottomTrailingRadius: last ? CentraidScale.cardRadius : 0,
+                    topTrailingRadius: first ? CentraidScale.cardRadius : 0,
+                    style: .continuous
+                )
+                RoomBlockView(block: block, callbacks: callbacks)
+                    .environment(\.rowInCard, last ? .last : .middle)
+                    .background(Surface.card, in: shape)
+                    .clipShape(shape)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.bottom, last ? 8 : 0)
+                    .id(anchor)
             } else {
                 RoomBlockView(block: block, callbacks: callbacks)
                     .id(anchor)
             }
         }
         askRow
+    }
+
+    private func isLooseRow(at index: Int) -> Bool {
+        guard blocks.indices.contains(index), case .row(let row)? = blocks[index].kind else { return false }
+        return row.boxHue.isEmpty
     }
 
     private func isCardedHead(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
@@ -1130,11 +1172,28 @@ private struct RoomSubtitleBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(header.subtitle)
-                .kitType(.meta)
-                .kitHeld()
-                .foregroundStyle(Surface.meta)
-                .fixedSize(horizontal: false, vertical: true)
+            if header.hasLead {
+                Button { onTap(header.lead.selectorID) } label: {
+                    HStack(spacing: 4) {
+                        Text(header.lead.label)
+                            .kitType(.meta)
+                            .kitHeld()
+                            .foregroundStyle(Surface.meta)
+                            .fixedSize(horizontal: false, vertical: true)
+                        CentraidIconView(iconKey: header.lead.icon, tint: Surface.meta, size: 12)
+                    }
+                    .contentShape(Rectangle().inset(by: -12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(header.lead.a11YLabel.isEmpty ? header.lead.label : header.lead.a11YLabel)
+                .accessibilityIdentifier(header.lead.selectorID)
+            } else {
+                Text(header.subtitle)
+                    .kitType(.meta)
+                    .kitHeld()
+                    .foregroundStyle(Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !header.subtitleClearSelectorID.isEmpty {
                 Button { onTap(header.subtitleClearSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 12)

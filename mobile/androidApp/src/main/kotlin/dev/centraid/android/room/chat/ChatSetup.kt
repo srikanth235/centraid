@@ -169,6 +169,22 @@ internal fun ChatBannerCard(banner: RoomChatBanner, onTap: (String) -> Unit) {
             Text(banner.title, color = Surface.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             if (banner.meta.isNotEmpty()) Text(banner.meta, color = Surface.meta, fontSize = 13.sp)
         }
-        banner.action?.let { ChatPill(it, onTap) }
+        banner.action?.let { action ->
+            val shell = appAccent("")
+            Text(
+                action.label,
+                color = if (action.enabled) shell.onFill else Surface.meta,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .heightIn(min = CHAT_TARGET)
+                    .wrapContentHeight(Alignment.CenterVertically)
+                    .clip(CircleShape)
+                    .background(if (action.enabled) shell.fill else Surface.border)
+                    .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                    .testTag(action.selector_id)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
     }
 }

@@ -37,7 +37,7 @@ struct ChatSourcesView: View {
                 }
             }
             if item.hasSecret {
-                RoomFactsBlock(facts: .with { $0.facts = [item.secret] }, onTap: onTap)
+                RoomFactsBlock(facts: .with { $0.facts = [item.secret]; $0.revealLabel = item.revealLabel; $0.hideLabel = item.hideLabel; $0.copyLabel = item.copyLabel }, onTap: onTap)
             }
         }
         .padding(12)

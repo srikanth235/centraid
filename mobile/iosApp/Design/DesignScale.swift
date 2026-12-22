@@ -37,6 +37,9 @@ public enum CentraidScale {
     public static let metaSize: CGFloat = 13
     public static let metaWeight = 400
     public static let metaCaps = false
+    public static let restoreTitleSize: CGFloat = 28
+    public static let restoreTitleWeight = 600
+    public static let restoreTitleCaps = false
     public static let rowSize: CGFloat = 16
     public static let rowWeight = 400
     public static let rowCaps = false
@@ -64,6 +67,7 @@ public enum CentraidAsset {
     public static let surfaceFill = "CentraidSurfaceFill"
     public static let surfaceLine = "CentraidSurfaceLine"
     public static let surfaceBorder = "CentraidSurfaceBorder"
+    public static let surfaceStroke = "CentraidSurfaceStroke"
     public static let surfaceTile = "CentraidSurfaceTile"
     public static let textInk = "CentraidTextInk"
     public static let textBody = "CentraidTextBody"

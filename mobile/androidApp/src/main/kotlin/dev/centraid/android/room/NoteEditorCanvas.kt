@@ -28,7 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import centraid.core.v1.RoomRichLine
 import centraid.core.v1.RoomRichSpanKind
 import dev.centraid.android.theme.centraidColor
@@ -44,6 +47,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntOffset
@@ -89,7 +93,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomCanvasEvent
@@ -313,8 +320,12 @@ internal fun NoteEditorCanvas(
 
     val defaultChip = remember(accentText, accentTint) { NoteChipPaint(accentText, accentTint) }
     val chipPaints = noteChipPaints(editor.rich, defaultChip)
-    val markdownTransformation = remember(inkColor, metaColor, chipPaints, surfaceFill, caretRange) {
+    val density = LocalDensity.current
+    val rowFontSize = kitTextStyle(KitType.Row).fontSize
+    val markdownTransformation = remember(inkColor, metaColor, chipPaints, surfaceFill, caretRange, density, rowFontSize) {
         MarkdownHighlightTransformation(
+            density = density,
+            rowFontSize = rowFontSize,
             ink = inkColor,
             meta = metaColor,
             chips = chipPaints,
@@ -322,7 +333,7 @@ internal fun NoteEditorCanvas(
             caret = caretRange,
         )
     }
-    val checkRing = centraidColor("lineStrong")
+    val checkRing = Surface.stroke
     val checkFill = notesAccent.fill
     val checkTick = centraidColor("onAccent")
 
@@ -767,9 +778,13 @@ private fun NoteEditorContext(chips: List<RoomChip>) {
 @Composable
 private fun NoteByline(byline: String, starred: Boolean) {
     if (byline.isEmpty()) return
+    val pull = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
     Row(
-        Modifier.fillMaxWidth().testTag("note-byline"),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+        Modifier.fillMaxWidth().testTag("note-byline").layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height - pull) { placeable.place(0, -pull) }
+        },
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (starred) CentraidIcon("Star", tint = appAccent("notes").text, size = 14.dp)
@@ -788,6 +803,8 @@ internal class MarkdownHighlightTransformation(
     private val chips: NoteChipPaints,
     private val codeBg: Color,
     private val caret: IntRange,
+    private val density: Density,
+    private val rowFontSize: TextUnit,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val markup = NoteMarkup(text.text, caret)
@@ -807,6 +824,38 @@ internal class MarkdownHighlightTransformation(
                 lineStart = lineEnd + 1
             }
             applyMarkdownSpans(raw, chips, codeBg) { style, from, until -> span(style, from, until) }
+            with(density) {
+                val gap = NOTE_CHIP_PAD.toSp()
+                mentionSpans(raw).forEach { range ->
+                    val from = markup.originalToTransformed(range.first)
+                    val until = markup.originalToTransformed(range.last + 1)
+                    if (from > 0 && markup.shown[from - 1] == ' ') addStyle(SpanStyle(letterSpacing = gap), from - 1, from)
+                    if (until < markup.shown.length && markup.shown[until] == ' ') addStyle(SpanStyle(letterSpacing = gap), until, until + 1)
+                }
+                val start = NOTE_CHECK_TEXT_START.toSp()
+                val paragraph = noteCheckParagraphStyle(start, (start.value - rowFontSize.value * 2f).sp, (NOTE_CHECK_PITCH.toSp().value - 2f * NOTE_CHECK_SEAM_HEIGHT.value).sp)
+                markup.checks.forEach { check ->
+                    val newline = raw.indexOf('\n', check.from)
+                    val lineEnd = if (newline < 0) raw.length else newline
+                    addStyle(paragraph, markup.originalToTransformed(check.from), markup.originalToTransformed(lineEnd))
+                }
+                val checkStarts = markup.checks.map { it.from }.toSet()
+                var start0 = 0
+                raw.split("\n").dropLast(1).forEach { line ->
+                    val newline = start0 + line.length
+                    val seam = when {
+                        start0 in checkStarts -> NOTE_CHECK_SEAM_HEIGHT
+                        line.isEmpty() -> if (caret.first == newline && caret.last == newline) null else NOTE_BLANK_SEAM.toSp()
+                        else -> NOTE_LINE_SEAM.toSp()
+                    }
+                    if (seam != null) {
+                        val at = markup.originalToTransformed(newline)
+                        addStyle(noteSeamStyle(seam), at, at + 1)
+                        addStyle(SpanStyle(fontSize = seam), at, at + 1)
+                    }
+                    start0 = newline + 1
+                }
+            }
         }
         return TransformedText(styled, markup)
     }
@@ -882,7 +931,7 @@ private fun Modifier.notePills(
 ): Modifier = drawBehind {
     val result = layout() ?: return@drawBehind
     val length = result.layoutInput.text.length
-    val padX = 3.dp.toPx()
+    val padX = NOTE_CHIP_PAD.toPx()
     val padY = 1.dp.toPx()
     val radius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx())
     mentionSpans(markup.raw).forEach { range ->
@@ -906,7 +955,26 @@ private fun Modifier.notePills(
     }
 }
 
-private val NOTE_CHECK_SIZE = 20.dp
+internal val NOTE_CHIP_PAD = 4.dp
+internal val NOTE_CHECK_SIZE = 22.dp
+internal val NOTE_CHECK_ROW = 48.dp
+internal val NOTE_CHECK_PITCH = NOTE_CHECK_ROW + 6.dp
+internal val NOTE_CHECK_TEXT_START = NOTE_CHECK_ROW + 10.dp
+
+internal val NOTE_CHECK_SEAM_HEIGHT = 1.sp
+internal val NOTE_LINE_SEAM = 3.dp
+internal val NOTE_BLANK_SEAM = 6.dp
+
+internal fun noteSeamStyle(height: TextUnit) = ParagraphStyle(
+    lineHeight = height,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Bottom, LineHeightStyle.Trim.None),
+)
+
+internal fun noteCheckParagraphStyle(rest: TextUnit, first: TextUnit, pitch: TextUnit) = ParagraphStyle(
+    lineHeight = pitch,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    textIndent = TextIndent(firstLine = first, restLine = rest),
+)
 
 /** The round box of each checklist line, drawn over the slot its mark leaves; a tap on it flips the mark. */
 private fun Modifier.noteCheckBoxes(
@@ -918,6 +986,8 @@ private fun Modifier.noteCheckBoxes(
     onToggle: (NoteCheck) -> Unit,
 ): Modifier = composed {
     val size = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_SIZE.toPx() }
+    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_ROW.toPx() }
+    val insetPx = with(androidx.compose.ui.platform.LocalDensity.current) { (NOTE_CHECK_ROW - NOTE_CHECK_SIZE).toPx() / 2f }
     fun boxes(): List<Pair<NoteCheck, androidx.compose.ui.geometry.Rect>> {
         val result = layout() ?: return emptyList()
         return markup.checks.mapNotNull { check ->
@@ -925,7 +995,10 @@ private fun Modifier.noteCheckBoxes(
             if (at >= result.layoutInput.text.length) return@mapNotNull null
             val line = result.getBoundingBox(at)
             check to androidx.compose.ui.geometry.Rect(
-                androidx.compose.ui.geometry.Offset(line.left, line.center.y - size / 2f),
+                androidx.compose.ui.geometry.Offset(
+                    insetPx,
+                    line.center.y - size / 2f,
+                ),
                 androidx.compose.ui.geometry.Size(size, size),
             )
         }
@@ -944,14 +1017,14 @@ private fun Modifier.noteCheckBoxes(
                     }
                     drawPath(tickPath, tick, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f * density, cap = androidx.compose.ui.graphics.StrokeCap.Round))
                 } else {
-                    drawCircle(ring, size / 2f - 0.75f * density, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f * density))
+                    drawCircle(ring, size / 2f - 0.8f * density, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f * density))
                 }
             }
         }
         .pointerInput(markup) {
             awaitEachGesture {
                 val down = awaitFirstDown(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                val hit = boxes().firstOrNull { (_, box) -> box.inflate(size / 2f).contains(down.position) }?.first
+                val hit = boxes().firstOrNull { (_, box) -> box.inflate((rowPx - size) / 2f).contains(down.position) }?.first
                 if (hit != null) {
                     down.consume()
                     val up = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)

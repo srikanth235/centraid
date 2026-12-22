@@ -384,7 +384,7 @@ fn calendar_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "more/export",
             &words::more_export(EN),
-            "",
+            &words::more_export_meta(EN),
             "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
@@ -1943,16 +1943,13 @@ impl RoomScreen for CalendarRoot {
         }
 
         let year_view = lens == "year";
-        let mut frame =
-            room(wire::RoomKind::AppPlace, CALENDAR)
-                .plain_page()
-                .title(&if year_view {
-                    String::new()
-                } else {
-                    words::app_title(EN)
-                });
+        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&if year_view {
+            String::new()
+        } else {
+            words::app_title(EN)
+        });
         if chrome::has_calendar_header(&lens) || !holds {
-            let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
+            let lead = chrome::month_line(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");
             frame = frame.lead(lead).menu_key_icon(
                 &mut b.sel,
@@ -1961,9 +1958,6 @@ impl RoomScreen for CalendarRoot {
                 &words::view_label(EN),
                 layout,
             );
-            if list_view {
-                frame = frame.subtitle(&period.range_label);
-            }
         } else if holds && !year_view {
             frame = frame.subtitle(&period.scope);
         }
@@ -2452,11 +2446,7 @@ impl RoomScreen for NewCalendarForm {
             }
             None => !typed.is_empty(),
         };
-        let save_label = if self.editing.is_some() {
-            shared::kit_save(EN)
-        } else {
-            words::calendar_create(EN)
-        };
+        let save_label = shared::kit_save(EN);
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3540,7 +3530,7 @@ impl RoomScreen for EventDetailRoom {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&event.title)
             .back(&mut b.sel, &words::app_title(EN))
-            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
+            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), page_menu)
             .band(band)
             .ready(content)
             .build()

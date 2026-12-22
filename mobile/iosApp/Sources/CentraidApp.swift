@@ -158,13 +158,18 @@ private struct ShellPlaces: View {
     private var backupSelected: Bool { screens.navigation?.selectedTab == RustScreens.backupTab }
 
     var body: some View {
-        RoomHostView(store: rooms)
-            .environment(\.roomsCovered, backupSelected)
-            .accessibilityHidden(backupSelected)
-            .allowsHitTesting(!backupSelected)
-            .overlay {
-                BackupPlaceView(shell: shell, store: screens)
-            }
+        if let issue = screens.vaultIssue {
+            VaultDamagedView(issue: issue, proceed: screens.continueVaultLaunch)
+                .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
+        } else {
+            RoomHostView(store: rooms)
+                .environment(\.roomsCovered, backupSelected)
+                .accessibilityHidden(backupSelected)
+                .allowsHitTesting(!backupSelected)
+                .overlay {
+                    BackupPlaceView(shell: shell, store: screens)
+                }
+        }
     }
 }
 #endif

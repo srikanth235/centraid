@@ -297,6 +297,7 @@ pub struct LightSurfaces {
     pub fill: String,
     pub line: String,
     pub border: String,
+    pub stroke: String,
     /// An ink tile under a white letter or glyph; it keeps its ink in dark.
     pub tile: String,
 }
@@ -314,6 +315,7 @@ pub struct DarkSurfaces {
     pub fill: String,
     pub line: String,
     pub border: String,
+    pub stroke: String,
     /// An ink tile under a white letter or glyph; it keeps its ink in dark.
     pub tile: String,
 }
@@ -668,6 +670,7 @@ impl Tokens {
             ("surface.light.fill", &light.fill),
             ("surface.light.line", &light.line),
             ("surface.light.border", &light.border),
+            ("surface.light.stroke", &light.stroke),
             ("surface.light.tile", &light.tile),
             ("surface.dark.page", &dark.page),
             ("surface.dark.plain_page", &dark.plain_page),
@@ -677,6 +680,7 @@ impl Tokens {
             ("surface.dark.fill", &dark.fill),
             ("surface.dark.line", &dark.line),
             ("surface.dark.border", &dark.border),
+            ("surface.dark.stroke", &dark.stroke),
             ("surface.dark.tile", &dark.tile),
             ("text.light.ink", &self.text.light.ink),
             ("text.light.body", &self.text.light.body),

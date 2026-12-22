@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.size
@@ -39,7 +41,7 @@ import dev.centraid.design.CentraidScale
 /**
  * THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), from the generated `centraid_*` resources.
  *
- * Two page colours: [page] for a page of cards and [plainPage] for a plain list. In dark there
+ * Two page colours: [page] for every app and [plainPage] for Chat. In dark there
  * is one page colour, so both resolve to it. Cards are white ([card]) with the card radius;
  * Material 3 Expressive draws elevation as tone, so nothing here casts a shadow. A sheet sits one
  * level up in dark ([sheet], with [sheetCard] on it). The scheme is the member's own choice, not
@@ -65,6 +67,9 @@ public object Surface {
         @Composable get() = centraidResource(
             if (rememberHighTextContrast()) R.color.centraid_text_meta else R.color.centraid_surface_border,
         )
+
+    /** The outline of an unticked circle or box. */
+    public val stroke: Color @Composable get() = centraidResource(R.color.centraid_surface_stroke)
 
     /** Ink under a white letter or glyph; it keeps its ink in dark. */
     public val tile: Color @Composable get() = centraidResource(R.color.centraid_surface_tile)
@@ -128,6 +133,7 @@ public enum class KitType(
     Subtitle(CentraidScale.subtitleSize, CentraidScale.subtitleWeight, CentraidScale.subtitleCaps),
     AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight, CentraidScale.appTitleCaps),
     Hero(CentraidScale.heroSize, CentraidScale.heroWeight, CentraidScale.heroCaps),
+    RestoreTitle(CentraidScale.restoreTitleSize, CentraidScale.restoreTitleWeight, CentraidScale.restoreTitleCaps),
     Section(CentraidScale.sectionSize, CentraidScale.sectionWeight, CentraidScale.sectionCaps),
     SheetTitle(CentraidScale.sheetTitleSize, CentraidScale.sheetTitleWeight, CentraidScale.sheetTitleCaps),
     Key(CentraidScale.keySize, CentraidScale.keyWeight, CentraidScale.keyCaps),
@@ -150,7 +156,7 @@ public fun kitTextStyle(rung: KitType): TextStyle {
     val base = centraidType(if (rung.weight >= 600) "control" else "body")
     val lineFactor = when (rung) {
         KitType.AppTitle -> 36f / 28f
-        KitType.Title, KitType.Hero, KitType.Section -> 1.18f
+        KitType.Title, KitType.Hero, KitType.RestoreTitle, KitType.Section -> 1.18f
         else -> 1.32f
     }
     return base.copy(
@@ -232,6 +238,42 @@ public fun KitTile(iconKey: String, modifier: Modifier = Modifier, size: Dp = 32
         contentAlignment = Alignment.Center,
     ) {
         CentraidIcon(iconKey = iconKey, tint = if (fill == null) appAccent().onFill else Color.White, size = (size.value * 0.5f).dp)
+    }
+}
+
+/**
+ * A SECOND VERB ON THE SHELL'S PALE GROUND: the lichen tint under the accent's words, beside or
+ * instead of the one ink button ("Back up now", "Pair again", "Save a copy", "Choose a photo"). It
+ * hugs its label; a caller that wants the page's width passes `Modifier.fillMaxWidth()`.
+ */
+@Composable
+public fun KitTonalButton(
+    label: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    iconKey: String = "",
+    enabled: Boolean = true,
+    onPress: () -> Unit,
+) {
+    val accent = appAccent("")
+    val ink = if (enabled) accent.text else Surface.meta
+    Row(
+        modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(CircleShape)
+            .background(accent.wash(centraidDark()))
+            .clickable(enabled = enabled, onClick = onPress)
+            .padding(horizontal = 18.dp)
+            .testTag(testTag)
+            .semantics {
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink)
     }
 }
 

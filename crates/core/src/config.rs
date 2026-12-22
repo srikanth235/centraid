@@ -98,6 +98,7 @@ pub struct CoreConfig {
 
 /// The directory a shelf holds its vaults in, and the one debug hook it takes.
 pub struct ShelfConfig {
+    pub restoring: bool,
     /// Where every vault this phone holds lives: one directory per vault.
     pub dir: PathBuf,
     /// A debug build's demo seed (128 lowercase hex characters), stored where a
@@ -111,6 +112,7 @@ impl ShelfConfig {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
+            restoring: false,
             dev_seed: None,
         }
     }

@@ -938,7 +938,7 @@ fn a_reopened_answer_draws_bullets_a_table_and_code_with_a_copy_key() {
         .find(|part| !part.code.is_empty())
         .expect("code");
     assert_eq!(code.code, "git pull\ncargo build --release");
-    assert_eq!(code.copy_code.as_ref().unwrap().label, "Copy code");
+    assert_eq!(code.copy_code.as_ref().unwrap().label, "Copy");
     let bullets = parts
         .iter()
         .flat_map(|part| &part.prose)

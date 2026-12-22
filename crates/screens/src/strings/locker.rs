@@ -161,8 +161,8 @@ catalog! {
     plain type_api_credential = ("API credential", "API credential");
     plain type_passport = ("Passport", "Passport");
     plain type_bank_account = ("Bank account", "Bank account");
-    plain type_driving_licence = ("Driving licence", "Driving licence");
-    plain type_software_licence = ("Software licence", "Software licence");
+    plain type_driving_licence = ("Driving license", "Driving license");
+    plain type_software_licence = ("Software license", "Software license");
     plain type_crypto_wallet = ("Crypto wallet", "Crypto wallet");
     plain type_membership = ("Membership", "Membership");
     plain type_document = ("Document", "Document");

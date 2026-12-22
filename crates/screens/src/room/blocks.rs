@@ -980,6 +980,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
 }
 
 #[must_use]
+pub fn placeholder_card(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        carded: true,
+        ..Default::default()
+    }))
+}
+
+#[must_use]
 pub fn legend(glyph: &str, text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),

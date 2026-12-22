@@ -119,6 +119,7 @@ impl Frame {
             label: label.to_owned(),
             enabled: true,
             menu: None,
+            ..wire::RoomKey::default()
         });
         self
     }
@@ -193,6 +194,7 @@ impl Frame {
             label: label.to_owned(),
             enabled: true,
             menu: Some(menu),
+            ..wire::RoomKey::default()
         });
         self
     }
@@ -207,6 +209,7 @@ impl Frame {
             label: label.to_owned(),
             enabled: true,
             menu: Some(menu),
+            ..wire::RoomKey::default()
         });
         self
     }
@@ -440,12 +443,6 @@ impl Frame {
             }),
             icon_bar: false,
         });
-        self
-    }
-
-    #[must_use]
-    pub fn plain_page(mut self) -> Self {
-        self.0.plain_page = true;
         self
     }
 

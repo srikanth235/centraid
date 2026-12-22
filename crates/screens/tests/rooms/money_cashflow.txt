@@ -12,7 +12,7 @@ room app_place key="money/cashflow"
         item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
         item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
         item "Transfers" secondary="Moves between your accounts" sym="Transfer" chevron #more/transfers
-        item "Add transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
+        item "New transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
         item "Match lines" secondary="Pair statement lines with entries" sym="ListDots" chevron #more/match-lines
         item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
         item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv

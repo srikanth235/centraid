@@ -276,6 +276,31 @@ fn requested_foreground_restore_does_not_finish_with_an_original_pending() {
 }
 
 #[test]
+fn photos_still_coming_back_say_so_when_the_backup_device_goes_away() {
+    let home = gateway();
+    let old = tempfile::tempdir().unwrap();
+    let source = phone(old.path());
+    pair(&source, &home);
+    let data = bytes_of("one photo", 512);
+    let staged = stage(&source, owned("image/jpeg", &data), &data);
+    add_asset(&source, &staged, "photo");
+    drain(&source, at_home());
+    source.close();
+    let fresh = tempfile::tempdir().unwrap();
+    let restored = restore(fresh.path(), &home);
+    let replacement = reopen(std::path::Path::new(&restored.vaults[0].path));
+    assert!(status(&replacement).restoring.is_some());
+    home.cable().cut();
+    let answer = drain(&replacement, at_home());
+    assert_eq!(answer.stopped, wire::DrainStop::Unreachable as i32);
+    assert!(answer.restore_waiting && !answer.restore_more);
+    home.cable().mend();
+    drain(&replacement, at_home());
+    let finished = drain(&replacement, at_home());
+    assert!(!finished.restore_waiting && !finished.restore_more);
+}
+
+#[test]
 fn cellular_restore_reaches_a_photo_behind_a_page_of_videos() {
     let gateway = gateway();
     let old = tempfile::tempdir().unwrap();

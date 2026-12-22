@@ -77,6 +77,15 @@ pub fn backlog_old(reading: &Reading, now_ms: i64, running: bool) -> bool {
 /// line. A vault that moved and one with no device are the callers' own cases.
 #[must_use]
 pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
+    needs_the_member(reading, now_ms, running) || still_waiting(reading)
+}
+
+/// WHETHER SOMEONE HAS TO ACT, not only wait: a damaged vault, no device or none that knows this
+/// phone, nothing acknowledged yet, an acknowledgement or a device gone quiet for too long, the
+/// wrong machine answering, a device that is full, paused, older or refusing, a backlog that has
+/// stood. The status circle is amber for these and grey for [`still_waiting`] alone.
+#[must_use]
+pub fn needs_the_member(reading: &Reading, now_ms: i64, running: bool) -> bool {
     if reading.damaged
         || reading.destinations.is_empty()
         || reading.destinations.iter().all(|d| d.pair_again)
@@ -92,17 +101,27 @@ pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
     let from_the_future = acked - now_ms > CLOCK_TOLERANCE_MS;
     // A MACHINE THAT IS NOT THE GATEWAY answered at its address (#1080): the member is owed a
     // look, however recent the ack.
-    !reading.records_held()
-        || reading.discovery_pending > 0
-        || now_ms - acked > STALE_MS
+    now_ms - acked > STALE_MS
         || from_the_future
         || unreached(reading, now_ms)
         || reading.waiting_for(wire::WaitReason::Untrusted) > 0
         || reading
             .destinations
             .iter()
-            .any(|d| d.footing() != Footing::Current)
+            .any(|d| !matches!(d.footing(), Footing::Current | Footing::Behind) || d.reach != 0)
         || backlog_old(reading, now_ms, running)
+}
+
+/// THE PHONE IS SIMPLY WAITING ITS TURN: edits not yet sent, photos still being found, a device
+/// catching up.
+#[must_use]
+pub fn still_waiting(reading: &Reading) -> bool {
+    !reading.records_held()
+        || reading.discovery_pending > 0
+        || reading
+            .destinations
+            .iter()
+            .any(|d| d.footing() != Footing::Current)
 }
 
 /// ABOUT A DAY AFTER THE MEMBER'S FIRST ITEM Home asks to pair (2026-11-17, `HomeBackupDayTwo`):
@@ -221,20 +240,30 @@ pub fn line(
             },
         );
     };
-    if reading.pending_writes > 0 || reading.discovery_pending > 0 {
-        let sentence = if reading.pending_writes > 0 {
-            words::backup_pending_edits(locale)
+    if !running && (reading.pending_writes > 0 || reading.discovery_pending > 0) {
+        let when = ago(locale, acked, now_ms);
+        let acked_line = fill(&words::backup_card_acked(locale), &[("when", &when)]);
+        let (sentence, detail, waiting) = if reading.pending_writes > 0 {
+            let detail = format!("{acked_line}\n{}", words::backup_pending_edits_note(locale));
+            (words::backup_pending_edits(locale), detail, waiting)
         } else {
-            words::backup_discovery_pending(locale)
+            let found = waiting
+                .iter()
+                .map(|row| row.sentence.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let detail = if found.is_empty() {
+                acked_line
+            } else {
+                format!("{found}\n{acked_line}")
+            };
+            (words::backup_discovery_pending(locale), detail, Vec::new())
         };
         return finish(wire::BackupLine {
             status: sentence.clone(),
             sentence,
             waiting,
-            detail: fill(
-                &words::backup_dest_acked(locale),
-                &[("when", &ago(locale, acked, now_ms))],
-            ),
+            detail,
             tone: Tone::Attention as i32,
             ..Default::default()
         });
@@ -295,8 +324,15 @@ pub fn line(
             ],
         )
     };
+    let waits = !running
+        && waiting
+            .iter()
+            .any(|row| row.reason != wire::backup_waiting_row::Reason::Ask as i32);
+    let shows_waiting = !waiting.is_empty();
     let detail = if backlog && reading.records_held() {
         fill(&words::backup_detail_records(locale), &[("when", &when)])
+    } else if shows_waiting && !running {
+        String::new()
     } else {
         detail
     };
@@ -305,7 +341,7 @@ pub fn line(
         sentence,
         status,
         detail,
-        tone: if warns(reading, now_ms, running) {
+        tone: if waits || warns(reading, now_ms, running) {
             Tone::Attention
         } else {
             Tone::Quiet
@@ -566,13 +602,22 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
             (count > 0).then(|| wire::BackupWaitingRow {
                 reason: row_reason(*reason) as i32,
                 count,
-                sentence: fill(
+                sentence: stopped(fill(
                     &waiting_words(locale, *reason, count),
                     &[("count", &grouped(count))],
-                ),
+                )),
             })
         })
         .collect()
+}
+
+/// A card line that is a sentence ends in a full stop (the boards' rule); a title or a fragment
+/// does not.
+fn stopped(mut sentence: String) -> String {
+    if !sentence.ends_with('.') {
+        sentence.push('.');
+    }
+    sentence
 }
 
 /// A preview is not a second photo: they are counted only when nothing else waits for `reason`.
@@ -671,10 +716,12 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
 /// The accessibility label is the line read aloud: sentence, detail, then what
 /// waits.
 fn finish(mut line: wire::BackupLine) -> wire::BackupLine {
-    let mut parts = vec![
-        line.sentence.trim_end_matches('.').to_owned(),
-        line.detail.trim_end_matches('.').to_owned(),
-    ];
+    let mut parts = vec![line.sentence.trim_end_matches('.').to_owned()];
+    parts.extend(
+        line.detail
+            .split('\n')
+            .map(|part| part.trim_end_matches('.').to_owned()),
+    );
     parts.extend(
         line.waiting
             .iter()

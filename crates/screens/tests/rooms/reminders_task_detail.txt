@@ -2,7 +2,7 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
   header title="Details"
     back #back
     key add sym="Check" "Done" #key/done
-    key menu sym="MoreHoriz" "Details" #key/menu
+    key menu sym="MoreHoriz" "More" #key/menu
       menu #task/menu
         section
           item "Edit" #menu/edit
@@ -15,7 +15,7 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
       row #when/date "Date" meta="Monday 15 June" mark=glyph:Calendar
       row #when/early "Early reminder" trailing="None" mark=glyph:Bell
       row #when/repeat "Repeat" trailing="Never" mark=glyph:Repeat
-    section #section/organisation "Organisation"
+    section #section/organisation "Organization"
       row #organise/list "List" trailing="Work" mark=glyph:List
       row #organise/star "Star" toggle=on mark=glyph:Star
       row #organise/priority "Priority" trailing="High" mark=glyph:Flag
