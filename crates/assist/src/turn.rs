@@ -35,11 +35,12 @@ use crate::turn_eval::{
 };
 pub use crate::turn_guards::strip_wiki_links;
 use crate::turn_guards::{
-    capability_summary, classify_locker_secret_request, explicit_kind_in_text, is_bare_hhmm,
-    is_bare_weekday, is_between_date_question, is_capability_question, is_compose_request,
-    is_destructive_op, is_external_send_request, month_name_for_num, names_a_secret,
-    parse_human_amount_to_minor, strip_markdown_noise, strip_thinking, unused_month,
-    user_asks_all_time, user_asks_to_remove, user_mentions_explicit_date, user_mentions_income,
+    capability_summary, classify_locker_secret_request, conflicting_exclusion_term,
+    explicit_kind_in_text, is_bare_hhmm, is_bare_weekday, is_between_date_question,
+    is_capability_question, is_compose_request, is_destructive_op, is_external_send_request,
+    month_name_for_num, open_guide_is_grounded, parse_human_amount_to_minor, strip_markdown_noise,
+    strip_thinking, touch_log_is_future_schedule, unused_month, user_asks_all_time,
+    user_asks_to_remove, user_mentions_explicit_date, user_mentions_income,
 };
 use crate::turn_plan::ReadSniffer;
 pub use crate::turn_render::{active_page_set, page_chip_id};
@@ -567,6 +568,23 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
+        if let Some(term) = conflicting_exclusion_term(&stmt, user_text) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("excluded_filter_unsupported".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: format!(
+                    "I can't exclude \"{term}\" cleanly in a lookup yet, so I stopped before returning the opposite. Try asking for the list or category without the exclusion."
+                ),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
         if let Some(month) = unused_month(&stmt, &lexed.months, now.date()) {
             trace.selected_ir = Some(stmt.to_string());
             trace.guard_status = Some("month_unused".to_owned());
@@ -613,10 +631,9 @@ impl TurnEngine {
 
         let outcome = match stmt {
             Statement::Open(id) => {
-                if id.starts_with("locker.")
-                    && vision.is_none()
+                if vision.is_none()
                     && ocr_lines.is_empty()
-                    && !names_a_secret(user_text)
+                    && !open_guide_is_grounded(&id, user_text)
                 {
                     guard_status = Some("open_ungrounded".to_owned());
                     self.run_chat(model, door, state, user_text, vision, cancel, on_event)?
@@ -1533,7 +1550,14 @@ impl TurnEngine {
                 }
             }
             Err(msg) => {
-                *guard_status = Some("math_failed".to_owned());
+                *guard_status = Some(
+                    if msg.starts_with("I couldn't combine a calendar date") {
+                        "unit_mismatch"
+                    } else {
+                        "math_failed"
+                    }
+                    .to_owned(),
+                );
                 TurnOutcome::Answered {
                     text: msg,
                     cards: Vec::new(),
@@ -2097,6 +2121,16 @@ impl TurnEngine {
         }
 
         let steps = dedupe_do_steps(raw_steps);
+        if touch_log_is_future_schedule(&steps, user_text, now) {
+            *guard_status = Some("future_touch_log".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "Logging a catch-up is for past interactions. To plan something upcoming, ask me to schedule a calendar event.".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
         if steps.iter().any(|s| s.op == "note.remove_item") && !user_asks_to_remove(user_text) {
             *guard_status = Some("unexpected_remove".to_owned());
             return Ok(TurnOutcome::Answered {
@@ -2652,7 +2686,11 @@ impl FilterContext<'_> {
         {
             return date.to_string();
         }
-        if table.kind_id == "daily_figure" && is_bare_weekday(raw) {
+        if matches!(
+            table.kind_id.as_str(),
+            "photo" | "transaction" | "daily_figure" | "workout"
+        ) && is_bare_weekday(raw)
+        {
             return format!("last {}", raw.trim().to_ascii_lowercase());
         }
         raw.to_owned()

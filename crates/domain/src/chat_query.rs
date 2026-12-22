@@ -190,7 +190,7 @@ impl Source {
         };
         match kind.id {
             "daily_figure" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false,readings:false },
-            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false,readings:false },
+            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.amount_minor || ' minor units ' || (SELECT currency FROM vault WHERE id=1) || ' · ' || t.month",entity:false,readings:false },
             "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false,readings:false },
             _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:"e.title",facts,entity:true,readings:false },
         }
@@ -565,7 +565,11 @@ fn currency_of(kind: &ChatKind) -> Result<&'static str> {
 
 #[must_use]
 pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
-    let trimmed = raw.trim();
+    let cleaned = raw
+        .trim()
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201C}', '\u{201D}'], "\"");
+    let trimmed = cleaned.trim();
     if kind.id == "daily_figure" {
         let lower = trimmed.to_ascii_lowercase();
         if (lower.contains("resting") && (lower.contains("heart") || lower.contains("hr")))
@@ -587,7 +591,7 @@ pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
             return "weight_kg".to_owned();
         }
     }
-    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    let mut words: Vec<&str> = trimmed.split_whitespace().collect();
     if words.len() >= 2
         && let Some(last) = words.last()
     {
@@ -618,13 +622,17 @@ pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
             _ => false,
         };
         if strip {
-            let stem = words[..words.len() - 1].join(" ");
-            if !stem.is_empty() {
-                return stem;
-            }
+            words.pop();
         }
     }
-    trimmed.to_owned()
+    if words.len() >= 2 && matches!(words[0].to_ascii_lowercase().as_str(), "the" | "a" | "an") {
+        words.remove(0);
+    }
+    if words.is_empty() {
+        trimmed.to_owned()
+    } else {
+        words.join(" ")
+    }
 }
 
 fn predicate_sql(
@@ -1007,7 +1015,9 @@ fn predicate_sql(
                         "instr(' ' || lower(replace(replace(replace(replace(replace({expr}, '''', ' '), '’', ' '), ',', ' '), '-', ' '), '.', ' ')) || ' ', ' ' || lower({p}) || ' ')>0"
                     )
                 } else {
-                    format!("instr(lower({expr}),lower({p}))>0")
+                    format!(
+                        "instr(lower(replace(replace(replace(replace({expr}, '’', ''''), '‘', ''''), '”', '\"'), '“', '\"')),lower({p}))>0"
+                    )
                 }
             };
             if tokens.len() >= 2 {
@@ -1732,6 +1742,47 @@ mod tests {
             grouped.sql.contains("GROUP BY grp ORDER BY cnt DESC"),
             "{}",
             grouped.sql
+        );
+    }
+
+    #[test]
+    fn curly_quotes_leading_articles_and_budget_facts_compile_cleanly() {
+        let txn = kind("transaction").unwrap();
+        let event = kind("event").unwrap();
+        assert_eq!(
+            normalize_query_text(txn, "Nature\u{2019}s Basket"),
+            "Nature's Basket"
+        );
+        assert_eq!(normalize_query_text(event, "the dentist"), "dentist");
+        assert_eq!(
+            normalize_query_text(event, "a dentist appointment"),
+            "dentist"
+        );
+
+        let curly = matched(&Predicate {
+            kind: "transaction".into(),
+            fields: vec![Filter {
+                name: "query".into(),
+                value: "Nature\u{2019}s Basket".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = curly.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("replace("), "{}", page.sql);
+        assert!(page.binds.contains(&Bind::Text("Nature's".into())));
+
+        let budget = matched(&Predicate {
+            kind: "budget".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let bpage = budget.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(
+            bpage.sql.contains("SELECT currency FROM vault WHERE id=1"),
+            "{}",
+            bpage.sql
         );
     }
 }

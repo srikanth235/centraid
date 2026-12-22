@@ -88,6 +88,8 @@ const RELATED: &[Related] = &[
 ];
 
 const FILLER: &[&str] = &[
+    "a",
+    "an",
     "bill",
     "bills",
     "cost",
@@ -100,6 +102,7 @@ const FILLER: &[&str] = &[
     "purchases",
     "spend",
     "spending",
+    "the",
 ];
 
 #[must_use]

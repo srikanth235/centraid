@@ -216,6 +216,17 @@ impl VaultDoor for Round5Door {
                 String::new(),
             )));
         }
+        if let Some(rest) = summary.strip_suffix(" min")
+            && let Some(value) = centraid_assist::math::Decimal::parse(rest)
+        {
+            return Ok(Some((
+                centraid_assist::math::Quantity::Physical {
+                    value,
+                    unit: centraid_assist::math::DimUnit::Min,
+                },
+                String::new(),
+            )));
+        }
         Ok(None)
     }
 }
@@ -257,11 +268,12 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
 
     // Fabricated number not in utterance triggers provenance block
     let fabricated = ScriptedModel::stmt(eval_expr("19% * 2450"));
+    let mut bad_state = SessionState::default();
     let bad_out = engine
         .run_turn(
             &fabricated,
             &door,
-            &mut SessionState::default(),
+            &mut bad_state,
             "please work out 18 percent of 2450 for me",
             &[],
             None,
@@ -270,9 +282,16 @@ fn round5_percent_and_arithmetic_are_exact_decimal() {
             &mut |_| {},
         )
         .unwrap();
+    assert_eq!(
+        bad_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("number_provenance")
+    );
     match bad_out {
         TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("19"), "{text}");
+            assert!(text.contains("rephrase"), "{text}");
         }
         other => panic!("{other:?}"),
     }
@@ -1438,11 +1457,12 @@ fn round8_phase_a_and_b_regressions() {
         other => panic!("{other:?}"),
     }
 
+    let mut conv_state = SessionState::default();
     let out_bad_conv = engine
         .run_turn(
             &ScriptedModel::stmt(eval_expr("99 km in mi")),
             &door,
-            &mut SessionState::default(),
+            &mut conv_state,
             "tell me roughly how many miles 10 km would be",
             &[],
             None,
@@ -1451,13 +1471,21 @@ fn round8_phase_a_and_b_regressions() {
             &mut |_| {},
         )
         .unwrap();
+    assert_eq!(
+        conv_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("number_provenance")
+    );
     match out_bad_conv {
         TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("verify the number 99"), "{text}");
+            assert!(text.contains("rephrase"), "{text}");
         }
         other => panic!("{other:?}"),
     }
 
+    let mut filter_state = SessionState::default();
     let out_bad_filter_num = engine
         .run_turn(
             &ScriptedModel::stmt(select_where(
@@ -1466,7 +1494,7 @@ fn round8_phase_a_and_b_regressions() {
                 "metric = 'steps' AND value > 5",
             )),
             &door,
-            &mut SessionState::default(),
+            &mut filter_state,
             "show my step counts",
             &[],
             None,
@@ -1475,9 +1503,16 @@ fn round8_phase_a_and_b_regressions() {
             &mut |_| {},
         )
         .unwrap();
+    assert_eq!(
+        filter_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("number_provenance")
+    );
     match out_bad_filter_num {
         TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("verify the number 5"), "{text}");
+            assert!(text.contains("rephrase"), "{text}");
         }
         other => panic!("{other:?}"),
     }
@@ -3571,4 +3606,118 @@ fn a_named_priority_needs_no_typed_number_and_an_unnamed_one_does() {
         select_where("*", "budgets", "amount <= 1"),
     );
     assert_eq!(budget.status, "number_provenance");
+}
+
+#[test]
+fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_weekdays() {
+    let phantom = run_stmt(
+        "taxi costs in November",
+        "do(transaction.add(title='Taxi', amount=1, posted_on=at('november')))".to_owned(),
+    );
+    assert_eq!(phantom.status, "number_provenance");
+    assert!(
+        !phantom.text.contains("couldn't verify the number 1"),
+        "{}",
+        phantom.text
+    );
+
+    let excluded = run_stmt(
+        "biggest purchase in November apart from rent",
+        select_where(
+            "*",
+            "transactions",
+            "flow = 'spending' AND during('november') AND about('Rent')",
+        ),
+    );
+    assert_eq!(excluded.status, "excluded_filter_unsupported");
+    assert!(excluded.queries.is_empty(), "{:?}", excluded.queries);
+
+    let without_due = run_stmt(
+        "open reminders without due date",
+        select_where("*", "tasks", "status = 'open'"),
+    );
+    assert_ne!(without_due.status, "excluded_filter_unsupported");
+
+    let mismatch_door = Round5Door::new();
+    mismatch_door.results.lock().unwrap().insert(
+        "workout".to_owned(),
+        QueryResult {
+            working_set: WorkingSet {
+                handle: String::new(),
+                kind: "workout".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: 1,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards: Vec::new(),
+            has_more: false,
+            summary: Some("45 min".to_owned()),
+            next_page_count: None,
+        },
+    );
+    for expr in ["$1 - today()", "today() - $1"] {
+        let unit_mismatch = run_on(
+            &mismatch_door,
+            &ScriptedModel::stmt(eval_with(&[&select_cols("sum(moving)", "workouts")], expr)),
+            &mut SessionState::default(),
+            "how long did I cycle on Saturday",
+        );
+        assert_eq!(
+            unit_mismatch.status, "unit_mismatch",
+            "{expr}: {}",
+            unit_mismatch.text
+        );
+    }
+
+    for (table, key) in [
+        ("workouts", "start"),
+        ("transactions", "posted"),
+        ("photos", "taken"),
+    ] {
+        let past_wd = run_stmt(
+            "how far did I run on Monday",
+            select_where("*", table, "during('monday')"),
+        );
+        assert_eq!(
+            text_filter(&past_wd.queries[0], key),
+            "2026-12-14",
+            "{table}"
+        );
+    }
+
+    let future_touch = run_stmt(
+        "schedule coffee with Ada next Friday",
+        "do(touch.log(people=ref('Ada'), kind='in_person', starts=at('next friday')))".to_owned(),
+    );
+    assert_eq!(
+        future_touch.status, "future_touch_log",
+        "{}",
+        future_touch.text
+    );
+
+    let past_touch = run_stmt(
+        "logged coffee with Ada yesterday",
+        "do(touch.log(people=ref('Ada'), kind='in_person', starts=at('yesterday')))".to_owned(),
+    );
+    assert_ne!(past_touch.status, "future_touch_log", "{}", past_touch.text);
+
+    let ungrounded_restore = run_stmt(
+        "what is the capital of Peru",
+        "OPEN(\"vault.restore\")".to_owned(),
+    );
+    assert_eq!(ungrounded_restore.status, "open_ungrounded");
+
+    let ungrounded_note_wifi = run_stmt(
+        "check my note for the wifi code",
+        "OPEN(\"locker.wall\")".to_owned(),
+    );
+    assert_eq!(ungrounded_note_wifi.status, "open_ungrounded");
+
+    let grounded_restore = run_stmt(
+        "how do I restore my vault from backup",
+        "OPEN(\"vault.restore\")".to_owned(),
+    );
+    assert_ne!(grounded_restore.status, "open_ungrounded");
 }

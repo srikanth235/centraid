@@ -242,11 +242,15 @@ fn card_json(card: &Card) -> serde_json::Value {
     out
 }
 
+fn is_entity_backed_card(card: &Card) -> bool {
+    !matches!(card.entity.as_str(), "daily_figure" | "budget" | "rule")
+}
+
 fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "outcome": turned.said.outcome,
         "text": turned.said.text,
-        "cards": turned.said.cards.iter().map(card_json).collect::<Vec<_>>(),
+        "cards": turned.said.cards.iter().filter(|c| is_entity_backed_card(c)).map(card_json).collect::<Vec<_>>(),
         "apps": turned.said.apps,
     });
     if let Some(word) = turned.said.refusal {
@@ -552,6 +556,54 @@ mod tests {
         assert!(
             reopened.state.pending_proposal.is_none(),
             "pending proposals are memory-only and never restored on reopen"
+        );
+    }
+
+    #[test]
+    fn non_entity_cards_do_not_persist_as_deleted_tombstones_on_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        let said = Said {
+            outcome: "answered",
+            text: "Found 1 daily figure: Sleep (7 hr 15 min, today).".to_owned(),
+            cards: vec![Card::new(
+                "health",
+                "daily_figure",
+                "2026-12-20:sleep_min",
+                "Sleep",
+            )],
+            apps: vec!["health".to_owned()],
+            ..Said::default()
+        };
+        let saved = save(
+            &handle,
+            &Turned {
+                key: "test-non-entity-cards-1",
+                thread: None,
+                revise_last: false,
+                append_to: None,
+                scope: Some("health"),
+                question: "How much did I sleep?",
+                attachments: &[],
+                said: &said,
+                checkpoint: None,
+            },
+        )
+        .expect("turn saves");
+
+        let stored = handle
+            .with_vault(|vault| Ok(vault.chat_thread(&saved.thread_id)?))
+            .unwrap()
+            .expect("thread exists");
+        assert!(
+            stored.messages[1].cards.is_empty(),
+            "{:?}",
+            stored.messages[1].cards
         );
     }
 }

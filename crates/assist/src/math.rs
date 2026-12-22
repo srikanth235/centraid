@@ -644,6 +644,9 @@ impl Quantity {
             }),
             (Self::Date(d), Self::Physical { value, unit })
             | (Self::Physical { value, unit }, Self::Date(d)) => shift_date(d, value, unit, 1),
+            (Self::Date(_), _) | (_, Self::Date(_)) => {
+                Err("I couldn't combine a calendar date with that measurement. Try asking for the lookup on its own.".to_owned())
+            }
             (
                 Self::Rate {
                     numerator: n1,
@@ -774,6 +777,9 @@ impl Quantity {
                 })
             }
             (Self::Date(d), Self::Physical { value, unit }) => shift_date(d, value, unit, -1),
+            (Self::Date(_), _) | (_, Self::Date(_)) => {
+                Err("I couldn't combine a calendar date with that measurement. Try asking for the lookup on its own.".to_owned())
+            }
             (
                 Self::Rate {
                     numerator: n1,
@@ -998,10 +1004,10 @@ fn shift_date(date: Date, value: Decimal, unit: DimUnit, sign: i64) -> Result<Qu
         DimUnit::Day => raw.checked_mul(sign),
         DimUnit::Week => raw.checked_mul(7).and_then(|d| d.checked_mul(sign)),
         _ => {
-            return Err(format!(
-                "Cannot shift a calendar date by {}. Use days or weeks.",
-                unit.as_str()
-            ));
+            return Err(
+                "I couldn't combine a calendar date with that measurement. Try asking for the lookup on its own."
+                    .to_owned(),
+            );
         }
     }
     .ok_or_else(|| "Date shift overflowed.".to_owned())?;

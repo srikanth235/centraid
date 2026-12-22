@@ -73,10 +73,7 @@ pub(crate) fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Op
     if bad.is_empty() {
         None
     } else {
-        Some(format!(
-            "I couldn't verify the number {} from your message.",
-            bad[0]
-        ))
+        Some("I wasn't sure which item or amount you meant. Could you rephrase?".to_owned())
     }
 }
 

@@ -73,6 +73,21 @@ impl Said {
                 parts.extend(self.when(day));
                 ""
             }
+            "budget" => {
+                let Some((amount, month)) = amount(facts) else {
+                    return facts.to_owned();
+                };
+                parts.push(amount);
+                if let Some((year, num_str)) = month.trim().split_once('-')
+                    && let Ok(num) = num_str.parse::<usize>()
+                    && let Some(month_name) = words::said_month(num)
+                {
+                    parts.push(format!("{month_name} {year}"));
+                } else if !month.trim().is_empty() {
+                    parts.push(month.trim().to_owned());
+                }
+                ""
+            }
             "document" => match facts.trim() {
                 "application/pdf" => return "PDF".to_owned(),
                 "image/jpeg" => return "JPEG".to_owned(),
@@ -455,6 +470,11 @@ mod tests {
                 "transaction",
                 "-2400 minor units USD · 2026-12-08",
                 "-$24.00, Tue 8 Dec",
+            ),
+            (
+                "budget",
+                "1400000 minor units INR · 2026-12",
+                "₹14,000.00, Dec 2026",
             ),
             ("document", "application/pdf", "PDF"),
             ("photo", "image/jpeg", ""),

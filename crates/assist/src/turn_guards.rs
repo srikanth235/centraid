@@ -1,9 +1,11 @@
+use jiff::Zoned;
 use jiff::civil::Date;
 
-use crate::ast::Statement;
+use crate::ast::{BoolExpr, DoStep, DoValue, RefTarget, SelectStmt, Statement, TableSelect};
 use crate::manifest::CatalogManifest;
 use crate::math::Decimal;
 use crate::temporal::parse_month_name;
+use crate::turn_eval::{eval_temporal_zoned, temporal_start_str};
 
 pub(crate) fn strip_markdown_noise(text: &str) -> String {
     let cleaned = text
@@ -586,4 +588,238 @@ pub(crate) fn is_destructive_op(op: &str) -> bool {
         || op.ends_with(".cancel")
         || op.ends_with(".delete")
         || op.ends_with(".remove")
+}
+
+pub(crate) fn open_guide_is_grounded(guide_id: &str, user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    if guide_id.starts_with("locker.") {
+        if !names_a_secret(user_text) {
+            return false;
+        }
+        let mentions_locker = words.iter().any(|w| w == "locker");
+        let mentions_other_entity = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "note"
+                    | "notes"
+                    | "document"
+                    | "documents"
+                    | "doc"
+                    | "docs"
+                    | "reminder"
+                    | "reminders"
+                    | "task"
+                    | "tasks"
+            )
+        });
+        return mentions_locker || !mentions_other_entity;
+    }
+    match guide_id {
+        "vault.restore" => words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "restore"
+                    | "restoring"
+                    | "recover"
+                    | "recovery"
+                    | "backup"
+                    | "backups"
+                    | "deleted"
+                    | "trash"
+            )
+        }),
+        "backup.troubleshoot" => words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "backup" | "backups" | "sync" | "syncing" | "gateway" | "sealed" | "troubleshoot"
+            )
+        }),
+        "gateway.setup" => words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "gateway" | "pair" | "pairing" | "sync" | "syncing" | "server"
+            )
+        }),
+        "privacy.local_first" => words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "privacy" | "private" | "local" | "offline" | "sovereign" | "encrypted"
+            )
+        }),
+        "health.permissions" => words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "health"
+                    | "permission"
+                    | "permissions"
+                    | "apple"
+                    | "steps"
+                    | "sleep"
+                    | "workout"
+                    | "workouts"
+            )
+        }),
+        _ => true,
+    }
+}
+
+pub(crate) fn touch_log_is_future_schedule(steps: &[DoStep], user_text: &str, now: &Zoned) -> bool {
+    if !steps.iter().any(|s| s.op == "touch.log") {
+        return false;
+    }
+    let has_future_when = steps.iter().filter(|s| s.op == "touch.log").any(|s| {
+        s.args.iter().any(|(k, v)| {
+            if !matches!(k.as_str(), "starts" | "ends" | "when") {
+                return false;
+            }
+            let DoValue::At(raw) = v else {
+                return false;
+            };
+            let Ok(eval) = eval_temporal_zoned(raw, now) else {
+                return false;
+            };
+            let Some(day) = temporal_start_str(&eval)
+                .get(..10)
+                .and_then(|d| d.parse::<Date>().ok())
+            else {
+                return false;
+            };
+            day > now.date()
+        })
+    });
+    if has_future_when {
+        return true;
+    }
+    let spaced = normalize_spaced_words(user_text);
+    let has_schedule_verb = spaced.contains(" schedule ")
+        || spaced.contains(" book ")
+        || spaced.contains(" set up ")
+        || spaced.contains(" arrange ")
+        || spaced.contains(" plan to ")
+        || spaced.contains(" plan a ");
+    let has_past_touch_verb = spaced.contains(" log ")
+        || spaced.contains(" logged ")
+        || spaced.contains(" record ")
+        || spaced.contains(" recorded ")
+        || spaced.contains(" met ")
+        || spaced.contains(" called ")
+        || spaced.contains(" spoke ")
+        || spaced.contains(" texted ")
+        || spaced.contains(" had ");
+    has_schedule_verb && !has_past_touch_verb
+}
+
+fn collect_positive_filter_terms(stmt: &Statement, out: &mut Vec<String>) {
+    fn walk_bool(expr: &BoolExpr, out: &mut Vec<String>) {
+        match expr {
+            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
+                walk_bool(a, out);
+                walk_bool(b, out);
+            }
+            BoolExpr::About(term) | BoolExpr::Ref(RefTarget::Name(term)) => {
+                out.push(term.clone());
+            }
+            _ => {}
+        }
+    }
+    fn walk_table(table: &TableSelect, out: &mut Vec<String>) {
+        if let Some(filter) = &table.filter {
+            walk_bool(filter, out);
+        }
+    }
+    match stmt {
+        Statement::Select(SelectStmt::Table(table)) => walk_table(table, out),
+        Statement::Eval(prog) => {
+            for table in &prog.bindings {
+                walk_table(table, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn significant_exclusion_tokens(raw: &str) -> Vec<String> {
+    raw.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| {
+            !w.is_empty()
+                && !matches!(
+                    w.as_str(),
+                    "a" | "an" | "the" | "my" | "any" | "some" | "all"
+                )
+        })
+        .collect()
+}
+
+pub(crate) fn conflicting_exclusion_term(stmt: &Statement, user_text: &str) -> Option<String> {
+    let mut terms = Vec::new();
+    collect_positive_filter_terms(stmt, &mut terms);
+    if terms.is_empty() {
+        return None;
+    }
+
+    let cleaned = user_text
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201C}', '\u{201D}'], "\"")
+        .to_lowercase();
+    const CUES: &[&str] = &[
+        "apart from ",
+        "other than ",
+        "except for ",
+        "except ",
+        "excluding ",
+        "not counting ",
+        "not including ",
+        "besides ",
+        "without ",
+    ];
+    let mut excluded_phrases: Vec<Vec<String>> = Vec::new();
+    for cue in CUES {
+        let mut search_from = 0usize;
+        while let Some(rel) = cleaned[search_from..].find(cue) {
+            let start = search_from + rel;
+            let at_boundary = start == 0
+                || cleaned[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !c.is_alphanumeric());
+            if at_boundary {
+                let tail = &cleaned[start + cue.len()..];
+                let end = tail
+                    .find([',', '.', ';', '?', '!', '\n'])
+                    .unwrap_or(tail.len());
+                let mut phrase = &tail[..end];
+                for stop in [
+                    " and ", " or ", " in ", " on ", " for ", " from ", " during ", " with ",
+                    " this ", " last ", " next ", " that ", " to ",
+                ] {
+                    if let Some(pos) = phrase.find(stop) {
+                        phrase = &phrase[..pos];
+                    }
+                }
+                let toks = significant_exclusion_tokens(phrase);
+                if !toks.is_empty() {
+                    excluded_phrases.push(toks);
+                }
+            }
+            search_from = start + cue.len();
+        }
+    }
+    if excluded_phrases.is_empty() {
+        return None;
+    }
+
+    for raw_term in terms {
+        let term_toks = significant_exclusion_tokens(&raw_term);
+        if term_toks.is_empty() {
+            continue;
+        }
+        if excluded_phrases
+            .iter()
+            .any(|phrase_toks| term_toks.iter().all(|t| phrase_toks.contains(t)))
+        {
+            return Some(raw_term);
+        }
+    }
+    None
 }
