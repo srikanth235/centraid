@@ -1,15 +1,23 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Statement imported</title><script src="./support.js"></script></head><body>
-<x-dc><helmet>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Import statement: done</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
 <link rel="stylesheet" href="./tokens.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-<style>body{margin:0}button{font:inherit}</style></helmet>
-<div style="width:390px;height:844px;position:relative;overflow:hidden;background:var(--surface-page);color:var(--text-ink);font-family:Geist,system-ui,sans-serif;box-sizing:border-box;padding:56px 16px 160px">
-<h1 style="font-size:24px;margin:0 0 28px">Import statement</h1>
-<p style="font-size:16px;color:var(--text-meta)">Your rows are in.</p>
-<div style="background:var(--surface-card);border-radius:16px;padding:16px;margin-top:20px"><strong>Rainy day</strong><p style="color:var(--text-meta)">Oct 1 to Oct 15</p><p>In $2,400.00 · Out $178.79</p></div>
-<div style="font-size:13px;color:var(--text-meta);margin:20px 4px 8px">6 new rows</div>
-<div style="background:var(--surface-card);border-radius:16px;padding:16px"><p>WHOLE FOODS <span style="float:right">−$42.10</span></p><p>COFFEE CO <span style="float:right">−$4.50</span></p><p>PAYROLL <span style="float:right">$2,400.00</span></p><p>SHELL FUEL <span style="float:right">−$55.00</span></p><p>NETFLIX <span style="float:right">−$15.99</span></p><p>GROCER D <span style="float:right">−$61.20</span></p></div>
-<div style="position:absolute;bottom:0;left:0;right:0;background:var(--surface-page);padding:8px 16px 30px;display:flex;flex-direction:column;gap:8px"><button style="height:52px;border:0;border-radius:26px;background: var(--accent);color:var(--on-fill);font-size:17px;font-weight:600">Done</button><div role="status" style="background:var(--surface-card);border:1px solid var(--surface-border);border-radius:26px;padding:14px;font-size:16px">Imported 6 rows</div></div>
-</div></x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script></body></html>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button,input,select{font:inherit;color:inherit}</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+<div style="padding:56px 16px 0;height:44px;text-align:center;font-size:17px;font-weight:600;line-height:44px;">Import statement</div><p role="status" style="margin:220px 32px 0;text-align:center;font-size:20px;line-height:1.4;">6 rows added to HDFC Rainy day.</p><div style="position:absolute;left:0;right:0;bottom:0;padding:12px 16px 30px;background:var(--surface-page);display:flex;flex-direction:column;gap:4px;"><a href="Money.dc.html" style="height:50px;border-radius:25px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:17px;font-weight:600;">Done</a><button style="height:44px;border:0;background:none;color:var(--text-ink);font-size:16px;font-weight:600;">Undo import</button></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

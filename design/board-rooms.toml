@@ -169,9 +169,6 @@ reach = "launch"
 [LaunchScreen]
 reach = "manual: no screen: a design sheet, part or system surface"
 
-[BackupBehind]
-reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
-
 [TrashPhotosConfirm]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
@@ -213,9 +210,6 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 
 [TrashPhotosEmpty]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
-
-[BackupSettingsEnd]
-reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [PairDevice]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
@@ -550,23 +544,11 @@ reach = "manual: needs an item id, typed text or a staged state"
 [MoneyImport]
 reach = "manual: needs an item id, typed text or a staged state"
 
-[MoneyMatch]
-reach = "manual: needs an item id, typed text or a staged state"
-
-[MoneyMatchHands]
-reach = "manual: needs an item id, typed text or a staged state"
-
 [MoneyImportUnchanged]
-reach = "manual: needs an item id, typed text or a staged state"
-
-[MoneyMatchCandidates]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [MoneySearch]
 reach = "manual: needs typed text"
-
-[MoneyMatchConfirm]
-reach = "manual: needs an item id, typed text or a staged state"
 
 [MoneyImportDone]
 reach = "manual: needs an item id, typed text or a staged state"
@@ -704,9 +686,6 @@ reach = "manual: needs an item id or a staged state"
 
 [PhotosSearchWhyMatched]
 reach = "manual: needs an item id or a staged state"
-
-[BackupBacklog]
-reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [TaskEditor]
 reach = "manual: needs an item id, typed text or a staged state"
@@ -867,17 +846,11 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
-[SettingsDownload]
-reach = "manual: needs an item id, typed text or a staged state"
-
 [SearchWhyMatched]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [FilterSheet]
 reach = "manual: needs an item id, typed text or a staged state"
-
-[BackupRefusing]
-reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [EmptyReminders]
 room = "reminders"
@@ -1091,9 +1064,6 @@ reach = "launch"
 
 [PersonLinks]
 reach = "manual: needs an item id, typed text or a staged state"
-
-[BackupChecked]
-reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [CalendarReminders]
 room = "calendar/reminders"
@@ -1627,5 +1597,65 @@ reach = "manual: no screen: a design sheet, part or system surface"
 [CradlePalettes]
 reach = "manual: no screen: a design sheet, part or system surface"
 
-[Backup]
-reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+[BackupOptions]
+reach = "manual: the board is ahead of the app"
+
+[PairDeviceMismatch]
+reach = "manual: the board is ahead of the app"
+
+[PairSetupGuide]
+reach = "manual: the board is ahead of the app"
+
+[CourtyardSheetDone]
+reach = "manual: the board is ahead of the app"
+
+[MoneyNewTransactionDetails]
+reach = "manual: the board is ahead of the app"
+
+[MoneyNewTransactionNoAccount]
+reach = "manual: the board is ahead of the app"
+
+[MoneyCategoriesRules]
+reach = "manual: the board is ahead of the app"
+
+[MoneyPlans]
+reach = "manual: the board is ahead of the app"
+
+[MoneyImportExport]
+reach = "manual: the board is ahead of the app"
+
+[MoneyReview]
+reach = "manual: the board is ahead of the app"
+
+[MoneyTransactionMenu]
+reach = "manual: the board is ahead of the app"
+
+[TrashRowMenu]
+reach = "manual: the board is ahead of the app"
+
+[TrashPhotoOpen]
+reach = "manual: the board is ahead of the app"
+
+[CalendarQuickAdd]
+reach = "manual: the board is ahead of the app"
+
+[CalendarQuickAddChoose]
+reach = "manual: the board is ahead of the app"
+
+[EventEditorMore]
+reach = "manual: the board is ahead of the app"
+
+[TaskEditorMore]
+reach = "manual: the board is ahead of the app"
+
+[EventVersion]
+reach = "manual: the board is ahead of the app"
+
+[VaultSettingUp]
+reach = "manual: the board is ahead of the app"
+
+[VaultOpening]
+reach = "manual: the board is ahead of the app"
+
+[VaultSettingUpLong]
+reach = "manual: the board is ahead of the app"

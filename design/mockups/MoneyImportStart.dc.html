@@ -2,34 +2,26 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Choose a statement file</title>
+<title>Import statement: choose a file</title>
 <script src="./support.js"></script>
 </head>
 <body>
 <x-dc>
 <helmet>
 <link rel="stylesheet" href="./tokens.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-<style>body{margin:0}button{font:inherit;color:inherit}</style>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button,input,select{font:inherit;color:inherit}</style>
 </helmet>
-<div style="width:390px;height:844px;position:relative;overflow:hidden;background:var(--surface-page);color:var(--text-ink);font-family:Geist,system-ui,sans-serif;box-sizing:border-box;padding:56px 16px 120px">
-  <div style="margin-bottom:22px">
-    <button aria-label="Back to Money" style="height:44px;padding:0 16px;border-radius:22px;background:var(--glass-card);border:1px solid var(--surface-border);font-size:17px;color:var(--text-ink)">‹ Money</button>
-    <div style="margin-top:12px"><h1 style="font-size:34px;line-height:1.1;margin:4px 0 0;font-weight:600;letter-spacing:-.5px">Choose a statement file</h1></div>
-  </div>
-  <div style="background:var(--surface-card);border:1px solid var(--surface-border);border-radius:18px;padding:18px">
-    <div style="font-size:17px;font-weight:600">Import from a file</div>
-    <p style="margin:8px 0 16px;color:var(--text-meta);line-height:1.45">Choose a statement saved on this phone. CSV, OFX and QFX files are supported.</p>
-    <a href="MoneyImport.dc.html" style="min-height:52px;box-sizing:border-box;border-radius:26px;background: var(--accent);color:var(--on-fill);display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:16px;font-weight:600">Choose statement file</a>
-    <div style="margin-top:14px;padding-top:13px;border-top:1px solid var(--surface-line);font-size:13px;color:var(--text-meta);line-height:1.45">The file is read for this import preview. Nothing is saved to your transactions until you import.</div>
-  </div>
-  <div style="margin-top:14px;background:var(--surface-card);border-radius:16px;padding:14px">
-    <div style="font-size:14px;font-weight:600">What happens next</div>
-    <div style="margin-top:8px;color:var(--text-meta);font-size:14px;line-height:1.45">Review the rows and account before importing. If CSV dates are ambiguous, choose their order first.</div>
-  </div>
+<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+<div style="display:flex;align-items:center;justify-content:space-between;padding:56px 16px 12px;position:relative;">
+  <a href="Money.dc.html" aria-label="Cancel" style="width:44px;height:44px;border-radius:22px;background:var(--surface-card);border:1px solid var(--surface-border);box-sizing:border-box;display:flex;align-items:center;justify-content:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+  <span style="position:absolute;left:96px;right:96px;bottom:24px;text-align:center;font-size:17px;font-weight:600;white-space:nowrap;">Import statement</span>
+  <span style="width:44px"></span>
+</div><div style="margin:0 16px;background:var(--surface-card);border-radius:16px;padding:16px;"><p style="margin:0 0 16px;font-size:16px;line-height:1.45;">Choose a CSV, OFX or QFX statement saved on this phone. Nothing is saved until you import.</p><a href="MoneyImport.dc.html" style="height:50px;border-radius:25px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:17px;font-weight:600;">Choose statement file</a></div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
 </body>
 </html>

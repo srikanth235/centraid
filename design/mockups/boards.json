@@ -91,11 +91,14 @@
             {"name": "Welcome", "title": "1 · Welcome (onboarding)"},
             {"name": "HomeWidgets", "title": "2 · Home as widgets"},
             {"name": "BackupSettings", "title": "3 · Backup"},
+            {"name": "BackupOptions", "title": "3b · Backup options"},
             {"name": "Chat", "title": "4 · Chat"},
             {"name": "LaunchScreen", "title": "0 · Launch screen"},
-            {"name": "BackupBehind", "title": "4 · One backup device behind (#1188)"},
+            {"name": "VaultSettingUp", "title": "0b · Setting up a new vault"},
+            {"name": "VaultOpening", "title": "0c · Opening the vault, when it takes a moment"},
+            {"name": "VaultSettingUpLong", "title": "0d · Setting up, taking longer"},
             {"name": "TrashPhotosConfirm", "title": "Photos trash, delete a photo that is not backed up (#1209)"},
-            {"name": "BackupBehindFull", "title": "4 · A backup device is full (#1188)"},
+            {"name": "BackupBehindFull", "title": "4 · The backup device is full (#1188)"},
             {"name": "TrashPhotosConfirmMany", "title": "Photos trash, delete several photos, some not backed up (#1209)"}
           ]
         },
@@ -120,9 +123,10 @@
         {
           "title": "Backup: the rest of the page, pairing, backing up",
           "boards": [
-            {"name": "BackupSettingsEnd", "title": "1 · Backup, further down"},
             {"name": "PairDevice", "title": "2 · Pair with your backup device"},
             {"name": "PairDevicePaired", "title": "3 · Paired with your backup device"},
+            {"name": "PairDeviceMismatch", "title": "3b · Not paired, the safety numbers differ"},
+            {"name": "PairSetupGuide", "title": "2b · Set up your computer"},
             {"name": "BackupRunning", "title": "4 · Backing up"},
             {"name": "PairDeviceScan", "title": "2c · Pair by scanning a QR code instead"},
             {"name": "PairDeviceFailed", "title": "2d · Pair, and the code did not work"},
@@ -135,6 +139,8 @@
           "boards": [
             {"name": "Calendar", "title": "1 · Calendar (Day view)"},
             {"name": "CalendarMonth", "title": "1 · Calendar (Month view)"},
+            {"name": "CalendarQuickAdd", "title": "1 · Add an event by typing"},
+            {"name": "CalendarQuickAddChoose", "title": "1 · Add by typing, the date is not clear"},
             {"name": "Main", "title": "2 · Reminders home"},
             {"name": "CalendarSelection", "title": "2 · Calendar list selection"},
             {"name": "CalendarYear", "title": "1 · Calendar (Year view)"},
@@ -150,7 +156,8 @@
             {"name": "CalendarStyle", "title": "9 · New calendar"},
             {"name": "CalendarStyleEdit", "title": "10 · Edit calendar"},
             {"name": "CustomRepeat", "title": "11 · Custom repeat"},
-            {"name": "EventEditorRows", "title": "12 · Event editor, more rows"},
+            {"name": "EventEditorRows", "title": "12 · Event editor"},
+            {"name": "EventEditorMore", "title": "12 · Event editor, More details open"},
             {"name": "EventOccurrenceEdit", "title": "13 · Edit one event day"},
             {"name": "EventMention", "title": "12 · Event description, the @ sheet"},
             {"name": "EventCancelConfirm", "title": "14 · Confirm cancelling an event or series"},
@@ -230,12 +237,8 @@
             {"name": "MoneyRecurring", "title": "4 · Recurring"},
             {"name": "MoneyTarget", "title": "5 · Target"},
             {"name": "MoneyImport", "title": "6 · Import statement"},
-            {"name": "MoneyMatch", "title": "5 · Match lines"},
-            {"name": "MoneyMatchHands", "title": "5 · Hand entries with matches"},
             {"name": "MoneyImportUnchanged", "title": "Import statement · unchanged result"},
-            {"name": "MoneyMatchCandidates", "title": "5 · Possible matches"},
             {"name": "MoneySearch", "title": "7 · Money search, in place"},
-            {"name": "MoneyMatchConfirm", "title": "5 · Confirm a match"},
             {"name": "MoneyImportDone", "title": "Import statement · Done and status"},
             {"name": "MoneyCsvDateOrder", "title": "6 · Choose CSV date order"},
             {"name": "MoneyImportStart", "title": "6 · Choose a statement file"},
@@ -244,6 +247,8 @@
             {"name": "MoneyCategoryEdit", "title": "Money · Edit category"},
             {"name": "MoneyRuleEdit", "title": "Money · Edit rule"},
             {"name": "MoneyNewTransaction", "title": "Money · New transaction"},
+            {"name": "MoneyNewTransactionDetails", "title": "Money · New transaction, More details open"},
+            {"name": "MoneyNewTransactionNoAccount", "title": "Money · New transaction, no account yet"},
             {"name": "RestoreNewer", "title": "4 · Restore, a newer Centraid made the backup (#1188)"}
           ]
         },
@@ -275,14 +280,14 @@
             {"name": "PhotoViewer", "title": "2 · A photo"},
             {"name": "PhotoViewerInfo", "title": "2 · A photo, details open"},
             {"name": "PhotosSearch", "title": "7 · Search, found before"},
-            {"name": "PhotosSearchWhyMatched", "title": "8 · Search, why each photograph matched"},
-            {"name": "BackupBacklog", "title": "Backup, a backlog that waited too long (#1188)"}
+            {"name": "PhotosSearchWhyMatched", "title": "8 · Search, why each photograph matched"}
           ]
         },
         {
           "title": "Add and edit",
           "boards": [
-            {"name": "TaskEditor", "title": "1 · New task"},
+            {"name": "TaskEditor", "title": "1 · Edit reminder"},
+            {"name": "TaskEditorMore", "title": "1 · Edit reminder, More details open"},
             {"name": "PersonEditor", "title": "2 · Edit person"},
             {"name": "LockerEditor", "title": "3 · Edit item"},
             {"name": "PhotoEditor", "title": "5 · Crop and rotate"},
@@ -298,9 +303,9 @@
           "boards": [
             {"name": "BackupCheckFailed", "title": "Check my backup, the check did not finish (#1188)"},
             {"name": "ChatList", "title": "5 · Chats drawer"},
-            {"name": "NoteHistory", "title": "6 · Earlier versions of a note"},
-            {"name": "DocVersions", "title": "7 · Earlier versions of a document"},
-            {"name": "DocVersionsEmpty", "title": "7 · Earlier versions of a document, none yet"},
+            {"name": "NoteHistory", "title": "6 · History of a note"},
+            {"name": "DocVersions", "title": "7 · History of a document"},
+            {"name": "DocVersionsEmpty", "title": "7 · History of a document, none yet"},
             {"name": "NoteVersion", "title": "6 · A version of a note, changes marked"},
             {"name": "DocVersion", "title": "6 · A version of a document"},
             {"name": "NoteEditedLine", "title": "2 · A note, edited line and history"},
@@ -336,12 +341,11 @@
             {"name": "FilterMenu", "title": "2 · Filter and sort menu"},
             {"name": "MoreMenu", "title": "3 · More"},
             {"name": "Trash", "title": "4 · Locker trash"},
+            {"name": "TrashRowMenu", "title": "4 · Trash row, long press"},
             {"name": "LockScreen", "title": "5 · Locker locked"},
             {"name": "Settings", "title": "6 · Settings"},
-            {"name": "SettingsDownload", "title": "7 · Download settings"},
             {"name": "SearchWhyMatched", "title": "2 · Search, why each result matched"},
-            {"name": "FilterSheet", "title": "2 · Filter sheet"},
-            {"name": "BackupRefusing", "title": "Backup, a device is refusing the backup (#1188)"}
+            {"name": "FilterSheet", "title": "2 · Filter sheet"}
           ]
         },
         {
@@ -421,7 +425,6 @@
             {"name": "PeopleListsEmpty", "title": "8 · People lists, none yet"},
             {"name": "PersonTrashConfirm", "title": "8 · Move a person to trash, with catch-ups"},
             {"name": "PersonLinks", "title": "8 · Person links (Money, Photos, Docs, Locker)"},
-            {"name": "BackupChecked", "title": "4 · Check my backup, stated rate (#1191)"},
             {"name": "CalendarReminders", "title": "A day with reminders: tick, repeat, overdue"},
             {"name": "RestoreAsk", "title": "Restore, the newest backup found may not be the newest (#1191)"}
           ]
@@ -434,6 +437,7 @@
             {"name": "TrashReminders", "title": "3 · Reminders trash"},
             {"name": "TrashDocs", "title": "4 · Docs trash"},
             {"name": "TrashPhotos", "title": "5 · Photos trash"},
+            {"name": "TrashPhotoOpen", "title": "5 · A photo opened from trash"},
             {"name": "TrashCalendar", "title": "6 · Calendar trash"},
             {"name": "TrashHealth", "title": "7 · Health trash"},
             {"name": "TrashMoney", "title": "8 · Money trash"},
@@ -456,6 +460,10 @@
             {"name": "MoreCalendar", "title": "1 · Calendar More, with Trash"},
             {"name": "MoreHealth", "title": "2 · Health More, with Trash"},
             {"name": "MoreMoney", "title": "3 · Money More, with What Money may read and Trash"},
+            {"name": "MoneyCategoriesRules", "title": "3 · Categories and rules"},
+            {"name": "MoneyPlans", "title": "3 · Budgets and recurring"},
+            {"name": "MoneyImportExport", "title": "3 · Import and export"},
+            {"name": "MoneyReview", "title": "3 · To review"},
             {"name": "UndoNotes", "title": "4 · Notes, after a delete"},
             {"name": "UndoPeople", "title": "5 · People, after a delete"},
             {"name": "UndoHealth", "title": "6 · Health Workouts, after a delete"},
@@ -469,16 +477,18 @@
           ]
         },
         {
-          "title": "Change safely: earlier versions of every record",
+          "title": "Change safely: history of every record",
           "boards": [
             {"name": "MoneyTransactionDetail", "title": "1 · A transaction, with Move to trash"},
-            {"name": "VersionsPerson", "title": "2 · Earlier versions of a person"},
-            {"name": "VersionsEvent", "title": "3 · Earlier versions of an event"},
-            {"name": "VersionsTask", "title": "4 · Earlier versions of a task"},
-            {"name": "VersionsTransaction", "title": "5 · Earlier versions of a transaction"},
-            {"name": "VersionsPhoto", "title": "6 · Earlier versions of a photo"},
-            {"name": "VersionsWorkout", "title": "7 · Earlier versions of a workout"},
-            {"name": "VersionsLocker", "title": "8 · Earlier versions of a Locker item"},
+            {"name": "MoneyTransactionMenu", "title": "1 · A transaction, the ··· menu"},
+            {"name": "VersionsPerson", "title": "2 · History of a person"},
+            {"name": "VersionsEvent", "title": "3 · History of an event"},
+            {"name": "EventVersion", "title": "3 · An earlier version of an event"},
+            {"name": "VersionsTask", "title": "4 · History of a task"},
+            {"name": "VersionsTransaction", "title": "5 · History of a transaction"},
+            {"name": "VersionsPhoto", "title": "6 · History of a photo"},
+            {"name": "VersionsWorkout", "title": "7 · History of a workout"},
+            {"name": "VersionsLocker", "title": "8 · History of a Locker item"},
             {"name": "LockerVersionPreview", "title": "10 · Preview of an earlier Locker version"},
             {"name": "NoteMenu", "title": "2 · A note, its menu"},
             {"name": "NoteLinks", "title": "2 · A note, linked to"},
@@ -599,7 +609,8 @@
             {"name": "PhotosScrolling", "title": "Photos, scrolling shows the zoom switch"},
             {"name": "PhotoViewerChromeHidden", "title": "Photos viewer, chrome hidden"},
             {"name": "ConnectApps", "title": "1 · Connect your apps (onboarding)"},
-            {"name": "CourtyardSheet", "title": "2 · Your courtyard (from the Home mark)"}
+            {"name": "CourtyardSheet", "title": "2 · Finish setting up (from the Home mark)"},
+            {"name": "CourtyardSheetDone", "title": "2 · Your setup, all four done"}
           ]
         }
       ]
@@ -612,8 +623,7 @@
           "title": "Archive",
           "boards": [
             {"name": "QuartersIcon", "title": "Centraid icon · four quarters (replaced by Courtyard)"},
-            {"name": "CradlePalettes", "title": "Cradle palettes (replaced by the Wheel)"},
-            {"name": "Backup", "title": "Backup, first draft (settings did not match the app)"}
+            {"name": "CradlePalettes", "title": "Cradle palettes (replaced by the Wheel)"}
           ]
         }
       ]
