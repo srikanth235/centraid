@@ -65,6 +65,7 @@ pub(crate) fn run_cancellable(
         pkarr_relays,
         Some(owner),
     )
+    .inspect_err(log_unchecked)
 }
 
 pub(crate) fn run_over_damaged(
@@ -88,6 +89,49 @@ pub(crate) fn run_over_damaged(
         pkarr_relays,
         None,
     )
+    .inspect_err(log_unchecked)
+}
+
+fn log_unchecked(error: &CoreError) {
+    if let Some(reason) = unchecked_reason(error) {
+        tracing::warn!(%reason, "a restore failed a check");
+    }
+}
+
+fn unchecked_reason(error: &CoreError) -> Option<String> {
+    if error.code() != wire::ErrorCode::Internal {
+        return None;
+    }
+    let said = match error {
+        CoreError::Invariant { context } => context.clone(),
+        CoreError::Vault(vault) => format!("the vault: {}", variant_of(vault)),
+        other => variant_of(other),
+    };
+    let words: Vec<&str> = said
+        .split_whitespace()
+        .map(|word| {
+            if word.contains(['/', '\\']) {
+                "<path>"
+            } else if word
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .any(|run| run.len() >= 16)
+            {
+                "<id>"
+            } else {
+                word
+            }
+        })
+        .collect();
+    Some(words.join(" "))
+}
+
+fn variant_of(error: &impl std::fmt::Debug) -> String {
+    let shown = format!("{error:?}");
+    shown
+        .split([' ', '(', '{'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[doc(hidden)]
@@ -2079,5 +2123,141 @@ fn move_head_to_older(
         Err(error) => Err(CoreError::Unavailable {
             reason: format!("the backup device did not take the older backup as its head: {error}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod unchecked_tests {
+    use super::*;
+    use crate::{Core, CoreConfig, Handle};
+    use std::sync::Arc;
+
+    const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+
+    struct Holds(Handle);
+
+    impl crate::vaults::Vaults for Holds {
+        fn foreground_id(&self) -> Option<String> {
+            None
+        }
+        fn foreground_core(&self) -> Option<Handle> {
+            None
+        }
+        fn held(&self) -> Vec<crate::vaults::HeldVault> {
+            Vec::new()
+        }
+        fn core_of(&self, _: &str) -> Option<Handle> {
+            None
+        }
+        fn awake(&self) -> Vec<Handle> {
+            vec![self.0.clone()]
+        }
+        fn holdings(&self) -> wire::Holdings {
+            wire::Holdings::default()
+        }
+        fn bring_to_front(&self, _: &str) -> bool {
+            false
+        }
+        fn freeze(&self, _: &str, _: &str, _: u64) {}
+        fn close_all(&self) {}
+    }
+
+    fn ask(handle: &Handle, kind: wire::request::Kind) -> Result<wire::response::Kind> {
+        super::test_writer::with_writer_credentials(kind, |request| {
+            handle
+                .call(&wire::Request {
+                    kind: Some(request),
+                })
+                .map(|reply| reply.kind.expect("an answer"))
+        })
+    }
+
+    #[test]
+    fn a_vault_held_outside_its_directory_fails_the_check_and_says_which() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let gateway_dir = tempfile::tempdir().expect("a directory");
+        let gateway = runtime
+            .block_on(centraid_gateway::server::harness::spawn(gateway_dir.path()))
+            .expect("the gateway starts");
+        let seed = || {
+            centraid_identity::RecoveryPhrase::parse(WORDS)
+                .expect("words")
+                .seed()
+        };
+        let config = |path: PathBuf| {
+            CoreConfig::new(path)
+                .with_seed(seed(), 0)
+                .with_pkarr_relays(Vec::new())
+        };
+        let old_dir = tempfile::tempdir().expect("a directory");
+        let old = Core::open(config(old_dir.path().join("vault.db"))).expect("opens");
+        old.with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("founds");
+        ask(
+            &old,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                credentials: None,
+                payload: gateway.payload().to_json(),
+                short_code: String::new(),
+            }),
+        )
+        .expect("pairs");
+        ask(
+            &old,
+            wire::request::Kind::Drain(wire::DrainRequest {
+                wants_snapshot: true,
+                rule: wire::TransferRule::WifiOnly as i32,
+                ..wire::DrainRequest::default()
+            }),
+        )
+        .expect("drains");
+        old.close();
+
+        let phone = tempfile::tempdir().expect("a directory");
+        let placed = phone.path().join("placed");
+        std::fs::create_dir(&placed).expect("a directory");
+        let held = Core::open(config(placed.join("vault.db"))).expect("opens");
+        let mut front =
+            CoreConfig::new(phone.path().join("custody.db")).with_pkarr_relays(Vec::new());
+        front.create = false;
+        let front = Core::open(front).expect("the restore door opens");
+        front.attach_vaults(Arc::new(Holds(held)));
+        let refused = ask(
+            &front,
+            wire::request::Kind::Restore(wire::RestoreRequest {
+                phrase: WORDS.to_owned(),
+                payload: gateway.payload().to_json(),
+                confirm_unproven: true,
+                ..wire::RestoreRequest::default()
+            }),
+        )
+        .expect_err("the second copy is refused");
+
+        assert_eq!(refused.code(), wire::ErrorCode::Internal);
+        assert_eq!(
+            unchecked_reason(&refused).as_deref(),
+            Some("the vault this phone holds is not in its own directory")
+        );
+        front.close();
+        runtime.block_on(gateway.shutdown());
+    }
+
+    #[test]
+    fn the_logged_reason_holds_no_path_or_id() {
+        let error = CoreError::Invariant {
+            context: format!(
+                "keeping /var/mobile/Documents/centraid-vault-0123456789abcdef/vault.db: node {} is not held",
+                "ab".repeat(32)
+            ),
+        };
+        assert_eq!(
+            unchecked_reason(&error).as_deref(),
+            Some("keeping <path> node <id> is not held")
+        );
+        assert_eq!(unchecked_reason(&CoreError::Unpaired), None);
     }
 }
