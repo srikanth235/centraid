@@ -3880,9 +3880,6 @@ impl HandleState {
         version_token: &str,
     ) -> Result<()> {
         use serde_json::{Value, json};
-        if self.moved_here() {
-            return Ok(());
-        }
         let Some(candidate) = ledger
             .candidate_by_source_key(source_key)
             .map_err(crate::phone::plane_error)?
@@ -3911,6 +3908,9 @@ impl HandleState {
             if !parts.iter().any(|(role, _, _)| role == required) {
                 return Ok(());
             }
+        }
+        if crate::phone::moved_epoch(ledger)?.is_some() {
+            return Ok(());
         }
         if self
             .with_vault(|vault| Ok(vault.derivatives_of(&original.to_hex())?))?

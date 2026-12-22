@@ -650,6 +650,15 @@ internal class ShellEffects(
                     if (result.yielded) continue
                     if (result.ready && (need.content_hash.isEmpty() || result.contentHash == need.content_hash)) {
                         landed += 1
+                        if (LibraryRoll.previewsOwed(need.source_key, need.paired_role, result.derivativesHeld)) {
+                            effectAttempt {
+                                withContext(Dispatchers.IO) {
+                                    LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
+                                        ref = need.os_ref, for_hash = result.contentHash, tiers = listOf("thumb", "preview"),
+                                    ), ownerVaultId = stream.vault_id, version = need.version_token)
+                                }
+                            }
+                        }
                     } else {
                         libraryCursors.invalidate(LibraryCursors.key(stream.vault_id, need.source_key, need.os_ref,
                             need.version_token, need.paired_role, need.content_hash), allRoles = need.source_key.isNotEmpty())

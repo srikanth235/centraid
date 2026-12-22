@@ -677,6 +677,10 @@ enum PhoneLibrary {
         }
     }
 
+    static func previewsOwed(sourceKey: String, pairedRole: String, held: [String]) -> Bool {
+        !sourceKey.isEmpty && pairedRole == "original" && !["thumb", "preview"].allSatisfy(held.contains)
+    }
+
     /// RENDER the tiers the core lacks, drawn by Photos from the current edit, and stage each as
     /// a derivative of the original. A tier that fails costs nothing but itself.
     @discardableResult

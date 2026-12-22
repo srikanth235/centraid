@@ -929,7 +929,8 @@ impl crate::handle::HandleState {
                 .find(|store| store.key() == system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
-        if self.moved_here()
+        if verb != wire::FollowVerb::Status
+            && self.moved_here()
             && matches!(
                 verb,
                 wire::FollowVerb::Enrol

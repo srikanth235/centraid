@@ -20,6 +20,15 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34])
 class LibraryRollTest {
     @Test
+    fun onlyACameraOriginalWithAMissingPreviewIsDrawnWithItsStage() {
+        assertTrue(LibraryRoll.previewsOwed("origin:photo", "original", emptyList()))
+        assertTrue(LibraryRoll.previewsOwed("origin:photo", "original", listOf("thumb")))
+        assertFalse(LibraryRoll.previewsOwed("origin:photo", "original", listOf("thumb", "preview")))
+        assertFalse(LibraryRoll.previewsOwed("origin:photo", "motion", emptyList()))
+        assertFalse(LibraryRoll.previewsOwed("", "original", emptyList()))
+    }
+
+    @Test
     fun resumeProofReadsOnlyTheFirstAndBoundaryWindowsWithoutMovingTheStream() {
         val file = java.io.File.createTempFile("centraid-resume", ".bin")
         try {

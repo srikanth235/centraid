@@ -264,8 +264,21 @@ pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
     }
 }
 
+#[cfg(feature = "backup-test-support")]
+thread_local! {
+    static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "backup-test-support")]
+#[must_use]
+pub fn opens_on_this_thread() -> usize {
+    OPENS.with(std::cell::Cell::get)
+}
+
 impl DeviceState {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        #[cfg(feature = "backup-test-support")]
+        OPENS.with(|opens| opens.set(opens.get() + 1));
         Self::open_with_ladder(path, STATE_LADDER)
     }
 

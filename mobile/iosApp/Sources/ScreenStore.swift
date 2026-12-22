@@ -537,6 +537,15 @@ final class ScreenStore: ObservableObject {
                 if result.yielded { continue }
                 if case .ready = result.outcome, need.contentHash.isEmpty || result.contentHash == need.contentHash {
                     landed += 1
+                    if PhoneLibrary.previewsOwed(sourceKey: need.sourceKey, pairedRole: need.pairedRole, held: result.derivativesHeld) {
+                        let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
+                            $0.ref = need.osRef
+                            $0.forHash = result.contentHash
+                            $0.tiers = ["thumb", "preview"]
+                        }
+                        _ = await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID,
+                                                           version: need.versionToken)
+                    }
                 } else {
                     await libraryCursors.invalidate(LibraryCursors.key(owner: stream.vaultID, source: need.sourceKey,
                         ref: need.osRef, version: need.versionToken, role: need.pairedRole, expectedHash: need.contentHash),

@@ -17,6 +17,7 @@ mod backup_unknown_size;
 mod backup_v0;
 mod backup_volume;
 mod backup_work;
+mod camera_import;
 mod device;
 mod drafts;
 mod follow;

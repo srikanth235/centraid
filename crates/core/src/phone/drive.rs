@@ -1164,17 +1164,20 @@ fn candidate_needs(
             hex::encode(candidate.origin_id),
             candidate.external_id
         );
-        handle.finish_camera_candidate(state, &source_key, &candidate.version_token)?;
-        if state
-            .candidate_by_source_key(&source_key)
-            .map_err(plane_error)?
-            .is_some_and(|candidate| candidate.state != 0)
-        {
-            continue;
-        }
         let completed = state
             .discovery_parts(&source_key, &candidate.version_token)
             .map_err(plane_error)?;
+        // Only a candidate with bytes in can have been left unpublished by a stopped process.
+        if !completed.is_empty() {
+            handle.finish_camera_candidate(state, &source_key, &candidate.version_token)?;
+            if state
+                .candidate_by_source_key(&source_key)
+                .map_err(plane_error)?
+                .is_some_and(|candidate| candidate.state != 0)
+            {
+                continue;
+            }
+        }
         for role in roles.as_array().into_iter().flatten() {
             if needs.len() >= NEED_BYTES_MAX {
                 break;

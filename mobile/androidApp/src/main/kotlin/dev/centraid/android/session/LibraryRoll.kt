@@ -95,6 +95,9 @@ internal data class LibraryHashOutcome(
 )
 
 internal object LibraryRoll {
+    fun previewsOwed(sourceKey: String, pairedRole: String, held: List<String>): Boolean =
+        sourceKey.isNotEmpty() && pairedRole == "original" && !held.containsAll(listOf("thumb", "preview"))
+
     fun page(context: Context, ask: RollPage): RollPageResult = page(context, ask.cursor, ask.limit)
 
     internal data class VolumeSnapshot(val name: String, val version: String, val generation: Long)
