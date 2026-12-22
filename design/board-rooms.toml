@@ -1145,6 +1145,9 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 [RemindersInboxQuickAdd]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[BackupStorageRestore]
+reach = "manual: needs a phone whose secret store cannot be read, not a launch"
+
 [BackupVaultDamagedOpen]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
