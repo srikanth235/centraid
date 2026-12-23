@@ -2213,3 +2213,93 @@ fn a_calendar_event_the_vault_refuses_is_said_to_be_unread() {
     assert_eq!(status.count, 1);
     assert!(status.incomplete);
 }
+
+const PHONE_STORES: [&str; 5] = ["contacts", "calendar", "reminders", "health", "camera_roll"];
+
+fn store_answer(system: &str, cursor: &str) -> Value {
+    match system {
+        "contacts" => serde_json::from_str(&snapshot("First Name")).expect("the contact answer"),
+        "calendar" => calendar_answer(vec![calendar_event("dentist", "2026-11-28")], &[]),
+        "reminders" => json!({ "snapshots": [{
+            "origin": { "ref": "list:home", "label": "Home" },
+            "records": [{ "external_id": "milk",
+                "fields": { "title": "Buy milk", "status": "open", "done_at": null } }],
+            "complete": true
+        }] }),
+        "health" => {
+            let origin =
+                json!({ "system": "health", "ref": "store:apple-health", "cursor": cursor });
+            json!({
+                "workouts": { "origin": { "ref": "store:apple-health", "label": "Apple Health" },
+                    "records": [], "complete": false },
+                "totals": { "origin": origin,
+                    "days": [{ "day": "2026-11-25", "metric": "steps", "value": 8000 }] }
+            })
+        }
+        _ => json!({
+            "origin": { "ref": "camera-roll", "label": "Camera roll", "cursor": cursor },
+            "records": [{ "external_id": "photo-1", "version_token": "version-1", "fields": {
+                "media_type": "image/jpeg", "form": "image", "paired_roles": [
+                    { "role": "original", "os_ref": "photo-1", "media_type": "image/jpeg" }] } }],
+            "metadata_only": true, "complete": true
+        }),
+    }
+}
+
+fn vault_writes(handle: &Handle) -> i64 {
+    handle
+        .with_vault(|vault| Ok(vault.read(centraid_vault::clock::writes_and_written_at)?.0))
+        .expect("the write counter reads")
+}
+
+fn origin_marks(handle: &Handle, system: &str) -> (Option<String>, Option<String>) {
+    let origin = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::entity::FOLLOWED_STORES,
+            &centraid_domain::read::Args::new().text("system", system),
+        )
+        .expect("the origin reads")
+        .rows
+        .remove(0);
+    (origin.cursor, origin.read_at)
+}
+
+#[test]
+fn a_launch_that_finds_nothing_new_in_any_phone_store_is_no_edit_of_the_vault() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    {
+        let handle = open(&path);
+        for system in PHONE_STORES {
+            drain_events(&handle);
+            let ask = enrol_store(&handle, system);
+            let response = pass_store(&handle, system, &ask, store_answer(system, "first"));
+            assert!(!response.declined, "{system}: {}", response.sentence);
+        }
+        assert!(vault_writes(&handle) > 0);
+    }
+
+    let handle = open(&path);
+    let before = vault_writes(&handle);
+    for system in PHONE_STORES {
+        drain_events(&handle);
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: system.to_owned(),
+                ..Default::default()
+            },
+        );
+        let ask = next_store_read(&handle, system);
+        let response = pass_store(&handle, system, &ask, store_answer(system, "second"));
+        assert!(!response.declined, "{system}: {}", response.sentence);
+        assert_eq!(vault_writes(&handle), before, "{system} counted as an edit");
+    }
+    for system in ["health", "camera_roll"] {
+        let (cursor, read_at) = origin_marks(&handle, system);
+        assert_eq!(cursor.as_deref(), Some("second"), "{system}");
+        assert!(read_at.is_some(), "{system}");
+    }
+}
