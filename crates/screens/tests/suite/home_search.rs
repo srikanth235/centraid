@@ -97,6 +97,23 @@ fn the_best_match_is_said_once_and_see_all_only_where_there_is_more() {
 }
 
 #[test]
+fn the_best_match_says_what_it_is_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "home-search-album");
+    made(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Lisbon" }),
+    );
+    let text = plain(&searched(&handle, "home", "lisbon"));
+    let top = text
+        .lines()
+        .find(|line| line.contains("#search/top/"))
+        .expect("the best match");
+    assert_eq!(top.matches("Album").count(), 1, "{top}");
+}
+
+#[test]
 fn one_letter_lists_what_starts_with_it_and_calls_nothing_the_best() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "letter-search");
