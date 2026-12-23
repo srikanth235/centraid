@@ -30,6 +30,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
+import centraid.core.v1.RoomAutosavePhase
+import centraid.core.v1.RoomAutosave
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBack
@@ -157,6 +161,21 @@ class QaRegressionTest {
         rule.onNodeWithTag("editor-rendered").performClick()
         rule.onNodeWithTag("editor-body").performTextInput(" more")
         assertEquals("Pack more", edits.last())
+    }
+
+    @Test
+    fun aNoteThatWasNotSavedSaysSoOnce() {
+        val editor = RoomNoteEditor(
+            selector_id = "editor", title = "Trip", body = "Pack",
+            autosave = RoomAutosave(phase = RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED, label = "Not saved", refused = true),
+        )
+        val room = Room(
+            key = "note", kind = RoomKind.ROOM_KIND_EDITOR, header_ = RoomHeader(),
+            ready = RoomReady(blocks = listOf(RoomBlock(note_editor = editor))),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room, onTap = {}, onChange = {}) } }
+        rule.onAllNodesWithText("Not saved").assertCountEquals(1)
+        rule.onNodeWithTag("note-autosave-strip").assertDoesNotExist()
     }
 
     @Test

@@ -446,7 +446,8 @@ private fun RoomStandardLayout(
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {
                     val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only }
-                    val shown = writing?.let { header.copy(subtitle = it.autosave?.label.orEmpty()) }
+                    val save = writing?.autosave
+                    val shown = writing?.let { header.copy(subtitle = save?.takeIf { it.reload_label.isEmpty() }?.label.orEmpty()) }
                         ?: header
                     RoomHeaderSlot(
                         kind = room.kind,
@@ -459,6 +460,7 @@ private fun RoomStandardLayout(
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
                         writing = writing != null,
+                        notSaved = save?.notSaved() == true,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && room.selection?.on != true }.orEmpty(),
                     )
@@ -965,6 +967,7 @@ internal fun RoomHeaderSlot(
     appMark: String = "",
     compactTitle: Boolean = false,
     writing: Boolean = false,
+    notSaved: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
         kind == RoomKind.ROOM_KIND_EDITOR ||
@@ -1077,7 +1080,7 @@ internal fun RoomHeaderSlot(
                     KitText(
                         line,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
-                        if (overPhotos) Color.White else if (pageLine) Surface.body else Surface.meta,
+                        if (overPhotos) Color.White else if (notSaved) StateColor.Red.text else if (pageLine) Surface.body else Surface.meta,
                         maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else 2,
                         onTextLayout = { lineWraps = it.lineCount > 1 },
                     )

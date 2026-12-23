@@ -945,16 +945,16 @@ private fun RoomRepeatView(
     }
 }
 
+internal fun RoomAutosave.notSaved(): Boolean = refused ||
+    phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
+    phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
+
 @Composable
 private fun RoomAutosaveBar(
     autosave: RoomAutosave,
     onTap: (String) -> Unit,
 ) {
-    val color = when {
-        autosave.refused || autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
-            autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT -> StateColor.Red.text
-        else -> Surface.meta
-    }
+    val color = if (autosave.notSaved()) StateColor.Red.text else Surface.meta
     if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),

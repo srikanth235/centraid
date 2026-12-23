@@ -110,7 +110,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.rememberTextMeasurer
 import centraid.core.v1.RoomAutosave
-import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
@@ -592,12 +591,8 @@ private fun NoteAutosaveStrip(
     onTap: (String) -> Unit,
 ) {
     if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
-    val isAlert = autosave.refused ||
-        autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
-        autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
-
-    // The header already says a plain save; the strip is for a refusal or a reload.
-    if (LocalCanvasFills.current && !isAlert && autosave.reload_label.isEmpty()) return
+    // The page's header says how the save went; the strip is for a reload.
+    if (LocalCanvasFills.current && autosave.reload_label.isEmpty()) return
 
     Row(
         Modifier
@@ -611,7 +606,7 @@ private fun NoteAutosaveStrip(
             KitText(
                 text = autosave.label,
                 rung = KitType.Meta,
-                color = if (isAlert) StateColor.Red.text else Surface.meta,
+                color = if (autosave.notSaved()) StateColor.Red.text else Surface.meta,
                 modifier = Modifier.weight(1f),
             )
         } else {
