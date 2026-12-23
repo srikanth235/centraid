@@ -439,7 +439,7 @@ private fun RoomStandardLayout(
                 if (headerSave != null) {
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {
-                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only && !it.body_only }
+                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only }
                     val shown = writing?.let { header.copy(subtitle = it.autosave?.label.orEmpty()) }
                         ?: header
                     RoomHeaderSlot(
@@ -964,6 +964,7 @@ internal fun RoomHeaderSlot(
         kind == RoomKind.ROOM_KIND_EDITOR ||
         (kind == RoomKind.ROOM_KIND_SYSTEM_PLACE && header.back != null)
     val editor = kind == RoomKind.ROOM_KIND_EDITOR
+    val closes = editor && !writing
     val small = header.small && kind == RoomKind.ROOM_KIND_PUSHED_PAGE
     // A pushed page's title shares the back key's row (behaviour.md); a hero leads with the title itself.
     val titleBeside = !compactTitle && inline && !editor && header.back != null &&
@@ -971,9 +972,9 @@ internal fun RoomHeaderSlot(
     val overPhotos = LocalHeaderGround.current == HeaderGround.Photos
     val inLibrary = LocalHeaderGround.current != HeaderGround.Page
     val titleRung = when {
-        writing -> KitType.SheetTitle
-        editor || compactTitle || small -> KitType.Section
-        inline || kind == RoomKind.ROOM_KIND_APP_PLACE -> KitType.AppTitle
+        editor -> KitType.SheetTitle
+        compactTitle || small -> KitType.Section
+        inline || kind == RoomKind.ROOM_KIND_APP_PLACE || kind == RoomKind.ROOM_KIND_HOME -> KitType.AppTitle
         else -> KitType.Title
     }
     val pageLine = titleRung == KitType.AppTitle && !inLibrary
@@ -981,34 +982,28 @@ internal fun RoomHeaderSlot(
     var lineWraps by remember(header.subtitle, header.crumbs_caption) { mutableStateOf(false) }
     val titleLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else TITLE_MAX_LINES
     // AT THE LARGEST TEXT a worded key stands under the title's lines, so the title keeps its width.
-    val wordsBelow = kind == RoomKind.ROOM_KIND_APP_PLACE && rememberLargestText()
+    val largest = rememberLargestText()
+    val standsBelow: (RoomKey) -> Boolean = {
+        largest && kind == RoomKind.ROOM_KIND_APP_PLACE &&
+            (it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || it.role == RoomKeyRole.ROOM_KEY_ROLE_VERB)
+    }
     Row(
         modifier
             .fillMaxWidth()
             .readableColumn()
             .padding(
-                start = if (inline && header.back != null) 4.dp else KitGeometry.GUTTER,
+                start = if (inline && header.back != null && !closes) 4.dp else KitGeometry.GUTTER,
                 end = KitGeometry.GUTTER,
             )
-            .heightIn(
-                min = if (header.subtitle.isEmpty() && header.lead == null && !titleBeside && header.lockup == null) HEADER_ROW_COMPACT else KitGeometry.HEADER_ROW_MIN,
-            )
+            .heightIn(min = KitGeometry.HEADER_ROW_MIN)
             .testTag("room-header"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         header.back?.let { back ->
-            if (editor && !writing) {
+            if (closes) {
                 IconKey(
                     iconKey = "X",
-                    label = KitWords.backTo(back.label),
-                    testTag = back.selector_id.ifEmpty { "room-back" },
-                    bordered = false,
-                    onPress = { onTap(back.selector_id) },
-                )
-            } else if (writing || small) {
-                IconKey(
-                    iconKey = "ChevronLeft",
                     label = KitWords.backTo(back.label),
                     testTag = back.selector_id.ifEmpty { "room-back" },
                     onPress = { onTap(back.selector_id) },
@@ -1092,9 +1087,7 @@ internal fun RoomHeaderSlot(
                     }
                 }
             }
-            if (wordsBelow) {
-                header.keys.filter { it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD }.forEach { RoomKeyButton(it, onTap) }
-            }
+            header.keys.filter(standsBelow).forEach { RoomKeyButton(it, onTap) }
         }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1104,14 +1097,13 @@ internal fun RoomHeaderSlot(
             header.filter?.let { filter ->
                 RoomFilterSlot(filter, onTap)
             }
-            header.keys.filterNot { wordsBelow && it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD }.forEach { key ->
+            header.keys.filterNot(standsBelow).forEach { key ->
                 RoomKeyButton(key, onTap)
             }
         }
     }
 }
 
-private val HEADER_ROW_COMPACT = 64.dp
 
 private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "people", "photos", "reminders", "locker")
 

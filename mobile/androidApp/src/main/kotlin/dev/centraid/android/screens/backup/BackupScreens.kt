@@ -84,6 +84,7 @@ import dev.centraid.android.kit.ReadStateView
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitSpinner
+import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -173,17 +174,15 @@ private fun BackupPage(
             .imePadding()
             .verticalScroll(rememberScrollState())
             .readableColumn()
-            .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 16.dp)
+            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(top = if (model.back_label.isEmpty()) 0.dp else 16.dp, bottom = 16.dp)
             .testTag("backup-screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (model.back_label.isEmpty()) {
-            Text(
-                model.title,
-                style = centraidType("title"),
-                color = Surface.ink,
-                modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
-            )
+            Box(Modifier.heightIn(min = KitGeometry.HEADER_ROW_MIN), contentAlignment = Alignment.CenterStart) {
+                KitText(model.title, KitType.AppTitle, Surface.ink, Modifier.testTag("backup-title").semantics { heading() })
+            }
         }
         // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
         val covered = LocalUnderSheet.current
