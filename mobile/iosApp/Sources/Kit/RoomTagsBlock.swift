@@ -255,6 +255,7 @@ private struct RoomInlineTagField: View {
             text: text,
             onEdit: { nextSeq, value in callbacks.change(field.selectorID, nextSeq, .text(value)) },
             bare: true,
+            drawsSuggestions: false,
             onTap: callbacks.tap,
             onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
         )

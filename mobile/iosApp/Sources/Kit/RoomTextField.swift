@@ -74,7 +74,21 @@ private struct RoomTypingKey: EnvironmentKey {
     static var defaultValue: RoomTyping? { nil }
 }
 
+/// Scrolls the page as little as it takes to show the view with this id.
+struct RoomReveal: Sendable {
+    let show: @MainActor @Sendable (String) -> Void
+}
+
+private struct RoomRevealKey: EnvironmentKey {
+    static var defaultValue: RoomReveal? { nil }
+}
+
 extension EnvironmentValues {
+    var roomReveal: RoomReveal? {
+        get { self[RoomRevealKey.self] }
+        set { self[RoomRevealKey.self] = newValue }
+    }
+
     var roomTyping: RoomTyping? {
         get { self[RoomTypingKey.self] }
         set { self[RoomTypingKey.self] = newValue }
@@ -97,6 +111,7 @@ struct RoomTextField: View {
     var prominent = false
     var bare = false
     var quiet = false
+    var drawsSuggestions = true
     let onTap: (String) -> Void
     let onSend: (UInt64) -> Void
 
@@ -110,6 +125,7 @@ struct RoomTextField: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.roomTyping) private var typing
+    @Environment(\.roomReveal) private var reveal
 
     private var wrapsLine: Bool {
         guard dynamicTypeSize >= Theme.reflowSize else { return false }
@@ -169,6 +185,7 @@ struct RoomTextField: View {
                     KitCheckBox(state: .off, label: "", round: true, tint: accent.fill, action: {})
                         .allowsHitTesting(false)
                         .padding(.vertical, -10)
+                        .padding(.horizontal, KitCheckBox.columnInset)
                         .accessibilityHidden(true)
                 }
             }
@@ -227,8 +244,10 @@ struct RoomTextField: View {
             }
             }
             .padding(.top, infoSelectorID.isEmpty ? 0 : 10)
-            if !bare, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+            if drawsSuggestions, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
                 KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                    .id("\(selectorID)-suggest")
+                    .onAppear { reveal?.show("\(selectorID)-suggest") }
             }
             if !error.isEmpty {
                 Text(error)
@@ -238,7 +257,7 @@ struct RoomTextField: View {
                 Text(note)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .padding(.leading, infoSelectorID.isEmpty ? 0 : 44 + 12)
+                    .padding(.leading, infoSelectorID.isEmpty ? 0 : 32 + 12)
                     .accessibilityIdentifier("\(selectorID)-note")
             }
         }

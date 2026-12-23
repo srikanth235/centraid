@@ -12,6 +12,12 @@ final class CanvasTests: XCTestCase {
         XCTAssertLessThan(KitType.cell.size, KitType.meta.size)
     }
 
+    func testAWeekTitleIsCutBetweenWords() {
+        XCTAssertEqual(CalendarGridMath.titleCuts("Coffee with  Leo"), ["Coffee with Leo", "Coffee with", "Coffee"])
+        XCTAssertEqual(CalendarGridMath.titleCuts("Dentist"), ["Dentist"])
+        XCTAssertEqual(CalendarGridMath.titleCuts(""), [])
+    }
+
     // MARK: - ChartCanvasView
 
     func testUnsetRoomMomentDoesNotParseAsToday() {

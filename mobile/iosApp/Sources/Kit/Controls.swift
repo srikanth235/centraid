@@ -318,6 +318,9 @@ enum KitCheckState {
 /// `round` draws a circle instead: a task's mark, where the box is a choice's
 /// or a subtask's. Disabled is `textDisabled` on the outline and the mark.
 struct KitCheckBox: View {
+    /// Draws the box in a tile's 32 pt column, so checks, tiles and dots share one left edge.
+    static let columnInset: CGFloat = (32 - CentraidGeometry.targetMinCoarse) / 2
+
     let state: KitCheckState
     let label: String
     var identifier: String = ""
@@ -732,6 +735,7 @@ struct WrapLayout: Layout {
 /// THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys):
 /// one floating capsule of 44 pt icon keys just above the keyboard, or above the home indicator
 /// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard.
+/// Its margins leave eight 44 pt keys room on the narrowest phone, 375 pt.
 struct KitKeyboardToolbar<Key: View>: View {
     let actions: [Centraid_Core_V1_RoomAction]
     var hideIdentifier = "keyboard-hide"
@@ -764,12 +768,12 @@ struct KitKeyboardToolbar<Key: View>: View {
                 hide
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 3)
         .padding(.vertical, 2)
         .background(Surface.card, in: Capsule())
         .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
         .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
     }
 }
