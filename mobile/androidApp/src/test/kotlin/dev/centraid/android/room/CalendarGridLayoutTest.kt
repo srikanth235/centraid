@@ -74,6 +74,17 @@ class CalendarGridLayoutTest {
     }
 
     @Test
+    fun weekendLettersFollowTheDaysWhateverDayTheWeekStartsOn() {
+        val days = (1..30).map { day ->
+            val date = java.time.LocalDate.of(2026, 11, day)
+            RoomCalendarDay(day = date.toString(), in_scope = true, weekend = date.dayOfWeek.value >= 6)
+        }
+
+        assertEquals(setOf(5, 6), weekendColumns(calendarWeeks(days, firstWeekday = 1)))
+        assertEquals(setOf(0, 6), weekendColumns(calendarWeeks(days, firstWeekday = 7)))
+    }
+
+    @Test
     fun hourMarksReadLikeApplesCalendar() {
         val twelve = calendarHourMarks(twentyFourHour = false, am = "AM", pm = "PM", noon = "Noon")
         assertEquals(CalendarHourMark("12", "AM"), twelve[0])
