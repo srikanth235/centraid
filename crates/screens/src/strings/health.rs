@@ -146,10 +146,6 @@ catalog! {
     plain workout_details = ("Details", "Details");
     plain workout_menu_star = ("Star", "Star");
     plain workout_menu_unstar = ("Unstar", "Unstar");
-    plain workout_name_morning = ("Morning {kind}", "Morning {kind}");
-    plain workout_name_afternoon = ("Afternoon {kind}", "Afternoon {kind}");
-    plain workout_name_evening = ("Evening {kind}", "Evening {kind}");
-    plain workout_name_night = ("Night {kind}", "Night {kind}");
     plain workout_span = ("{day}, {from} to {to}", "{day}, {from} to {to}");
     plain workout_time_label = ("Time", "Time");
     plain workout_pace_label = ("Average pace", "Average pace");

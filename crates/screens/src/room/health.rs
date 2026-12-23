@@ -2444,13 +2444,7 @@ fn workout_name(door: &dyn Door, title: &str, kind: &str, starts: &str) -> Strin
     }
     let local = door.wall_time(starts).unwrap_or_else(|| starts.to_owned());
     let hour: u32 = local.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(12);
-    let template = match hour {
-        5..=11 => words::workout_name_morning(EN),
-        12..=16 => words::workout_name_afternoon(EN),
-        17..=21 => words::workout_name_evening(EN),
-        _ => words::workout_name_night(EN),
-    };
-    fill(&template, &[("kind", &kind.to_lowercase())])
+    centraid_ontology::strings::search::workout_name(kind, hour)
 }
 
 pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {

@@ -259,6 +259,25 @@ pub fn untitled_label(connection: &Connection, id: &str, kind: Kind) -> Result<O
     Ok(untitled_photo(connection, id)?.map(|day| day.label()))
 }
 
+/// The name the phone shows for a workout whose title is only its kind.
+pub(super) fn workout_name(
+    connection: &Connection,
+    id: &str,
+    title: &str,
+) -> Result<Option<String>> {
+    let bytes = crate::id::parse_id_bytes(id)?;
+    let found: Option<(String, u32)> = connection
+        .prepare_cached(
+            "SELECT k.title, CAST(strftime('%H',w.starts/1000+coalesce(w.offset_min,0)*60,'unixepoch') AS INTEGER)
+             FROM activity w JOIN entity k ON k.id=w.type_id WHERE w.id=?1",
+        )?
+        .query_row([bytes], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(found
+        .filter(|(kind, _)| title.trim().is_empty() || title.eq_ignore_ascii_case(kind))
+        .map(|(kind, hour)| centraid_ontology::strings::search::workout_name(&kind, hour)))
+}
+
 pub(super) fn date_words(date: &str) -> String {
     day_of(date).map_or_else(String::new, |(year, month, day)| {
         let month = MONTHS[month as usize - 1];

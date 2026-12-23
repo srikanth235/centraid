@@ -262,3 +262,39 @@ fn a_search_from_any_tab_of_an_app_finds_the_same_things_and_a_miss_says_so() {
         assert!(missed.contains("Nothing matches"), "{key}: {missed}");
     }
 }
+
+#[test]
+fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "workout-search");
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "run", "starts": "2026-11-25T23:10:00.000Z", "offset_min": 840 }),
+        "unnamed",
+    );
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
+        "named",
+    );
+    for (term, name, other) in [
+        ("after", "Afternoon run", "Race day"),
+        ("run", "Afternoon run", "Race day"),
+        ("26 Nov", "Afternoon run", "Race day"),
+        ("race", "Race day", "Afternoon run"),
+    ] {
+        let found = searched(&handle, "health/workouts", term);
+        let found = found.replace(['⟦', '⟧'], "");
+        let row = found
+            .lines()
+            .find(|line| line.contains("row #search/hit"))
+            .unwrap_or_else(|| panic!("{term}: {found}"));
+        assert!(
+            row.contains("26 Nov") == (name == "Afternoon run"),
+            "{term}: {row}"
+        );
+        assert!(!found.contains(other), "{term}: {found}");
+    }
+}
