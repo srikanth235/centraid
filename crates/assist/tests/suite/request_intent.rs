@@ -530,6 +530,74 @@ fn asking_for_your_own_item_searches_before_chatting() {
     assert_eq!(out.text, "I cannot access your data.");
 }
 
+/// Repeats the search of the question before it, until it is asked without it.
+#[derive(Default)]
+struct Repeats {
+    asked: Mutex<Vec<String>>,
+}
+
+impl Model for Repeats {
+    fn has_vision(&self) -> bool {
+        false
+    }
+
+    fn has_adapter(&self) -> bool {
+        true
+    }
+
+    fn generate(
+        &self,
+        req: &GenerateRequest,
+        _on_token: &mut dyn FnMut(&str),
+    ) -> Result<GenerateOutput, ModelError> {
+        let old = select_where("*", "vault", "about('spare keys')");
+        let text = if req.dynamic_prompt.contains("about('spare keys')") {
+            old
+        } else {
+            select_where("*", "vault", "about('parking')")
+        };
+        self.asked.lock().unwrap().push(text.clone());
+        Ok(GenerateOutput {
+            text,
+            tokens_generated: 4,
+            decision_prob: Some(1.0),
+        })
+    }
+}
+
+#[test]
+fn a_new_question_is_never_answered_with_the_search_before_it() {
+    let vault = Vault::with(vec![inside("note", "n1", "Lease", "parking is bay 4")]);
+    let ask = |said: &str| {
+        let model = Repeats::default();
+        let mut state = SessionState {
+            prev_stmt: Some(select_where("*", "vault", "about('spare keys')")),
+            ..SessionState::default()
+        };
+        let outcome = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &vault,
+                &mut state,
+                said,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        let TurnOutcome::Answered { text, .. } = outcome else {
+            panic!("expected an answer");
+        };
+        (text, model.asked.into_inner().unwrap().len())
+    };
+    let (text, asked) = ask("what does my lease say about parking");
+    assert!(text.contains("parking is bay 4"), "{text}");
+    assert_eq!(asked, 2);
+    assert_eq!(ask("only the notes about that").1, 1);
+}
+
 #[test]
 fn a_match_inside_an_item_is_quoted_and_never_written_to() {
     let body = inside("note", "n-house", "House", "spare keys are with Noor");

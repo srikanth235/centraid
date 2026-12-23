@@ -1938,6 +1938,98 @@ pub(crate) fn asks_what_is_held(user_text: &str) -> bool {
     }) && !words.iter().any(|w| MOVES_MONEY.contains(w))
 }
 
+/// "and in the wallet?" after a question about what an account holds.
+pub(crate) fn asks_what_is_held_too(user_text: &str, last_asked: Option<&str>) -> bool {
+    let spaced = normalize_spaced_words(user_text);
+    [" and ", " what about ", " how about "]
+        .iter()
+        .any(|opening| spaced.starts_with(opening))
+        && !spaced.split_whitespace().any(|w| MOVES_MONEY.contains(&w))
+        && last_asked.is_some_and(asks_what_is_held)
+}
+
+fn searched_names(stmt: &Statement) -> Vec<&str> {
+    fn walk<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a str>) {
+        match expr {
+            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
+                walk(a, out);
+                walk(b, out);
+            }
+            BoolExpr::About(name)
+            | BoolExpr::Ref(RefTarget::Name(name))
+            | BoolExpr::Cmp {
+                value: PredValue::Str(name) | PredValue::Ref(RefTarget::Name(name)),
+                ..
+            } => out.push(name),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Statement::Select(SelectStmt::Table(sel)) = stmt
+        && let Some(filter) = &sel.filter
+    {
+        walk(filter, &mut out);
+    }
+    out
+}
+
+fn is_said(name: &str, user_text: &str) -> bool {
+    let stem = |w: &str| w.strip_suffix('s').unwrap_or(w).to_owned();
+    let said: Vec<String> = normalized_words(user_text)
+        .iter()
+        .map(|w| stem(w))
+        .collect();
+    normalized_words(name)
+        .iter()
+        .any(|w| w.len() > 2 && !is_filler(w) && said.contains(&stem(w)))
+}
+
+fn stands_alone(user_text: &str) -> bool {
+    let spaced = normalize_spaced_words(user_text);
+    let points_back = [
+        " and ",
+        " or ",
+        " what about ",
+        " how about ",
+        " only ",
+        " just ",
+    ]
+    .iter()
+    .any(|opening| spaced.starts_with(opening))
+        || says(
+            &spaced,
+            &[
+                "it", "its", "that", "this", "those", "these", "them", "they", "their", "one",
+                "ones", "there", "same", "he", "she", "him", "her", "his", "else", "also",
+                "instead", "again",
+            ],
+        );
+    !points_back && !content_words(user_text).is_empty()
+}
+
+/// A complete new question answered with the search of the question before it.
+pub(crate) fn repeats_the_last_search(
+    stmt: &Statement,
+    prev_stmt: Option<&str>,
+    user_text: &str,
+) -> bool {
+    let names = searched_names(stmt);
+    let Some(prev) = prev_stmt.map(str::to_lowercase) else {
+        return false;
+    };
+    !names.is_empty()
+        && names.iter().all(|name| {
+            prev.contains(&format!("'{}'", name.to_lowercase())) && !is_said(name, user_text)
+        })
+        && stands_alone(user_text)
+}
+
+pub(crate) fn searches_what_was_said(stmt: &Statement, user_text: &str) -> bool {
+    searched_names(stmt)
+        .iter()
+        .any(|name| is_said(name, user_text))
+}
+
 /// Verbs that ask what an account saw pass through it, not what it holds.
 const MOVES_MONEY: [&str; 18] = [
     "spend",
@@ -2617,6 +2709,38 @@ mod tests {
         assert!(placed("tomorrow", "anything on tomorrow after 4").contains("tomorrow 16:00"));
         assert!(placed("tomorrow", "from today at 4 to tomorrow").contains("today 16:00"));
         assert!(placed("this week", "this week after 4").contains("today 16:00"));
+    }
+
+    #[test]
+    fn a_new_question_is_not_the_one_before_it() {
+        let vault = |search: &str| {
+            centraid_domain::chat_dialect::select_where("*", "vault", &format!("about('{search}')"))
+        };
+        let repeats = |search: &str, said: &str| {
+            let stmt = parse_statement(&vault(search)).unwrap();
+            repeats_the_last_search(&stmt, Some(&vault("Spare keys")), said)
+        };
+        assert!(repeats(
+            "spare keys",
+            "what does my lease say about parking"
+        ));
+        for said in [
+            "where did i put the spare key",
+            "when did i write that",
+            "and the parking?",
+            "only the notes",
+            "show me",
+        ] {
+            assert!(!repeats("spare keys", said), "{said}");
+        }
+        assert!(!repeats("parking", "what does my lease say about parking"));
+        let last = Some("how much is in my HDFC account");
+        assert!(asks_what_is_held_too("and in the wallet", last));
+        assert!(!asks_what_is_held_too("and spent in the wallet", last));
+        assert!(!asks_what_is_held_too(
+            "and in the wallet",
+            Some("what did I spend")
+        ));
     }
 
     #[test]

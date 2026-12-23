@@ -54,6 +54,7 @@ The runtime corrects the model's statement against what was said, before anythin
 - **Free time.** An event marked free, a cancelled one, or a single all-day one does not make the member busy; the answer names it. An event with no end keeps its hour.
 - **Times are read in digits.** A time or length said in words ("half past seven", "half an hour") is given to the model and the guards as digits, except in a note's own words or quoted text. The stored message keeps the member's words. "Before" and "after" a time keep the rest of that day, and a workout's length keeps the unit that was said.
 - **Balances.** "How much is in" a named account answers from the account, not from its transactions.
+- **A new question is not the old one.** When a complete question comes back with only the previous search's words, the model is asked once more without that search, and the new reading is used if it names something the member said.
 - **One card waits.** Any new answer dismisses the card before it, live and in the saved chat, and a late tap on the old card changes nothing.
 - **First line.** It names what was read in plain words, without the kind, quotes or ISO dates, and is left out when nothing remains.
 

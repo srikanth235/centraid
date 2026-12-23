@@ -48,9 +48,10 @@ use crate::turn_guards::{
 };
 use crate::turn_intent::{
     Normalised, Ordinal, asks_for_a_change, asks_for_own_item, asks_to_delete, asks_to_restore,
-    asks_what_is_held, asks_when, asks_who_this_is, capitalised, content_words, correct_reading,
-    deletes_the_pointed_one, invents_a_date, is_done_report, normalise_do, ordinal_reference,
-    pointed_ordinal, said_phrase, says_the_same, time_in_digits, whose_birthday,
+    asks_what_is_held, asks_what_is_held_too, asks_when, asks_who_this_is, capitalised,
+    content_words, correct_reading, deletes_the_pointed_one, invents_a_date, is_done_report,
+    normalise_do, ordinal_reference, pointed_ordinal, repeats_the_last_search, said_phrase,
+    says_the_same, searches_what_was_said, time_in_digits, whose_birthday,
 };
 use crate::turn_plan::ReadSniffer;
 pub use crate::turn_render::{active_page_set, page_chip_id};
@@ -500,7 +501,7 @@ impl TurnEngine {
             LoraMode::Off
         };
         let has_vision = vision.is_some();
-        let request = GenerateRequest {
+        let mut request = GenerateRequest {
             static_prefix: static_prefix.to_owned(),
             dynamic_prompt,
             prompt_head,
@@ -529,7 +530,7 @@ impl TurnEngine {
         trace.raw_primary_ir = Some(first.text.trim().to_owned());
         trace.primary_prob_bps = first.decision_prob.map(prob_to_bps);
 
-        let (stmt, prob) = match Self::parse_generation(first) {
+        let (mut stmt, mut prob) = match Self::parse_generation(first) {
             Ok((mut stmt, prob)) => {
                 correct_reading(&mut stmt, user_text, &now);
                 (stmt, prob)
@@ -549,6 +550,29 @@ impl TurnEngine {
                 return Ok(outcome);
             }
         };
+
+        if repeats_the_last_search(&stmt, state.prev_stmt.as_deref(), user_text) {
+            let (dynamic_prompt, prompt_head) = render_dynamic_prompt_with_head(&PromptContext {
+                prev_stmt: None,
+                ..ctx
+            });
+            let fresh = GenerateRequest {
+                dynamic_prompt,
+                prompt_head,
+                ..request.clone()
+            };
+            let again = model.generate(&fresh, &mut |_| {})?;
+            if cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            if let Ok((mut asked, asked_prob)) = Self::parse_generation(again) {
+                correct_reading(&mut asked, user_text, &now);
+                if searches_what_was_said(&asked, user_text) {
+                    (stmt, prob) = (asked, asked_prob);
+                    request = fresh;
+                }
+            }
+        }
 
         if let Err(err) = validate_statement(&stmt, &self.schema) {
             trace.selected_ir = Some(stmt.to_string());
@@ -945,7 +969,11 @@ impl TurnEngine {
             ),
             Statement::Select(SelectStmt::Table(mut table_sel)) => {
                 if table_sel.table == "transactions"
-                    && asks_what_is_held(user_text)
+                    && (asks_what_is_held(user_text)
+                        || asks_what_is_held_too(
+                            user_text,
+                            state.recent_turns.last().map(|turn| turn.user.as_str()),
+                        ))
                     && let Some(outcome) = self.run_balance_read(
                         user_text,
                         door,
