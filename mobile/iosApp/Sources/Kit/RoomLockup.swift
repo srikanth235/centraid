@@ -44,24 +44,39 @@ struct RoomLockupBar: View {
         (Text(Image(systemName: "circle.fill")).font(.system(size: dotSize)).foregroundColor(dot).baselineOffset(dotLift) + Text("  ") + Text(lockup.status).foregroundColor(Surface.meta)).centraidType("mono").accessibilityLabel(lockup.status)
     }
 
+    @ViewBuilder
+    private var statusVerb: some View {
+        if !lockup.statusVerb.isEmpty {
+            Text(lockup.statusVerb)
+                .centraidType("mono")
+                .kitStrong()
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Surface.ink)
+        }
+    }
+
     private var statusLine: some View {
         Button {
             if !lockup.statusSelectorID.isEmpty { onTap(lockup.statusSelectorID) }
         } label: {
-            HStack(spacing: 6) {
-                statusText
-                    .fixedSize(horizontal: false, vertical: true)
-                if !lockup.statusVerb.isEmpty {
-                    Circle()
-                        .fill(Surface.ink)
-                        .frame(width: 2, height: 2)
-                        .accessibilityHidden(true)
-                        .accessibilityIdentifier("home-status-separator")
-                    Text(lockup.statusVerb)
-                        .centraidType("mono")
-                        .kitStrong()
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(Surface.ink)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        statusText.fixedSize(horizontal: false, vertical: true)
+                        statusVerb
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        statusText.fixedSize(horizontal: false, vertical: true)
+                        if !lockup.statusVerb.isEmpty {
+                            Circle()
+                                .fill(Surface.ink)
+                                .frame(width: 2, height: 2)
+                                .accessibilityHidden(true)
+                                .accessibilityIdentifier("home-status-separator")
+                        }
+                        statusVerb
+                    }
                 }
             }
             .frame(minHeight: 24)
