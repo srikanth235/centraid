@@ -32,34 +32,32 @@ button{font:inherit;color:inherit}
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; overflow: hidden;">
     <!-- variant:sealed -->
     <div style="margin: 10px 16px 0; background: var(--surface-card); border-radius: 16px;">
-      <div style="display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--surface-line);">
-        <div style="flex-grow: 1;"><div data-slot="t0" style="font-size: 12px; color: var(--text-meta);">Username</div><div data-slot="t1" style="font-size: 16px;">alex@example.com</div></div>
-        <button data-slot="t2" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Copy</button>
-      </div>
-      <div style="display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--surface-line);">
-        <div style="flex-grow: 1;"><div data-slot="t3" style="font-size: 12px; color: var(--text-meta);">Password · hides in 24 s</div><div data-slot="t4" style="font-family: 'Geist Mono', monospace; font-size: 16px;">v7#Lq9-tmZ2!pR</div></div>
-        <button data-slot="t5" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Hide</button>
-        <button data-slot="t6" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Copy</button>
-      </div>
-      <div style="display: flex; align-items: center; padding: 10px 14px;">
-        <div style="flex-grow: 1;"><div data-slot="t7" style="font-size: 12px; color: var(--text-meta);">Address</div><div data-slot="t8" style="font-size: 16px;">github.com/login</div></div>
-        <button data-slot="t9" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Open</button>
-      </div>
+    <div style="display: flex; align-items: center; padding: 6px 4px 6px 14px; border-bottom: 1px solid var(--surface-line);">
+      <div style="flex-grow: 1; min-width: 0;"><div data-slot="t0" style="font-size: 12px; color: var(--text-meta);">Username</div><div data-slot="t1" style="font-size: 16px;">alex@example.com</div></div>
+      <button aria-label="Copy username" style="border: none; background: none; width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="9" width="12" height="12" rx="1"></rect><path d="M16 9V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"></path></svg></button>
     </div>
+    <div style="display: flex; align-items: center; padding: 6px 4px 6px 14px; border-bottom: 1px solid var(--surface-line);">
+      <div style="flex-grow: 1; min-width: 0;"><div data-slot="t2" style="font-size: 12px; color: var(--text-meta);">Password</div><div data-slot="t3" style="font-family: 'Geist Mono', monospace; font-size: 16px;">v7#Lq9-tmZ2!pR</div><div data-slot="t4" style="font-size: 12px; color: var(--text-meta);">Changed 2 Oct 2025</div></div>
+      <button aria-label="Hide password" style="border: none; background: none; width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle><path d="M4 4l16 16"></path></svg></button><button aria-label="Copy password" style="border: none; background: none; width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="9" width="12" height="12" rx="1"></rect><path d="M16 9V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"></path></svg></button>
+    </div>
+    <div style="display: flex; align-items: center; padding: 6px 4px 6px 14px;">
+      <div style="flex-grow: 1; min-width: 0;"><div data-slot="t5" style="font-size: 12px; color: var(--text-meta);">Address · Domain</div><div data-slot="t6" style="font-size: 16px; color: var(--app-locker);">github.com/login</div></div>
+      <button aria-label="Copy address" style="border: none; background: none; width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="9" width="12" height="12" rx="1"></rect><path d="M16 9V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"></path></svg></button>
+    </div>
+  </div>
     <!-- /variant -->
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Masked with reveal</div>
+  <div style="padding: 10px 16px 6px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Attributes</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; overflow: hidden;">
     <!-- variant:recovery -->
     <div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 16px;">
-      <div style="display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--app-locker)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"></path></svg>
-        <span data-slot="t0" style="flex-grow: 1; font-size: 15px; color: var(--app-locker);">Change password on website</span>
-      </div>
-      <div style="display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);"><span data-slot="t1" style="flex-grow: 1; font-size: 15px;">Passkey</span><span data-slot="t2" style="font-size: 14px; color: var(--text-meta);">Stored · MacBook</span></div>
-      <div style="display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);"><span data-slot="t3" style="flex-grow: 1; font-size: 15px;">Recovery code</span><span data-slot="t4" style="font-size: 14px; color: var(--text-meta);">•••••• · Reveal</span></div>
-      <div style="display: flex; align-items: center; padding: 12px 14px;"><span data-slot="t5" style="flex-grow: 1; font-size: 15px;">Tags</span><span data-slot="t6" style="font-size: 14px; color: var(--text-meta);">work · dev</span></div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--app-locker)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"></path></svg>
+      <span data-slot="t0" style="flex-grow: 1; font-size: 15px; color: var(--app-locker);">Change password on website</span>
     </div>
+    <div style="display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);"><span data-slot="t1" style="flex-grow: 1; font-size: 15px;">Passkey</span><span data-slot="t2" style="font-size: 14px; color: var(--text-meta);">Stored · MacBook</span></div>
+    <div style="display: flex; align-items: center; padding: 12px 14px;"><span data-slot="t3" style="flex-grow: 1; font-size: 15px;">Tags</span><span data-slot="t4" style="font-size: 14px; color: var(--text-meta);">work · dev</span></div>
+  </div>
     <!-- /variant -->
   </div>
 </div>

@@ -114,7 +114,11 @@ catalog! {
     plain item_used_line = ("{type} · last used {day}", "{type} · last used {day}");
     plain item_never_used_line = ("{type} · never used", "{type} · never used");
     plain item_hidden = ("••••••••••••", "••••••••••••");
-    plain item_reveal_hint = ("Lock Locker to hide revealed values. Copies stay until they expire.", "Lock Locker to hide revealed values. Copies stay until they expire.");
+    plain item_reveal_hint = ("Shown values hide again when you close this page. Copies stay until they expire.", "Shown values hide again when you close this page. Copies stay until they expire.");
+    plain item_added = ("Added", "Added");
+    plain item_changed = ("Changed", "Changed");
+    plain item_changed_on = ("Changed {date}", "Changed {date}");
+    plain item_reminder_on = ("Reminder on", "Reminder on");
     plain item_address = ("Address", "Address");
     plain item_change_password = ("Change password on website", "Change password on website");
     plain item_website_failed = ("Couldn’t open the website.", "Couldn’t open the website.");
@@ -124,9 +128,6 @@ catalog! {
     plain item_passkey_stored_on = ("Stored · {name}", "Stored · {name}");
     plain item_tags = ("Tags", "Tags");
     plain item_tags_joined = ("{first} · {second}", "{first} · {second}");
-    plain item_created = ("Created {date}", "Created {date}");
-    plain item_password_changed = ("Password changed {date}", "Password changed {date}");
-    plain item_footer_joined = ("{created} · {changed}", "{created} · {changed}");
     plain editor_note = ("Secrets are encrypted when you save. Type to replace a secret.", "Secrets are encrypted when you save. Type to replace a secret.");
     plain editor_code_hint = ("Setup key or otpauth:// link", "Setup key or otpauth:// link");
     plain editor_secret_stored = ("Stored. Type to replace it.", "Stored. Type to replace it.");
@@ -135,10 +136,6 @@ catalog! {
     plain editor_compromised = ("Mark as compromised", "Mark as compromised");
     plain editor_reprompt = ("Ask before showing", "Ask before showing");
     plain reprompt_reason = ("Confirm it’s you to view or copy this item.", "Confirm it’s you to view or copy this item.");
-    plain code_label = ("Verification code", "Verification code");
-    plain fact_show = ("Show", "Show");
-    plain fact_hide = ("Hide", "Hide");
-    plain code_copy = ("Copy", "Copy");
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");
 
     plain card_expires = ("Expires {date}", "Expires {date}");

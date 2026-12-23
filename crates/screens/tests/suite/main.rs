@@ -41,6 +41,7 @@ mod icon_keys;
 mod item_menus;
 mod linked_rows;
 mod locale_tags;
+mod locker_item_page;
 mod locker_journey;
 mod locker_list;
 mod locker_lock_delay;

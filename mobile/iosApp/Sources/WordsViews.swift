@@ -1193,7 +1193,6 @@ struct WordsShield<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var scheme
     @State private var captured = WordsShieldCapture.now
     @State private var foot: CGFloat = 0
 
@@ -1215,7 +1214,7 @@ struct WordsShield<Content: View>: View {
         .overlay {
             if covered {
                 ZStack {
-                    Theme.color("bg", scheme)
+                    Surface.page
                     CentraidIconView(iconKey: "Lock", tint: Surface.meta, size: 44)
                 }
                 .ignoresSafeArea()

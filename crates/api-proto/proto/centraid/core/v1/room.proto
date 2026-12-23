@@ -659,10 +659,11 @@ message RoomLockerCode {
   string code = 2;
   uint32 seconds_left = 3;
   uint32 period_seconds = 4;
-  string copy_label = 5;
+  reserved 5;
+  reserved "copy_label";
   string copy_selector_id = 6;
   string refresh_selector_id = 7;
-  // Spoken as is: "Verification code 4 8 2 9 1 3, 17 seconds left".
+  // Spoken as is: "One-time code 4 8 2 9 1 3, 17 seconds left".
   string a11y_label = 8;
 }
 
@@ -1042,7 +1043,7 @@ message RoomFacts {
   // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
   // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
   bool inline = 60;
-  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Locker).
+  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Chat's Locker answer).
   string copy_label = 61;
   string reveal_label = 62;
   string hide_label = 63;

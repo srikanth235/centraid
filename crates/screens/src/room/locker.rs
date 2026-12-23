@@ -228,14 +228,48 @@ fn website(address: &str) -> Option<String> {
     if address.is_empty() || address.contains(char::is_whitespace) {
         return None;
     }
-    let lower = address.to_ascii_lowercase();
-    if lower.starts_with("https://") || lower.starts_with("http://") {
-        return Some(address.to_owned());
-    }
-    if address.contains("://") || !address.contains('.') {
+    let (scheme, rest) = match address.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        None if address.contains('.') => ("https".to_owned(), address),
+        None => return None,
+    };
+    if !matches!(scheme.as_str(), "https" | "http") {
         return None;
     }
-    Some(format!("https://{address}"))
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    (!host.is_empty()).then(|| format!("{scheme}://{host}{tail}"))
+}
+
+fn opens(field: &reads::LockerFieldMeta) -> Option<String> {
+    if field.kind != "url" || field.match_mode.as_deref() == Some("regex") {
+        return None;
+    }
+    field.value_text.as_deref().and_then(website)
+}
+
+/// A card's digits as they stand on the card: 4-6-5 for fifteen, else by four.
+fn grouped_card(value: &str) -> String {
+    let digits: Vec<char> = value.chars().filter(|c| !matches!(c, ' ' | '-')).collect();
+    if digits.len() < 12 || !digits.iter().all(char::is_ascii_digit) {
+        return value.to_owned();
+    }
+    let ends: &[usize] = if digits.len() == 15 {
+        &[4, 10]
+    } else {
+        &[4, 8, 12, 16]
+    };
+    let mut grouped = String::with_capacity(digits.len() + ends.len());
+    for (at, digit) in digits.iter().enumerate() {
+        if ends.contains(&at) {
+            grouped.push(' ');
+        }
+        grouped.push(*digit);
+    }
+    grouped
 }
 
 fn clipboard_clear(door: &dyn super::door::Door) -> wire::shell_effect::Kind {
@@ -964,6 +998,7 @@ struct LockerDetailRoom {
     revealed: BTreeMap<String, Zeroizing<String>>,
     otp_fields: std::collections::BTreeSet<String>,
     plain_values: BTreeMap<String, String>,
+    websites: BTreeMap<String, String>,
     revision_seq: Option<i64>,
 }
 
@@ -975,6 +1010,7 @@ impl LockerDetailRoom {
             revealed: BTreeMap::new(),
             otp_fields: std::collections::BTreeSet::new(),
             plain_values: BTreeMap::new(),
+            websites: BTreeMap::new(),
             revision_seq: None,
         }
     }
@@ -1019,9 +1055,21 @@ impl LockerDetailRoom {
 
     /// A sealed value: dots until revealed, then the value with its Hide key. Nothing hides it
     /// on a timer; it goes on Hide, on leaving the item, or when Locker locks (O-8).
-    fn secret_fact(&self, sel: &mut Sel, field_id: &str, label: &str) -> wire::RoomFact {
+    fn secret_fact(
+        &self,
+        sel: &mut Sel,
+        field: &reads::LockerFieldMeta,
+        label: &str,
+    ) -> wire::RoomFact {
+        let field_id = field.id.as_str();
         if let Some(value) = self.revealed.get(field_id) {
-            let mut fact = blocks::fact(label, value.as_str(), wire::RoomFactKind::Secret);
+            let grouped = (field.field_key.as_deref() == Some("card_number"))
+                .then(|| Zeroizing::new(grouped_card(value)));
+            let mut fact = blocks::fact(
+                label,
+                grouped.as_ref().unwrap_or(value),
+                wire::RoomFactKind::Secret,
+            );
             fact.sealed = false;
             let mut fact = blocks::fact_actions(
                 sel,
@@ -1103,15 +1151,24 @@ impl RoomScreen for LockerDetailRoom {
             )
             .map(|a| a.rows)
             .unwrap_or_default();
+        let today = b.door.today();
         self.plain_values = fields
             .iter()
             .filter_map(|field| {
-                field
-                    .value_text
-                    .as_ref()
-                    .map(|value| (field.id.clone(), value.clone()))
+                let value = field.value_text.as_deref()?;
+                let copied = if field.kind == "date" {
+                    stored_date(value, &today)
+                } else {
+                    value.to_owned()
+                };
+                Some((field.id.clone(), copied))
             })
             .collect();
+        self.websites = fields
+            .iter()
+            .filter_map(|field| Some((field.id.clone(), opens(field)?)))
+            .collect();
+        let reminders = field_reminders(b, &self.id);
         self.otp_fields = fields
             .iter()
             .filter(|field| field.kind == "otp")
@@ -1159,16 +1216,13 @@ impl RoomScreen for LockerDetailRoom {
 
         let mut blocks_out = vec![hero.block()];
 
-        // The board's two cards: the item's own fields, then what it carries besides.
         let mut code_blocks = Vec::new();
         let mut own_facts = Vec::new();
-        let mut recovery_facts = Vec::new();
+        let mut added_facts = Vec::new();
         let mut notes_facts = Vec::new();
-        let mut other_facts = Vec::new();
         let mut file_facts = Vec::new();
         let mut holds_secret = false;
         for f in &fields {
-            let own = f.field_key.as_deref().is_some_and(|key| key != "alias");
             let base_label = if f.field_key.as_deref() == Some("url") {
                 words::item_address(EN)
             } else {
@@ -1181,18 +1235,17 @@ impl RoomScreen for LockerDetailRoom {
                 ),
                 _ => base_label,
             };
-            let fact = match f.kind.as_str() {
+            let mut fact = match f.kind.as_str() {
                 "otp" => {
-                    holds_secret = true;
                     if let Ok(code) = b.door.locker_otp_code(&self.id, &f.id) {
-                        code_blocks.push(code_block(&mut b.sel, &f.id, &code));
+                        code_blocks.push(code_block(&mut b.sel, &f.id, &label, &code));
                         continue;
                     }
                     blocks::fact(&label, &shared::read_failed(EN), wire::RoomFactKind::Text)
                 }
                 "sealed" => {
                     holds_secret = true;
-                    self.secret_fact(&mut b.sel, &f.id, &label)
+                    self.secret_fact(&mut b.sel, f, &label)
                 }
                 "file" => {
                     // A sealed capture file has no plaintext name or bytes to show.
@@ -1202,45 +1255,58 @@ impl RoomScreen for LockerDetailRoom {
                     file_facts.push(fact);
                     continue;
                 }
-                "date" => blocks::fact(
-                    &label,
-                    &stored_date(f.value_text.as_deref().unwrap_or_default(), &b.door.today()),
-                    wire::RoomFactKind::Date,
-                ),
                 kind => blocks::fact_actions(
                     &mut b.sel,
-                    blocks::fact(
-                        &label,
-                        f.value_text.as_deref().unwrap_or_default(),
-                        if kind == "url" {
-                            wire::RoomFactKind::Link
-                        } else {
-                            wire::RoomFactKind::Text
-                        },
-                    ),
+                    match kind {
+                        "date" => blocks::fact(
+                            &label,
+                            self.plain_values.get(&f.id).map_or("", String::as_str),
+                            wire::RoomFactKind::Date,
+                        ),
+                        _ => blocks::fact(
+                            &label,
+                            f.value_text.as_deref().unwrap_or_default(),
+                            if kind == "url" {
+                                wire::RoomFactKind::Link
+                            } else {
+                                wire::RoomFactKind::Text
+                            },
+                        ),
+                    },
                     &format!("field/{}", f.id),
-                    None,
+                    self.websites
+                        .contains_key(&f.id)
+                        .then(|| Handler::Tag(format!("website:{}", f.id))),
                     Some(Handler::Tag(format!("copy:{}", f.id))),
                 ),
             };
+            if reminders.contains_key(&f.id) {
+                fact.note = words::item_reminder_on(EN);
+            }
+            if f.field_key.as_deref() == Some("password")
+                && let Some(set_at) = f
+                    .value_set_at
+                    .as_deref()
+                    .filter(|set_at| b.door.local_day(set_at) != b.door.local_day(&item.created_at))
+            {
+                fact.note = fill(
+                    &words::item_changed_on(EN),
+                    &[("date", &super::said::day_in_line(EN, b.door, set_at))],
+                );
+            }
             match f.field_key.as_deref() {
                 Some("notes") => notes_facts.push(fact),
-                Some("recovery_codes") => recovery_facts.push(fact),
-                _ if own => own_facts.push(fact),
-                _ => other_facts.push(fact),
+                Some("recovery_codes") => added_facts.insert(0, fact),
+                Some(key) if key != "alias" => own_facts.push(fact),
+                _ => added_facts.push(fact),
             }
         }
+        added_facts.extend(notes_facts);
         blocks_out.extend(code_blocks);
-        let key_facts = |facts: Vec<wire::RoomFact>| {
-            blocks::text_key_facts(
-                facts,
-                &words::code_copy(EN),
-                &words::fact_show(EN),
-                &words::fact_hide(EN),
-            )
-        };
-        if !own_facts.is_empty() {
-            blocks_out.push(key_facts(own_facts));
+        for facts in [own_facts, added_facts] {
+            if !facts.is_empty() {
+                blocks_out.push(blocks::facts(facts));
+            }
         }
         if holds_secret {
             blocks_out.push(blocks::prose(&words::item_reveal_hint(EN)));
@@ -1290,11 +1356,13 @@ impl RoomScreen for LockerDetailRoom {
             .unwrap_or_default();
         tags.sort_by_key(|tag| tag.title.to_lowercase());
         let mut carried: Vec<wire::RoomFact> = Vec::new();
-        if let Some(address) = fields.iter().find(|f| {
-            f.field_key.as_deref() == Some("url")
-                && f.value_text
-                    .as_deref()
-                    .is_some_and(|url| website(url).is_some())
+        let holds_password = fields
+            .iter()
+            .any(|field| field.field_key.as_deref() == Some("password"));
+        if let Some(address) = fields.iter().find(|field| {
+            holds_password
+                && field.field_key.as_deref() == Some("url")
+                && self.websites.contains_key(&field.id)
         }) {
             carried.push(blocks::fact_actions(
                 &mut b.sel,
@@ -1309,8 +1377,6 @@ impl RoomScreen for LockerDetailRoom {
             ));
         }
         carried.extend(passkey_facts);
-        carried.extend(recovery_facts);
-        carried.extend(other_facts);
         if let Some(joined) = tags
             .iter()
             .map(|tag| tag.title.clone())
@@ -1328,15 +1394,7 @@ impl RoomScreen for LockerDetailRoom {
             ));
         }
         if !carried.is_empty() {
-            blocks_out.push(blocks::inline_text_key_facts(
-                carried,
-                &words::code_copy(EN),
-                &words::fact_show(EN),
-                &words::fact_hide(EN),
-            ));
-        }
-        if !notes_facts.is_empty() {
-            blocks_out.push(key_facts(notes_facts));
+            blocks_out.push(blocks::inline_facts(carried));
         }
 
         if !file_facts.is_empty() {
@@ -1385,34 +1443,19 @@ impl RoomScreen for LockerDetailRoom {
             blocks_out.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let created = fill(
-            &words::item_created(EN),
-            &[(
-                "date",
-                &super::said::day_in_line(EN, b.door, &item.created_at),
-            )],
-        );
-        let footer = match fields
-            .iter()
-            .find(|field| field.field_key.as_deref() == Some("password"))
-            .and_then(|field| field.value_set_at.as_deref())
-        {
-            Some(set_at) => fill(
-                &words::item_footer_joined(EN),
-                &[
-                    ("created", &created),
-                    (
-                        "changed",
-                        &fill(
-                            &words::item_password_changed(EN),
-                            &[("date", &super::said::day_in_line(EN, b.door, set_at))],
-                        ),
-                    ),
-                ],
-            ),
-            None => created,
-        };
-        blocks_out.push(blocks::prose(&footer));
+        let mut dates = vec![blocks::fact(
+            &words::item_added(EN),
+            &super::said::day(EN, b.door, &item.created_at),
+            wire::RoomFactKind::Date,
+        )];
+        if revisions.first().is_some_and(|head| head.count > 0) {
+            dates.push(blocks::fact(
+                &words::item_changed(EN),
+                &super::said::day(EN, b.door, &item.updated_at),
+                wire::RoomFactKind::Date,
+            ));
+        }
+        blocks_out.push(blocks::inline_facts(dates));
 
         let menu = locker_menu(&mut b.sel, "menu", &self.id, item.starred_at.is_some())
             .own_items(passkey_menus)
@@ -1480,10 +1523,10 @@ impl RoomScreen for LockerDetailRoom {
             };
         }
         if let Some(id) = tag.strip_prefix("website:") {
-            return match self.plain_values.get(id).and_then(|url| website(url)) {
+            return match self.websites.get(id) {
                 Some(url) => Outcome::effect(
                     "locker:website",
-                    wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
+                    wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url: url.clone() }),
                 ),
                 None => Outcome::refuse(&words::item_website_failed(EN)),
             };
@@ -3246,13 +3289,7 @@ impl RoomScreen for LockerVersionPreviewRoom {
         }
         let mut name = blocks::section(&mut b.sel, "section/name", &preview.title);
         if !fields.is_empty() {
-            let facts = blocks::text_key_facts(
-                fields,
-                &words::code_copy(EN),
-                &words::fact_show(EN),
-                &words::fact_hide(EN),
-            );
-            name = name.block(facts);
+            name = name.block(blocks::facts(fields));
         }
         let mut content = vec![name.into_block()];
         if !preview.passkeys.is_empty() {
@@ -3449,10 +3486,10 @@ impl RoomScreen for LockerExport {
 fn code_block(
     sel: &mut Sel,
     field_id: &str,
+    label: &str,
     code: &centraid_core::rooms::LockerCode,
 ) -> wire::RoomBlock {
     let digits = grouped_code(&code.code);
-    let label = words::code_label(EN);
     let spoken: String = code
         .code
         .chars()
@@ -3463,16 +3500,15 @@ fn code_block(
         a11y_label: fill(
             &words::code_said(EN),
             &[
-                ("label", &label),
+                ("label", label),
                 ("digits", &spoken),
                 ("seconds", &code.remaining_seconds.to_string()),
             ],
         ),
-        label,
+        label: label.to_owned(),
         code: digits,
         seconds_left: code.remaining_seconds,
         period_seconds: 30,
-        copy_label: words::code_copy(EN),
         copy_selector_id: sel.on(
             format!("field/{field_id}/copy"),
             Handler::Tag(format!("copy:{field_id}")),

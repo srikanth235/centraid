@@ -1407,7 +1407,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ("", q(&code.label)),
                 ("code", q(&code.code)),
                 ("left", num(code.seconds_left)),
-                ("copy", q(&code.copy_label)),
                 ("", sel(&code.copy_selector_id)),
                 ("refresh", sel(&code.refresh_selector_id)),
             ],

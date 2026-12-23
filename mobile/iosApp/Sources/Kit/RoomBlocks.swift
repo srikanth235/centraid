@@ -1667,9 +1667,10 @@ struct RoomFactsBlock: View {
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
             if !fact.openSelectorID.isEmpty {
-                KitLink(label: fact.value, identifier: fact.openSelectorID) {
-                    onTap(fact.openSelectorID)
-                }
+                Text(fact.value)
+                    .kitType(.action)
+                    .foregroundStyle(Surface.ink)
+                    .multilineTextAlignment(.leading)
             } else {
                 Text(fact.sealed && fact.value.isEmpty ? "••••••" : fact.value)
                     .kitType(.row)
@@ -1712,7 +1713,7 @@ struct RoomFactsBlock: View {
         }
     }
 
-    /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Locker's board).
+    /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Chat's Locker answer).
     private func factTextKey(_ label: String, fact: Centraid_Core_V1_RoomFact, id: String) -> some View {
         Button { onTap(id) } label: {
             Text(label)
@@ -1796,7 +1797,12 @@ struct RoomFactsBlock: View {
                     factLabelAndValue(fact)
                         .accessibilityElement(children: .combine)
                 } else {
-                    factLabelAndValue(fact)
+                    Button { onTap(fact.openSelectorID) } label: {
+                        factLabelAndValue(fact).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isLink)
+                    .accessibilityIdentifier(fact.openSelectorID)
                 }
             }
             Spacer(minLength: 0)

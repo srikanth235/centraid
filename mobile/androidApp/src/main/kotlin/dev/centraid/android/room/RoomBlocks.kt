@@ -1248,13 +1248,24 @@ internal fun RoomFactsBlock(
                 if (beside && fact.label.isNotEmpty()) {
                     KitText(fact.label, KitType.Row, Surface.ink, Modifier.padding(end = 6.dp))
                 }
-                Column(Modifier.weight(1f), horizontalAlignment = if (beside) Alignment.End else Alignment.Start) {
+                val opens = fact.open_selector_id.isNotEmpty()
+                Column(
+                    if (opens) {
+                        Modifier
+                            .weight(1f)
+                            .testTag(fact.open_selector_id)
+                            .clickable(role = Role.Button) { onTap(fact.open_selector_id) }
+                    } else {
+                        Modifier.weight(1f)
+                    },
+                    horizontalAlignment = if (beside) Alignment.End else Alignment.Start,
+                ) {
                     if (fact.label.isNotEmpty() && !beside) {
                         KitText(fact.label, KitType.Meta, Surface.meta)
                     }
                     Text(
                         text = if (fact.sealed_) "••••••" else fact.value_,
-                        style = kitTextStyle(KitType.Row).copy(
+                        style = kitTextStyle(if (opens) KitType.Action else KitType.Row).copy(
                             fontFamily = if (mono) FontFamily.Monospace else kitTextStyle(KitType.Row).fontFamily,
                         ),
                         color = when {
@@ -1267,16 +1278,24 @@ internal fun RoomFactsBlock(
                         KitText(fact.note, KitType.Meta, if (fact.changed) Surface.ink else Surface.meta)
                     }
                 }
-                if (fact.reveal_selector_id.isNotEmpty()) {
-                    val actionLabel = fact.label.ifBlank { KitWords.DETAILS }
+                val revealWords = if (fact.sealed_) facts.reveal_label else facts.hide_label
+                if (fact.reveal_selector_id.isNotEmpty() && revealWords.isNotEmpty()) {
                     KitLink(
-                        label = (if (fact.sealed_) facts.reveal_label else facts.hide_label).ifEmpty {
-                            if (fact.sealed_) KitWords.reveal(actionLabel) else KitWords.hide(actionLabel)
-                        },
+                        label = revealWords,
                         onClick = { onTap(fact.reveal_selector_id) },
                         dense = true,
                         modifier = Modifier.testTag(fact.reveal_selector_id),
                     )
+                } else if (fact.reveal_selector_id.isNotEmpty()) {
+                    val about = fact.label.ifBlank { KitWords.DETAILS }
+                    IconKey(
+                        if (fact.sealed_) "Eye" else "EyeOff",
+                        if (fact.sealed_) KitWords.reveal(about) else KitWords.hide(about),
+                        fact.reveal_selector_id,
+                        bordered = false,
+                    ) {
+                        onTap(fact.reveal_selector_id)
+                    }
                 }
                 if (fact.copy_selector_id.isNotEmpty() && facts.copy_label.isNotEmpty()) {
                     KitLink(
@@ -1294,14 +1313,6 @@ internal fun RoomFactsBlock(
                     ) {
                         onTap(fact.copy_selector_id)
                     }
-                }
-                if (fact.open_selector_id.isNotEmpty()) {
-                    KitLink(
-                        label = KitWords.OPEN,
-                        onClick = { onTap(fact.open_selector_id) },
-                        dense = true,
-                        modifier = Modifier.testTag(fact.open_selector_id),
-                    )
                 }
             }
             val next = facts.facts.getOrNull(index + 1)
