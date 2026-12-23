@@ -247,6 +247,8 @@ struct Entry {
     from_add: bool,
     screen: Box<dyn RoomScreen>,
     ui: Ui,
+    /// Built before a vault was in front, so what it read of this phone was not the vault's.
+    before_vault: bool,
     handlers: HandlerMap,
     reads: ReadContext,
     watched: std::collections::BTreeSet<&'static str>,
@@ -436,6 +438,7 @@ impl Rooms {
             from_add: false,
             screen,
             ui,
+            before_vault: false,
             handlers: HandlerMap::default(),
             reads: ReadContext::new(),
             watched: std::collections::BTreeSet::new(),
@@ -1196,6 +1199,13 @@ impl Rooms {
                     || entry.watched.iter().any(|table| written.contains(table))
                     || secret_source_changed
                 {
+                    if entry.before_vault
+                        && !door.opening()
+                        && let Some(screen) = self.registry.make(&entry.screen.key())
+                    {
+                        entry.screen = screen;
+                        entry.ui = Ui::default();
+                    }
                     entry.screen.invalidate_reads();
                     top_changed |= index == last;
                 }
@@ -2221,6 +2231,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     // No vault is in front yet, so a read that failed has not been answered: the room loads until the
     // shelf says one is, and is then built again.
     let opening = door.opening();
+    entry.before_vault = opening;
     if opening {
         watched.insert(centraid_core::vaults::SHELF_TABLE);
     }
