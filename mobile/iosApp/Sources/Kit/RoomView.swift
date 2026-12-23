@@ -1580,6 +1580,7 @@ private struct RoomSelectionBar: View {
         .bandGround(RoundedRectangle(cornerRadius: 32, style: .continuous), solid: "bgElev")
         .padding(.horizontal, BandMetrics.inset)
         .bandFloor()
+        .padding(.top, BandMetrics.topGap)
     }
 }
 
