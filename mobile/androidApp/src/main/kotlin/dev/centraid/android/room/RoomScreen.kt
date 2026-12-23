@@ -818,26 +818,10 @@ internal fun RoomSheetBody(
             (blocks.firstOrNull()?.hero != null && sheetSave == null)
         val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
-        val headerMark = room.header_?.mark
-        if (sheetSave != null) {
-            RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
-        } else if (headerMark != null && title.isNotEmpty() && dismissSelector.isNotEmpty()) {
-            RoomSheetMarkHeader(title, headerMark, dismissSelector, room.header_?.back?.label.orEmpty(), onTap)
-        } else if (dismissSelector.isNotEmpty() && !room.header_?.keys.isNullOrEmpty()) {
-            RoomKeyedSheetHeader(
-                room.header_?.title.orEmpty(),
-                room.header_?.back?.label.orEmpty(),
-                dismissSelector,
-                room.header_?.keys.orEmpty(),
-                onTap,
-            )
-        } else if (title.isNotEmpty() && dismissSelector.isNotEmpty()) {
-            RoomSheetHeader(
-                title,
-                RoomExplicitSave(cancel_selector_id = dismissSelector, cancel_label = room.header_?.back?.label.orEmpty()),
-                dismissSelector,
-                onTap,
-            )
+        val close = room.header_?.back?.let { RoomExplicitSave(cancel_selector_id = it.selector_id, cancel_label = it.label) }
+        val headerSave = sheetSave ?: close
+        if (headerSave != null) {
+            RoomSheetHeader(title, headerSave, dismissSelector, onTap, room.header_?.mark)
         } else if (title.isNotEmpty()) {
             KitText(
                 title,

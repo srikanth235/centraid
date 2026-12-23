@@ -241,7 +241,6 @@ catalog! {
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Couldn’t export", "Couldn’t export");
     plain footer_attachments = ("Attachments", "Attachments");
-    plain attachments_none = ("No attachments", "No attachments");
     plain people_about = ("About", "About");
     plain people_in_photo = ("People in this photo", "People in this photo");
     plain people_add = ("Add person", "Add person");
@@ -261,7 +260,7 @@ catalog! {
     plain footer_linked_to = ("Linked to", "Linked to");
     plain footer_add_photo = ("Photos", "Photos");
     plain footer_add_file = ("Files", "Files");
-    plain footer_camera = ("Camera", "Camera");
+    plain footer_scan = ("Scan", "Scan");
     plain footer_photo = ("Photo", "Photo");
     plain footer_date_size = ("{date} · {size}", "{date} · {size}");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");

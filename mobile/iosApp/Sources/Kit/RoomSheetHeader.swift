@@ -29,30 +29,17 @@ struct RoomSheetHeader: View {
         .padding(.bottom, 8)
     }
 
-    @ViewBuilder private var compactHeader: some View {
-        if let mark {
-            HStack(spacing: 12) {
-                CourtyardMark(mark, size: 40)
-                headerTitle.lineLimit(1)
-                Spacer(minLength: 0)
-                cancelButton
-            }
-        } else {
-            centredHeader
-        }
-    }
-
-    private var centredHeader: some View {
+    private var compactHeader: some View {
         CenteredEditorHeader {
             ZStack { cancelButton }
-            headerTitle.lineLimit(1)
+            headline.lineLimit(1)
             ZStack { saveButton }
         }
     }
 
     private var expandedHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
-            headerTitle
+            headline
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 12) {
@@ -60,6 +47,13 @@ struct RoomSheetHeader: View {
                 Spacer(minLength: 0)
                 saveButton
             }
+        }
+    }
+
+    private var headline: some View {
+        HStack(spacing: 10) {
+            if let mark { CourtyardMark(mark, size: 32) }
+            headerTitle
         }
     }
 

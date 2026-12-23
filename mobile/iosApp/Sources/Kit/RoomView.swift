@@ -496,8 +496,7 @@ struct RoomView: View {
     }
 
     private var closeOnlyHeader: Centraid_Core_V1_RoomExplicitSave? {
-        guard !hasStandaloneConfirm, room.hasHeader, !room.header.title.isEmpty, !heroFirst, room.header.hasBack,
-              room.header.keys.isEmpty else { return nil }
+        guard room.header.hasBack else { return nil }
         return .with {
             $0.cancelLabel = room.header.back.label
             $0.cancelSelectorID = room.header.back.selectorID
@@ -551,47 +550,23 @@ struct RoomView: View {
 
     private var sheetRoom: some View {
         VStack(spacing: 0) {
-            if let save = headerSave {
+            if let save = headerSave ?? closeOnlyHeader {
                 RoomSheetHeader(
                     title: room.header.title,
                     save: save,
-                    cancelFallback: room.header.hasBack ? room.header.back.selectorID : "",
-                    onTap: callbacks.tap
-                )
-            } else if let close = closeOnlyHeader {
-                RoomSheetHeader(
-                    title: room.header.title,
-                    save: close,
                     cancelFallback: room.header.back.selectorID,
                     onTap: callbacks.tap,
                     mark: room.header.hasMark ? room.header.mark : nil
                 )
-            } else if !hasStandaloneConfirm {
-                HStack(spacing: 8) {
-                    if room.hasHeader, !room.header.title.isEmpty, !heroFirst {
-                        Text(room.header.title)
-                            .kitType(.section)
-                            .foregroundStyle(Surface.ink)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    Spacer(minLength: 0)
-                    if room.hasHeader {
-                        ForEach(Array(room.header.keys.enumerated()), id: \.offset) { _, key in
-                            RoomHeaderKeyView(key: key, onTap: callbacks.tap)
-                        }
-                    }
-                    if room.hasHeader, room.header.hasBack, !room.header.keys.contains(where: { $0.role == .verb }) {
-                        KitIconKey(
-                            iconKey: "X",
-                            label: room.header.back.label.isEmpty ? KitWords.DISMISS : room.header.back.label,
-                            identifier: room.header.back.selectorID,
-                            action: { callbacks.tap(room.header.back.selectorID) }
-                        )
-                    }
-                }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, 18)
-                .padding(.bottom, 8)
+            } else if room.hasHeader, !room.header.title.isEmpty, !heroFirst, !hasStandaloneConfirm {
+                Text(room.header.title)
+                    .kitType(.section)
+                    .foregroundStyle(Surface.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.top, 18)
+                    .padding(.bottom, 8)
             }
 
             if room.isCompactSheet, case .ready(let ready)? = room.state {

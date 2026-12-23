@@ -1645,13 +1645,12 @@ message RoomConfirm {
 }
 
 message RoomAttachments {
-  reserved 4;
-  reserved "next_page_selector_id";
+  reserved 4, 5;
+  reserved "next_page_selector_id", "empty";
   string heading = 1;
   repeated RoomRow items = 2;
+  // The card's last row, "Add attachment", opens this.
   RoomMenu add = 3;
-  // The one quiet line when nothing is attached.
-  string empty = 5;
 }
 
 message RoomLinked {

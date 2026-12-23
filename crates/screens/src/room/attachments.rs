@@ -200,7 +200,7 @@ fn add_choices(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
     };
     let mut picks = vec![item(sel, "photo", shared::footer_add_photo(EN), "Image")];
     if camera {
-        picks.push(item(sel, "scan", shared::footer_camera(EN), "Camera"));
+        picks.push(item(sel, "scan", shared::footer_scan(EN), "Camera"));
     }
     picks.push(item(sel, "file", shared::footer_add_file(EN), "Paperclip"));
     blocks::menu("attach/add", vec![blocks::menu_section("", picks)], sel)
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn the_add_menu_is_photos_camera_files_with_their_icons() {
+    fn the_add_menu_is_photos_scan_files_with_their_icons() {
         let picks = |camera| {
             let menu = add_choices(&mut Sel::new(), camera);
             assert_eq!(menu.sections.len(), 1);
@@ -291,7 +291,7 @@ mod tests {
             picks(true),
             [
                 pick("Photos", "Image"),
-                pick("Camera", "Camera"),
+                pick("Scan", "Camera"),
                 pick("Files", "Paperclip")
             ]
         );
@@ -314,16 +314,6 @@ mod tests {
             assert!(matches!(asked("scan"), Kind::ScanDocument(_)));
             assert!(matches!(asked("file"), Kind::PickFile(_)));
         }
-    }
-
-    #[test]
-    fn an_attachments_block_always_has_its_heading_and_says_none_when_empty() {
-        let empty = super::super::blocks::attachments(Vec::new(), None);
-        let Some(wire::room_block::Kind::Attachments(held)) = empty.kind else {
-            panic!("not attachments");
-        };
-        assert_eq!(held.heading, "Attachments");
-        assert_eq!(held.empty, "No attachments");
     }
 
     #[test]

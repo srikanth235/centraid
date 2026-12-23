@@ -2258,25 +2258,55 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
 }
 
 fn keep_a_way_out(room: &mut wire::Room, handlers: &mut HandlerMap) {
-    if !matches!(room.state, Some(wire::room::State::Failed(_)))
-        || !matches!(room.kind(), wire::RoomKind::Editor | wire::RoomKind::Sheet)
-    {
+    let failed = matches!(room.state, Some(wire::room::State::Failed(_)));
+    let blocks = match &room.state {
+        Some(wire::room::State::Ready(ready)) => ready.blocks.as_slice(),
+        _ => &[],
+    };
+    let wanted = match room.kind() {
+        wire::RoomKind::Editor => failed,
+        wire::RoomKind::Sheet => {
+            !is_short_choice(blocks)
+                && explicit_save(blocks).is_none_or(|save| save.cancel_selector_id.is_empty())
+        }
+        _ => false,
+    };
+    if !wanted {
         return;
     }
+    let label = if failed {
+        crate::strings::shared::kit_cancel(crate::strings::Locale::En)
+    } else {
+        crate::strings::shared::kit_dismiss(crate::strings::Locale::En)
+    };
+    let sheet = room.kind() == wire::RoomKind::Sheet;
     let header = room.header.get_or_insert_with(wire::RoomHeader::default);
-    if header
+    let given = header
         .back
         .as_ref()
-        .is_some_and(|back| handlers.get(&back.selector_id).is_some())
-    {
-        return;
-    }
-    let label = crate::strings::shared::kit_cancel(crate::strings::Locale::En);
+        .filter(|back| handlers.get(&back.selector_id).is_some());
+    let selector_id = match given {
+        Some(back) if !sheet || handlers.get(&back.selector_id) != Some(&Handler::Back) => return,
+        Some(back) => back.selector_id.clone(),
+        None => handlers.way_out(),
+    };
     header.back = Some(wire::RoomBack {
-        selector_id: handlers.way_out(),
+        selector_id,
         shown: super::frame::back_shown(&label),
         label,
     });
+}
+
+/// A menu or a question: a swipe or its own Cancel closes it, so it has no close key.
+fn is_short_choice(blocks: &[wire::RoomBlock]) -> bool {
+    use wire::room_block::Kind as K;
+    !blocks.is_empty()
+        && blocks.iter().all(|block| {
+            matches!(
+                block.kind,
+                Some(K::Confirm(_) | K::Menu(_) | K::Hero(_) | K::Prose(_) | K::Actions(_))
+            )
+        })
 }
 
 /// The app hue is explicit Rust room authority, resolved from registered route families.

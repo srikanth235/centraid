@@ -1475,16 +1475,10 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let empty = if items.is_empty() {
-        shared::attachments_none(EN)
-    } else {
-        String::new()
-    };
     block(B::Attachments(wire::RoomAttachments {
         heading: shared::footer_attachments(EN),
         items,
         add,
-        empty,
     }))
 }
 
