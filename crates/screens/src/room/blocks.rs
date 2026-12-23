@@ -1393,50 +1393,13 @@ pub fn widgets(widgets: wire::RoomWidgets) -> wire::RoomBlock {
     block(B::Widgets(widgets))
 }
 
-pub fn trash_row(
-    sel: &mut Sel,
-    id: &str,
-    title: &str,
-    meta: &str,
-    restore: Handler,
-    purge: Handler,
-) -> wire::RoomTrashRow {
-    wire::RoomTrashRow {
-        selector_id: sel.anchor(id),
-        title: title.to_owned(),
-        meta: meta.to_owned(),
-        mark: None,
-        restore_selector_id: sel.on(format!("{id}/restore"), restore),
-        purge_selector_id: sel.on(format!("{id}/purge"), purge),
-    }
-}
-
 #[must_use]
-pub fn trash(
-    tile: wire::RoomGlyph,
-    rows: Vec<wire::RoomTrashRow>,
-    empty_trash: Option<wire::RoomAction>,
-) -> wire::RoomTrash {
-    let rows = rows
-        .into_iter()
-        .map(|mut row| {
-            if row.mark.is_none() {
-                row.mark = Some(wire::RoomMark {
-                    kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-                        filled: true,
-                        ..tile.clone()
-                    })),
-                });
-            }
-            row
-        })
-        .collect();
+pub fn trash(rows: Vec<wire::RoomTrashRow>, empty_trash: wire::RoomAction) -> wire::RoomTrash {
     wire::RoomTrash {
-        heading: String::new(),
         rows,
-        empty_trash: empty_trash.map(|action| wire::RoomAction {
+        empty_trash: Some(wire::RoomAction {
             link: true,
-            ..action
+            ..empty_trash
         }),
         ..Default::default()
     }

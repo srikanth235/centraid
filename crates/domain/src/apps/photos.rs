@@ -1018,21 +1018,6 @@ pub const ROLL_GONE: Read<RollGone> = read(
     RollGone::of,
 );
 
-pub const TRASH_KIND: Read<String> = read(
-    ReadDecl {
-        name: "photos.trash_kind",
-        shape: Shape::ByKey,
-        sql: "SELECT kind FROM entity WHERE id=:id AND deleted_at IS NOT NULL AND trashed_by IS NULL \
-              AND kind IN ('photo','album','place')",
-        params: &[param("id", ParamTy::Id)],
-        reads: &["entity"],
-        across: &[],
-        bound: 1,
-        cursor: &[],
-    },
-    |row| row.get("kind"),
-);
-
 pub const TRASH: Read<Trashed> = trash!("photos.trash", "'photo', 'album', 'place'");
 
 pub const READS: &[ReadDecl] = &[
@@ -1067,7 +1052,6 @@ pub const READS: &[ReadDecl] = &[
     UNPLACED.decl,
     TRASHED_BY_ID.decl,
     TRASH_PHOTOS.decl,
-    TRASH_KIND.decl,
     TRASH.decl,
 ];
 

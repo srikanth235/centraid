@@ -2375,6 +2375,7 @@ internal fun RoomTrashBlock(
                     }
                     val words: @Composable ColumnScope.() -> Unit = {
                         KitText(row.title, KitType.Row, Surface.ink, maxLines = if (largest) Int.MAX_VALUE else 2)
+                        if (row.detail.isNotEmpty()) MetaLine(listOf(row.detail))
                         if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
                     }
                     val menu = buildList {
@@ -2393,6 +2394,7 @@ internal fun RoomTrashBlock(
                     Column(
                         Modifier
                             .fillMaxWidth()
+                            .clickable(enabled = row.selector_id.isNotEmpty(), role = Role.Button) { onTap(row.selector_id) }
                             .heightIn(min = KitGeometry.ROW_MIN)
                             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
                             .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),

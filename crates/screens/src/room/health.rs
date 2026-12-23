@@ -69,18 +69,7 @@ pub fn registry() -> Registry {
         .exact(NEW_READING, || Box::new(ReadingForm::new_reading()))
         .exact(KINDS, || Box::new(WorkoutKindsRoom))
         .exact(EXPORT, || Box::new(ExportChoiceRoom))
-        .exact(TRASH, || Box::new(HealthTrash::default()))
-        .exact("health/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(rest) = key.strip_prefix("health/trash/purge/")
-                && let Some((id, kind)) = rest.rsplit_once('/')
-                && matches!(kind, "workout" | "reading")
-            {
-                return Some(Box::new(PurgeConfirm {
-                    id: id.to_owned(),
-                    kind: kind.to_owned(),
-                }));
-            }
             if let Some(rest) = key.strip_prefix("health/day/")
                 && let Some(day) = rest.strip_suffix("/edit")
             {
@@ -2468,6 +2457,56 @@ pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {
     ))
 }
 
+/// What each trashed reading and workout is called, and its icon.
+fn trashed_words(door: &dyn Door, row: &reads::TrashedHealth) -> (String, &'static str) {
+    if let (Some(metric), Some(value)) = (&row.metric, row.value) {
+        let value = fmt_metric_value(
+            member_units(door),
+            metric,
+            row.unit.as_deref().unwrap_or_default(),
+            value,
+            row.value2,
+        );
+        return (
+            format!("{} · {value}", metric_label(metric)),
+            metric_icon(metric),
+        );
+    }
+    let title = match (&row.workout_kind, &row.starts) {
+        (Some(kind), Some(starts)) => workout_name(door, &row.title, kind, starts, row.offset_min),
+        _ => row.title.clone(),
+    };
+    (title, "Gym")
+}
+
+pub(super) fn trash_names(
+    b: &mut Build<'_>,
+    loaded: usize,
+) -> Result<BTreeMap<String, (String, &'static str)>, super::door::Refused> {
+    let page = b.pages(
+        &reads::TRASH_NAMES,
+        &Args::new(),
+        loaded,
+        super::screen::LastPage::Trim,
+    )?;
+    Ok(page
+        .rows
+        .into_iter()
+        .map(|row| {
+            let words = trashed_words(b.door, &row);
+            (row.id, words)
+        })
+        .collect())
+}
+
+pub(super) fn trashed_name(
+    b: &mut Build<'_>,
+    id: &str,
+) -> Result<Option<(String, &'static str)>, super::door::Refused> {
+    let found = b.run(&reads::TRASHED_NAME, &Args::new().text("id", id))?;
+    Ok(found.rows.first().map(|row| trashed_words(b.door, row)))
+}
+
 fn workout_card(
     label: &str,
     (value, unit): (String, String),
@@ -4295,215 +4334,6 @@ impl RoomScreen for WorkoutKindMergeConfirm {
             json!({ "from": self.from, "into": self.into }),
         )) {
             Ok(_) => Outcome::replace(KINDS),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
-#[derive(Default)]
-struct HealthTrash {
-    loaded: usize,
-}
-
-impl HealthTrash {
-    fn page_size(&self) -> usize {
-        if self.loaded == 0 { 50 } else { self.loaded }
-    }
-}
-
-impl RoomScreen for HealthTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let page = match b.reload(&reads::TRASH, &Args::new(), self.page_size()) {
-            Ok(ans) => ans,
-            Err(refused) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if page.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )]
-        } else {
-            let units = member_units(b.door);
-            let rows: Vec<wire::RoomTrashRow> = page
-                .rows
-                .iter()
-                .map(|item| {
-                    let reading = (item.kind == "reading")
-                        .then(|| {
-                            b.run(&reads::TRASHED_READING, &Args::new().text("id", &item.id))
-                                .ok()?
-                                .rows
-                                .into_iter()
-                                .next()
-                        })
-                        .flatten();
-                    let named = match &reading {
-                        Some(reading) => Some(format!(
-                            "{} · {}",
-                            metric_label(&reading.metric),
-                            fmt_metric_value(
-                                units,
-                                &reading.metric,
-                                &reading.unit,
-                                reading.value,
-                                reading.value2
-                            )
-                        )),
-                        None => (item.kind == "workout")
-                            .then(|| name_of(b.door, &item.id))
-                            .flatten(),
-                    };
-                    let title = named.unwrap_or_else(|| {
-                        if item.kind == "reading" {
-                            shared::trash_bare_reading(EN)
-                        } else if item.title.is_empty() {
-                            shared::trash_untitled(EN)
-                        } else {
-                            item.title.clone()
-                        }
-                    });
-                    let meta = super::said::trash_line(EN, b.door, &item.purge_at);
-                    let mut drawn = blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", item.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
-                        Handler::Open(format!("health/trash/purge/{}/{}", item.id, item.kind)),
-                    );
-                    if let Some(reading) = &reading {
-                        let symbol = metric_icon(&reading.metric);
-                        drawn.mark = Some(blocks::glyph_mark(symbol, "health"));
-                    }
-                    drawn
-                })
-                .collect();
-            let empty_action = Some(blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("health/trash/empty".to_owned()),
-            ));
-            let mut trash = blocks::trash(blocks::glyph("Gym", "health"), rows, empty_action);
-            if page.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/next", "trash");
-            }
-            vec![blocks::trash_block(trash)]
-        };
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.page_size().saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-    kind: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("health/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let noun = match self.kind.as_str() {
-            "reading" => shared::trash_noun_reading(EN),
-            "workout" => shared::trash_noun_workout(EN),
-            _ => shared::trash_noun_item(EN),
-        };
-        let title = fill(&shared::trash_purge_title(EN), &[("noun", &noun)]);
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &words::trash_purge_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("purge:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "purge:confirm" {
-            return Outcome::default();
-        }
-        match e
-            .door
-            .act(&Act::new("entity.purge", json!({ "id": self.id })))
-        {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "health/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("empty:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "empty:confirm" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "entity.empty_trash",
-            json!({ "kind": "workout", "with_kind": "reading" }),
-        )) {
-            Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }

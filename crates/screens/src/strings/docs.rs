@@ -119,10 +119,6 @@ catalog! {
     counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");
     plain followed_body = ("Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.", "Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.");
 
-    plain trash_folder_title = ("Move folder to trash?", "Move folder to trash?");
-    counted trash_folder_body = ("“{title}” and its 1 item move to trash. Restore brings them back.", "“{title}” and its {n} items move to trash. Restore brings them back.");
-    plain trash_folder_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
-    plain trash_folder_confirm = ("Move to trash", "Move to trash");
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
     plain versions_empty_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");

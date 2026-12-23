@@ -1141,6 +1141,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("", sel(&row.selector_id)),
                         ("", q(&row.title)),
+                        ("detail", q(&row.detail)),
                         ("meta", q(&row.meta)),
                         ("mark", mark_of(row.mark.as_ref())),
                         ("restore", sel(&row.restore_selector_id)),

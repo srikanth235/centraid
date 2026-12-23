@@ -194,6 +194,5 @@ catalog! {
     plain kind_merge_confirm = ("Merge", "Merge");
     plain kind_merged = ("Workout kinds merged", "Workout kinds merged");
 
-    plain trash_purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

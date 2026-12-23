@@ -1075,7 +1075,7 @@ reach = "launch"
 
 [PersonTrashConfirm]
 snapshot = "people_trash_person_confirm"
-room = "person/{person:Priya Nair}/trash-confirm"
+room = "people/trash/move/{person:Priya Nair}"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -1102,6 +1102,15 @@ reach = "launch"
 room = "chat/trash"
 world = "demo"
 platforms = ["ios", "android"]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[TrashOpen]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[TrashDeleteForever]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[TrashHolderMove]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [TrashPeople]

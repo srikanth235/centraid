@@ -5,7 +5,7 @@ use centraid_domain::apps::{docs as reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read};
 use serde_json::json;
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, glyph};
 use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
@@ -1167,7 +1167,7 @@ fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> 
             &mut b.sel,
             &format!("folder/{id}/menu/trash"),
             &shared::trash_move(EN),
-            Handler::Open(format!("docs/folder/{id}/trash-confirm")),
+            super::trash::move_question("docs", &id),
         );
         trash.destructive = true;
         let menu = blocks::menu(
@@ -1500,8 +1500,6 @@ pub fn registry() -> Registry {
         .exact(ADD_SHEET, || Box::new(AddDocSheet { folder_id: None }))
         .exact(NEW_FOLDER, || Box::new(NewFolderForm::new(None)))
         .exact(NEW_TEXT, || Box::new(TextDocForm::new_doc(None)))
-        .exact(TRASH, || Box::new(DocsTrash::default()))
-        .exact("docs/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
             if let Some(id) = key.strip_prefix("docs/add/in/") {
                 return Some(Box::new(AddDocSheet {
@@ -1514,13 +1512,7 @@ pub fn registry() -> Registry {
             if let Some(id) = key.strip_prefix("docs/new-text/in/") {
                 return Some(Box::new(TextDocForm::new_doc(Some(id.to_owned()))));
             }
-            if let Some(id) = key.strip_prefix("docs/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
-            }
             if let Some(rest) = key.strip_prefix("docs/folder/") {
-                if let Some(id) = rest.strip_suffix("/trash-confirm") {
-                    return Some(Box::new(TrashFolderConfirm { id: id.to_owned() }));
-                }
                 return Some(Box::new(FolderDetail {
                     id: rest.to_owned(),
                     loaded: 50,
@@ -1679,72 +1671,6 @@ impl RoomScreen for NewFolderForm {
                 }
                 Err(refused) => return Outcome::refuse(&refused.0),
             }
-        }
-        Outcome::default()
-    }
-}
-
-struct TrashFolderConfirm {
-    id: String,
-}
-
-impl RoomScreen for TrashFolderConfirm {
-    fn key(&self) -> String {
-        format!("docs/folder/{}/trash-confirm", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = b
-            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| shared::trash_untitled(EN));
-        let held_count: u64 = b
-            .run(
-                &entity_reads::HELD_COUNTS,
-                &Args::new().text("home", &self.id),
-            )
-            .map(|a| a.rows.iter().map(|h| h.count.max(0) as u64).sum())
-            .unwrap_or(0);
-        let body = if held_count > 0 {
-            fill(
-                &words::trash_folder_body(EN, held_count),
-                &[("title", &title)],
-            )
-        } else {
-            fill(&words::trash_folder_empty_body(EN), &[("title", &title)])
-        };
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::trash_folder_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::trash_folder_confirm(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::trash_folder_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, done.undo);
-                    out.nav = super::screen::Nav::Leave(self.id.clone());
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }
@@ -1924,6 +1850,69 @@ struct TextEdit {
 }
 
 /// A document whose text is Markdown, read as such; any other text is drawn as written.
+/// A trashed document's page: the file or its text, with no way to open or change it.
+pub(super) fn still(
+    b: &mut Build<'_>,
+    id: &str,
+    title: &str,
+    file: &centraid_domain::apps::shared::TrashedFile,
+) -> Vec<wire::RoomBlock> {
+    let kind = super::doc_kind::kind_of(&file.media_type, title);
+    let mut content = Vec::new();
+    if file.body.is_empty() && not_on_this_phone(b.door, id, &file.blob) {
+        content.push(blocks::placeholder_card(&words::missing(EN)));
+    } else if kind.drawn_whole() {
+        content.push(blocks::media_block(whole_page(
+            &mut b.sel,
+            wire::RoomThumb {
+                r#ref: id.to_owned(),
+                alt: title.to_owned(),
+                hue_key: "docs".to_owned(),
+                content_hash: file.blob.clone(),
+                media_type: file.media_type.clone(),
+                text: String::new(),
+            },
+            kind,
+        )));
+    } else if !file.body.is_empty() {
+        let text = text_card(&file.body).unwrap_or_else(|| file.body.clone());
+        content.push(if is_markdown(&file.media_type, title) {
+            super::timeline::still_text(&text)
+        } else {
+            blocks::prose(&text)
+        });
+    }
+    content.push(blocks::inline_facts(vec![blocks::fact(
+        &kind.name(EN),
+        &format_bytes(file.size),
+        wire::RoomFactKind::Text,
+    )]));
+    content
+}
+
+fn whole_page(
+    sel: &mut Sel,
+    thumb: wire::RoomThumb,
+    kind: super::doc_kind::Kind,
+) -> wire::RoomMedia {
+    let drawn = if kind == super::doc_kind::Kind::Image {
+        wire::RoomMediaKind::Image
+    } else {
+        wire::RoomMediaKind::File
+    };
+    let mut page = blocks::media(
+        sel,
+        "doc/preview",
+        drawn,
+        thumb,
+        Handler::Tag("preview".to_owned()),
+    );
+    if kind == super::doc_kind::Kind::Pdf {
+        page.aspect_milli = 334 * 1_000 / 396;
+    }
+    page
+}
+
 fn is_markdown(media_type: &str, title: &str) -> bool {
     let lower = title.to_ascii_lowercase();
     media_type.to_ascii_lowercase().contains("markdown")
@@ -2278,11 +2267,6 @@ impl RoomScreen for DocDetail {
         if missing {
             content.push(blocks::placeholder_card(&words::missing(EN)));
         } else if kind.drawn_whole() {
-            let media_kind = if kind == super::doc_kind::Kind::Image {
-                wire::RoomMediaKind::Image
-            } else {
-                wire::RoomMediaKind::File
-            };
             let thumb = wire::RoomThumb {
                 r#ref: self.id.clone(),
                 alt: doc.title.clone(),
@@ -2291,16 +2275,7 @@ impl RoomScreen for DocDetail {
                 media_type: doc.media_type.clone(),
                 text: String::new(),
             };
-            let mut preview = blocks::media(
-                &mut b.sel,
-                "doc/preview",
-                media_kind,
-                thumb,
-                Handler::Tag("preview".to_owned()),
-            );
-            if kind == super::doc_kind::Kind::Pdf {
-                preview.aspect_milli = 334 * 1_000 / 396;
-            }
+            let preview = whole_page(&mut b.sel, thumb, kind);
             content.push(blocks::media_block(preview));
         } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
             content.push(
@@ -2672,189 +2647,6 @@ impl RoomScreen for FollowedFoldersPage {
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct DocsTrash {
-    loaded: usize,
-}
-
-impl Default for DocsTrash {
-    fn default() -> Self {
-        Self { loaded: 50 }
-    }
-}
-
-impl RoomScreen for DocsTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.pages(&reads::TRASH, &Args::new(), self.loaded, LastPage::Trim) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if answer.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Trash", "docs"),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = answer
-                .rows
-                .iter()
-                .map(|row| {
-                    let title = if row.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
-                        Handler::Open(format!("docs/trash/purge/{}", row.id)),
-                    )
-                })
-                .collect();
-            let empty_btn = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("docs/trash/empty".to_owned()),
-            );
-            let mut trash = blocks::trash(blocks::glyph("FileText", "docs"), rows, Some(empty_btn));
-            if answer.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
-            }
-            content.push(blocks::trash_block(trash));
-        }
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("docs/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_document(EN))],
-        );
-        let body = format!(
-            "{} {}",
-            shared::trash_purge_lead(EN),
-            shared::trash_cannot_undo(EN)
-        );
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new("entity.purge", json!({ "id": self.id }));
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, false);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "docs/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new(
-                "entity.empty_trash",
-                json!({ "kind": "document", "with_kind": "folder" }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, false);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }

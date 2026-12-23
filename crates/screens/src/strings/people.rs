@@ -192,11 +192,7 @@ catalog! {
     plain merge_confirm_action = ("Merge", "Merge");
     plain merge_done = ("People merged", "People merged");
 
-    plain trash_person_title = ("Move {name} to trash?", "Move {name} to trash?");
-    counted trash_person_body = ("1 catch-up with only {name} moves to trash too. Notes, events, photos, payments and docs stay.", "{n} catch-ups with only {name} move to trash too. Notes, events, photos, payments and docs stay.");
-    plain purge_person_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
     plain purged = ("Deleted forever", "Deleted forever");
-    plain trash_emptied = ("Trash emptied", "Trash emptied");
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
     plain add_member_empty = ("Everyone is already in this list", "Everyone is already in this list");

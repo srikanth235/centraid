@@ -165,10 +165,6 @@ catalog! {
     plain import_again = ("Choose again", "Choose again");
     plain import_failed = ("Couldn’t import this file.", "Couldn’t import this file.");
 
-    plain trash_notebook_title = ("Move notebook to trash?", "Move notebook to trash?");
-    counted trash_notebook_body = ("“{title}” and its 1 note move to trash. Restore brings them back.", "“{title}” and its {n} notes move to trash. Restore brings them back.");
-    plain trash_notebook_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
-    plain trash_notebook_confirm = ("Move to trash", "Move to trash");
 
 
     plain merge_tag_title = ("Merge tag", "Merge tag");

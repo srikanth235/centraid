@@ -44,13 +44,6 @@ const EMPTY_TRASH_COUNTED: usize = 2_000;
 
 const EN: Locale = Locale::En;
 
-fn trashed_kind(b: &mut Build<'_>, id: &str) -> Result<Option<String>, super::door::Refused> {
-    Ok(b.run(&reads::TRASH_KIND, &Args::new().text("id", id))?
-        .rows
-        .into_iter()
-        .next())
-}
-
 const SLIDESHOW_INTERVAL_MS: u32 = 4_000;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -253,8 +246,6 @@ pub fn registry() -> Registry {
         .exact(UNPLACED, || Box::new(ShelfPage::new(Shelf::Unplaced)))
         .exact(NEW_ALBUM, || Box::new(NewAlbumForm::default()))
         .exact(NEW_PLACE, || Box::new(NewPlaceForm::default()))
-        .exact(TRASH, || Box::new(PhotosTrash::default()))
-        .exact("photos/trash/empty", || Box::new(EmptyTrashConfirm))
         .exact(FREE_SPACE, || {
             Box::new(FreeSpaceReview {
                 pending: None,
@@ -274,16 +265,6 @@ pub fn registry() -> Registry {
                     ids: ids.split(',').map(str::to_owned).collect(),
                     loaded: 50,
                 }));
-            }
-            if let Some(rest) = key.strip_prefix(OPEN_TRASHED) {
-                let (id, purge_at) = rest.split_once('/')?;
-                return Some(Box::new(TrashedOpen {
-                    id: id.to_owned(),
-                    purge_at: purge_at.to_owned(),
-                }));
-            }
-            if let Some(id) = key.strip_prefix("photos/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
             if let Some(day) = key.strip_prefix(on_this_day::ROUTE) {
                 return on_this_day::DayPage::of(day)
@@ -337,9 +318,6 @@ pub fn registry() -> Registry {
                         album_id: id.to_owned(),
                         loaded: 50,
                     }));
-                }
-                if let Some(id) = rest.strip_suffix("/trash-confirm") {
-                    return Some(Box::new(TrashAlbumConfirm { id: id.to_owned() }));
                 }
                 return Some(Box::new(AlbumDetail {
                     id: rest.to_owned(),
@@ -2692,7 +2670,7 @@ impl RoomScreen for AlbumDetail {
             &mut b.sel,
             "header/menu/trash",
             &shared::trash_move(EN),
-            Handler::Open(format!("photos/album/{}/trash-confirm", self.id)),
+            super::trash::move_question("photos", &self.id),
         );
         trash.destructive = true;
         let menu = blocks::menu(
@@ -3017,59 +2995,6 @@ impl RoomScreen for NewAlbumForm {
                         let _ = e.door.device_delete(&key);
                     }
                     committed_pop(done, &words::album_created(EN))
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct TrashAlbumConfirm {
-    id: String,
-}
-
-impl RoomScreen for TrashAlbumConfirm {
-    fn key(&self) -> String {
-        format!("photos/album/{}/trash-confirm", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = b
-            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| shared::trash_untitled(EN));
-        // N12: albums never take their members on delete.
-        let body = fill(&words::trash_album_body(EN), &[("title", &title)]);
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::trash_album_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::trash_album_confirm(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::trash_album_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, done.undo);
-                    out.nav = super::screen::Nav::Leave(self.id.clone());
-                    out
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -4670,139 +4595,6 @@ impl RoomScreen for RollGoneReview {
     }
 }
 
-struct PhotosTrash {
-    loaded: usize,
-}
-
-impl Default for PhotosTrash {
-    fn default() -> Self {
-        Self { loaded: 50 }
-    }
-}
-
-impl RoomScreen for PhotosTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.pages(&reads::TRASH, &Args::new(), self.loaded, LastPage::Keep) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if answer.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Trash", "photos"),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            ));
-        } else {
-            let photos: Vec<wire::RoomPhotoTile> = answer
-                .rows
-                .iter()
-                .filter(|row| row.kind == "photo")
-                .map(|row| {
-                    let title = if row.title.is_empty() {
-                        shared::trash_bare_photo(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    let left = fill(
-                        &shared::days_count(EN, days_left(b.door, &row.purge_at)),
-                        &[("n", &days_left(b.door, &row.purge_at).to_string())],
-                    );
-                    let erases = super::said::trash_line(EN, b.door, &row.purge_at);
-                    wire::RoomPhotoTile {
-                        selector_id: b.sel.on(
-                            format!("trash/{}", row.id),
-                            Handler::Open(format!("{OPEN_TRASHED}{}/{}", row.id, row.purge_at)),
-                        ),
-                        kind: wire::RoomPhotoTileKind::Photo as i32,
-                        thumb: Some(wire::RoomThumb {
-                            r#ref: row.id.clone(),
-                            alt: title.clone(),
-                            ..Default::default()
-                        }),
-                        badge: left,
-                        a11y_label: format!("{title}. {erases}"),
-                        ..Default::default()
-                    }
-                })
-                .collect();
-            if !photos.is_empty() {
-                content.push(blocks::photo_grid(wire::RoomPhotoGrid {
-                    zoom: wire::RoomPhotoZoom::All as i32,
-                    sections: vec![wire::RoomPhotoSection {
-                        tiles: photos,
-                        ..Default::default()
-                    }],
-                    in_page: true,
-                    ..Default::default()
-                }));
-            }
-            // ALBUMS AND PLACES have no picture, so they keep the row.
-            let rows: Vec<_> = answer
-                .rows
-                .iter()
-                .filter(|row| row.kind != "photo")
-                .map(|row| {
-                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &titled(&row.title),
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
-                        Handler::Open(format!("photos/trash/purge/{}", row.id)),
-                    )
-                })
-                .collect();
-            let empty_btn = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("photos/trash/empty".to_owned()),
-            );
-            let mut trash = blocks::trash(blocks::glyph("Image", "photos"), rows, Some(empty_btn));
-            if answer.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
-            }
-            content.push(blocks::trash_block(trash));
-        }
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-const OPEN_TRASHED: &str = "photos/trash/open/";
-
-fn titled(title: &str) -> String {
-    if title.is_empty() {
-        shared::trash_untitled(EN)
-    } else {
-        title.to_owned()
-    }
-}
-
 fn days_left(door: &dyn super::door::Door, purge_at: &str) -> u64 {
     let local = door
         .wall_time(purge_at)
@@ -4814,246 +4606,99 @@ fn days_left(door: &dyn super::door::Door, purge_at: &str) -> u64 {
     })
 }
 
-/// One trashed photo, large, with the two things that can be done to it.
-struct TrashedOpen {
-    id: String,
-    purge_at: String,
-}
-
-impl RoomScreen for TrashedOpen {
-    fn key(&self) -> String {
-        format!("{OPEN_TRASHED}{}/{}", self.id, self.purge_at)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let left = days_left(b.door, &self.purge_at);
-        let title = fill(
-            &shared::days_left_count(EN, left),
-            &[("n", &left.to_string())],
-        );
-        let media = blocks::media(
-            &mut b.sel,
-            "trash/photo",
-            wire::RoomMediaKind::Image,
-            wire::RoomThumb {
-                r#ref: self.id.clone(),
-                alt: shared::trash_noun_photo(EN),
-                ..Default::default()
-            },
-            Handler::Tag("photo".to_owned()),
-        );
-        let purge = blocks::destructive(
-            &mut b.sel,
-            "trash/purge",
-            &shared::trash_purge(EN),
-            "",
-            Handler::Open(format!("photos/trash/purge/{}", self.id)),
-        );
-        let mut restore = blocks::action(
-            &mut b.sel,
-            "trash/restore",
-            &shared::trash_restore(EN),
-            "",
-            Handler::Act(Act::new("entity.restore", json!({ "ids": [&self.id] })).then_back()),
-        );
-        restore.primary = true;
-        let erases = super::said::trash_line(EN, b.door, &self.purge_at);
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&title)
-            .subtitle(&erases)
-            .back(&mut b.sel, &shared::trash_title(EN))
-            .ready(vec![
-                blocks::media_block(media),
-                blocks::key_row(vec![purge, restore]),
-            ])
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, _tag: &str, _input: &Input) -> Outcome {
-        Outcome::default()
+/// A trashed photo in the Trash grid, with the days it has left.
+pub(super) fn trash_tile(
+    b: &mut Build<'_>,
+    row: &centraid_domain::apps::Trashed,
+    title: &str,
+) -> wire::RoomPhotoTile {
+    let left = days_left(b.door, &row.purge_at);
+    let erases = super::said::trash_line(EN, b.door, &row.purge_at);
+    wire::RoomPhotoTile {
+        selector_id: b.sel.on(
+            format!("trash/{}", row.id),
+            Handler::Open(format!("{TRASH}/open/{}", row.id)),
+        ),
+        kind: wire::RoomPhotoTileKind::Photo as i32,
+        thumb: Some(wire::RoomThumb {
+            r#ref: row.id.clone(),
+            alt: title.to_owned(),
+            ..Default::default()
+        }),
+        badge: fill(&shared::days_count(EN, left), &[("n", &left.to_string())]),
+        a11y_label: format!("{title}. {erases}"),
+        ..Default::default()
     }
 }
 
-struct PurgeConfirm {
-    id: String,
+#[must_use]
+pub(super) fn trash_grid(tiles: Vec<wire::RoomPhotoTile>) -> wire::RoomBlock {
+    blocks::photo_grid(wire::RoomPhotoGrid {
+        zoom: wire::RoomPhotoZoom::All as i32,
+        sections: vec![wire::RoomPhotoSection {
+            tiles,
+            ..Default::default()
+        }],
+        in_page: true,
+        ..Default::default()
+    })
 }
 
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("photos/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let kind = match trashed_kind(b, &self.id) {
-            Ok(kind) => kind,
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&shared::trash_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let Some(kind) = kind else {
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&shared::trash_title(EN))
-                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                .build();
-        };
-        let noun = match kind.as_str() {
-            "photo" => shared::trash_noun_photo(EN),
-            "album" => shared::trash_noun_album(EN),
-            "place" => shared::trash_noun_place(EN),
-            _ => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&shared::trash_title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let title = fill(&shared::trash_purge_title(EN), &[("noun", &noun)]);
-        let lead = if kind == "photo" {
-            words::purge_goes_too(EN)
-        } else {
-            shared::trash_purge_lead(EN)
-        };
-        let body = format!("{lead} {}", shared::trash_cannot_undo(EN));
-        let warning = if kind == "photo" {
-            match b.run(&reads::TRASHED_BY_ID, &Args::new().text("id", &self.id)) {
-                Ok(answer) => answer
-                    .rows
-                    .into_iter()
-                    .next()
-                    .map(|photo| {
-                        unbacked_warning(
-                            b.door,
-                            &[Originals {
-                                still: photo.blob,
-                                motion: photo.motion_blob,
-                            }],
-                        )
-                    })
-                    .unwrap_or_else(|| words::unbacked_up_warning_one(EN)),
-                Err(_) => words::unbacked_up_warning_one(EN),
-            }
-        } else {
-            String::new()
-        };
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: &warning,
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new("entity.purge", json!({ "id": self.id }));
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, false);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
+/// A photo large, with nothing to do on it.
+pub(super) fn still(b: &mut Build<'_>, id: &str, title: &str) -> wire::RoomBlock {
+    blocks::media_block(blocks::media(
+        &mut b.sel,
+        "trash/photo",
+        wire::RoomMediaKind::Image,
+        wire::RoomThumb {
+            r#ref: id.to_owned(),
+            alt: title.to_owned(),
+            ..Default::default()
+        },
+        Handler::Tag("photo".to_owned()),
+    ))
 }
 
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "photos/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let photos = b.pages(
-            &reads::TRASH_PHOTOS,
-            &Args::new(),
-            EMPTY_TRASH_COUNTED,
-            LastPage::Keep,
-        );
-        let (title, body, confirm_label, warning) = match photos {
-            Ok(answer) => {
-                let warning = if answer.next.is_some() {
-                    words::unbacked_up_empty_warning(EN)
-                } else if answer.rows.is_empty() {
-                    String::new()
-                } else {
-                    let photos: Vec<_> = answer
-                        .rows
-                        .into_iter()
-                        .map(|row| Originals {
-                            still: row.blob,
-                            motion: row.motion_blob,
-                        })
-                        .collect();
-                    unbacked_warning(b.door, &photos)
+/// Said before a photo no backup device holds is deleted forever.
+pub(super) fn purge_warning(b: &mut Build<'_>, id: &str) -> String {
+    b.run(&reads::TRASHED_BY_ID, &Args::new().text("id", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+        .map_or_else(
+            || words::unbacked_up_warning_one(EN),
+            |photo| {
+                let files = Originals {
+                    still: photo.blob,
+                    motion: photo.motion_blob,
                 };
-                (
-                    shared::trash_empty_title(EN),
-                    shared::trash_empty_body(EN),
-                    shared::trash_empty_action(EN),
-                    warning,
-                )
-            }
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, "photos/trash/empty")
-                    .title(&shared::trash_empty_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: &warning,
-                confirm_label: &confirm_label,
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
+                unbacked_warning(b.door, &[files])
             },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
+        )
+}
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new(
-                "entity.empty_trash",
-                json!({ "kinds": ["photo", "album", "place"] }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, false);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
+/// [`purge_warning`] for everything in the trash at once.
+///
+/// # Errors
+/// The read's refusal.
+pub(super) fn empty_trash_warning(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
+    let answer = b.pages(
+        &reads::TRASH_PHOTOS,
+        &Args::new(),
+        EMPTY_TRASH_COUNTED,
+        LastPage::Keep,
+    )?;
+    if answer.next.is_some() {
+        return Ok(words::unbacked_up_empty_warning(EN));
     }
+    let photos: Vec<_> = answer
+        .rows
+        .into_iter()
+        .map(|row| Originals {
+            still: row.blob,
+            motion: row.motion_blob,
+        })
+        .collect();
+    Ok(unbacked_warning(b.door, &photos))
 }
 
 #[cfg(test)]

@@ -242,6 +242,19 @@ fn fields(b: &mut Build<'_>, key: &str, state: &Value, currency: &str) -> Vec<Fi
     out.into_iter().flatten().collect()
 }
 
+/// What an item holds, as facts in the member's words.
+pub(super) fn facts(
+    b: &mut Build<'_>,
+    key: &str,
+    state: &Value,
+    currency: &str,
+) -> Vec<wire::RoomFact> {
+    fields(b, key, state, currency)
+        .iter()
+        .map(|field| blocks::fact(&field.label, &field.value, wire::RoomFactKind::Text))
+        .collect()
+}
+
 fn noun(key: &str) -> String {
     if key.starts_with("calendar/") {
         shared::history_noun_event(EN)

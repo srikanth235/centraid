@@ -176,12 +176,7 @@ pub fn registry() -> Registry {
         .exact(TOUCH, || Box::new(TouchPage::default()))
         .exact(NEW_PERSON, || Box::new(PersonForm::new_person()))
         .exact(NEW_LIST, || Box::new(NewListForm::default()))
-        .exact(TRASH, || Box::new(PeopleTrash::default()))
-        .exact("people/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix("people/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
-            }
             if let Some(rest) = key
                 .strip_prefix(TOUCH)
                 .and_then(|rest| rest.strip_prefix('/'))
@@ -221,9 +216,6 @@ pub fn registry() -> Registry {
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(PersonForm::edit_person(id.to_owned())));
-                }
-                if let Some(id) = rest.strip_suffix("/trash-confirm") {
-                    return Some(Box::new(TrashPersonConfirm { id: id.to_owned() }));
                 }
                 if let Some(id) = rest.strip_suffix("/touch-kind") {
                     return Some(Box::new(TouchKindSheet {
@@ -2618,7 +2610,7 @@ impl RoomScreen for PersonDetail {
                 .and_then(|a| a.rows.into_iter().next())
                 .map_or(0, |h| h.count);
             if held > 0 {
-                return Outcome::push(&format!("person/{}/trash-confirm", self.id));
+                return Outcome::push(&format!("people/trash/move/{}", self.id));
             }
             let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
@@ -4147,63 +4139,6 @@ impl RoomScreen for MergeConfirm {
     }
 }
 
-struct TrashPersonConfirm {
-    id: String,
-}
-
-impl RoomScreen for TrashPersonConfirm {
-    fn key(&self) -> String {
-        format!("person/{}/trash-confirm", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let name = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map_or_else(|| shared::trash_untitled(EN), |p| p.title);
-        let held = b
-            .run(&reads::TOUCHES_HELD, &Args::new().text("person", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map_or(0, |h| h.count);
-        let count = u64::try_from(held.max(0)).unwrap_or(0);
-        let title = fill(&words::trash_person_title(EN), &[("name", &name)]);
-        let body = fill(&words::trash_person_body(EN, count), &[("name", &name)]);
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_move(EN),
-                confirm: Handler::Tag("trash:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_move(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "trash:confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Replace(PEOPLE.to_owned()),
-                    ..Outcome::done(&done.sentence, done.undo)
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
 struct ListsPage {
     loaded: usize,
 }
@@ -4815,16 +4750,6 @@ impl RoomScreen for AddToList {
     }
 }
 
-struct PeopleTrash {
-    loaded: usize,
-}
-
-impl Default for PeopleTrash {
-    fn default() -> Self {
-        Self { loaded: 50 }
-    }
-}
-
 fn item_row(sel: &mut Sel, id: &str, title: &str, kind: &str, item_id: &str) -> blocks::Row {
     let route = if kind == "touch" {
         format!("{TOUCH}/{item_id}")
@@ -4851,172 +4776,6 @@ fn initials(name: &str) -> String {
         "?".to_owned()
     } else {
         letters
-    }
-}
-
-impl RoomScreen for PeopleTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.reload(&reads::TRASH, &Args::new(), self.loaded) {
-            Ok(a) => a,
-            Err(refused) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
-        let blocks_out = if answer.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomTrashRow> = answer
-                .rows
-                .iter()
-                .map(|row| {
-                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
-                    let title = if row.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    let mut drawn = blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [row.id] }))),
-                        Handler::Open(format!("people/trash/purge/{}", row.id)),
-                    );
-                    if row.kind == "list" {
-                        drawn.mark = Some(blocks::glyph_mark("List", "people"));
-                    }
-                    drawn
-                })
-                .collect();
-            let empty_action = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("people/trash/empty".to_owned()),
-            );
-            let mut trash =
-                blocks::trash(blocks::glyph("User", "people"), rows, Some(empty_action));
-            if answer.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/next", "trash");
-            }
-            vec![blocks::trash_block(trash)]
-        };
-
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next:trash" {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("people/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_person(EN))],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &words::purge_person_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("purge:yes".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_purge(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "purge:yes" {
-            let act = Act::new("entity.purge", json!({ "id": &self.id }));
-            return match e.door.act(&act) {
-                Ok(_) => Outcome::pop(),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "people/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("empty:yes".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_action(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "empty:yes" {
-            let act = Act::new(
-                "entity.empty_trash",
-                json!({ "kinds": ["person", "touch", "list"] }),
-            );
-            return match e.door.act(&act) {
-                Ok(_) => Outcome::pop(),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
     }
 }
 

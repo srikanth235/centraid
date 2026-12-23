@@ -185,5 +185,4 @@ catalog! {
     plain version_restored = ("Version restored", "Version restored");
     plain versions_hidden_note = ("Earlier passwords stay hidden until you reveal them.", "Earlier passwords stay hidden until you reveal them.");
     plain history_noun = ("Item", "Item");
-    plain trash_purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
 }

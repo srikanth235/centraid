@@ -91,8 +91,6 @@ pub fn registry() -> Registry {
             super::reminders::CALENDAR_TODAY,
             super::reminders::calendar_today,
         )
-        .exact(TRASH, || Box::new(CalendarTrash))
-        .exact("calendar/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
             if let Some(rest) = key.strip_prefix(FROM_QUICK) {
                 let (starts, title) = rest.split_once('/')?;
@@ -112,14 +110,6 @@ pub fn registry() -> Registry {
                     }
                 }
                 return Some(Box::new(form));
-            }
-            if let Some(id) = key.strip_prefix("calendar/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
-            }
-            if let Some(rest) = key.strip_prefix("calendar/calendar/")
-                && let Some(id) = rest.strip_suffix("/trash-confirm")
-            {
-                return Some(Box::new(TrashCalendarConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("calendar/calendar/")
                 && let Some(id) = rest.strip_suffix("/edit")
@@ -2191,7 +2181,7 @@ impl RoomScreen for CalendarsPage {
                             &mut b.sel,
                             &format!("cal/{}/trash", cal.id),
                             &shared::trash_move(EN),
-                            Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
+                            super::trash::move_question("calendar", &cal.id),
                         );
                         trash.destructive = true;
                         blocks::menu(
@@ -2230,7 +2220,7 @@ impl RoomScreen for CalendarsPage {
                             &mut b.sel,
                             &format!("cal/{}/swipe", cal.id),
                             &shared::trash_move(EN),
-                            Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
+                            super::trash::move_question("calendar", &cal.id),
                         );
                     }
                     row.into_block()
@@ -2540,7 +2530,7 @@ impl RoomScreen for NewCalendarForm {
                     "calendar/trash",
                     &shared::trash_move(EN),
                     "",
-                    Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
+                    super::trash::move_question("calendar", id),
                 );
                 trash.link = true;
                 trash.destructive = true;
@@ -2653,78 +2643,6 @@ fn save_calendar(
             ..Outcome::default()
         },
         None => Outcome::pop(),
-    }
-}
-
-struct TrashCalendarConfirm {
-    id: String,
-}
-
-impl RoomScreen for TrashCalendarConfirm {
-    fn key(&self) -> String {
-        format!("calendar/calendar/{}/trash-confirm", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let held = match b.run(
-            &entity_reads::HELD_COUNTS,
-            &Args::new().text("home", &self.id),
-        ) {
-            Ok(answer) => answer.rows,
-            Err(error) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::trash_calendar_title(EN))
-                    .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let events: i64 = held
-            .iter()
-            .filter(|h| h.kind == "event")
-            .map(|h| h.count)
-            .sum();
-        let body = if events > 0 {
-            words::trash_calendar_body(EN, u64::try_from(events).unwrap_or(0))
-        } else {
-            words::trash_calendar_empty_body(EN)
-        };
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::trash_calendar_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_move(EN),
-                confirm: Handler::Tag("confirm:trash".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::trash_calendar_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "confirm:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Leave(self.id.clone()),
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
     }
 }
 
@@ -6765,190 +6683,6 @@ impl ImportIcsRoom {
             }),
             ..Outcome::default()
         }
-    }
-}
-
-#[derive(Default)]
-struct CalendarTrash;
-
-impl RoomScreen for CalendarTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let rows = match read_all_pages(b, &reads::TRASH, Args::new()) {
-            Ok(rows) => rows,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::app_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let block = if rows.is_empty() {
-            blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )
-        } else {
-            let rows: Vec<wire::RoomTrashRow> = rows
-                .iter()
-                .map(|row| {
-                    let events = if row.kind == "calendar" {
-                        b.run(
-                            &reads::TRASHED_CALENDAR_EVENTS,
-                            &Args::new().text("calendar_id", &row.id),
-                        )
-                        .ok()
-                        .and_then(|answer| answer.rows.into_iter().next())
-                        .filter(|count| *count > 0)
-                        .map(|count| {
-                            format!(
-                                "{} · ",
-                                words::trash_calendar_events(EN, count.unsigned_abs())
-                            )
-                        })
-                        .unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    let meta = format!(
-                        "{events}{}",
-                        super::said::trash_line(EN, b.door, &row.purge_at)
-                    );
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &row.title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [row.id] }))),
-                        Handler::Open(format!("calendar/trash/purge/{}", row.id)),
-                    )
-                })
-                .collect();
-            let empty_action = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("calendar/trash/empty".to_owned()),
-            );
-            blocks::trash_block(blocks::trash(
-                blocks::glyph("CalendarBlank", "calendar"),
-                rows,
-                Some(empty_action),
-            ))
-        };
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::app_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "calendar/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("confirm:empty".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "confirm:empty" {
-            let act = Act::new(
-                "entity.empty_trash",
-                json!({ "kind": "event", "with_kind": "calendar" }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: false,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("calendar/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::purge_title(EN),
-                body: &words::purge_body(EN),
-                warning: "",
-                confirm_label: &shared::kit_delete(EN),
-                confirm: Handler::Tag("confirm:purge".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::purge_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "confirm:purge" {
-            let act = Act::new("entity.purge", json!({ "id": self.id }));
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: false,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
     }
 }
 

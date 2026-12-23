@@ -204,7 +204,6 @@ catalog! {
     plain roll_gone_kept = ("Kept in Centraid", "Kept in Centraid");
     plain delete_phone_failed = ("Couldn’t delete from this phone. Nothing was removed.", "Couldn’t delete from this phone. Nothing was removed.");
     counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
-    plain purge_goes_too = ("Captions, tags and album entries go too.", "Captions, tags and album entries go too.");
 
     plain merge_place_title = ("Merge place", "Merge place");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
@@ -214,7 +213,4 @@ catalog! {
     plain merge_confirm_body = ("Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
     plain merge_confirm_action = ("Merge places", "Merge places");
 
-    plain trash_album_title = ("Move album to trash?", "Move album to trash?");
-    plain trash_album_body = ("“{title}” moves to trash. Its photos stay in your library.", "“{title}” moves to trash. Its photos stay in your library.");
-    plain trash_album_confirm = ("Move to trash", "Move to trash");
 }

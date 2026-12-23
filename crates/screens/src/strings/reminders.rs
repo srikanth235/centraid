@@ -115,11 +115,6 @@ catalog! {
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain error_not_found = ("This reminder is no longer here.", "This reminder is no longer here.");
-    plain purge_title = ("Erase forever?", "Erase forever?");
-    plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
-    plain trash_list_title = ("Move list to trash?", "Move list to trash?");
-    counted trash_list_body = ("This list and its 1 task move to trash.", "This list and its {n} tasks move to trash.");
-    plain trash_list_empty_body = ("This list moves to trash.", "This list moves to trash.");
     plain chip_starred = ("Starred", "Starred");
     plain origin_labeled = ("From {label}", "From {label}");
     plain status_open = ("Open", "Open");

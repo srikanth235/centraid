@@ -928,40 +928,6 @@ pub const ACCOUNT_LINES: Read<Held> = read(
     lines,
 );
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Purgeable {
-    pub kind: String,
-    pub title: String,
-    pub lines: i64,
-}
-
-impl Purgeable {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            kind: row.get("kind")?,
-            title: row.get("title")?,
-            lines: row.get("lines")?,
-        })
-    }
-}
-
-pub const PURGEABLE: Read<Purgeable> = read(
-    ReadDecl {
-        name: "money.purgeable",
-        shape: Shape::Aggregate,
-        sql: "SELECT kind, title, \
-                (SELECT count(*) FROM txn WHERE txn.account_id = entity.id) AS lines \
-              FROM entity \
-              WHERE id = :id AND kind IN ('account', 'txn') AND deleted_at IS NOT NULL",
-        params: BY_ID_PARAM,
-        reads: &["txn"],
-        across: &["entity"],
-        bound: 1,
-        cursor: &[],
-    },
-    Purgeable::of,
-);
-
 /// A category's budget for one month as an assistant preview keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetState {
@@ -1965,7 +1931,6 @@ pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
 
 pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
-    PURGEABLE.decl,
     PAYEE_CATEGORY.decl,
     REVIEW_UNCATEGORISED_COUNT.decl,
     REVIEW_UNCATEGORISED.decl,

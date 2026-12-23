@@ -198,12 +198,6 @@ catalog! {
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("Some events in that file can’t be read, so nothing was imported.", "Some events in that file can’t be read, so nothing was imported.");
     plain error_not_found = ("This event is no longer here.", "This event is no longer here.");
-    plain purge_title = ("Erase forever?", "Erase forever?");
-    plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
-    plain trash_calendar_title = ("Move calendar to trash?", "Move calendar to trash?");
-    counted trash_calendar_events = ("1 event", "{n} events");
-    counted trash_calendar_body = ("This calendar and its 1 event move to trash.", "This calendar and its {n} events move to trash.");
-    plain trash_calendar_empty_body = ("This calendar moves to trash.", "This calendar moves to trash.");
     plain origin_ics = ("Imported from .ics", "Imported from .ics");
     plain origin_labeled = ("From {label}", "From {label}");
     plain from_people = ("{date} · People", "{date} · People");
@@ -484,7 +478,7 @@ pub fn calendar_repeat_short(locale: super::Locale, raw: &str) -> Option<String>
 }
 
 /// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
-fn and_list(locale: super::Locale, items: &[String]) -> String {
+pub(crate) fn and_list(locale: super::Locale, items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

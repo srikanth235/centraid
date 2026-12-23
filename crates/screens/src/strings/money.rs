@@ -294,8 +294,6 @@ catalog! {
     plain checkpoint_saved = ("Checkpoint recorded", "Checkpoint recorded");
     plain checkpoint_empty = ("No checkpoints yet.", "No checkpoints yet.");
 
-    plain trash_account_title = ("Move {name} to trash?", "Move {name} to trash?");
-    counted trash_account_body = ("{name} and its 1 transaction move to trash. Restoring brings both back.", "{name} and its {n} transactions move to trash. Restoring brings all back.");
 
     plain budgets_empty_title = ("No budgets for {month}", "No budgets for {month}");
     plain budgets_empty_body = ("Set a monthly amount for a category below.", "Set a monthly amount for a category below.");
@@ -390,9 +388,5 @@ catalog! {
     plain review_empty_title = ("Nothing to review", "Nothing to review");
     plain filter_transfers = ("Transfers", "Transfers");
 
-    plain purge_title = ("Delete “{name}” forever?", "Delete “{name}” forever?");
-    counted purge_lines = ("Its 1 transaction is deleted too.", "Its {n} transactions are deleted too.");
-    plain purge_body = ("This can’t be undone.", "This can’t be undone.");
     plain purged = ("Deleted forever", "Deleted forever");
-    plain trash_emptied = ("Trash emptied", "Trash emptied");
 }

@@ -4,7 +4,7 @@ use centraid_domain::read::Args;
 use centraid_vault::lookups::ListColor;
 use serde_json::{Map, Value, json};
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, glyph};
 use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
@@ -161,17 +161,9 @@ pub fn registry() -> Registry {
                 })
         }))
         .exact(NEW_LIST, || Box::new(ListStyleForm::default()))
-        .exact(TRASH, || Box::new(RemindersTrash::default()))
         .exact(CATCH_UP, || Box::new(CatchUp::default()))
-        .exact("reminders/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix("reminders/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
-            }
             if let Some(rest) = key.strip_prefix("reminders/list/") {
-                if let Some(id) = rest.strip_suffix("/trash-confirm") {
-                    return Some(Box::new(TrashListConfirm { id: id.to_owned() }));
-                }
                 if let Some(id) = rest.strip_suffix("/style") {
                     return Some(Box::new(ListStyleForm::edit(id.to_owned())));
                 }
@@ -775,7 +767,7 @@ impl RoomScreen for RemindersRoot {
                     &mut b.sel,
                     &format!("list/{}/trash", l.id),
                     &shared::trash_move(EN),
-                    Handler::Open(format!("reminders/list/{}/trash-confirm", l.id)),
+                    super::trash::move_question("reminders", &l.id),
                 );
                 trash.destructive = true;
                 let edit = blocks::menu_item(
@@ -811,7 +803,7 @@ impl RoomScreen for RemindersRoot {
                     &mut b.sel,
                     &format!("list/{}/swipe", l.id),
                     &shared::trash_move(EN),
-                    Handler::Open(format!("reminders/list/{}/trash-confirm", l.id)),
+                    super::trash::move_question("reminders", &l.id),
                 )
                 .into_block()
             })
@@ -1926,7 +1918,7 @@ impl RoomScreen for TaskListDetail {
             &shared::trash_move(EN),
             "",
             "Trash",
-            Handler::Open(format!("reminders/list/{}/trash-confirm", self.id)),
+            super::trash::move_question("reminders", &self.id),
         );
         trash.destructive = true;
         trash.chevron = false;
@@ -2507,73 +2499,6 @@ impl RoomScreen for ListStyleForm {
             }
             _ => Outcome::default(),
         }
-    }
-}
-
-struct TrashListConfirm {
-    id: String,
-}
-
-impl RoomScreen for TrashListConfirm {
-    fn key(&self) -> String {
-        format!("reminders/list/{}/trash-confirm", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let held = b
-            .run(
-                &entity_reads::HELD_COUNTS,
-                &Args::new().text("home", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let tasks: i64 = held
-            .iter()
-            .filter(|h| h.kind == "task")
-            .map(|h| h.count)
-            .sum();
-        let body = if tasks > 0 {
-            words::trash_list_body(EN, u64::try_from(tasks).unwrap_or(0))
-        } else {
-            words::trash_list_empty_body(EN)
-        };
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::trash_list_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_move(EN),
-                confirm: Handler::Tag("confirm:trash".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::trash_list_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "confirm:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Leave(self.id.clone()),
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
     }
 }
 
@@ -4620,184 +4545,6 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
         }
-    }
-}
-
-#[derive(Default)]
-struct RemindersTrash {
-    loaded: usize,
-}
-
-impl RoomScreen for RemindersTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let limit = self.loaded.max(50);
-        let ans = match b.reload(&reads::TRASH, &Args::new(), limit) {
-            Ok(ans) => ans,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::app_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let block = if ans.rows.is_empty() {
-            blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )
-        } else {
-            let rows: Vec<wire::RoomTrashRow> = ans
-                .rows
-                .iter()
-                .map(|row| {
-                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &row.title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [row.id] }))),
-                        Handler::Open(format!("reminders/trash/purge/{}", row.id)),
-                    )
-                })
-                .collect();
-            let empty_action = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("reminders/trash/empty".to_owned()),
-            );
-            let mut trash = blocks::trash(
-                blocks::glyph("CheckCircle", "reminders"),
-                rows,
-                Some(empty_action),
-            );
-            if ans.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
-            }
-            blocks::trash_block(trash)
-        };
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::app_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.max(50).saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "reminders/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("confirm:empty".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "confirm:empty" {
-            let act = Act::new(
-                "entity.empty_trash",
-                json!({ "kind": "task", "with_kind": "task_list" }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: false,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("reminders/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::purge_title(EN),
-                body: &words::purge_body(EN),
-                warning: "",
-                confirm_label: &shared::kit_delete(EN),
-                confirm: Handler::Tag("confirm:purge".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::purge_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "confirm:purge" {
-            let act = Act::new("entity.purge", json!({ "id": self.id }));
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: false,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
     }
 }
 

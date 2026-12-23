@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, glyph};
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
@@ -37,7 +37,7 @@ fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
     outcome
 }
 
-fn stored_date(value: &str, today: &str) -> String {
+pub(super) fn stored_date(value: &str, today: &str) -> String {
     if value.len() == 7 {
         return expiry_display(value).unwrap_or_else(|| value.to_owned());
     }
@@ -112,13 +112,8 @@ pub fn registry() -> Registry {
         .exact(LOCKER, || Box::new(LockerItemsRoom::locked()))
         .exact(NEW_ITEM, || Box::new(LockerItemForm::new_item()))
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
-        .exact(TRASH, || Box::new(LockerTrash::default()))
         .exact(EXPORT, || Box::new(LockerExport))
-        .exact("locker/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix("locker/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
-            }
             if let Some(rest) = key.strip_prefix("locker/item/") {
                 if let Some(id) = rest.strip_suffix("/field/new") {
                     return Some(Box::new(AddFieldForm::new(id.to_owned())));
@@ -2939,7 +2934,7 @@ impl RoomScreen for ExpiryAlertsRoom {
     }
 }
 
-const MASK: &str = "••••••••";
+pub(super) const MASK: &str = "••••••••";
 
 struct EarlierVersionsRoom {
     id: String,
@@ -3329,17 +3324,6 @@ impl RoomScreen for LockerVersionPreviewRoom {
     }
 }
 
-#[derive(Default)]
-struct LockerTrash {
-    loaded: usize,
-}
-
-impl LockerTrash {
-    fn page_size(&self) -> usize {
-        if self.loaded == 0 { 50 } else { self.loaded }
-    }
-}
-
 /// The confirm before an export: what leaves, that it leaves unencrypted, and where it goes.
 struct LockerExport;
 
@@ -3412,171 +3396,6 @@ impl RoomScreen for LockerExport {
             );
         }
         Outcome::default()
-    }
-}
-
-impl RoomScreen for LockerTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let page = match b.reload(&reads::TRASH, &Args::new(), self.page_size()) {
-            Ok(ans) => ans,
-            Err(refused) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .secure()
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if page.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomTrashRow> = page
-                .rows
-                .iter()
-                .map(|item| {
-                    let title = if item.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        item.title.clone()
-                    };
-                    let meta = super::said::trash_line(EN, b.door, &item.purge_at);
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", item.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
-                        Handler::Open(format!("locker/trash/purge/{}", item.id)),
-                    )
-                })
-                .collect();
-            let empty_action = Some(blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("locker/trash/empty".to_owned()),
-            ));
-            let mut trash = blocks::trash(blocks::glyph("Key", "locker"), rows, empty_action);
-            if page.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/next", "trash");
-            }
-            vec![blocks::trash_block(trash)]
-        };
-
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .secure()
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.page_size().saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("locker/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_item(EN))],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &words::trash_purge_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("purge:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .secure()
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "purge:confirm" {
-            return Outcome::default();
-        }
-        match e
-            .door
-            .act(&Act::new("entity.purge", json!({ "id": self.id })))
-        {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "locker/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("empty:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .secure()
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "empty:confirm" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "entity.empty_trash",
-            json!({ "kind": "locker_item" }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

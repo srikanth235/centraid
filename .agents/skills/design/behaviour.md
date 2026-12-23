@@ -24,7 +24,7 @@ A long list, grid, chooser or set of results loads its next rows as the member n
 
 Long press offers shortcuts also available on detail. Swipe to trash an ordinary item. Selection replaces the band and offers only shared actions and one Undo (2026-11-25). Star marks importance. Archive hides without deleting.
 
-Use an outlined destructive confirmation sheet for irreversible actions. Show counts for non-empty holders and preserve [deletion boundaries](../product/rulings/change-safely.md). Every app supports restore, permanent deletion and emptying trash (#1185). Photos keeps a grid. Warn about unconfirmed originals on individual, selection and empty-trash decisions (#1209, 2026-11-23). [Chat writes](../assistant/SKILL.md) always require preview and a tap.
+Use an outlined destructive confirmation sheet for irreversible actions. Every app asks the same way, from one builder in [`trash.rs`](../../../crates/screens/src/room/trash.rs) (2026-12-23, #1301): the title names the thing (“Delete “Wallet” forever?”), then what goes with it, then “This can’t be undone.” Moving an ordinary item to trash asks nothing and offers Undo. Show counts for non-empty holders and preserve [deletion boundaries](../product/rulings/change-safely.md). Every app supports restore, permanent deletion and emptying trash (#1185). Photos keeps a grid. Warn about unconfirmed originals on individual, selection and empty-trash decisions (#1209, 2026-11-23). [Chat writes](../assistant/SKILL.md) always require preview and a tap.
 
 ## What stays visible?
 

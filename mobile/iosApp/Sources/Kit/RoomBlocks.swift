@@ -2817,21 +2817,13 @@ private struct TrashRowView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
-            if row.hasMark {
-                if case .glyph(let glyph)? = row.mark.kind, glyph.hueKey.isEmpty {
-                    KitTile(iconKey: glyph.icon, size: 30, neutral: true)
-                } else {
-                    RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
-                }
+            if row.selectorID.isEmpty {
+                words
+            } else {
+                Button { onTap(row.selectorID) } label: { words.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(row.selectorID)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.title)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .modifier(OptionalIdentifier(identifier: row.selectorID))
-                if !row.meta.isEmpty { PartsMeta(text: row.meta) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if !row.restoreSelectorID.isEmpty {
                 Button { onTap(row.restoreSelectorID) } label: {
                     Text(KitWords.TRASH_RESTORE)
@@ -2862,6 +2854,26 @@ private struct TrashRowView: View {
             if !row.purgeSelectorID.isEmpty {
                 Button("\(KitWords.TRASH_PURGE), \(row.title)") { onTap(row.purgeSelectorID) }
             }
+        }
+    }
+
+    private var words: some View {
+        HStack(spacing: 12) {
+            if row.hasMark {
+                if case .glyph(let glyph)? = row.mark.kind, glyph.hueKey.isEmpty {
+                    KitTile(iconKey: glyph.icon, size: 30, neutral: true)
+                } else {
+                    RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                if !row.detail.isEmpty { PartsMeta(text: row.detail) }
+                if !row.meta.isEmpty { PartsMeta(text: row.meta) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

@@ -1616,7 +1616,10 @@ message RoomTrashRow {
   RoomMark mark = 3;
   string restore_selector_id = 4;
   string purge_selector_id = 5;
+  // Opens the item read-only.
   string selector_id = 6;
+  // What a holder is and took with it ("Notebook, 6 notes"), above the date.
+  string detail = 7;
 }
 
 message RoomTrash {

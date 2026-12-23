@@ -573,6 +573,15 @@ fn legend() -> wire::RoomRichLine {
     )
 }
 
+/// Text as it was written, its links and checks drawn and none of them live.
+pub(super) fn still_text(body: &str) -> wire::RoomBlock {
+    let lines = rich_text::parse(body)
+        .iter()
+        .map(|line| rich_text::still_line(line, plain_spans(line)))
+        .collect();
+    blocks::rich_prose(body, lines)
+}
+
 fn plain_spans(line: &rich_text::Line) -> Vec<wire::RoomRichSpan> {
     line.spans
         .iter()

@@ -55,6 +55,7 @@ pub mod setup;
 pub mod shell;
 pub mod snapshot;
 pub(crate) mod timeline;
+pub mod trash;
 pub mod ui;
 pub mod versions;
 pub mod widgets;

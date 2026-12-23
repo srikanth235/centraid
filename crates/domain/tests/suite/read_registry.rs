@@ -7,7 +7,7 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::READS;
-use centraid_domain::apps::{self, calendar, chat, entity, money, notes, people, shared};
+use centraid_domain::apps::{self, calendar, entity, money, notes, people, shared};
 use centraid_domain::read::door::run_on;
 use centraid_domain::read::plan::{Allowlist, Finding};
 use centraid_domain::read::{
@@ -118,14 +118,14 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
         (
             "shared.trash",
             &shared::TRASH.decl,
-            &["entity_trashed"],
+            &["entity_trashed", "entity_by_trashed_by (trashed_by=?)"],
             &["USE TEMP B-TREE"],
         ),
         (
-            "chat.trash_count",
-            &chat::TRASH_COUNT.decl,
-            &["entity_by_updated (kind=? AND deleted_at>?)"],
-            &["SCAN ", "USE TEMP B-TREE"],
+            "shared.trashed",
+            &shared::TRASHED.decl,
+            &["entity_by_trashed_by (trashed_by=?)"],
+            &["SCAN entity", "SCAN h", "USE TEMP B-TREE"],
         ),
         (
             "money.statement_known",

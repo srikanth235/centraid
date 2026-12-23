@@ -284,6 +284,37 @@ pub const FIELDS_OF_ITEM: Read<LockerFieldMeta> = read(
     LockerFieldMeta::of,
 );
 
+/// A trashed item's fields: what each is called, and its value only when it is not sealed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashedField {
+    pub kind: String,
+    pub label: String,
+    pub value: Option<String>,
+}
+
+pub const TRASHED_FIELDS: Read<TrashedField> = read(
+    ReadDecl {
+        name: "locker.trashed_fields",
+        shape: Shape::BoundedChild,
+        sql: "SELECT f.kind, f.label, f.value_text \
+              FROM locker_item_field f JOIN entity e ON e.id = f.item_id \
+              WHERE f.item_id = :item_id AND +e.deleted_at IS NOT NULL \
+              ORDER BY f.position ASC, f.id ASC LIMIT 201",
+        params: &[param("item_id", ParamTy::Id)],
+        reads: &["locker_item_field"],
+        across: &["entity"],
+        bound: 200,
+        cursor: &[],
+    },
+    |row| {
+        Ok(TrashedField {
+            kind: row.get("kind")?,
+            label: row.get("label")?,
+            value: row.get("value_text")?,
+        })
+    },
+);
+
 // Plaintext metadata only: the authorizer denies private_key to every module.
 pub const PASSKEYS_OF_ITEM: Read<LockerPasskeyMeta> = read(
     ReadDecl {
@@ -452,6 +483,7 @@ pub const READS: &[ReadDecl] = &[
     STARRED.decl,
     ITEM_BY_ID.decl,
     FIELDS_OF_ITEM.decl,
+    TRASHED_FIELDS.decl,
     PASSKEYS_OF_ITEM.decl,
     EXPIRY_ALERTS.decl,
     FIELD_REMINDERS.decl,

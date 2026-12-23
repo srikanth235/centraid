@@ -450,6 +450,9 @@
           "title": "Change safely: Trash, Empty trash and More in every app",
           "boards": [
             {"name": "TrashNotes", "title": "1 · Notes trash"},
+            {"name": "TrashOpen", "title": "1 · An item opened from trash (#1301)"},
+            {"name": "TrashDeleteForever", "title": "1 · Delete a notebook forever (#1301)"},
+            {"name": "TrashHolderMove", "title": "1 · Move a notebook with its notes to trash (#1301)"},
             {"name": "TrashPeople", "title": "2 · People trash, after a restore"},
             {"name": "TrashReminders", "title": "3 · Reminders trash"},
             {"name": "TrashDocs", "title": "4 · Docs trash"},
