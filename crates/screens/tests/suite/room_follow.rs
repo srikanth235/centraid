@@ -602,8 +602,10 @@ fn allowing_notifications_takes_the_line_off_a_page_that_is_open() {
             })
             .expect("the phone says where alerts stand");
     };
-    said(wire::NotificationPermission::Denied);
     shell.open("settings");
+    assert!(!shell.rendered().contains("Notifications are off"));
+    said(wire::NotificationPermission::Denied);
+    shell.pump();
     assert!(shell.rendered().contains("Notifications are off"));
     said(wire::NotificationPermission::Granted);
     shell.pump();

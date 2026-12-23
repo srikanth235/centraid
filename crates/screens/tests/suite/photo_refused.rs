@@ -4,7 +4,7 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 
-use super::promise_support::{call, phone, rendered};
+use super::promise_support::{call, last, phone, rendered, send, tap};
 
 fn camera_roll_access(handle: &Handle, grant: wire::FollowGrant) {
     handle
@@ -50,4 +50,27 @@ fn the_library_with_access_off_says_it_and_counts_zero_photos() {
         .and_then(|room| room.header.as_ref())
         .expect("a header");
     assert_eq!(header.subtitle, "0 photos");
+}
+
+#[test]
+fn the_grid_keeps_the_top_of_the_library_and_the_line_leaves_while_picking() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "library-line");
+    super::search_rows::add_photo(&handle, "Beach", 1);
+    camera_roll_access(&handle, wire::FollowGrant::Refused);
+    let shown = library(&handle);
+    let kinds: Vec<bool> = match shown.room.as_ref().and_then(|room| room.state.as_ref()) {
+        Some(wire::room::State::Ready(ready)) => ready
+            .blocks
+            .iter()
+            .map(|block| matches!(block.kind, Some(wire::room_block::Kind::PhotoGrid(_))))
+            .collect(),
+        other => panic!("not ready: {other:?}"),
+    };
+    assert_eq!(kinds, [true, false]);
+    let text = rendered(&shown);
+    assert!(text.contains("Centraid can’t see your photos."), "{text}");
+    let picking = last(send(&handle, &shown, tap("header/select")));
+    let text = rendered(&picking);
+    assert!(!text.contains("Centraid can’t see your"), "{text}");
 }

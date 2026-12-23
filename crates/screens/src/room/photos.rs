@@ -1407,9 +1407,6 @@ impl RoomScreen for LibraryPage {
         );
 
         let mut content = Vec::new();
-        if !selecting {
-            content.extend(first::access_off(b, "photos"));
-        }
         let mut total = 0_u32;
         let mut restore_line = None;
         if !term.is_empty() {
@@ -1511,6 +1508,12 @@ impl RoomScreen for LibraryPage {
                 in_page: false,
                 ..Default::default()
             }));
+        }
+
+        if !selecting && term.is_empty() {
+            // The grid runs under the Library's header, which draws the line there.
+            let at = usize::from(!rows.is_empty());
+            content.splice(at..at, first::access_off(b, "photos"));
         }
 
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {

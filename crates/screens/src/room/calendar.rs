@@ -3417,12 +3417,11 @@ impl RoomScreen for EventDetailRoom {
             ));
         }
 
-        let mut content = vec![hero.block()];
+        let mut content = vec![hero.block(), blocks::facts(facts)];
         let ahead = rule.is_some() || start.get(..10).is_some_and(|day| day >= &*b.door.today());
         if ahead && !canceled && !alerts.is_empty() {
             content.extend(super::notify_words::alert_off(b));
         }
-        content.push(blocks::facts(facts));
         if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             content.push(block);
         }
