@@ -6790,11 +6790,12 @@ impl RoomScreen for CurrencyRoom {
             }
         }
         if let Some(wanted) = &self.wanted {
+            let title = fill(&words::currency_confirm_title(EN), &[("currency", wanted)]);
             let confirm = blocks::confirm(
                 &mut b.sel,
                 Confirm {
                     class: wire::RoomConfirmClass::Outlined,
-                    title: &fill(&words::currency_confirm_title(EN), &[("currency", wanted)]),
+                    title: &title,
                     body: &fill(&words::currency_confirm_body(EN), &[("currency", wanted)]),
                     warning: "",
                     confirm_label: &words::currency_confirm_action(EN),
@@ -6803,7 +6804,10 @@ impl RoomScreen for CurrencyRoom {
                     cancel: Handler::Tag("currency:back".to_owned()),
                 },
             );
-            return sheet.ready(vec![confirm]).build();
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&title)
+                .ready(vec![confirm])
+                .build();
         }
 
         let used = match currencies(b) {
