@@ -869,7 +869,7 @@ struct CalendarGridCanvasView: View {
                     ForEach(Array(grid.weekdayHeader.enumerated()), id: \.offset) { index, initial in
                         Text(initial)
                             .kitType(.badge)
-                            .foregroundStyle(index >= 5 ? Theme.color("textFaint", scheme) : Surface.meta)
+                            .foregroundStyle(dayLayouts.prefix(7).dropFirst(index).first?.day.weekend == true ? Theme.color("textFaint", scheme) : Surface.meta)
                             .frame(maxWidth: .infinity)
                     }
                 }
