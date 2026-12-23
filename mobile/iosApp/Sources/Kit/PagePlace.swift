@@ -7,8 +7,6 @@ import UIKit
 final class PagePlaces {
     private var distances: [UInt64: [String: CGFloat]] = [:]
 
-    func isAway(_ page: UInt64) -> Bool { distances[page]?.values.contains { $0 > 0 } == true }
-
     func forget(_ pages: some Sequence<UInt64>) { pages.forEach { distances[$0] = nil } }
 
     subscript(page: UInt64, part: String) -> CGFloat? {

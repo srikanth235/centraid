@@ -114,19 +114,9 @@ struct RoomView: View {
     var isOverlay = false
 
     @Environment(\.colorScheme) private var scheme
-    /// The page stood away from its top when it was covered. It lays out whole, so its rows are where they were.
-    @State private var returning: Bool
     @State private var typing = RoomTyping()
     @State private var moreMenuPresented = false
     @StateObject private var photoScroll = PhotoScrollState()
-
-    init(shown: Centraid_Core_V1_RoomShown, store: RoomStore, isOverlay: Bool = false) {
-        self.shown = shown
-        self.store = store
-        self.isOverlay = isOverlay
-        _returning = State(initialValue: store.places.isAway(shown.instance))
-    }
-
     @State private var photoHeaderInset = PhotoGridMath.headerInset
 
     #if DEBUG
@@ -752,8 +742,7 @@ struct RoomView: View {
                 search: search,
                 readable: readable,
                 callbacks: callbacks,
-                pullsMark: lockedUp,
-                returning: returning
+                pullsMark: lockedUp
             )
             .environment(\.pagePlace, PagePlace(places: store.places, page: shown.instance))
         } else if let search {
@@ -903,7 +892,6 @@ struct RoomReadyContent: View {
     let readable: Bool
     let callbacks: RoomCallbacks
     var pullsMark = false
-    var returning = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption2) private var railRowHeight: CGFloat = 15
@@ -913,7 +901,6 @@ struct RoomReadyContent: View {
         !dynamicTypeSize.isAccessibilitySize
             && (scrollHeight == 0 || CGFloat(railSections.count) * railRowHeight <= scrollHeight)
     }
-    @State private var hasPaged = false
 
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
@@ -960,13 +947,9 @@ struct RoomReadyContent: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    Group {
-                        if returning || hasPaged || growsInPlace || eagerColumnContent {
-                            VStack(spacing: 0) { columnContent }
-                        } else {
-                            LazyVStack(spacing: 0) { columnContent }
-                        }
-                    }
+                    // A lazy column guesses the height of what it has not drawn. Blocks differ so much in height
+                    // that the guess can move the screen, and the screen the guess, without end.
+                    VStack(spacing: 0) { columnContent }
                     .environment(\.letterJump, railSections.isEmpty || showsRail ? nil : LetterJump(letters: railSections) {
                         proxy.scrollTo($0, anchor: .top)
                     })
@@ -978,9 +961,6 @@ struct RoomReadyContent: View {
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .clearBottomScrollEdge()
-                .onChange(of: growsInPlace, initial: true) { _, grows in
-                    if grows { hasPaged = true }
-                }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
                 .overlay(alignment: .trailing) {
                     if !railSections.isEmpty, showsRail {
@@ -1005,7 +985,7 @@ struct RoomReadyContent: View {
         if let head { head }
         if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
         ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-            // Two blocks sharing one id make the lazy column rebuild a field under the member's typing.
+            // Two blocks sharing one id make the column rebuild a field under the member's typing.
             let anchor = blockAnchor(block).isEmpty ? "block-\(index)" : blockAnchor(block)
             if isPinned(block) || (isFacts(block) && index > 0 && isCardedHead(blocks[index - 1])) {
                 EmptyView()
@@ -1063,47 +1043,6 @@ struct RoomReadyContent: View {
     private func isPinned(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
         if case .section(let section)? = block.kind { return section.pinned }
         return false
-    }
-
-    /// A lazy column moves the member down by the height of the rows a paged block gains, so such a page is laid
-    /// out whole. A form is too: its chooser can start paging while its field is being typed in.
-    private var growsInPlace: Bool {
-        blocks.contains { block in
-            switch block.kind {
-            case .section(let section)?: !section.nextPageSelectorID.isEmpty
-            case .mentionedIn(let mentioned)?: !mentioned.nextPageSelectorID.isEmpty
-            case .trash?, .form?: true
-            default: false
-            }
-        }
-    }
-
-    private var eagerColumnContent: Bool {
-        guard search == nil else { return false }
-        if containsHealthMetrics(blocks) { return true }
-        var hasChoice = false
-        for block in blocks {
-            guard case .section(let section)? = block.kind, section.style == .eyebrow,
-                  !section.rail else { return false }
-            for child in section.blocks {
-                switch child.kind {
-                case .choice?: hasChoice = true
-                case .row?, .prose?: break
-                default: return false
-                }
-            }
-        }
-        return hasChoice
-    }
-
-    private func containsHealthMetrics(_ blocks: [Centraid_Core_V1_RoomBlock]) -> Bool {
-        blocks.contains { block in
-            switch block.kind {
-            case .healthMetrics?: true
-            case .section(let section)?: containsHealthMetrics(section.blocks)
-            default: false
-            }
-        }
     }
 
     private var railSections: [(letter: String, anchor: String)] {
@@ -1505,7 +1444,7 @@ struct RoomSearchResultsHeader: View {
     let onTap: (String) -> Void
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(search.recent, id: \.selectorID) { row in
                 RoomRowBlock(row: row, onTap: onTap)
             }

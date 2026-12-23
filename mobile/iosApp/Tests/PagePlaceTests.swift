@@ -8,11 +8,8 @@ final class PagePlaceTests: XCTestCase {
 
     func testAPageOpensWhereItWasLeft() throws {
         let first = try open(page: 1, rows: 80)
-        XCTAssertFalse(places.isAway(1))
         first.contentOffset.y = 640
         close(first)
-
-        XCTAssertTrue(places.isAway(1))
         XCTAssertEqual(try open(page: 1, rows: 80).contentOffset.y, 640, accuracy: 0.5)
         XCTAssertEqual(try open(page: 2, rows: 80).contentOffset.y, 0, accuracy: 0.5)
     }

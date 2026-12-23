@@ -12,9 +12,14 @@ struct ChatMessageEnvironment {
 
 /// ONE MESSAGE, AS THE PARTS SAY (`ChatMessageParts`): the member's question in a tinted bubble, or the
 /// answer as prose at the full width with the work line above it and the sources and actions under it.
-struct ChatMessageView: View {
+struct ChatMessageView: View, Equatable {
     let message: Centraid_Core_V1_RoomChatMessage
     let env: ChatMessageEnvironment
+
+    /// Every message stays laid out, so one that did not change is not drawn again for each word of an answer.
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.message == other.message && one.env.dictating == other.env.dictating
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

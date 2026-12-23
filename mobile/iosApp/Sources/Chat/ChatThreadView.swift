@@ -127,12 +127,12 @@ struct RoomChatThreadBlock: View {
     private var threadBody: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 16) {
                     if thread.hasEarlier {
                         ChatReplyChips(choices: [thread.earlier], onTap: onTap)
                     }
                     ForEach(thread.messages[..<tailStart], id: \.key) { message in
-                        ChatMessageView(message: message, env: environment).id(message.key)
+                        ChatMessageView(message: message, env: environment).equatable().id(message.key)
                     }
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(thread.messages[tailStart...], id: \.key) { message in

@@ -65,16 +65,24 @@ final class NextPageTests: XCTestCase {
         paged.section.selectorID = "paged"
         paged.section.nextPageSelectorID = next
         paged.section.blocks = (0..<rows).map { row("paged/\($0)") }
-        return AnyView(RoomReadyContent(
-            blocks: [above, paged],
+        return page([above, paged])
+    }
+
+    private func page(_ blocks: [Centraid_Core_V1_RoomBlock]) -> AnyView {
+        AnyView(RoomReadyContent(
+            blocks: blocks,
             search: nil,
             readable: false,
-            callbacks: RoomCallbacks(
-                tap: { [weak self] in self?.asked.append($0) },
-                change: { _, _, _ in }, canvas: { _ in },
-                photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
-            )
+            callbacks: callbacks
         ))
+    }
+
+    private var callbacks: RoomCallbacks {
+        RoomCallbacks(
+            tap: { [weak self] in self?.asked.append($0) },
+            change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
     }
 
     private func row(_ id: String) -> Centraid_Core_V1_RoomBlock {
@@ -104,6 +112,55 @@ final class NextPageTests: XCTestCase {
             XCTAssertEqual(scroll.contentOffset.y, place, accuracy: 1)
             XCTAssertEqual(asked, ["paged/more"], "the new rows are still ahead")
         }
+    }
+
+    func testAPageWithOneTallBlockKeepsItsHeightAsItIsScrolled() throws {
+        let blocks: [Centraid_Core_V1_RoomBlock] = [
+            .with { $0.hero.title = "Everyday card"; $0.hero.lines = ["Card, never used"] },
+            .with {
+                $0.facts.facts = ["Name on the card", "Card number", "Expiry", "Security code", "Brand"].map { label in
+                    .with { $0.label = label; $0.value = "Not set yet"; $0.copySelectorID = label }
+                }
+            },
+            .with { $0.prose.text = "Copies stay until they expire." },
+            .with { $0.linked.heading = "Linked to"; $0.linked.items = [row("link/add").row] },
+            .with { $0.prose.text = "Created today" },
+        ]
+        XCTAssertEqual(try heights(of: page(blocks)).count, 1)
+    }
+
+    func testAChatKeepsItsHeightAsItIsScrolled() throws {
+        let thread = Centraid_Core_V1_RoomChatThread.with {
+            $0.messages = (0..<24).map { index in
+                .with {
+                    $0.key = "message/\(index)"
+                    $0.mine = index % 2 == 0
+                    $0.text = String(repeating: "Two trains leave before nine. ", count: index % 2 == 0 ? 1 : 1 + index * 3 % 20)
+                }
+            }
+        }
+        XCTAssertEqual(try heights(of: RoomChatThreadBlock(thread: thread, callbacks: callbacks)).count, 1)
+    }
+
+    /// Every height a page has while it is scrolled down, up and down. A page that guesses one moves what is on
+    /// the screen, which moves the guess, and that can go on without end.
+    private func heights(of view: some View) throws -> Set<CGFloat> {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NavigationStack { view }.dynamicTypeSize(.accessibility5))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        settle()
+        let scroll = try XCTUnwrap(scrollView(in: window))
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
+        var heights: Set<CGFloat> = []
+        for step in 0..<600 {
+            let along = CGFloat(step % 200) / 199
+            scroll.contentOffset.y = (scroll.contentSize.height - scroll.bounds.height) * (step / 200 == 1 ? 1 - along : along)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+            heights.insert(scroll.contentSize.height)
+        }
+        return heights
     }
 
     func testAShortPageGoesOnUntilTheScreenIsFull() throws {
