@@ -246,6 +246,41 @@ pub const HAS_TRASHED: Read<bool> = read(
     |row| row.get(0),
 );
 
+macro_rules! not_only_a_phone_copy {
+    () => {
+        " AND (NOT EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id AND s.bound = 1) \
+           OR EXISTS (SELECT 1 FROM revision r WHERE r.entity_id = e.id AND r.actor <> 'store'))"
+    };
+}
+
+/// Whether the member put something of their own in the vault, live or in Trash: an item that is only
+/// a copy of what the phone's own apps hold, and that nobody changed here, is not theirs alone.
+pub const HAS_OWN_ITEM: Read<bool> = read(
+    ReadDecl {
+        name: "entity.has_own_item",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT count(*) > 0 FROM (SELECT 1 FROM (SELECT 1 ",
+            live_member_rows!(),
+            " AND e.kind > '' AND e.kind NOT IN (SELECT code FROM concept_kind) \
+              AND e.kind NOT IN ('notebook', 'folder', 'album', 'list', 'task_list', 'calendar')",
+            not_only_a_phone_copy!(),
+            " LIMIT 1) UNION ALL SELECT 1 FROM (SELECT 1 FROM entity e INDEXED BY entity_trashed \
+               LEFT JOIN note n ON e.kind = 'note' AND n.id = e.id \
+               WHERE e.deleted_at > 0 AND e.trashed_by IS NULL \
+                 AND NOT (e.kind = 'note' AND n.teaching_starter = 1)",
+            not_only_a_phone_copy!(),
+            " LIMIT 1))"
+        ),
+        params: &[],
+        reads: &["entity", "note"],
+        across: &["vault", "concept_kind", "source", "revision"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 /// The live member-owned counts Home shows, across every parent. The founding person and trusted
 /// teaching notes are excluded by their stored provenance, never by title.
 pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
@@ -1072,6 +1107,7 @@ pub const READS: &[ReadDecl] = &[
     LIVE_OF_KIND.decl,
     HAS_LIVE_MEMBER_ITEM.decl,
     HAS_TRASHED.decl,
+    HAS_OWN_ITEM.decl,
     LAST_IMPORTS.decl,
     HELD.decl,
     VAULT_INFO.decl,

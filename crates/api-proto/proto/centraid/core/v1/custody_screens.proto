@@ -180,7 +180,8 @@ message WordsEnterState {
   repeated WordsRestoreStep steps = 35;
   // The whole mark, rooms lit as the steps finish; drawn large above the title.
   CourtyardMark courtyard = 36;
-  // The sentence under the list while a restore runs.
+  // The quiet line above the keys: what comes after while a restore runs, and what is on this phone
+  // while the member is asked to replace it.
   string footer = 37;
   // The primary control destroys something and is drawn as the outlined `net` action: "Replace
   // anyway", on the stop before a restore replaces changes no backup holds (#1301).

@@ -221,7 +221,7 @@ pub struct UnclaimedVaultAt {
 
 /// What a restore answered. `Debug` carries counts only: a path or a safety
 /// number is not a log line's to keep.
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct RestoreAnswer {
     pub vaults: Vec<RestoredVaultAt>,
     pub gap_scanned: u32,
@@ -235,6 +235,9 @@ pub struct RestoreAnswer {
     /// A vault whose copy on this phone holds changes no backup has, and that this restore would
     /// replace (#1301). When set, nothing was restored or claimed; the member decides.
     pub unsent: Vec<UnsentAt>,
+    /// The vault in front, when this restore would remove it (#1301). When set, nothing was restored
+    /// or claimed; the member decides, or is stopped.
+    pub here: Option<Box<wire::VaultHere>>,
     /// The backup device the restore reached, as its pairing code names it.
     pub device: String,
     /// The tokens the restore's claims minted. The shell keeps them in the device store (#1191 E12);
@@ -253,7 +256,7 @@ pub struct MintedToken {
 }
 
 /// The newest backup a restore could read for a vault, when it cannot prove it holds the newest.
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct UnprovenAt {
     pub consent: Option<wire::RestoreConsent>,
     pub index: u32,
@@ -267,6 +270,8 @@ pub struct UnprovenAt {
     pub elsewhere: Vec<(String, i64)>,
     /// It replaces a vault on this phone.
     pub replaces: bool,
+    /// It is another vault than the one in front, which it would remove.
+    pub here: Option<Box<wire::VaultHere>>,
 }
 
 /// A vault this phone holds changes for that no backup has, and that the restore would replace.
@@ -296,12 +301,13 @@ impl fmt::Debug for RestoreAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "RestoreAnswer(vaults={}, unclaimed={}, offers={}, unproven={}, unsent={}, gap_scanned={})",
+            "RestoreAnswer(vaults={}, unclaimed={}, offers={}, unproven={}, unsent={}, here={}, gap_scanned={})",
             self.vaults.len(),
             self.unclaimed.len(),
             self.offers.len(),
             self.unproven.len(),
             self.unsent.len(),
+            self.here.is_some(),
             self.gap_scanned
         )
     }
@@ -342,6 +348,7 @@ impl RestoreAnswer {
             offers: self.offers.clone(),
             unproven: self.unproven.clone(),
             unsent: self.unsent.clone(),
+            here: self.here.clone(),
             device: self.device.clone(),
             tokens: self.tokens.clone(),
             credentials_to_store: self.credentials_to_store.clone(),
@@ -361,6 +368,7 @@ impl RestoreAnswer {
             offers: answers.iter().flat_map(|a| a.offers.clone()).collect(),
             unproven: answers.iter().flat_map(|a| a.unproven.clone()).collect(),
             unsent: answers.iter().flat_map(|a| a.unsent.clone()).collect(),
+            here: answers.iter().find_map(|a| a.here.clone()),
             device: answers
                 .iter()
                 .map(|a| a.device.clone())
@@ -413,6 +421,7 @@ pub fn restore_request(source: &Source, payload: &str) -> Option<wire::RestoreRe
 /// The answer a restore response is.
 #[must_use]
 pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
+    let here = response.vault_here.clone().map(Box::new);
     RestoreAnswer {
         credentials_to_store: response.credentials_to_store.clone(),
         device: response.device.clone(),
@@ -472,8 +481,10 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                     .map(|other| (other.name.clone(), other.newer_ms))
                     .collect(),
                 replaces: newest.replaces,
+                here: here.clone(),
             })
             .collect(),
+        here: here.clone(),
         unsent: response
             .unsent_local
             .iter()

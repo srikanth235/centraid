@@ -83,6 +83,12 @@ pub trait Keeper: Send + Sync {
     /// seed and prepared metadata are already stored and read back.
     fn adopt_restored(&self, restored: &[Restored]) -> Effected<usize>;
 
+    /// Give up the restored vault that was to take the place of the one in front: what was laid
+    /// down goes and the vault in front stays. Answers whether one was still waiting to.
+    fn take_back(&self) -> bool {
+        false
+    }
+
     /// Reopen this phone's vaults with the words handed back; answers how many
     /// are keyed now.
     fn rekey(&self) -> usize;

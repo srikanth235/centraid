@@ -13,7 +13,21 @@ use crate::file::Vault;
 /// comes one read later.
 #[must_use]
 pub fn first_item_at(vault: &Vault) -> Option<String> {
-    match vault.read(|connection| {
+    match read_first_item_at(vault) {
+        Ok(at) => at,
+        Err(error) => {
+            tracing::warn!(%error, "the member's first item could not be read");
+            None
+        }
+    }
+}
+
+/// [`first_item_at`] for a caller that must tell a failed read from a vault with nothing in it.
+///
+/// # Errors
+/// SQLite's own.
+pub fn read_first_item_at(vault: &Vault) -> crate::error::Result<Option<String>> {
+    vault.read(|connection| {
         Ok(connection
             .query_row(
                 "SELECT first_member_item_at FROM vault WHERE id = 1",
@@ -26,11 +40,5 @@ pub fn first_item_at(vault: &Vault) -> Option<String> {
             )
             .optional()?
             .flatten())
-    }) {
-        Ok(at) => at,
-        Err(error) => {
-            tracing::warn!(%error, "the member's first item could not be read");
-            None
-        }
-    }
+    })
 }

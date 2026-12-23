@@ -395,6 +395,17 @@ fn run_controlled(
             ..Default::default()
         });
     }
+    // ASKED BEFORE ANYTHING IS LAID DOWN: a restore that will be stopped downloads nothing.
+    if request.use_older || request.confirm_unproven {
+        let here = here_of(owner, &homes_of(&seed, &root, &request.indices)?);
+        if let Some(here) = here.filter(|here| unanswered(here, &request.replace_here)) {
+            return Ok(wire::RestoreResponse {
+                device: pair::label_of(&payload),
+                vault_here: Some(here),
+                ..Default::default()
+            });
+        }
+    }
     let scan = Scan {
         seed: &seed,
         known,
@@ -410,6 +421,7 @@ fn run_controlled(
         confirm_unproven: request.confirm_unproven,
         consents: &request.consents,
         replace: &request.replace_unsent,
+        agreed: &request.replace_here,
         credentials: request.credentials.as_ref(),
         only,
         owner,
@@ -507,26 +519,23 @@ fn run_controlled(
             ..Default::default()
         });
     }
-    if !offers.is_empty() {
+    if !offers.is_empty() || !unproven.is_empty() {
         staged.iter().for_each(Staged::forget);
+        let asked: Vec<u32> = (offers.iter().map(|offer| offer.index))
+            .chain(unproven.iter().map(|newest| newest.index))
+            .collect();
+        let here = here_of(owner, &homes_of(&seed, &root, &asked)?);
+        if here.as_ref().is_some_and(stops) {
+            (offers, unproven) = (Vec::new(), Vec::new());
+        } else if !offers.is_empty() {
+            unproven.clear();
+        }
         return Ok(wire::RestoreResponse {
             device: pair::label_of(&payload),
-            vaults: Vec::new(),
             gap_scanned,
-            unclaimed: Vec::new(),
             older_offers: offers,
-            tokens: Vec::new(),
-            unproven_newest: Vec::new(),
-            credentials_to_store: Vec::new(),
-            unsent_local: Vec::new(),
-        });
-    }
-    if !unproven.is_empty() {
-        staged.iter().for_each(Staged::forget);
-        return Ok(wire::RestoreResponse {
-            device: pair::label_of(&payload),
-            gap_scanned,
             unproven_newest: unproven,
+            vault_here: here,
             ..Default::default()
         });
     }
@@ -561,6 +570,7 @@ fn run_controlled(
     let left_alone = newer.len();
     let mut unclaimed = std::mem::take(&mut newer);
     let mut first_refusal = None;
+    let mut here = None;
     for mut one in staged {
         match scan.claim(&mut one, before_claim, after_claim) {
             Ok(restored) => vaults.push(restored),
@@ -576,6 +586,10 @@ fn run_controlled(
             Err(ClaimFailure::Ask(ask)) => {
                 one.forget();
                 asks.push(ask);
+            }
+            Err(ClaimFailure::Here(standing)) => {
+                one.forget();
+                here = Some(*standing);
             }
             Err(ClaimFailure::Claim(error)) => {
                 let error = scan.checkpoint().err().unwrap_or(error);
@@ -607,7 +621,38 @@ fn run_controlled(
         unproven_newest: Vec::new(),
         credentials_to_store: Vec::new(),
         unsent_local: asks,
+        vault_here: here,
     })
+}
+
+/// Where the vaults the seed opens at `indices` are kept on this phone; the first with none named.
+fn homes_of(seed: &centraid_identity::Seed, root: &Path, indices: &[u32]) -> Result<Vec<PathBuf>> {
+    let indices = if indices.is_empty() { &[0] } else { indices };
+    indices
+        .iter()
+        .map(|index| {
+            centraid_identity::derive::restore_vault_keys(seed, *index)
+                .map(|keys| vault_dir(root, &Keyring::of(keys)))
+                .map_err(|error| CoreError::InvalidRequest {
+                    detail: error.to_string(),
+                })
+        })
+        .collect()
+}
+
+fn here_of(
+    owner: Option<&crate::handle::HandleState>,
+    homes: &[PathBuf],
+) -> Option<wire::VaultHere> {
+    owner?.vaults()?.vault_here(homes)
+}
+
+fn stops(here: &wire::VaultHere) -> bool {
+    here.stop != wire::vault_here::Stop::Unspecified as i32
+}
+
+fn unanswered(here: &wire::VaultHere, agreed: &str) -> bool {
+    stops(here) || here.vault_id != agreed
 }
 
 pub(crate) fn seed_of(request: &wire::RestoreRequest) -> Result<centraid_identity::Seed> {
@@ -676,6 +721,8 @@ struct Scan<'a> {
     confirm_unproven: bool,
     consents: &'a [wire::RestoreConsent],
     replace: &'a [wire::UnsentConsent],
+    /// The vault in front the member agreed to have removed; empty for none.
+    agreed: &'a str,
     credentials: Option<&'a wire::WriterCredentials>,
     only: Option<&'a Path>,
     owner: Option<&'a crate::handle::HandleState>,
@@ -742,6 +789,8 @@ enum ClaimFailure {
     Claim(CoreError),
     Adopt(CoreError),
     Ask(wire::UnsentLocal),
+    /// The vault in front may not go: the member is asked or stopped again.
+    Here(Box<wire::VaultHere>),
 }
 
 enum Standing {
@@ -1334,6 +1383,37 @@ impl Scan<'_> {
         before_claim: &mut dyn FnMut(u32),
         after_claim: &mut dyn FnMut(u32),
     ) -> std::result::Result<wire::RestoredVault, ClaimFailure> {
+        self.claimed(staged, before_claim, after_claim)
+            .inspect_err(|_| {
+                if let (Some(vaults), Some(home)) = (self.vaults(), staged.file.parent()) {
+                    vaults.keep_here(home);
+                }
+            })
+    }
+
+    fn vaults(&self) -> Option<&std::sync::Arc<dyn crate::vaults::Vaults>> {
+        self.owner?.vaults()
+    }
+
+    fn make_room(&self, staged: &Staged) -> std::result::Result<(), ClaimFailure> {
+        let (Some(vaults), Some(home)) = (self.vaults(), staged.file.parent()) else {
+            return Ok(());
+        };
+        match vaults
+            .make_room(home, self.agreed)
+            .map_err(ClaimFailure::Claim)?
+        {
+            Some(here) => Err(ClaimFailure::Here(Box::new(here))),
+            None => Ok(()),
+        }
+    }
+
+    fn claimed(
+        &self,
+        staged: &mut Staged,
+        before_claim: &mut dyn FnMut(u32),
+        after_claim: &mut dyn FnMut(u32),
+    ) -> std::result::Result<wire::RestoredVault, ClaimFailure> {
         for _ in 0..CLAIM_ATTEMPTS {
             self.checkpoint().map_err(ClaimFailure::Claim)?;
             before_claim(staged.index);
@@ -1349,6 +1429,7 @@ impl Scan<'_> {
             }
             self.preserve_sibling_checkpoints(staged)
                 .map_err(ClaimFailure::Claim)?;
+            self.make_room(staged)?;
             match pair::try_claim(
                 staged.store.client(),
                 staged.writer_tokens[&staged.gateway.hex()],

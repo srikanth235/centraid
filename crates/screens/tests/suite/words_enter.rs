@@ -226,6 +226,7 @@ fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire:
             tokens: Vec::new(),
             unproven_newest: Vec::new(),
             unsent_local: Vec::new(),
+            vault_here: None,
         })),
     };
     wire::OffThreadDone {
@@ -262,6 +263,7 @@ fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
             tokens: Vec::new(),
             unproven_newest: Vec::new(),
             unsent_local: Vec::new(),
+            vault_here: None,
         })),
     };
     wire::OffThreadDone {
@@ -754,6 +756,254 @@ fn restore_unsent(items: Option<u64>) -> wire::OffThreadDone {
             error: None,
         }
         .encode_to_vec(),
+    }
+}
+
+fn restore_met(
+    here: wire::VaultHere,
+    found: Option<i64>,
+    elsewhere: Vec<wire::BackupElsewhere>,
+) -> wire::OffThreadDone {
+    let response = wire::Response {
+        kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            unproven_newest: found
+                .map(|taken_at_ms| wire::UnprovenNewest {
+                    consent: Some(wire::RestoreConsent {
+                        index: 0,
+                        vault_id: "ab".repeat(32),
+                        newest_root: vec![1; 32],
+                        selected_root: vec![2; 32],
+                    }),
+                    vault_id: "ab".repeat(32),
+                    taken_at_ms,
+                    label: "Office Mac".to_owned(),
+                    bytes: 1_240_000_000,
+                    elsewhere,
+                    ..Default::default()
+                })
+                .into_iter()
+                .collect(),
+            vault_here: Some(here),
+            ..wire::RestoreResponse::default()
+        })),
+    };
+    wire::OffThreadDone {
+        tag: "restore".to_owned(),
+        bytes: wire::VaultCalled {
+            response: response.encode_to_vec(),
+            error: None,
+        }
+        .encode_to_vec(),
+    }
+}
+
+fn vault_here(stop: wire::vault_here::Stop) -> wire::VaultHere {
+    let held = |kind: &str, count| wire::HeldCount {
+        kind: kind.to_owned(),
+        count,
+    };
+    wire::VaultHere {
+        vault_id: "here".to_owned(),
+        held: vec![held("photo", 47), held("note", 12), held("locker_item", 3)],
+        device: "Office Mac".to_owned(),
+        stop: stop as i32,
+        ..Default::default()
+    }
+}
+
+/// **#1301, board RestoreDifferent.**
+#[test]
+fn a_backup_of_a_different_vault_asks_once_and_says_what_leaves_this_phone() {
+    use wire::vault_here::Stop;
+    let mut phone = filled(routes::restore(), Some(CODE));
+    primary(&mut phone);
+    deliver(
+        &mut phone,
+        restore_met(
+            vault_here(Stop::Unspecified),
+            Some(1_794_346_800_000),
+            Vec::new(),
+        ),
+    );
+    let state = phone.enter().clone();
+    assert_eq!(state.phase, Phase::Offer as i32);
+    assert_eq!(state.title, "Replace the vault on this phone?");
+    assert_eq!(
+        state.body,
+        "This backup is a different vault. The one on this phone is removed, its backup stays on \
+         Office Mac, and its own recovery key brings it back."
+    );
+    assert_eq!(
+        state.footer, "On this phone: 47 photos, 12 notes",
+        "Locker is not spoken of"
+    );
+    assert_eq!(state.offer_rows.len(), 1);
+    assert_eq!(state.offer_rows[0].detail, "1.2 GB");
+    assert_eq!(state.primary_label, "Replace and restore");
+    assert!(state.primary_enabled && !state.primary_destructive);
+    assert_eq!(state.secondary_label, "Cancel");
+    assert!(state.another_label.is_empty());
+
+    // THE YES GOES ON to the restore, with no second question.
+    let mut agreed = filled(routes::restore(), Some(CODE));
+    primary(&mut agreed);
+    deliver(
+        &mut agreed,
+        restore_met(
+            wire::VaultHere {
+                name: "Home".to_owned(),
+                ..vault_here(Stop::Unspecified)
+            },
+            Some(1_794_346_800_000),
+            vec![wire::BackupElsewhere {
+                name: "Desk".to_owned(),
+                newer_ms: 0,
+            }],
+        ),
+    );
+    assert_eq!(agreed.enter().footer, "On this phone: Home");
+    assert!(
+        agreed
+            .enter()
+            .body
+            .ends_with("Desk didn’t answer, and may have a newer one."),
+        "{}",
+        agreed.enter().body
+    );
+    agreed.send_enter(K::Primary(wire::WordsPrimary {}));
+    assert_eq!(agreed.enter().phase, Phase::Working as i32);
+    assert_eq!(agreed.enter().title, "Bringing your vault back");
+
+    // CANCEL CHANGES NOTHING.
+    phone.send_enter(K::Secondary(wire::WordsSecondary {}));
+    assert!(phone.enter().finished);
+    assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
+    assert!(phone.keeper.log().is_empty());
+}
+
+#[test]
+fn an_older_backup_of_a_different_vault_is_agreed_to_before_the_vault_here_is() {
+    let mut phone = filled(routes::restore(), Some(CODE));
+    primary(&mut phone);
+    deliver(
+        &mut phone,
+        restore_offer(1_794_346_800_000, 1_794_260_400_000),
+    );
+    assert_eq!(phone.enter().title, "Newest backup won’t open");
+    phone.send_enter(K::Primary(wire::WordsPrimary {}));
+    deliver(
+        &mut phone,
+        restore_met(
+            vault_here(wire::vault_here::Stop::Unspecified),
+            None,
+            Vec::new(),
+        ),
+    );
+    let state = phone.enter();
+    assert_eq!(state.title, "Replace the vault on this phone?");
+    assert_eq!(state.offer_rows.len(), 1, "the older backup's own day");
+    assert!(state.offer_rows[0].detail.is_empty());
+}
+
+/// **#1301, boards RestoreDifferentUnsent and RestoreDifferentKey.** Each stop says what to do
+/// first, opens it, and lets nothing past: no other key, and what was typed is gone.
+#[test]
+fn a_vault_here_that_may_not_go_stops_the_restore_and_opens_what_comes_first() {
+    use wire::vault_here::Stop;
+    let unsent = |items| wire::VaultHere {
+        items,
+        ..vault_here(Stop::Unsent)
+    };
+    let first = "Back up this phone first";
+    let cases = [
+        (
+            unsent(Some(3)),
+            first,
+            "3 items on this phone aren’t backed up yet. Back them up, then start the restore again.",
+            "Back up now",
+            "backup.home",
+        ),
+        (
+            unsent(Some(1)),
+            first,
+            "1 item on this phone isn’t backed up yet. Back it up, then start the restore again.",
+            "Back up now",
+            "backup.home",
+        ),
+        (
+            unsent(None),
+            first,
+            "Some changes on this phone aren’t backed up yet. Back them up, then start the restore again.",
+            "Back up now",
+            "backup.home",
+        ),
+        (
+            wire::VaultHere {
+                left_out: true,
+                ..unsent(Some(2))
+            },
+            first,
+            "2 videos are left out of this phone’s backup. Turn on Include videos in Backup, then start the restore again.",
+            "Open Backup",
+            "backup.home",
+        ),
+        (
+            wire::VaultHere {
+                read_only: true,
+                ..unsent(Some(2))
+            },
+            first,
+            "This vault moved to another phone before some changes here were backed up. Decide about them in Backup, then start the restore again.",
+            "Open Backup",
+            "backup.home",
+        ),
+        (
+            vault_here(Stop::NoBackup),
+            first,
+            "The vault on this phone has no backup. Set one up, then start the restore again.",
+            "Set up backup",
+            "pair.laptop",
+        ),
+        (
+            vault_here(Stop::KeyNotSaved),
+            "Save your recovery key first",
+            "The recovery key of the vault on this phone was never saved. Without it, that vault’s backup can’t be opened again.",
+            "Show recovery key",
+            "words.show",
+        ),
+    ];
+    for (here, title, body, action, opens) in cases {
+        let mut phone = filled(routes::restore(), Some(CODE));
+        primary(&mut phone);
+        deliver(&mut phone, restore_met(here, None, Vec::new()));
+        let state = phone.enter().clone();
+        assert_eq!(
+            (state.title.as_str(), state.body.as_str()),
+            (title, body),
+            "{action}"
+        );
+        assert_eq!(state.primary_label, action);
+        assert!(state.primary_enabled && !state.primary_destructive);
+        assert_eq!(state.secondary_label, "Cancel");
+        assert!(state.another_label.is_empty() && state.footer.is_empty());
+        assert!(state.offer_rows.is_empty() && state.cells.is_empty());
+
+        phone.send_enter(K::Another(wire::WordsAnother {}));
+        assert_eq!(phone.enter().title, title, "nothing gets past it");
+
+        phone.send_enter(K::Primary(wire::WordsPrimary {}));
+        assert!(phone.enter().finished);
+        let opened: Vec<String> = phone
+            .pending()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                wire::effect::Kind::OpenRoute(open) => open.route.map(|route| route.screen),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, [opens]);
+        assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
+        assert!(phone.keeper.log().is_empty());
     }
 }
 

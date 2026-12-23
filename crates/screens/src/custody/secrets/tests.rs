@@ -550,3 +550,76 @@ fn granting_waits_for_device_store_readback_and_reuses_an_interrupted_attempt() 
     };
     assert_eq!(saved, vec![grant]);
 }
+
+fn on_its_own(sync: bool) -> (VaultSecrets, String) {
+    let secrets = VaultSecrets::new();
+    let id = "0123456789abcdef".to_owned();
+    let write = secrets.keep_own_seed(&id, SEED, "", sync);
+    apply(&secrets, &write.first());
+    apply(&secrets, &write.second(&[ok(), ok()]));
+    apply(&secrets, &VaultSecrets::bind_own_vault("v", &id, 0));
+    (secrets, id)
+}
+
+#[test]
+fn what_is_said_of_the_key_is_said_of_the_vault_in_front() {
+    let (secrets, id) = on_its_own(true);
+    assert!(
+        !secrets.key_held(),
+        "no vault is in front, and no member's key"
+    );
+    secrets.note_front(Some("v"));
+    assert!(secrets.key_held() && secrets.key_synced());
+    assert!(secrets.needs_a_saved_copy() && !secrets.key_words_here());
+    apply(&secrets, &[VaultSecrets::mark_words_saved()]);
+    assert!(secrets.needs_a_saved_copy(), "that was another key");
+    apply(&secrets, &[VaultSecrets::mark_saved_for(Some(&id))]);
+    assert!(!secrets.needs_a_saved_copy());
+    apply(&secrets, &secrets.forget_own_seed(&id));
+    assert!(!secrets.saved_for(Some(&id)));
+}
+
+#[test]
+fn moving_a_vaults_own_key_writes_it_before_the_other_copy_goes() {
+    let (secrets, id) = on_its_own(true);
+    secrets.note_front(Some("v"));
+    let here = secrets.move_key(false).expect("a key");
+    assert!(
+        here.second(&[refused(), ok()]).is_empty(),
+        "a phone that did not take it leaves the synchronised copy"
+    );
+    apply(&secrets, &here.first());
+    apply(&secrets, &here.second(&[ok(), ok()]));
+    assert!(secrets.key_held() && !secrets.key_synced());
+    assert_eq!(secrets.synced_get(&format!("{OWN_SEED_PREFIX}{id}")), None);
+    assert_eq!(secrets.own_seeds().len(), 1);
+
+    let back = secrets.move_key(true).expect("a key");
+    apply(&secrets, &back.first());
+    apply(&secrets, &back.second(&[ok(), ok()]));
+    assert!(secrets.key_synced());
+    assert_eq!(
+        secrets.device_get(&format!("{LOCAL_OWN_SEED_PREFIX}{id}")),
+        None
+    );
+    assert_eq!(secrets.own_seeds().len(), 1);
+}
+
+#[test]
+fn a_token_whose_delete_is_out_is_not_gone_yet() {
+    let secrets = VaultSecrets::new();
+    let (vault, gateway) = ("ab".repeat(32), "cd".repeat(32));
+    apply(
+        &secrets,
+        &[wire::SecretOp {
+            op: wire::secret_op::Op::Set as i32,
+            store: wire::SecretStore::Device as i32,
+            key: format!("gateway-token.{vault}.{gateway}"),
+            value: b"token".to_vec(),
+        }],
+    );
+    let deletes = secrets.forget_vault_tokens(&vault);
+    assert!(deletes.iter().any(|op| !secrets.confirms_op(op)));
+    apply(&secrets, &deletes);
+    assert!(deletes.iter().all(|op| secrets.confirms_op(op)));
+}

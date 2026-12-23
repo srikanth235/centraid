@@ -1087,6 +1087,15 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [RestoreUnsent]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[RestoreDifferent]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreDifferentUnsent]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreDifferentKey]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [BackupPaused]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 

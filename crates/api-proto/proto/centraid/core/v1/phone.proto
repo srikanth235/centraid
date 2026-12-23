@@ -476,6 +476,46 @@ message RestoreRequest {
   // and write count it names, and only for this one request: nothing stores it. Never set before
   // the member tapped Replace anyway on the answer's `unsent_local`.
   repeated UnsentConsent replace_unsent = 11;
+  // The vault in front, by `VaultHere.vault_id`, that the member agreed to have removed for the
+  // different one this restore brings back (#1301). It counts for this one request, only for that
+  // vault, and only while nothing on it stops the restore. Nothing stores it.
+  string replace_here = 12;
+}
+
+// THE VAULT IN FRONT, WHEN THE BACKUP FOUND IS A DIFFERENT VAULT (#1301): the restored vault takes
+// its place and this one is removed from the phone. Sent only when the member has to agree or is
+// stopped; a vault nobody used is replaced without a question.
+message VaultHere {
+  enum Stop {
+    // Everything here is backed up and its recovery key was saved: the member may agree.
+    STOP_UNSPECIFIED = 0;
+    // Something here is in no backup, or that could not be read.
+    STOP_UNSENT = 1;
+    // It backs up nowhere. `device` then names the backup device it was last taken off, if any.
+    STOP_NO_BACKUP = 2;
+    STOP_KEY_NOT_SAVED = 3;
+  }
+  // The shelf's id for it.
+  string vault_id = 1;
+  // The name the member gave it; empty for the one every vault starts with.
+  string name = 2;
+  repeated HeldCount held = 3;
+  // The backup device that keeps its backup.
+  string device = 4;
+  Stop stop = 5;
+  // How many items wait to be backed up. Absent when they cannot be counted truthfully.
+  optional uint64 items = 6;
+  // What waits is only the videos the member left out: no backup carries them until they are
+  // included.
+  bool left_out = 7;
+  // Another phone took this vault, so no backup can be made of it here.
+  bool read_only = 8;
+}
+
+message HeldCount {
+  // An entity kind, "photo".
+  string kind = 1;
+  uint64 count = 2;
 }
 
 message UnsentConsent {
@@ -593,6 +633,10 @@ message RestoreResponse {
   repeated UnsentLocal unsent_local = 9;
   // The backup device the restore reached, as its pairing code names it.
   string device = 10;
+  // THE VAULT IN FRONT, WHICH THIS RESTORE WOULD REMOVE (#1301). Nothing was claimed. Beside
+  // `unproven_newest` or `older_offers` it is part of that one question; alone it is the question,
+  // or the stop when `stop` is set. A second restore naming it in `replace_here` goes ahead.
+  VaultHere vault_here = 11;
 }
 
 // The newest backup this restore could read for a vault it cannot prove is the newest.

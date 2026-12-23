@@ -136,6 +136,15 @@ pub fn restore_ask(
     if replaces {
         said.push(custody::restore_replaces(locale));
     }
+    said.extend(elsewhere_said(locale, elsewhere));
+    said.join(" ")
+}
+
+/// What each other known backup device was not asked or answered with, by `(name, when its newer
+/// backup was taken)`: a newer backup may exist there.
+#[must_use]
+pub fn elsewhere_said(locale: Locale, elsewhere: &[(String, String)]) -> Vec<String> {
+    let mut said = Vec::new();
     for (name, newer) in elsewhere {
         let name = if name.is_empty() {
             custody::ask_other(locale)
@@ -151,5 +160,5 @@ pub fn restore_ask(
             )
         });
     }
-    said.join(" ")
+    said
 }
