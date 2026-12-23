@@ -315,7 +315,8 @@ private fun RoomStandardLayout(
 ) {
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
-    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null
+    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
+        room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled != true }
     val listState = rememberRoomListState()
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }
@@ -486,7 +487,7 @@ private fun RoomStandardLayout(
                             top = if (photoLibrary) 0.dp else 6.dp,
                             bottom = when {
                                 photoLibrary || canvasFoot > 0.dp -> 0.dp
-                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + 12.dp
+                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + FOOT_FADE
                                 hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
                                 else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
                             },
@@ -572,7 +573,7 @@ private fun RoomStandardLayout(
                                         Modifier.padding(bottom = 8.dp)
                                     },
                                     onCanvas = onCanvas,
-                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() },
+                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() } + if (capturing) FOOT_FADE else 0.dp,
                                 )
                             }
                         }
@@ -617,7 +618,7 @@ private fun RoomStandardLayout(
                         .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it, zIndex = 1f) } ?: Modifier)
                         .testTag("room-foot-fade"),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(32.dp).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
+                    Box(Modifier.fillMaxWidth().height(FOOT_FADE).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
                     Box(Modifier.fillMaxWidth().height(with(density) { footerHeightPx.toDp() }).background(ground))
                 }
             }
@@ -934,6 +935,7 @@ private val RoomBlock.looseRow: RoomRow?
 
 /** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp
+private val FOOT_FADE = 32.dp
 
 private val PAGE_REST = 24.dp
 
