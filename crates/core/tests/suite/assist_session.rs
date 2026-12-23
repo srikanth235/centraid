@@ -64,6 +64,64 @@ fn session_saves_turn_context_and_reopens_thread() {
     assert_eq!(started.scope_app, "reminders");
 }
 
+/// Proposes a reminder first, then only talks.
+struct ProposesOnce(std::sync::atomic::AtomicBool);
+
+impl Model for ProposesOnce {
+    fn generate(
+        &self,
+        request: &GenerateRequest,
+        on_token: &mut dyn FnMut(&str),
+    ) -> Result<GenerateOutput, ModelError> {
+        if request.gbnf_grammar.is_some() && !self.0.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Ok(GenerateOutput {
+                text: "do(task.add(title='Buy lemons'))".to_owned(),
+                decision_prob: Some(0.99),
+                tokens_generated: 1,
+            });
+        }
+        ChatModel.generate(request, on_token)
+    }
+
+    fn has_vision(&self) -> bool {
+        true
+    }
+
+    fn has_adapter(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_new_answer_dismisses_the_waiting_card_and_is_shown() {
+    let sample = common::chat::sample();
+    sample.install(Arc::new(ProposesOnce(false.into())));
+    let session = sample.start("");
+    let answered = |sent: wire::AssistSent| match sent.outcome {
+        Some(wire::assist_sent::Outcome::Answered(answer)) => answer,
+        other => panic!("expected an answer, got {other:?}"),
+    };
+
+    let first = answered(sample.send(session, 1, "add a reminder to buy lemons"));
+    let waiting = first.pending.expect("a card waits");
+
+    let second = answered(sample.send(session, 2, "hello"));
+    assert_eq!(second.text, "Hello there.");
+    assert!(second.pending.is_none());
+
+    let settled = sample
+        .assist(Ask::Confirm(wire::AssistConfirmRequest {
+            session_id: session,
+            pending_id: waiting.pending_id,
+        }))
+        .expect("a late tap is answered");
+    let Some(wire::assist_response::Kind::Settled(settled)) = settled.kind else {
+        panic!("expected Settled, got {:?}", settled.kind);
+    };
+    assert_eq!(settled.outcome(), wire::AssistSettleOutcome::NothingWaiting);
+}
+
 #[test]
 fn session_locker_scope_is_rejected_on_start_and_suggest() {
     let sample = common::chat::sample();

@@ -161,6 +161,9 @@ fn collect_capped<R>(
     }
 }
 
+/// How long a timed event with no end is taken to last.
+pub const NO_END_MS: i64 = 60 * 60 * 1000;
+
 fn duration_ms(event: &EventSummary) -> rusqlite::Result<i64> {
     let parsed = event
         .ends
@@ -170,7 +173,7 @@ fn duration_ms(event: &EventSummary) -> rusqlite::Result<i64> {
     match parsed {
         Some((end, start)) if end >= start => Ok(end - start),
         Some(_) => Err(failed("a recurring event ends before it starts")),
-        None if event.ends.is_none() => Ok(60 * 60 * 1000),
+        None if event.ends.is_none() => Ok(NO_END_MS),
         None => Err(failed("a recurring event has an invalid duration")),
     }
 }

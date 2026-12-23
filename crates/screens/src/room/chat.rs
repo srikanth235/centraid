@@ -174,8 +174,9 @@ pub(super) fn app_words(app: &str) -> String {
 }
 
 /// What the vault knows about a card's item that the title does not say: when a task is due, when
-/// and where an event is. Empty for a kind with nothing to add or an item that is gone.
-pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
+/// and where an event is. Empty for a kind with nothing to add or an item that is gone. `facts` are
+/// the answer's own, which name the day of a repeating event it means; a saved card has none.
+pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str, facts: &str) -> String {
     use centraid_domain::apps::{calendar, reminders};
     let args = Args::new().text("id", id);
     match kind {
@@ -199,8 +200,15 @@ pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
             .run(&calendar::BY_ID, &args)
             .ok()
             .and_then(|page| page.rows.into_iter().next())
-            .map(|event| {
-                let when = event_when(b.door, &event);
+            .map(|mut event| {
+                let placed = event.rule.is_some() && place(&mut event, facts);
+                let when = match event.rule.as_deref() {
+                    Some(rule) if !placed => {
+                        let rule = super::schedule_words::repeat(EN, rule);
+                        with_time(&rule, &event_time(b.door, &event))
+                    }
+                    _ => event_when(b.door, &event),
+                };
                 match event.location.filter(|place| !place.trim().is_empty()) {
                     Some(place) => format!("{when} · {place}"),
                     None => when,
@@ -223,34 +231,71 @@ fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
     if day.is_empty() {
         return String::new();
     }
-    let day = crate::kit::civil::relative_day(EN, day, &door.today());
-    if time.is_empty() {
-        return day;
-    }
-    fill(
-        &crate::strings::shared::version_when(EN),
-        &[("day", &day), ("time", time)],
+    with_time(
+        &crate::kit::civil::relative_day(EN, day, &door.today()),
+        time,
     )
 }
 
+fn with_time(day: &str, time: &str) -> String {
+    if time.is_empty() {
+        return day.to_owned();
+    }
+    fill(
+        &crate::strings::shared::version_when(EN),
+        &[("day", day), ("time", time)],
+    )
+}
+
+fn place(event: &mut centraid_domain::apps::calendar::EventDetail, facts: &str) -> bool {
+    let span = facts.split(' ').next().unwrap_or_default();
+    let (starts, ends) = span
+        .split_once('–')
+        .map_or((span, None), |(starts, ends)| (starts, Some(ends)));
+    let day = starts.get(..10).unwrap_or_default();
+    if crate::kit::civil::epoch_day_of(day).is_none() {
+        return false;
+    }
+    starts.clone_into(&mut event.starts);
+    event.ends = ends.map(str::to_owned);
+    true
+}
+
 fn event_when(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
-    let local = |value: &str| {
-        super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
-    };
-    let start = local(&event.starts);
-    let day = start.get(..10).unwrap_or_default();
+    let start = event_wall(door, event, &event.starts);
+    day_and_time(
+        door,
+        start.get(..10).unwrap_or_default(),
+        &event_time(door, event),
+    )
+}
+
+fn event_wall(
+    door: &dyn Door,
+    event: &centraid_domain::apps::calendar::EventDetail,
+    value: &str,
+) -> String {
+    super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
+}
+
+fn event_time(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
     if event.timing == "all-day" {
-        return day_and_time(door, day, "");
+        return String::new();
     }
     let at = |wall: &str| clock(door, wall.get(11..16).unwrap_or_default());
-    let mut time = at(&start);
-    if let Some(end) = event.ends.as_deref().map(local)
-        && end.get(..10) == Some(day)
-        && !time.is_empty()
-    {
-        time = format!("{time}–{}", at(&end));
+    let start = event_wall(door, event, &event.starts);
+    let time = at(&start);
+    match event.ends.as_deref() {
+        Some(end) if !time.is_empty() => {
+            let end = event_wall(door, event, end);
+            if end.get(..10) == start.get(..10) {
+                format!("{time}–{}", at(&end))
+            } else {
+                time
+            }
+        }
+        _ => time,
     }
-    day_and_time(door, day, &time)
 }
 
 /// A vault item an answer named, as a card in its app's colour.

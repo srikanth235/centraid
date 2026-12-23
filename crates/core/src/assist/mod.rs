@@ -1090,10 +1090,11 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             guide,
             pending,
         }) => {
-            let answered_state = branch.as_ref().unwrap_or(&state);
-            let pending = pending
-                .map(|p| *p)
-                .or_else(|| answered_state.pending_proposal.clone());
+            let answered_state = branch.as_mut().unwrap_or(&mut state);
+            let pending = pending.map(|p| *p);
+            if pending.is_none() {
+                answered_state.pending_proposal = None;
+            }
             let wire_pending = pending.as_ref().map(|prop| {
                 let door_cached = locked(&door.pending);
                 let slot_cached = locked(&slot.last_pending_wire);

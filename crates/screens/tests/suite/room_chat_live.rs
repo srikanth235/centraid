@@ -983,6 +983,22 @@ fn a_proposed_title_wears_its_capital() {
 }
 
 #[test]
+fn a_repeating_events_card_names_the_day_the_answer_means() {
+    let mut phone = phone(true);
+    crate::room_support::command(
+        &phone.handle,
+        "event.propose",
+        serde_json::json!({"title": "Plumber", "starts": "2026-11-03T09:00", "ends": "2026-11-03T10:00", "timing": "floating", "rule": "FREQ=WEEKLY"}),
+        "plumber",
+    );
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let shown = phone.ask(&shown, "When is the plumber?");
+    let metas: Vec<String> = answer(&shown).items.into_iter().map(|i| i.meta).collect();
+    assert_eq!(metas, ["Tue 1 December · 09:00–10:00"]);
+}
+
+#[test]
 fn a_reopened_source_card_says_when_as_its_own_app_does() {
     use crate::room_support::{command, open};
     use serde_json::json;
@@ -1010,11 +1026,16 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
             "holiday",
             json!({"title": "Holiday", "starts": "2030-03-05", "timing": "all-day"}),
         ),
+        add(
+            "event.propose",
+            "yoga",
+            json!({"title": "Yoga", "starts": "2030-03-05T07:00", "ends": "2030-03-05T08:00", "timing": "floating", "rule": "FREQ=WEEKLY"}),
+        ),
     ];
     let saved = command(
         &phone.handle,
         "thread.save_turn",
-        json!({"turn":{"question":{"text":"What is due"},"answer":{"outcome":"answered","text":"Five.","cards": cards}}}),
+        json!({"turn":{"question":{"text":"What is due"},"answer":{"outcome":"answered","text":"Six.","cards": cards}}}),
         "turn",
     );
     let id = saved["thread_id"].as_str().unwrap();
@@ -1035,6 +1056,7 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
             "",
             "Tue 5 March · 11:15–12:30 · Café Lume",
             "Tue 5 March",
+            "Weekly · 07:00–08:00",
         ]
     );
 }

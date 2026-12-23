@@ -1218,7 +1218,7 @@ impl AssistChatState {
                 .as_ref()
                 .map_or(turn.cards.as_slice(), |a| a.cards.as_slice())
                 .iter()
-                .map(|card| super::chat::card_detail(b, &card.entity, &card.id))
+                .map(|card| super::chat::card_detail(b, &card.entity, &card.id, &card.subtitle))
                 .collect();
             out.push(self.answer_message(&mut b.sel, &turn, &details, is_newest));
         }
@@ -1444,29 +1444,13 @@ impl AssistChatState {
                 turn.text.push_str(&token.text);
             }
             K::Pending(pending) => {
-                for earlier in &mut self.live_turns {
-                    if earlier.turn_id != event.turn_id
-                        && let Some(change) = &mut earlier.change
-                        && change.state == ChangeState::Proposed
-                    {
-                        change.state = ChangeState::Dismissed;
-                    }
-                }
+                self.dismiss_earlier(event.turn_id);
                 if let Some(turn) = self.turn_mut(event.turn_id) {
                     turn.change = Some(proposed(pending.clone()));
                 }
             }
             K::Answer(answer) => {
-                if answer.pending.is_some() {
-                    for earlier in &mut self.live_turns {
-                        if earlier.turn_id != event.turn_id
-                            && let Some(change) = &mut earlier.change
-                            && change.state == ChangeState::Proposed
-                        {
-                            change.state = ChangeState::Dismissed;
-                        }
-                    }
-                }
+                self.dismiss_earlier(event.turn_id);
                 let turn = self.turn_mut(event.turn_id)?;
                 turn.activity.clear();
                 turn.end = End::Answered;
@@ -1484,6 +1468,19 @@ impl AssistChatState {
             K::Saved(_) | K::Loaded(_) => {}
         }
         Some(Outcome::default())
+    }
+
+    /// A new message dismisses the card that was waiting (R-1088-10).
+    fn dismiss_earlier(&mut self, turn_id: u64) {
+        for change in self
+            .live_turns
+            .iter_mut()
+            .filter(|turn| turn.turn_id != turn_id)
+            .filter_map(|turn| turn.change.as_mut())
+            .filter(|change| change.state == ChangeState::Proposed)
+        {
+            change.state = ChangeState::Dismissed;
+        }
     }
 
     fn failed(
@@ -2702,7 +2699,7 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 || step.summary.starts_with("toggle \""));
         let mut row = wire::RoomChatChangeStep {
             title: match &one {
-                _ if step.title.is_empty() => step.summary.clone(),
+                _ if step.title.is_empty() => capitalised(&step.summary),
                 _ if total > 1 && change.state == ChangeState::Proposed && note_item_step => {
                     capitalised(&step.summary)
                 }
@@ -3607,7 +3604,13 @@ mod tests {
     }
 
     #[test]
-    fn newer_proposal_retires_earlier_proposed_card() {
+    fn a_newer_answer_retires_the_card_that_was_waiting() {
+        for pending in [Some(incomplete_pending()), None] {
+            newer_answer(pending);
+        }
+    }
+
+    fn newer_answer(pending: Option<wire::AssistPending>) {
         let mut state = AssistChatState {
             session_id: Some(1),
             ..AssistChatState::default()
@@ -3664,7 +3667,8 @@ mod tests {
                 turn_id: 2,
                 kind: Some(wire::assist_event::Kind::Answer(Box::new(
                     wire::AssistAnswer {
-                        pending: Some(incomplete_pending()),
+                        text: "Nothing today.".into(),
+                        pending: pending.clone(),
                         ..Default::default()
                     },
                 ))),
@@ -3674,10 +3678,12 @@ mod tests {
             state.live_turns[0].change.as_ref().unwrap().state,
             ChangeState::Dismissed
         );
+        let newer = &state.live_turns[1];
         assert_eq!(
-            state.live_turns[1].change.as_ref().unwrap().state,
-            ChangeState::Proposed
+            newer.change.as_ref().map(|c| c.state.clone()),
+            pending.is_some().then_some(ChangeState::Proposed)
         );
+        assert_eq!(newer.text.is_empty(), pending.is_some());
     }
 
     #[test]

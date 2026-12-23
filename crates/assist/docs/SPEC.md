@@ -34,7 +34,7 @@ Model-routed turns run through four stages.
 - **Every condition applies.** One `OR` group splits into at most four reads, each carrying the other conditions; `daily_figures` single days combine into one read. Two `about(...)` terms require both words. Conditions that cannot be honoured together, `ref(it)` with nothing in focus, `OR` in a bulk write and unsupported filters on `vault` are refused with a sentence. A failed branch fails the answer.
 - **Empty money searches widen openly.** When no transaction matches `about(...)` by name, a small word list in [`chat_related.rs`](../../domain/src/chat_related.rs) retries a founded category (petrol → Fuel) or shop names (medicine → pharmacies), and the answer says what it covers. A term with any other word in it never widens.
 - **Other searches widen openly too.** A search of two or more words that matches nothing is tried on the words that do match, and the answer names both. Dates stay as asked, and counts and sums never widen.
-- **Repeating events are read on their days.** [`occurrences.rs`](../../domain/src/occurrences.rs) places them for both Today and Chat. A list shows a series once, at its first occurrence in the window; counts take every occurrence.
+- **Repeating events are read on their days.** [`occurrences.rs`](../../domain/src/occurrences.rs) places them for both Today and Chat. A list shows a series once, at its first occurrence in the window; counts take every occurrence. The answer's card names that day; a saved card, which holds no words of the answer, says how the event repeats.
 - **A bare day follows the table.** `day 18` is the latest one for money, workouts, photos and daily figures, and the next one for events and tasks.
 - **Weight is a reading.** `metric = 'weight_kg'` reads the `reading` table, and a `sum` over it returns the latest value.
 
@@ -51,7 +51,10 @@ The runtime corrects the model's statement against what was said, before anythin
 - **Agreement.** When the two readings are equal after these corrections, or one only adds details to the other, the preview is shown. A destructive change needs them equal.
 - **Secrets.** Stating a password or PIN to be kept goes to Locker even when framed as a note or reminder.
 - **Lookups.** A possessive without an apostrophe is retried without the `s`. A named list reads the open items under the list, the reminder or the note of that name. "The second one" reads, or writes to, that visible item. A search for a time phrase is a date filter. A question about what an account holds reads accounts, never a sum of spending. "Who are you" is answered about the assistant. "When is ..." looks for that event or reminder when the model read a whole list, and a birthday is read from the person, never worked out. A follow-up with two dates keeps the one said. An unsure read of the wrong kind reads the kind named. "Find my ..." searches the vault before free chat. A match inside an item is quoted with its line and is never a write target.
-- **Free time.** An event marked free, a cancelled one, or a single all-day one does not make the member busy; the answer names it.
+- **Free time.** An event marked free, a cancelled one, or a single all-day one does not make the member busy; the answer names it. An event with no end keeps its hour.
+- **Times are read in digits.** A time or length said in words ("half past seven", "half an hour") is given to the model and the guards as digits, except in a note's own words or quoted text. The stored message keeps the member's words. "Before" and "after" a time keep the rest of that day, and a workout's length keeps the unit that was said.
+- **Balances.** "How much is in" a named account answers from the account, not from its transactions.
+- **One card waits.** Any new answer dismisses the card before it, live and in the saved chat, and a late tap on the old card changes nothing.
 - **First line.** It names what was read in plain words, without the kind, quotes or ISO dates, and is left out when nothing remains.
 
 ## 3. SQLite `SAVEPOINT` Dry-Run Preview

@@ -1,9 +1,11 @@
+use std::borrow::Cow;
+
 use jiff::Zoned;
 use jiff::civil::DateTime;
 
 use crate::ast::{
-    BoolExpr, DoStep, DoValue, EvalExpr, EvalProgram, PredValue, RefTarget, SelectStmt, Statement,
-    TableSelect,
+    BoolExpr, CmpOp, DoStep, DoValue, EvalExpr, EvalProgram, PredValue, RefTarget, SelectStmt,
+    Statement, TableSelect,
 };
 use crate::temporal::{
     DaySuffix, EvaluatedTemporal, IntervalSpec, RollingUnit, TemporalSpec, parse_month_name,
@@ -101,6 +103,153 @@ fn clock_token(raw: &str) -> Option<(i8, Option<i8>, Option<Meridiem>, bool)> {
         return None;
     }
     Some((hour, minute, meridiem, h.len() == 2 && h.starts_with('0')))
+}
+
+fn small_number(word: &str) -> Option<i8> {
+    const WORDS: [&str; 12] = [
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+        "twelve",
+    ];
+    WORDS
+        .iter()
+        .position(|w| *w == word)
+        .and_then(|i| i8::try_from(i + 1).ok())
+}
+
+fn hour_said(word: &str) -> Option<i8> {
+    small_number(word).or_else(|| word.parse().ok().filter(|h| (1..=12).contains(h)))
+}
+
+fn minutes_said(words: &[&str]) -> Option<(i8, usize)> {
+    match words {
+        ["twenty", "five", ..] => Some((25, 2)),
+        ["quarter", ..] => Some((15, 1)),
+        ["half", ..] => Some((30, 1)),
+        ["five" | "5", ..] => Some((5, 1)),
+        ["ten" | "10", ..] => Some((10, 1)),
+        ["twenty" | "20", ..] => Some((20, 1)),
+        ["twenty-five" | "25", ..] => Some((25, 1)),
+        _ => None,
+    }
+}
+
+fn minutes_after_the_hour(words: &[&str]) -> Option<(i8, usize)> {
+    match words {
+        ["forty", "five", ..] => Some((45, 2)),
+        ["forty-five", ..] => Some((45, 1)),
+        ["thirty", ..] => Some((30, 1)),
+        ["fifteen", ..] => Some((15, 1)),
+        _ => None,
+    }
+}
+
+/// The minutes in a length of time said with "half", and how many words said it.
+fn length_said(words: &[&str]) -> Option<(String, usize)> {
+    let (minutes, used) = match words {
+        ["half", "an" | "a", "hour", ..] => (30, 3),
+        ["half-an-hour", ..] => (30, 1),
+        ["an" | "one", "hour", "and", "a", "half", ..] => (90, 5),
+        ["one" | "1", "and", "a", "half", "hours", ..] => (90, 5),
+        _ => return None,
+    };
+    Some((format!("{minutes} minutes"), used))
+}
+
+/// The digits for a time that starts at `words[0]`, and how many words said it.
+fn clock_said(before: Option<&str>, words: &[&str], in_range: bool) -> Option<(String, usize)> {
+    if matches!(words, ["noon" | "midday", ..]) {
+        return Some(("12pm".to_owned(), 1));
+    }
+    let timed = matches!(
+        before,
+        Some("at" | "by" | "around" | "about" | "before" | "after" | "until" | "till")
+    );
+    let article = usize::from(matches!(words, ["a", "quarter", ..]));
+    if let Some((minutes, used)) = minutes_said(&words[article..]) {
+        let at = article + used;
+        let hour = |i: usize| words.get(i).copied().and_then(hour_said);
+        match words.get(at).copied() {
+            Some("past") => {
+                if let Some(hour) = hour(at + 1) {
+                    return Some((format!("{hour}:{minutes:02}"), at + 2));
+                }
+            }
+            Some("to") if minutes != 30 && !in_range && (timed || minutes == 15) => {
+                if let Some(hour) = hour(at + 1) {
+                    let hour = if hour == 1 { 12 } else { hour - 1 };
+                    return Some((format!("{hour}:{:02}", 60 - minutes), at + 2));
+                }
+            }
+            Some(_) if minutes == 30 && timed => {
+                if let Some(hour) = hour(at) {
+                    return Some((format!("{hour}:30"), at + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    let hour = small_number(words.first()?)?;
+    let (digits, used) = minutes_after_the_hour(&words[1..])
+        .map_or((hour.to_string(), 1), |(minutes, used)| {
+            (format!("{hour}:{minutes:02}"), used + 1)
+        });
+    let next = words.get(used).copied();
+    let marked = matches!(
+        next,
+        Some("am" | "pm" | "a.m" | "p.m" | "o'clock" | "oclock")
+    );
+    let digits = if before == Some("after") && used == 1 && !marked {
+        format!("{digits}:00")
+    } else {
+        digits
+    };
+    (marked || (timed && next.is_none_or(follows_a_bare_hour))).then_some((digits, used))
+}
+
+/// A time or a length said in words, in the digits the model and every later check read: "half past seven"
+/// is "7:30". A note's own words and quoted text stay as they were written.
+pub(crate) fn time_in_digits(user_text: &str) -> Cow<'_, str> {
+    let spaced = normalize_spaced_words(user_text);
+    if user_text.contains(['"', '\u{201c}'])
+        || says(
+            &spaced,
+            &[
+                "note", "notes", "jot", "journal", "called", "titled", "says", "look at",
+            ],
+        )
+    {
+        return Cow::Borrowed(user_text);
+    }
+    let lowered = user_text.to_lowercase().replace('\u{2019}', "'");
+    let raw: Vec<&str> = user_text.split(' ').collect();
+    let cores: Vec<&str> = lowered
+        .split(' ')
+        .map(|w| w.trim_end_matches(['.', ',', ';', '!', '?']))
+        .collect();
+    let in_range = says(&spaced, &["from", "between"]);
+    let mut out: Vec<String> = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    let mut changed = false;
+    while i < raw.len() {
+        let before = i.checked_sub(1).map(|p| cores[p]);
+        if let Some((digits, used)) =
+            length_said(&cores[i..]).or_else(|| clock_said(before, &cores[i..], in_range))
+        {
+            let last = raw[i + used - 1];
+            let stop = last.trim_end_matches(['.', ',', ';', '!', '?']).len();
+            out.push(format!("{digits}{}", &last[stop..]));
+            i += used;
+            changed = true;
+        } else {
+            out.push(raw[i].to_owned());
+            i += 1;
+        }
+    }
+    if changed {
+        Cow::Owned(out.join(" "))
+    } else {
+        Cow::Borrowed(user_text)
+    }
 }
 
 fn spoken_clock(text: &str) -> Option<Clock> {
@@ -381,23 +530,29 @@ fn date_the_time_phrase(expr: &mut BoolExpr) {
     }
 }
 
-fn correct_select(sel: &mut TableSelect, spoken: Option<SpokenTime>, now: &Zoned) {
+fn correct_select(sel: &mut TableSelect, spoken: Option<SpokenTime>, user_text: &str, now: &Zoned) {
     let Some(filter) = &mut sel.filter else {
         return;
     };
     if DATED_TABLES.contains(&sel.table.as_str()) {
         date_the_time_phrase(filter);
+        time_on_the_day_asked(filter, user_text);
     }
     if let Some(spoken) = spoken {
         let add = matches!(sel.table.as_str(), "events" | "tasks");
         correct_filter(filter, spoken, add, now);
+    }
+    if sel.table == "events"
+        && let Some(side) = side_of_the_clock(user_text)
+    {
+        keep_the_side(filter, side);
     }
 }
 
 pub(crate) fn correct_reading(stmt: &mut Statement, user_text: &str, now: &Zoned) {
     let spoken = spoken_time(user_text, now).filter(|_| !does_arithmetic(user_text));
     match stmt {
-        Statement::Select(SelectStmt::Table(sel)) => correct_select(sel, spoken, now),
+        Statement::Select(SelectStmt::Table(sel)) => correct_select(sel, spoken, user_text, now),
         Statement::Select(SelectStmt::FreeAt(t)) => {
             if let Some(spoken) = spoken {
                 say_the_clock(t, spoken, true, now);
@@ -405,7 +560,7 @@ pub(crate) fn correct_reading(stmt: &mut Statement, user_text: &str, now: &Zoned
         }
         Statement::Eval(prog) => {
             for sel in &mut prog.bindings {
-                correct_select(sel, spoken, now);
+                correct_select(sel, spoken, user_text, now);
             }
         }
         _ => {}
@@ -482,6 +637,15 @@ fn states_a_plan(user_text: &str, spaced: &str) -> bool {
     !asks && (says(spaced, &["with"]) || spoken_clock(user_text).is_some())
 }
 
+/// "did yoga for 30 minutes", and not "did I do yoga".
+fn says_it_was_done(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    let words = words.strip_prefix(&["i".to_owned()]).unwrap_or(&words);
+    matches!(words, [did, what, ..] if did == "did"
+        && !user_text.contains('?')
+        && !matches!(what.as_str(), "i" | "we" | "you" | "he" | "she" | "they" | "it" | "my" | "the" | "anyone"))
+}
+
 pub(crate) fn asks_for_a_change(steps: &[DoStep], user_text: &str) -> bool {
     let spaced = normalize_spaced_words(user_text);
     let every = |ops: &[&str]| steps.iter().all(|s| ops.contains(&s.op.as_str()));
@@ -492,6 +656,7 @@ pub(crate) fn asks_for_a_change(steps: &[DoStep], user_text: &str) -> bool {
         || (every(&["event.edit", "task.edit", "event.move", "task.snooze"])
             && said_direction(&spaced).is_some())
         || (every(&["event.propose"]) && states_a_plan(user_text, &spaced))
+        || (every(&["workout.log"]) && says_it_was_done(user_text))
         || spaced.starts_with(" ping me ")
 }
 
@@ -677,6 +842,169 @@ fn move_end(step: &mut DoStep, moved: i16) {
         {
             set_clock(raw, (hour, minute));
         }
+    }
+}
+
+/// The one length of time the words give, in seconds: "45 min", "1 hour 10 minutes".
+fn seconds_said(user_text: &str) -> Option<u32> {
+    let words = normalized_words(user_text);
+    let unit = |w: &str| match w {
+        "h" | "hr" | "hrs" | "hour" | "hours" => Some(3600),
+        "m" | "min" | "mins" | "minute" | "minutes" => Some(60),
+        "s" | "sec" | "secs" | "second" | "seconds" => Some(1),
+        _ => None,
+    };
+    let mut found: Vec<(usize, u32, u32)> = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (number, rest) = word.split_at(digits);
+        let Ok(number) = number.parse::<u32>() else {
+            continue;
+        };
+        let (each, end) = if rest.is_empty() {
+            (words.get(i + 1).and_then(|w| unit(w)), i + 2)
+        } else if rest == "m" {
+            (None, i)
+        } else {
+            (unit(rest), i + 1)
+        };
+        if let Some(each) = each {
+            let end = end + usize::from(words.get(end).is_some_and(|w| w == "and"));
+            if found
+                .last()
+                .is_some_and(|(next, unit, _)| *next != i || *unit <= each)
+            {
+                return None;
+            }
+            found.push((end, each, number.checked_mul(each)?));
+        }
+    }
+    (!found.is_empty()).then(|| found.iter().map(|(_, _, seconds)| seconds).sum())
+}
+
+fn keep_said_length(steps: &mut [DoStep], user_text: &str) {
+    let Some(seconds) = seconds_said(user_text) else {
+        return;
+    };
+    let mut lengths = steps
+        .iter_mut()
+        .flat_map(|step| &mut step.args)
+        .filter(|(k, _)| k == "moving_s");
+    if let (Some((_, value)), None) = (lengths.next(), lengths.next()) {
+        *value = DoValue::Number(seconds.to_string());
+    }
+}
+
+/// "before 5pm" or "after 5pm", when the words give one such side of one time.
+fn side_of_the_clock(user_text: &str) -> Option<CmpOp> {
+    let lowered = user_text.to_lowercase();
+    let words: Vec<&str> = lowered.split_whitespace().collect();
+    let ends = ['.', ',', '?', '!'];
+    let mut sides = words.windows(2).enumerate().filter_map(|(i, pair)| {
+        let (_, minute, meridiem, _) = clock_token(pair[1].trim_end_matches(ends))?;
+        let next = words.get(i + 2).copied();
+        if minute.is_none()
+            && meridiem.is_none()
+            && !pair[1].ends_with(ends)
+            && !next.is_none_or(|w| {
+                follows_a_bare_hour(w) || matches!(w, "am" | "pm" | "o'clock" | "oclock")
+            })
+        {
+            return None;
+        }
+        match pair[0] {
+            "before" => Some(CmpOp::Lt),
+            "after" => Some(CmpOp::Ge),
+            _ => None,
+        }
+    });
+    sides.next().filter(|_| sides.next().is_none())
+}
+
+/// "friday before 5pm" written as friday at 5pm: what is on that day, on the side asked for.
+fn keep_the_side(expr: &mut BoolExpr, side: CmpOp) {
+    match expr {
+        BoolExpr::And(a, b) => {
+            keep_the_side(a, side);
+            keep_the_side(b, side);
+            let same_day = matches!((&**a, &**b), (BoolExpr::During(day), BoolExpr::And(also, _))
+                if matches!(&**also, BoolExpr::During(other) if other == day));
+            if same_day
+                && let BoolExpr::And(_, rest) =
+                    std::mem::replace(&mut **b, BoolExpr::During(String::new()))
+            {
+                *b = rest;
+            }
+        }
+        BoolExpr::During(t) if written_clock(t).is_some() => {
+            let day = t
+                .split_whitespace()
+                .filter(|token| written_clock(token).is_none())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if is_time_phrase(&day) {
+                let at = std::mem::take(t);
+                *expr = BoolExpr::And(
+                    Box::new(BoolExpr::During(day)),
+                    Box::new(BoolExpr::Cmp {
+                        column: "start".to_owned(),
+                        op: side,
+                        value: PredValue::At(at),
+                    }),
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn todays_clock(raw: &str) -> Option<&str> {
+    raw.strip_prefix("today ")
+        .filter(|clock| written_clock(clock).is_some())
+}
+
+/// "tomorrow after 4" written as tomorrow, from today at 4: the time belongs to the day asked for.
+fn time_on_the_day_asked(expr: &mut BoolExpr, user_text: &str) {
+    fn days<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a str>) {
+        match expr {
+            BoolExpr::And(a, b) => {
+                days(a, out);
+                days(b, out);
+            }
+            BoolExpr::During(t) if todays_clock(t).is_none() => out.push(t),
+            _ => {}
+        }
+    }
+    fn place(expr: &mut BoolExpr, day: &str) {
+        match expr {
+            BoolExpr::And(a, b) => {
+                place(a, day);
+                place(b, day);
+            }
+            BoolExpr::During(t)
+            | BoolExpr::Cmp {
+                value: PredValue::At(t),
+                ..
+            } => {
+                if let Some(clock) = todays_clock(t) {
+                    *t = format!("{day} {clock}");
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut asked = Vec::new();
+    days(expr, &mut asked);
+    let [day] = asked.as_slice() else { return };
+    let day = day.trim().to_ascii_lowercase();
+    let weekday = day
+        .split_whitespace()
+        .last()
+        .is_some_and(|w| WEEKDAYS.contains(&w));
+    if (weekday || day == "tomorrow" || day == "yesterday")
+        && !says(&normalize_spaced_words(user_text), &["today", "tonight"])
+    {
+        place(expr, &day);
     }
 }
 
@@ -1107,6 +1435,7 @@ pub(crate) fn normalise_do(steps: Vec<DoStep>, user_text: &str, now: &Zoned) -> 
         .collect();
     let (mut steps, kinds): (Vec<_>, Vec<_>) = deduped(pairs).into_iter().unzip();
     keep_spoken_time(&mut steps, user_text, now);
+    keep_said_length(&mut steps, user_text);
     let pairs = steps
         .into_iter()
         .zip(kinds)
@@ -1591,19 +1920,45 @@ pub(crate) fn asks_what_is_held(user_text: &str) -> bool {
     ) {
         return false;
     }
-    says(&spaced, &["balance", "balances"])
-        || ((spaced.contains(" how much ") || spaced.contains(" how much money "))
-            && says(
-                &spaced,
-                &[
-                    "is in",
-                    "is there in",
-                    "do i have in",
-                    "is left in",
-                    "have i got in",
-                ],
-            ))
+    if says(&spaced, &["balance", "balances"]) {
+        return true;
+    }
+    let Some((_, asked)) = spaced.split_once(" how much ") else {
+        return false;
+    };
+    let Some((held, _)) = asked.split_once(" in ") else {
+        return false;
+    };
+    let words: Vec<&str> = held.split_whitespace().collect();
+    words.iter().any(|w| {
+        matches!(
+            *w,
+            "is" | "s" | "are" | "have" | "ve" | "got" | "left" | "sits" | "remains"
+        )
+    }) && !words.iter().any(|w| MOVES_MONEY.contains(w))
 }
+
+/// Verbs that ask what an account saw pass through it, not what it holds.
+const MOVES_MONEY: [&str; 18] = [
+    "spend",
+    "spent",
+    "spending",
+    "pay",
+    "paid",
+    "cost",
+    "costs",
+    "put",
+    "moved",
+    "sent",
+    "transferred",
+    "received",
+    "earned",
+    "came",
+    "coming",
+    "went",
+    "going",
+    "due",
+];
 
 pub(crate) fn balance_of_everything(user_text: &str) -> bool {
     let words = normalized_words(user_text);
@@ -2117,6 +2472,154 @@ mod tests {
     }
 
     #[test]
+    fn a_time_said_in_words_is_read_in_digits() {
+        for (said, read) in [
+            (
+                "feed the cat tomorrow at half past six",
+                "feed the cat tomorrow at 6:30",
+            ),
+            ("call Priya at quarter to nine.", "call Priya at 8:45."),
+            (
+                "lunch at a quarter past one, please",
+                "lunch at 1:15, please",
+            ),
+            ("leave at ten to six tomorrow", "leave at 5:50 tomorrow"),
+            ("train at twenty five past 7", "train at 7:25"),
+            ("be there by quarter to one", "be there by 12:45"),
+            ("gym at seven thirty tonight", "gym at 7:30 tonight"),
+            ("lock up at eleven tonight", "lock up at 11 tonight"),
+            ("supper at half eight", "supper at 8:30"),
+            (
+                "ring Sam at five o\u{2019}clock",
+                "ring Sam at 5 o\u{2019}clock",
+            ),
+            ("stretch at noon tomorrow", "stretch at 12pm tomorrow"),
+            (
+                "events after seven in the evening",
+                "events after 7:00 in the evening",
+            ),
+            ("I ran for half an hour", "I ran for 30 minutes"),
+            (
+                "swam for an hour and a half today",
+                "swam for 90 minutes today",
+            ),
+        ] {
+            assert_eq!(time_in_digits(said), read, "{said}");
+        }
+        for kept in [
+            "ten to six people are coming",
+            "open from ten to six",
+            "invite two friends to dinner at three oaks",
+            "spent a quarter to half of it",
+            "leave half an apple",
+            "add a note: the bus leaves at half past six",
+            "event \"Half past six club\" on friday",
+            "remind me at 7pm",
+        ] {
+            assert_eq!(time_in_digits(kept), kept);
+        }
+    }
+
+    #[test]
+    fn a_said_length_keeps_its_unit() {
+        for (said, seconds) in [
+            ("I ran for 30 minutes", Some(1800)),
+            ("swam 45min today", Some(2700)),
+            ("hiked 1 hour 10 minutes", Some(4200)),
+            ("hiked 2 hours and 5 min", Some(7500)),
+            ("ran 5 km", None),
+            ("ran 400m", None),
+            ("ran 30 minutes then walked 20 minutes", None),
+        ] {
+            assert_eq!(seconds_said(said), seconds, "{said}");
+        }
+        let logged = |said: &str| {
+            let step = DoStep {
+                op: "workout.log".to_owned(),
+                args: vec![
+                    ("title".to_owned(), DoValue::Str("Run".to_owned())),
+                    ("moving_s".to_owned(), DoValue::Number("30".to_owned())),
+                ],
+            };
+            let now = "2026-12-23T17:00[Asia/Kolkata]".parse().unwrap();
+            let steps = normalise_do(vec![step], said, &now).steps;
+            steps[0]
+                .args
+                .iter()
+                .find(|(k, _)| k == "moving_s")
+                .map(|(_, v)| v.clone())
+        };
+        for (said, done) in [
+            ("did yoga for 30 minutes today", true),
+            ("I did 20 minutes of rowing", true),
+            ("did I do yoga today", false),
+            ("did the run go well", false),
+        ] {
+            assert_eq!(says_it_was_done(said), done, "{said}");
+        }
+        let number = |n: &str| Some(DoValue::Number(n.to_owned()));
+        assert_eq!(logged("log a 30 minute run"), number("1800"));
+        assert_eq!(logged("log a 30 second sprint run"), number("30"));
+    }
+
+    #[test]
+    fn before_and_after_a_time_are_kept() {
+        let read = |said: &str, during: &str| {
+            let mut stmt = parse_statement(&events(&format!("during('{during}')"))).unwrap();
+            let now = "2026-12-23T17:00[Asia/Kolkata]".parse().unwrap();
+            correct_reading(&mut stmt, said, &now);
+            stmt.to_string()
+        };
+        let before = read("what's on friday before 5pm", "friday 17:00");
+        assert!(
+            before.contains("during('friday')") && before.contains("start < at('friday 17:00')")
+        );
+        let after = read(
+            "anything on friday after 7:00 in the evening?",
+            "friday 19:00",
+        );
+        assert!(
+            after.contains("during('friday')") && after.contains("start >= at('friday 19:00')")
+        );
+        let split = read(
+            "what's on friday before 10",
+            "friday') AND during('today 10:00",
+        );
+        assert!(split.contains("start < at('friday 10:00')") && !split.contains("today"));
+        assert_eq!(split.matches("during(").count(), 1);
+        assert!(read("what's on friday at 5pm", "friday 17:00").contains("during('friday 17:00')"));
+        assert!(
+            read(
+                "who is free after 3 meetings on friday at 5pm",
+                "friday 17:00"
+            )
+            .contains("during('friday 17:00')")
+        );
+    }
+
+    #[test]
+    fn a_time_on_another_day_is_not_todays() {
+        let filter = |day: &str| {
+            BoolExpr::And(
+                Box::new(BoolExpr::During(day.to_owned())),
+                Box::new(BoolExpr::Cmp {
+                    column: "start".to_owned(),
+                    op: CmpOp::Ge,
+                    value: PredValue::At("today 16:00".to_owned()),
+                }),
+            )
+        };
+        let placed = |day: &str, said: &str| {
+            let mut expr = filter(day);
+            time_on_the_day_asked(&mut expr, said);
+            expr.to_string()
+        };
+        assert!(placed("tomorrow", "anything on tomorrow after 4").contains("tomorrow 16:00"));
+        assert!(placed("tomorrow", "from today at 4 to tomorrow").contains("today 16:00"));
+        assert!(placed("this week", "this week after 4").contains("today 16:00"));
+    }
+
+    #[test]
     fn identity_balances_and_ordinal_refs_are_recognised() {
         for said in ["who are you", "hey what are you", "whats your name?"] {
             assert!(asks_who_this_is(said), "{said}");
@@ -2124,8 +2627,22 @@ mod tests {
         for said in ["who are you meeting", "what are you doing friday"] {
             assert!(!asks_who_this_is(said), "{said}");
         }
-        for said in ["whats my cash balance", "how much money is in HDFC savings"] {
+        for said in [
+            "whats my cash balance",
+            "how much money is in HDFC savings",
+            "how much is sitting in my HDFC account",
+            "how much have we still got in the PPF",
+            "how much money do I have left in Wallet",
+        ] {
             assert!(asks_what_is_held(said), "{said}");
+        }
+        for said in [
+            "how much have I spent in HDFC this month",
+            "how much is going in to savings",
+            "how much is due in January",
+            "how much did I put in the wallet",
+        ] {
+            assert!(!asks_what_is_held(said), "{said}");
         }
         for said in [
             "how much is left in my groceries budget",

@@ -778,7 +778,7 @@ fn event_aggregate(
             if listing.capped {
                 format!("more than {count} events")
             } else {
-                format!("{count} events")
+                format!("{count} {}", if count == 1 { "event" } else { "events" })
             },
             None,
         )));
@@ -1250,7 +1250,15 @@ fn run_aggregate(
             if req.total > WORKING_SET_ID_CAP as u64 {
                 format!("more than {WORKING_SET_ID_CAP} {}", matched.kind().plural)
             } else {
-                format!("{} {}", req.total, matched.kind().plural)
+                {
+                    let kind = matched.kind();
+                    let noun = if req.total == 1 {
+                        kind.name
+                    } else {
+                        kind.plural
+                    };
+                    format!("{} {noun}", req.total)
+                }
             },
             None,
         ));

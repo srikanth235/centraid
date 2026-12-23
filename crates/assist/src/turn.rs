@@ -50,7 +50,7 @@ use crate::turn_intent::{
     Normalised, Ordinal, asks_for_a_change, asks_for_own_item, asks_to_delete, asks_to_restore,
     asks_what_is_held, asks_when, asks_who_this_is, capitalised, content_words, correct_reading,
     deletes_the_pointed_one, invents_a_date, is_done_report, normalise_do, ordinal_reference,
-    pointed_ordinal, said_phrase, says_the_same, whose_birthday,
+    pointed_ordinal, said_phrase, says_the_same, time_in_digits, whose_birthday,
 };
 use crate::turn_plan::ReadSniffer;
 pub use crate::turn_render::{active_page_set, page_chip_id};
@@ -295,7 +295,7 @@ impl TurnEngine {
             model,
             door,
             &mut staged,
-            user_text,
+            &time_in_digits(user_text),
             ocr_lines,
             vision,
             tz,

@@ -214,7 +214,10 @@ fn today_and_chat_place_repeating_events_on_the_days_a_plain_walk_does() {
         assert_eq!(listed.working_set.total_count, expected.len() as u64);
 
         let count = vault.ask(&counted(read("event", &[("start", &day)]), None));
-        let said = format!("{} events", expected.len());
+        let said = match expected.len() {
+            1 => "1 event".to_owned(),
+            many => format!("{many} events"),
+        };
         assert_eq!(count.summary.as_deref(), Some(said.as_str()), "{day}");
     }
     let whole = read("event", &[("start", "2026-10-19..2026-11-10")]);
@@ -547,6 +550,94 @@ fn a_time_keeps_only_what_is_on_then_and_free_time_is_told_apart() {
         named(&[]),
         "nothing is at that time"
     );
+}
+
+#[test]
+fn an_event_with_no_end_keeps_its_hour_busy() {
+    let vault = Vaulted::new();
+    vault.made(
+        "event.propose",
+        json!({"title": "Brunch", "starts": "2026-10-25T11:00", "timing": "floating"}),
+    );
+    vault.made(
+        "event.propose",
+        json!({"title": "Call", "starts": "2026-10-25T08:30:00.000Z", "timing": "zoned",
+               "zone": "Asia/Kolkata"}),
+    );
+    let at = |value: &str| {
+        let mut plan = read("event", &[("start", value)]);
+        plan.marks_free_time = true;
+        vault
+            .ask(&plan)
+            .cards
+            .iter()
+            .map(|c| c.title.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at("2026-10-25T11:15"), ["Brunch"]);
+    assert_eq!(at("2026-10-25T11:15..2026-10-25T11:16"), ["Brunch"]);
+    assert_eq!(at("2026-10-25T14:59"), ["Call"]);
+    for free in ["2026-10-25T10:59", "2026-10-25T12:00", "2026-10-25T15:00"] {
+        assert!(at(free).is_empty(), "{free}");
+    }
+    let count = |value: &str| {
+        vault
+            .ask(&counted(read("event", &[("start", value)]), None))
+            .summary
+            .unwrap()
+    };
+    assert_eq!(count("2026-10-25T11:15"), "1 event");
+    assert_eq!(count("2026-10-25T12:00"), "0 events");
+}
+
+#[test]
+fn before_and_after_a_time_keep_the_rest_of_the_day() {
+    let vault = Vaulted::new();
+    for (title, starts, ends) in [
+        ("Breakfast", "2026-10-25T08:00", "2026-10-25T09:00"),
+        ("Review", "2026-10-25T14:00", "2026-10-25T15:00"),
+        ("Dinner", "2026-10-25T19:00", "2026-10-25T21:00"),
+    ] {
+        vault.made(
+            "event.propose",
+            json!({"title": title, "starts": starts, "ends": ends, "timing": "floating"}),
+        );
+    }
+    vault.made(
+        "event.propose",
+        json!({"title": "Yoga", "starts": "2026-10-18T07:00", "ends": "2026-10-18T07:30",
+               "timing": "floating", "rule": "FREQ=WEEKLY"}),
+    );
+    vault.made(
+        "event.propose",
+        json!({"title": "Holiday", "starts": "2026-10-25", "timing": "all-day"}),
+    );
+    let on_the_day = |side: &str, time: &str| {
+        let at = format!("2026-10-25T{time}");
+        let plan = read("event", &[("start", "2026-10-25"), (side, at.as_str())]);
+        let result = vault.ask(&plan);
+        let mut found: Vec<String> = result.cards.iter().map(|c| c.title.clone()).collect();
+        found.sort();
+        found
+    };
+    for side in ["start_from", "start_after"] {
+        assert_eq!(on_the_day(side, "16:00"), ["Dinner", "Holiday"], "{side}");
+        assert_eq!(
+            on_the_day(side, "14:30"),
+            ["Dinner", "Holiday", "Review"],
+            "{side}"
+        );
+    }
+    for side in ["start_before", "start_through"] {
+        assert_eq!(
+            on_the_day(side, "12:00"),
+            ["Breakfast", "Holiday", "Yoga"],
+            "{side}"
+        );
+    }
+    let earlier = vault.ask(&read("event", &[("start_before", "2026-10-25T12:00")]));
+    assert!(!titles(&earlier).contains(&"Dinner"));
+    assert!(titles(&earlier).contains(&"Breakfast"));
 }
 
 #[test]

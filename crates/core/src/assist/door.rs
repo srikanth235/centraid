@@ -228,11 +228,8 @@ pub fn proposal_to_wire(
         let when = slot_text(&call.slots, "due")
             .or_else(|| slot_text(&call.slots, "starts"))
             .unwrap_or_default();
-        let summary = if title.is_empty() {
-            format!("{verb} {kind}")
-        } else {
-            format!("{verb} {kind} \"{title}\"")
-        };
+        let named = if kind == "entity" { "item" } else { &kind };
+        let summary = step_phrase(&command, &verb, named, &title);
         verbs.push(verb.clone());
         steps.push(wire::AssistPendingStep {
             verb,
@@ -303,6 +300,7 @@ fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
     };
     let figure = if title.is_empty() { "a figure" } else { title };
     match command {
+        "entity.trash" if title.is_empty() => "move to Trash".to_owned(),
         "touch.log" if title.is_empty() => "log a catch-up".to_owned(),
         "touch.log" => format!("log a catch-up with {title}"),
         "touch.edit" if title.is_empty() => "edit a catch-up".to_owned(),

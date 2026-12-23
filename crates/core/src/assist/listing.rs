@@ -152,6 +152,7 @@ struct Span {
     covering: bool,
     times: Option<(i64, i64)>,
     live_at: Option<i64>,
+    begins_before: Option<i64>,
     upcoming: Option<(i64, String)>,
     not: Vec<(String, String)>,
 }
@@ -185,6 +186,9 @@ impl Span {
                 continue;
             };
             let days = compile::day_span(value)?;
+            let minute = (value.len() == 16)
+                .then(|| instant_ms(value, zone).ok())
+                .flatten();
             match cmp {
                 "" => {
                     later(&mut span.first, days.first);
@@ -194,12 +198,15 @@ impl Span {
                         span.times = instant_ms(lo, zone).ok().zip(instant_ms(hi, zone).ok());
                     }
                 }
-                "_from" => {
+                "_from" | "_after" if minute.is_some() => {
                     later(&mut span.first, days.first);
-                    if value.len() == 16 {
-                        span.live_at = instant_ms(value, zone).ok();
-                    }
+                    span.live_at = minute;
                 }
+                "_through" | "_before" if minute.is_some() => {
+                    earlier(&mut span.last, days.last);
+                    span.begins_before = minute;
+                }
+                "_from" => later(&mut span.first, days.first),
                 "_after" => later(&mut span.first, shift_day(&days.last, 1)?),
                 "_through" => earlier(&mut span.last, days.last),
                 "_before" => earlier(&mut span.last, shift_day(&days.first, -1)?),
@@ -233,10 +240,7 @@ impl Span {
         let Ok(at) = instant_ms(starts, zone) else {
             return false;
         };
-        let end = ends
-            .and_then(|end| instant_ms(end, zone).ok())
-            .filter(|end| *end > at)
-            .unwrap_or(at + 1);
+        let end = end_ms(at, ends, zone);
         at < hi && end > lo
     }
 
@@ -255,12 +259,7 @@ impl Span {
         {
             return false;
         }
-        let end = occurrence
-            .ends
-            .as_deref()
-            .and_then(|end| instant_ms(end, zone).ok())
-            .filter(|end| *end > at)
-            .unwrap_or(at + 1);
+        let end = end_ms(at, occurrence.ends.as_deref(), zone);
         if !self.overlaps(
             &occurrence.starts,
             occurrence.ends.as_deref(),
@@ -273,6 +272,9 @@ impl Span {
             && !all_day
             && end <= live
         {
+            return false;
+        }
+        if self.begins_before.is_some_and(|limit| at >= limit) && !all_day {
             return false;
         }
         match &self.upcoming {
@@ -288,6 +290,13 @@ fn local_day(starts: &str, at: i64, zone: &FireZone) -> String {
         civil_day(zone.zoned_parts(at))
     } else {
         starts.get(..10).unwrap_or(starts).to_owned()
+    }
+}
+
+fn end_ms(at: i64, ends: Option<&str>, zone: &FireZone) -> i64 {
+    match ends.filter(|end| !end.is_empty()) {
+        Some(end) => instant_ms(end, zone).map_or(at + 1, |end| end.max(at + 1)),
+        None => at + occurrences::NO_END_MS,
     }
 }
 

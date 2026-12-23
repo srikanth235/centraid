@@ -441,6 +441,13 @@ fn minute_window(value: &str) -> Option<(String, String)> {
     Some((value.to_owned(), end.get(..16)?.to_owned()))
 }
 
+const _: () = assert!(crate::occurrences::NO_END_MS == 3_600_000);
+/// When an event ends; one with no end lasts [`crate::occurrences::NO_END_MS`].
+const ZONED_END_MS: &str =
+    "coalesce(unixepoch(t.ends,'subsec')*1000,unixepoch(t.starts,'subsec')*1000+3600000)";
+const FLOATING_END: &str =
+    "coalesce(nullif(t.ends,''),strftime('%Y-%m-%dT%H:%M',t.starts,'+3600 seconds'))";
+
 fn parse_date_window(mapped: &str) -> Option<DateWindow> {
     if let Some((start_str, end_str)) = mapped.split_once("..") {
         if start_str.len() == 10
@@ -905,6 +912,20 @@ fn predicate_sql(
                             }
                         }
                     }
+                    if let Some(side @ ('<' | 'L' | '>' | 'G')) = cmp
+                        && let Some((wall, next)) = minute_window(mapped)
+                    {
+                        let at = wall_minute_bounds(&wall, &next, zone)?.0;
+                        let (at, wall) =
+                            (bind(values, Bind::Int(at)), bind(values, Bind::Text(wall)));
+                        let day = bind(values, Bind::Text(lo_day));
+                        clauses.push(if matches!(side, '<' | 'L') {
+                            format!("(({timing}='all-day' AND substr(t.starts,1,10)<={day}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{at}) OR ({timing}='floating' AND t.starts<{wall}))")
+                        } else {
+                            format!("(({timing}='all-day' AND substr(t.starts,1,10)>={day}) OR ({timing}='zoned' AND {ZONED_END_MS}>{at}) OR ({timing}='floating' AND {FLOATING_END}>{wall}))")
+                        });
+                        continue;
+                    }
                 }
                 let time_window = time_window.or_else(|| {
                     (kind.id == "event" && matches!(base_name, "start" | "date"))
@@ -926,7 +947,7 @@ fn predicate_sql(
                     );
                     if kind.id == "event" && matches!(base_name, "start" | "date") {
                         clauses.push(format!(
-                            "(({timing}='all-day' AND substr(t.starts,1,10)>={s_b} AND substr(t.starts,1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{hi_ms_b} AND coalesce(unixepoch(t.ends,'subsec')*1000,unixepoch(t.starts,'subsec')*1000+1)>{lo_ms_b}) OR ({timing}='floating' AND t.starts<{hi_w_b} AND coalesce(nullif(t.ends,''),t.starts || '~')>{lo_w_b}))"
+                            "(({timing}='all-day' AND substr(t.starts,1,10)>={s_b} AND substr(t.starts,1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{hi_ms_b} AND {ZONED_END_MS}>{lo_ms_b}) OR ({timing}='floating' AND t.starts<{hi_w_b} AND {FLOATING_END}>{lo_w_b}))"
                         ));
                     } else {
                         clauses.push(format!(
