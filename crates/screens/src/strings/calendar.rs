@@ -1,6 +1,5 @@
 catalog! {
-    plain connected_title = ("Calendar connected", "Calendar connected");
-    plain connected_empty = ("No events to show yet.", "No events to show yet.");
+    plain connected_empty = ("Your phone has no events to show yet.", "Your phone has no events to show yet.");
     plain create_event_on_day = ("Create event on {day}", "Create event on {day}");
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
@@ -46,8 +45,6 @@ catalog! {
     plain next_year = ("Next year", "Next year");
     plain grid_all_day = ("all-day", "all-day");
     plain search_placeholder = ("Search events", "Search events");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No event matches “{term}”.", "No event matches “{term}”.");
     plain quick_hint = ("Lunch with Ana tomorrow {time}", "Lunch with Ana tomorrow {time}");
     plain quick_read_both = ("“{words}” read as the date and time", "“{words}” read as the date and time");
     plain quick_read_date = ("“{words}” read as the date", "“{words}” read as the date");
@@ -83,7 +80,6 @@ catalog! {
     plain more_export_meta = ("Events as a calendar file", "Events as a calendar file");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
-    plain empty_calendars_title = ("No calendars yet", "No calendars yet");
     plain empty_calendars_body = ("Create a calendar to group events.", "Create a calendar to group events.");
     plain overdue_heading = ("Overdue", "Overdue");
     plain all_day_label = ("All day", "All day");

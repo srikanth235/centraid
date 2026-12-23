@@ -8,7 +8,9 @@ Keep content and the band in a centred readable column on wide screens. Let Home
 
 Keep the title in the top row (2026-11-09). Follow the shared [app frame](../../../design/mockups/AppFrame.dc.html) for action order (2026-12-10). Use one sort and filter key. Show an active filter as one removable chip. A sort or view change does not count as filtering (2026-12-01).
 
-Search opens in place from the band and restores the previous view on close. Explain an empty result with the query and offer Ask about except in Locker (#1097). Distinguish a failed read and incomplete indexing. Follow [search scope and recall](../product/rulings/connect-find.md). A refused permission gets a local path to Settings.
+An empty page is one card: an icon, one sentence that says what the page is for, and one key that adds the first thing. A page that didn’t load is the same card, names what is missing (“Couldn’t load your notes.”) and has the one key Try again. The title, bar, Search and More stay on both, because the rest of the app still works (2026-12-23, #1301). Only a permission, an empty Trash and Free up space add a second line, because they explain what the member can’t see.
+
+Search opens in place from the band and restores the previous view on close. A search that finds nothing says “No matches” and “Nothing matches “xyz”.” in every app, and offers Ask about except in Locker (#1097). Distinguish a failed read and incomplete indexing. Follow [search scope and recall](../product/rulings/connect-find.md). A refused permission gets a local path to Settings.
 
 A long list, grid, chooser or set of results loads its next rows as the member nears the end, with no button, because a button in the middle of a list is work the phone can do (owner, 2026-12-22, #1301). If the next rows can’t be read, keep the rows already shown and end the list with one line to tap, “Couldn’t load the rest. Try again.” Never retry by itself. A short preview inside a page keeps “Show all”: one tap opens it and the rest then loads as above. A native menu holds every choice from the start.
 

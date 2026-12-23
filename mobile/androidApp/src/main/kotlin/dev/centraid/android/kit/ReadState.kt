@@ -224,8 +224,8 @@ internal fun SkeletonBar(width: Dp, modifier: Modifier = Modifier, height: Dp = 
 }
 
 /**
- * A READ THAT FAILED: its sentence, its remedy (the half a member can act on)
- * and a retry that sends the screen's own `Refreshed`.
+ * A READ THAT FAILED: the empty state's card with what did not load and one key, which sends the
+ * screen's own `Refreshed`.
  */
 @Composable
 public fun FailureView(
@@ -235,23 +235,17 @@ public fun FailureView(
     modifier: Modifier = Modifier,
     retryLabel: String = KitWords.RETRY,
 ) {
-    val card = RoundedCornerShape(12.dp)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(KitGeometry.GUTTER)
-            .background(Surface.fill, card)
-            .border(1.dp, Surface.border, card)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .testTag("kit-failure"),
-    ) {
-        KitText(sentence, KitType.Row, Surface.ink)
-        if (remedy.isNotEmpty()) {
-            KitText(remedy, KitType.Meta, Surface.meta, Modifier.padding(top = 4.dp))
-        }
-        if (onRetry != null) {
-            KitLink(label = retryLabel, onClick = onRetry, modifier = Modifier.offset(x = (-8).dp).testTag("kit-retry"))
-        }
+    Box(modifier.testTag("kit-failure")) {
+        EmptyStateView(
+            EmptyState(
+                headline = sentence,
+                body = remedy,
+                action_label = if (onRetry == null) "" else retryLabel,
+                icon_key = "AlertCircle",
+            ),
+            onRetry,
+            actionTag = "kit-retry",
+        )
     }
 }
 
@@ -270,8 +264,9 @@ public fun EmptyStateView(
     onAction: (() -> Unit)?,
     modifier: Modifier = Modifier,
     // THE PHONE'S IMPORT, where the empty state names one: drawn in the action's place, inside the
-    // card, so the hint lands under it. The SwiftUI twin is `EmptyStateView(actionSlot:)`.
+    // card. The SwiftUI twin is `EmptyStateView(actionSlot:)`.
     actionSlot: (@Composable () -> Unit)? = null,
+    actionTag: String = "kit-empty-action",
 ) {
     // THE EMPTY STATE PATTERN (#1173): a card on the page with the app's glyph on a wash of its
     // colour, the one sentence, the reason, and at most one action as the app's pill.
@@ -320,11 +315,7 @@ public fun EmptyStateView(
         if (actionSlot != null) {
             Box(Modifier.padding(top = 16.dp)) { actionSlot() }
         } else if (empty.action_label.isNotEmpty() && onAction != null) {
-            KitPillButton(empty.action_label, onAction, testTag = "kit-empty-action", modifier = Modifier.padding(top = 16.dp))
-        }
-        // THE WAY TO ADD BY HAND, under the action, on an app's first open ("Or tap + to write one.").
-        if (empty.hint.isNotEmpty()) {
-            Text(empty.hint, style = kitTextStyle(KitType.Meta), color = Surface.meta, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
+            KitPillButton(empty.action_label, onAction, testTag = actionTag, modifier = Modifier.padding(top = 16.dp))
         }
     }
 }

@@ -1170,6 +1170,29 @@ pub fn progress(
 #[must_use]
 pub fn empty(
     glyph: wire::RoomGlyph,
+    sentence: &str,
+    action: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    explained(glyph, sentence, "", action)
+}
+
+#[must_use]
+pub fn no_match(hue: &str, term: &str) -> wire::RoomBlock {
+    let body = crate::strings::fill(
+        &crate::strings::shared::no_match_body(EN),
+        &[("term", term)],
+    );
+    explained(
+        glyph("Search", hue),
+        &crate::strings::shared::no_match_title(EN),
+        &body,
+        None,
+    )
+}
+
+#[must_use]
+pub fn explained(
+    glyph: wire::RoomGlyph,
     title: &str,
     body: &str,
     action: Option<wire::RoomAction>,
@@ -1179,24 +1202,6 @@ pub fn empty(
         title: title.to_owned(),
         body: body.to_owned(),
         action,
-        hint: String::new(),
-    }))
-}
-
-/// An empty page with its way to add by hand under the action.
-#[must_use]
-pub fn empty_hinted(
-    glyph: wire::RoomGlyph,
-    title: &str,
-    hint: &str,
-    action: wire::RoomAction,
-) -> wire::RoomBlock {
-    block(B::Empty(wire::RoomEmpty {
-        glyph: Some(glyph),
-        title: title.to_owned(),
-        body: String::new(),
-        action: Some(action),
-        hint: hint.to_owned(),
     }))
 }
 

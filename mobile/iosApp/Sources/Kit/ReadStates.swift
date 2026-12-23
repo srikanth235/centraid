@@ -247,47 +247,27 @@ struct RowSkeleton: View {
     }
 }
 
-/// A READ THAT WAS REFUSED: its sentence, the remedy a member can act on, and
-/// Retry — which sends the screen's own `Refreshed`, because no machine
-/// retries a refusal by itself.
+/// A READ THAT WAS REFUSED: the empty state's card with what did not load and one key, which sends
+/// the screen's own `Refreshed`, because no machine retries a refusal by itself.
 struct FailureView: View {
     let sentence: String
     let remedy: String
     var retryLabel: String = KitWords.RETRY
     let onRetry: (() -> Void)?
 
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(sentence)
-                .kitType(.row)
-                .foregroundStyle(Surface.ink)
-            if !remedy.isEmpty {
-                Text(remedy)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-            }
-            if let onRetry {
-                Button(action: onRetry) {
-                    Text(retryLabel)
-                        .kitType(.action)
-                        .foregroundStyle(Surface.ink)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("kit-retry")
-            }
+        EmptyStateView(empty, actionIdentifier: "kit-retry", onAction: onRetry)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("kit-failure")
+    }
+
+    private var empty: Centraid_Core_V1_EmptyState {
+        .with {
+            $0.headline = sentence
+            $0.body = remedy
+            $0.actionLabel = onRetry == nil ? "" : retryLabel
+            $0.iconKey = "AlertCircle"
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
-        .padding(CentraidGeometry.pageMargin)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("kit-failure")
     }
 }
 
@@ -301,7 +281,7 @@ struct EmptyStateView: View {
     /// (search's "Ask about") names it.
     var actionIdentifier: String = "kit-empty-action"
     /// THE PHONE'S IMPORT, where the empty state names one (`import_source`): drawn in the action's
-    /// place, inside the card, so the hint lands under it. The Compose twin is `actionSlot`.
+    /// place, inside the card. The Compose twin is `actionSlot`.
     var actionSlot: AnyView? = nil
     /// The action is an outline button, not the filled one (Clear filters on an empty list).
     var quietAction = false
@@ -385,15 +365,6 @@ struct EmptyStateView: View {
                 }
                 .accessibilityIdentifier(actionIdentifier)
                 .padding(.top, 16)
-            }
-            // THE WAY TO ADD BY HAND, under the action, on an app's first open ("Or tap + to write one.").
-            if !empty.hint.isEmpty {
-                Text(empty.hint)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
             }
         }
         .frame(maxWidth: .infinity)

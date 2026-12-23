@@ -41,7 +41,6 @@ catalog! {
     plain more_export = ("Export", "Export");
 
     plain recurring_basis = ("Patterns from statement lines in the last 90 days.", "Patterns from statement lines in the last 90 days.");
-    plain recurring_empty_title = ("No recurring patterns found", "No recurring patterns found");
     plain recurring_empty_body = ("No repeating statement charges were found in the last 90 days.", "No repeating statement charges were found in the last 90 days.");
     plain recurring_weekly = ("Weekly", "Weekly");
     plain recurring_monthly = ("Monthly", "Monthly");
@@ -63,9 +62,7 @@ catalog! {
     plain empty_title = ("No transactions yet", "No transactions yet");
     plain empty_body = ("Import a statement or tap + to add one.", "Import a statement or tap + to add one.");
     plain empty_action = ("Import statement", "Import statement");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No transaction matches “{term}”.", "No transaction matches “{term}”.");
-    plain empty_filtered = ("No transactions match these filters", "No transactions match these filters");
+    plain empty_filtered = ("No transactions match these filters.", "No transactions match these filters.");
 
     counted txn_count = ("1 transaction", "{n} transactions");
     counted selected_count = ("1 selected", "{n} selected");
@@ -260,12 +257,11 @@ catalog! {
     plain statement_matches = ("Matches {day} statement", "Matches {day} statement");
     plain statement_off = ("Off from the {day} statement", "Off from the {day} statement");
     plain statement_none = ("No statement balance yet", "No statement balance yet");
-    plain accounts_empty_title = ("No accounts yet", "No accounts yet");
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
     plain new_account_title = ("New account", "New account");
     plain edit_account_title = ("Edit account", "Edit account");
-    plain account_not_found = ("This account isn’t here", "This account isn’t here");
+    plain account_not_found = ("This account isn’t here.", "This account isn’t here.");
     plain account_saved = ("Account saved", "Account saved");
     plain account_balance_label = ("Balance", "Balance");
     plain account_opening_label = ("Opening balance", "Opening balance");
@@ -287,7 +283,6 @@ catalog! {
     plain currency_confirm_action = ("Change currency", "Change currency");
     plain currency_search = ("Search currencies", "Search currencies");
     plain currency_all = ("All currencies", "All currencies");
-    plain currency_no_match = ("No currency matches “{term}”.", "No currency matches “{term}”.");
     plain currency_changed = ("Currency changed", "Currency changed");
 
     plain checkpoint_title = ("Record checkpoint", "Record checkpoint");
@@ -295,14 +290,12 @@ catalog! {
     plain checkpoint_empty = ("No checkpoints yet.", "No checkpoints yet.");
 
 
-    plain budgets_empty_title = ("No budgets for {month}", "No budgets for {month}");
     plain budgets_empty_body = ("Set a monthly amount for a category below.", "Set a monthly amount for a category below.");
     plain budget_saved = ("Budget saved", "Budget saved");
     plain budget_carry_on = ("Carry over", "Carry over");
     plain budget_set_heading = ("Set budget", "Set budget");
 
     plain rules_title = ("Rules", "Rules");
-    plain rules_empty_title = ("No rules yet", "No rules yet");
     plain rules_empty_body = ("Rules name payees and file lines into categories.", "Rules name payees and file lines into categories.");
     plain rule_add_heading = ("New rule", "New rule");
     counted rules_count = ("1 rule", "{n} rules");
@@ -335,7 +328,6 @@ catalog! {
 
     plain categories_title = ("Categories", "Categories");
     plain category_no_group = ("No group", "No group");
-    plain categories_empty_title = ("No categories yet", "No categories yet");
     plain categories_empty_body = ("Add categories to group spending.", "Add categories to group spending.");
     plain category_add_heading = ("New category", "New category");
     plain category_edit_title = ("Edit category", "Edit category");
@@ -363,7 +355,6 @@ catalog! {
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 
 
-    plain dismissals_empty_title = ("No dismissed matches", "No dismissed matches");
     plain dismissals_empty_body = ("Dismissed statement matches appear here.", "Dismissed statement matches appear here.");
 
     plain dismissals_title = ("Marked different", "Marked different");
@@ -385,7 +376,7 @@ catalog! {
     plain review_different_row = ("Marked different · {n}", "Marked different · {n}");
     plain review_entered = ("Entered by hand · {day} · {account}", "Entered by hand · {day} · {account}");
     plain review_statement = ("Statement line · {day}", "Statement line · {day}");
-    plain review_empty_title = ("Nothing to review", "Nothing to review");
+    plain review_empty_title = ("Nothing to review.", "Nothing to review.");
     plain filter_transfers = ("Transfers", "Transfers");
 
     plain purged = ("Deleted forever", "Deleted forever");

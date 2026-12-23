@@ -570,7 +570,7 @@ fn an_empty_followed_reminders_list_offers_writing_and_recovers_revoked_access()
     );
     shell.pump();
     let page = open_text(&handle, "reminders");
-    assert!(!page.contains("#first/reminders/action"), "{page}");
+    assert!(!page.contains("Connect your reminders"), "{page}");
     assert!(page.contains("Add the first thing"), "{page}");
     observe(&shell, "reminders", wire::FollowGrant::Refused);
     let page = open_text(&handle, "reminders");
@@ -1147,9 +1147,10 @@ fn android_has_no_reminders_source_and_its_first_open_offers_no_import() {
         snapshot::render(shown.room.as_ref().unwrap())
     };
     let android = open("android");
-    assert!(!android.contains("#first/reminders/action"), "{android}");
+    assert!(!android.contains("Connect your reminders"), "{android}");
+    assert!(android.contains("#first/reminders/action"), "{android}");
     let ios = open("ios");
-    assert!(ios.contains("#first/reminders/action"), "{ios}");
+    assert!(ios.contains("Connect your reminders"), "{ios}");
 }
 
 #[test]
@@ -1424,7 +1425,10 @@ fn empty_contact_read_replaces_connect_with_connection_details() {
     shell.pump();
     shell.open("people");
     let shown = shell.rendered();
-    assert!(shown.contains("Contacts connected"), "{shown}");
+    assert!(
+        shown.contains("Your phone has no contacts to show yet."),
+        "{shown}"
+    );
     assert!(!shown.contains("Connect your contacts"));
     shell.tap_id("first/people/connection");
     assert!(shell.pump().is_empty());
@@ -1448,7 +1452,10 @@ fn connected_empty_phone_calendar_offers_details_and_month_navigation() {
     assert!(status.enrolled && status.read, "{status:?}");
     shell.open("calendar");
     let shown = shell.rendered();
-    assert!(shown.contains("Calendar connected"), "{shown}");
+    assert!(
+        shown.contains("Your phone has no events to show yet."),
+        "{shown}"
+    );
     assert!(!shown.contains("Connect your calendar"));
     shell.tap_id("header/period");
     assert!(shell.rendered().contains("cal/next"));

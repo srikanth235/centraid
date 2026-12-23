@@ -1,8 +1,6 @@
 catalog! {
     plain title = ("Health", "Health");
     plain search_placeholder = ("Search Health", "Search Health");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("Nothing in Health matches “{term}”.", "Nothing in Health matches “{term}”.");
     plain tab_summary = ("Summary", "Summary");
     plain tab_workouts = ("Workouts", "Workouts");
     plain tab_vitals = ("Vitals", "Vitals");
@@ -36,7 +34,7 @@ catalog! {
     plain highlight_hr_more = ("Over the last 30 days your resting heart rate was {pct} higher than the 30 days before.", "Over the last 30 days your resting heart rate was {pct} higher than the 30 days before.");
     plain highlight_hr_less = ("Over the last 30 days your resting heart rate was {pct} lower than the 30 days before.", "Over the last 30 days your resting heart rate was {pct} lower than the 30 days before.");
     plain trends_compare = ("Last 30 days, against the 30 days before", "Last 30 days, against the 30 days before");
-    plain trends_empty = ("Nothing to compare yet", "Nothing to compare yet");
+    plain trends_empty = ("Nothing to compare yet.", "Nothing to compare yet.");
     plain trends_delta = ("{delta} against the 30 days before", "{delta} against the 30 days before");
     plain trends_compare_90 = ("Last 90 days, against the 90 days before", "Last 90 days, against the 90 days before");
     plain trends_compare_year = ("Last year, against the year before", "Last year, against the year before");
@@ -69,7 +67,6 @@ catalog! {
     plain fact_days_above = ("Days above typical", "Days above typical");
     plain days_above_value = ("{n} of {m}", "{n} of {m}");
     plain period_empty = ("Nothing in this period.", "Nothing in this period.");
-    plain period_empty_title = ("Nothing in this period", "Nothing in this period");
     plain chart_typical = ("typical", "typical");
     plain more_workout_kinds = ("Workout kinds", "Workout kinds");
     plain more_vitals_meta = ("Weight, blood pressure, glucose", "Weight, blood pressure, glucose");
@@ -124,7 +121,6 @@ catalog! {
     plain invalid_number = ("Enter a valid number.", "Enter a valid number.");
 
     plain workouts_title = ("Workouts", "Workouts");
-    plain workouts_empty_title = ("No workouts yet", "No workouts yet");
     plain workouts_empty_body = ("Log a workout or connect your phone’s health data.", "Log a workout or connect your phone’s health data.");
     plain workout_new = ("New workout", "New workout");
     plain workout_edit = ("Edit workout", "Edit workout");
@@ -159,8 +155,7 @@ catalog! {
     plain workout_starts_required = ("Enter when the workout started.", "Enter when the workout started.");
 
     plain vitals_title = ("Vitals", "Vitals");
-    plain vitals_empty_title = ("No readings yet", "No readings yet");
-    plain vitals_empty_body = ("Add a weight, blood pressure, glucose, or temperature reading.", "Add a weight, blood pressure, glucose, or temperature reading.");
+    plain vitals_empty_body = ("Add a weight, blood pressure, glucose or temperature reading.", "Add a weight, blood pressure, glucose or temperature reading.");
     plain vitals_chart_summary = ("{metric} readings", "{metric} readings");
     plain vitals_chart_empty = ("No {metric} readings yet.", "No {metric} readings yet.");
     plain reading_add = ("Add reading", "Add reading");
@@ -180,7 +175,6 @@ catalog! {
     plain reading_bp_needs_both = ("Blood pressure needs both systolic and diastolic values.", "Blood pressure needs both systolic and diastolic values.");
 
     plain kinds_title = ("Workout kinds", "Workout kinds");
-    plain kinds_empty_title = ("No workout kinds", "No workout kinds");
     plain kinds_empty_body = ("Workout kinds appear as you log workouts.", "Workout kinds appear as you log workouts.");
     counted kind_workouts = ("{n} workout", "{n} workouts");
     plain kind_rename = ("Rename", "Rename");

@@ -1,6 +1,5 @@
 catalog! {
-    plain connected_title = ("Contacts connected", "Contacts connected");
-    plain connected_empty = ("No contacts to show yet.", "No contacts to show yet.");
+    plain connected_empty = ("Your phone has no contacts to show yet.", "Your phone has no contacts to show yet.");
     plain title = ("People", "People");
     plain lists_title = ("Lists", "Lists");
     plain tab_people = ("People", "People");
@@ -60,14 +59,11 @@ catalog! {
 
     plain empty_title = ("No people yet", "No people yet");
     plain empty_body = ("Add someone you want to keep up with.", "Add someone you want to keep up with.");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No person matches “{term}”.", "No person matches “{term}”.");
-    plain empty_lists_title = ("No lists yet", "No lists yet");
+    plain empty_filtered = ("No one matches these filters.", "No one matches these filters.");
     plain empty_lists_body = ("Group people without moving them.", "Group people without moving them.");
-    plain empty_list_members_title = ("No one in this list", "No one in this list");
     plain empty_list_members_body = ("Add people to keep them together.", "Add people to keep them together.");
     plain not_found = ("This person isn’t here.", "This person isn’t here.");
-    plain list_not_found = ("This list isn’t here", "This list isn’t here");
+    plain list_not_found = ("This list isn’t here.", "This list isn’t here.");
 
     plain my_card = ("My card", "My card");
     plain starred_chip = ("Starred", "Starred");
@@ -185,7 +181,6 @@ catalog! {
 
     plain merge_title = ("Merge person", "Merge person");
     plain merge_pick_heading = ("Merge {name} into", "Merge {name} into");
-    plain merge_empty_title = ("No other people", "No other people");
     plain merge_empty_body = ("Add another person before merging.", "Add another person before merging.");
     plain merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
     plain merge_confirm_body = ("Contact points, dates, catch-ups and captures move to {into}. {from} is removed. This cannot be undone.", "Contact points, dates, catch-ups and captures move to {into}. {from} is removed. This cannot be undone.");
@@ -195,7 +190,7 @@ catalog! {
     plain purged = ("Deleted forever", "Deleted forever");
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
-    plain add_member_empty = ("Everyone is already in this list", "Everyone is already in this list");
+    plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
     plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
     plain import_failed = ("Couldn’t import this contacts file.", "Couldn’t import this contacts file.");
     plain import_review_title = ("Import people", "Import people");

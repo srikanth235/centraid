@@ -59,11 +59,9 @@ catalog! {
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
     plain wall_unlock_failed = ("That didn’t work. Try again.", "That didn’t work. Try again.");
 
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No item matches “{term}”.", "No item matches “{term}”.");
     plain search_placeholder = ("Search titles and usernames", "Search titles and usernames");
     plain items_empty_title = ("Locker is empty", "Locker is empty");
-    plain items_empty_body = ("Add logins, cards, IDs, or private notes.", "Add logins, cards, IDs, or private notes.");
+    plain items_empty_body = ("Keep a password, a card, a Wi\u{2011}Fi network or a code.", "Keep a password, a card, a Wi\u{2011}Fi network or a code.");
     plain starred_empty_title = ("No starred items", "No starred items");
     plain starred_empty_body = ("Star an item to keep it at hand.", "Star an item to keep it at hand.");
 
@@ -150,7 +148,6 @@ catalog! {
     plain month_year_hint = ("MM/YY", "MM/YY");
 
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
-    plain alerts_empty_title = ("No expiry alerts", "No expiry alerts");
     plain alerts_empty_body = ("An item shows here once its reminder is due.", "An item shows here once its reminder is due.");
     plain alert_snooze = ("Snooze 1 hour", "Snooze 1 hour");
     plain alert_snoozed = ("Alert snoozed for 1 hour", "Alert snoozed for 1 hour");
@@ -180,7 +177,6 @@ catalog! {
 
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
     plain versions_title = ("History", "History");
-    plain versions_empty_title = ("No earlier versions", "No earlier versions");
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");
     plain version_restored = ("Version restored", "Version restored");
     plain versions_hidden_note = ("Earlier passwords stay hidden until you reveal them.", "Earlier passwords stay hidden until you reveal them.");

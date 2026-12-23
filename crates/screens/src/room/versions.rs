@@ -598,7 +598,6 @@ impl RoomScreen for VersionPage {
         let content = if versions.is_empty() {
             vec![blocks::empty(
                 glyph("History", ""),
-                &shared::empty_versions_title(EN),
                 &shared::empty_versions_body(EN),
                 None,
             )]

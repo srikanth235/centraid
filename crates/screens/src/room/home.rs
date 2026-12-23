@@ -1019,15 +1019,7 @@ impl RoomScreen for Home {
             }
             let content = super::search_view::everywhere(&mut b.sel, b.ui);
             if content.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
-                vec![blocks::empty(
-                    glyph("Search", ""),
-                    &home_words::home_search_no_match_headline(EN),
-                    &fill(
-                        &home_words::home_search_no_match_body(EN),
-                        &[("term", &term)],
-                    ),
-                    None,
-                )]
+                vec![blocks::no_match("", &term)]
             } else {
                 content
             }

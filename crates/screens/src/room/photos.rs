@@ -1280,6 +1280,7 @@ impl RoomScreen for LibraryPage {
                 return room(wire::RoomKind::AppPlace, PHOTOS)
                     .title(&words::title(EN))
                     .band(photos_band(b, PHOTOS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1337,13 +1338,7 @@ impl RoomScreen for LibraryPage {
         if !term.is_empty() {
             content = search_content(b, &term, selecting);
             if content.is_empty() {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "photos"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
+                content.push(blocks::no_match("photos", &term));
             }
         } else if rows.is_empty() {
             if only_starred {
@@ -1358,7 +1353,6 @@ impl RoomScreen for LibraryPage {
                 content.push(blocks::empty(
                     glyph("Image", "photos"),
                     &words::empty_filtered_photos(EN),
-                    "",
                     Some(clear_filters),
                 ));
             } else if term.is_empty() {
@@ -1375,11 +1369,11 @@ impl RoomScreen for LibraryPage {
                         icon: "Image",
                         hue: "photos",
                         sentence: home_words::first_open_photos(EN),
-                        action: Some((
+                        action: (
                             first::import("photos"),
                             home_words::first_open_import_photos(EN),
-                        )),
-                        tail: first::Tail::None,
+                            "Download",
+                        ),
                         refused,
                     },
                 ));
@@ -1737,7 +1731,6 @@ impl RoomScreen for PhotoViewer {
                 .ready(vec![blocks::empty(
                     glyph("Image", "photos"),
                     &words::not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -2315,7 +2308,6 @@ impl RoomScreen for SlideshowStage {
                 .ready(vec![blocks::empty(
                     glyph("Image", "photos"),
                     &words::not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -2419,7 +2411,6 @@ impl RoomScreen for PickAlbumForPhoto {
         if albums.rows.is_empty() {
             content.push(blocks::empty(
                 glyph("Layers", "photos"),
-                &words::empty_albums_title(EN),
                 &words::empty_albums_body(EN),
                 None,
             ));
@@ -2520,7 +2511,6 @@ impl RoomScreen for PickPlaceForPhoto {
         if places.is_empty() {
             content.push(blocks::empty(
                 glyph("MapPin", "photos"),
-                &words::empty_places_title(EN),
                 &words::empty_places_body(EN),
                 None,
             ));
@@ -2604,7 +2594,6 @@ impl RoomScreen for AlbumDetail {
                 .ready(vec![blocks::empty(
                     glyph("Layers", "photos"),
                     &words::album_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -2639,7 +2628,6 @@ impl RoomScreen for AlbumDetail {
             content.push(blocks::empty(
                 glyph("Image", "photos"),
                 &words::empty_album_title(EN),
-                &words::empty_album_body(EN),
                 Some(add),
             ));
         } else {
@@ -2772,7 +2760,6 @@ impl RoomScreen for AddPhotosToAlbum {
             content.push(blocks::empty(
                 glyph("Image", "photos"),
                 &words::empty_library_title(EN),
-                &words::empty_library_body(EN),
                 None,
             ));
         } else {
@@ -3020,9 +3007,7 @@ impl RoomScreen for Collections {
                 title: &words::collections_title(EN),
                 placeholder: &words::search_placeholder(EN),
                 kinds: SEARCHED,
-                mark: glyph("Search", "photos"),
-                nothing: &words::empty_search_title(EN),
-                no_match: &words::empty_search_body(EN),
+                hue: "photos",
             },
             photos_band,
             |b, term| search_content(b, term, false),
@@ -3042,6 +3027,7 @@ impl RoomScreen for Collections {
                 return room(wire::RoomKind::AppPlace, COLLECTIONS)
                     .title(&words::collections_title(EN))
                     .band(photos_band(b, COLLECTIONS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -3109,9 +3095,14 @@ impl RoomScreen for Collections {
         let album_block = if albums.rows.is_empty() {
             blocks::empty(
                 glyph("Layers", "photos"),
-                &words::empty_albums_title(EN),
                 &words::empty_albums_body(EN),
-                None,
+                Some(blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::add_album(EN),
+                    "Plus",
+                    Handler::Open(NEW_ALBUM.to_owned()),
+                )),
             )
         } else {
             blocks::photo_shelves(
@@ -3280,7 +3271,6 @@ impl RoomScreen for ShelfPage {
             vec![blocks::empty(
                 glyph("Image", "photos"),
                 &words::empty_filtered_photos(EN),
-                "",
                 None,
             )]
         } else {
@@ -3370,7 +3360,6 @@ impl RoomScreen for PlacesList {
             );
             content.push(blocks::empty(
                 glyph("MapPin", "photos"),
-                &words::empty_places_title(EN),
                 &words::empty_places_body(EN),
                 Some(add),
             ));
@@ -3485,7 +3474,6 @@ impl RoomScreen for PlaceDetail {
                 .ready(vec![blocks::empty(
                     glyph("MapPin", "photos"),
                     &words::place_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -3547,7 +3535,6 @@ impl RoomScreen for PlaceDetail {
         if photos.is_empty() && events.is_empty() && workouts.is_empty() && touches.is_empty() {
             content.push(blocks::empty(
                 glyph("MapPin", "photos"),
-                &words::empty_place_title(EN),
                 &words::empty_place_body(EN),
                 None,
             ));
@@ -3932,7 +3919,6 @@ impl RoomScreen for MergePlacePick {
         if others.is_empty() {
             content.push(blocks::empty(
                 glyph("MapPin", "photos"),
-                &words::merge_empty_title(EN),
                 &words::merge_empty_body(EN),
                 None,
             ));
@@ -4177,7 +4163,7 @@ impl RoomScreen for FreeSpaceReview {
             .back(&mut b.sel, &words::title(EN));
         let (mut content, page) = if items.is_empty() {
             (
-                vec![blocks::empty(
+                vec![blocks::explained(
                     glyph("Image", "photos"),
                     &words::free_up_space_empty(EN),
                     &words::free_up_space_eligibility(EN),

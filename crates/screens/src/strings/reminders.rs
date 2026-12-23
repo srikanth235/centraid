@@ -31,8 +31,6 @@ catalog! {
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("History", "History");
     plain search_placeholder = ("Search reminders", "Search reminders");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No reminder matches “{term}”.", "No reminder matches “{term}”.");
     plain calendar_today_note = ("Tick a reminder here. A row opens in Reminders.", "Tick a reminder here. A row opens in Reminders.");
     plain add_task = ("New reminder", "New reminder");
     plain add_subtask = ("Add subtask", "Add subtask");
@@ -41,8 +39,9 @@ catalog! {
     plain edit_task = ("Edit reminder", "Edit reminder");
     plain more_export = ("Export", "Export");
     plain more_export_meta = ("Reminders as a calendar file", "Reminders as a calendar file");
-    plain empty_title = ("Nothing here", "Nothing here");
-    plain empty_body = ("Add a reminder or pick another list.", "Add a reminder or pick another list.");
+    plain empty_body = ("Nothing here yet.", "Nothing here yet.");
+    plain empty_list = ("This list is empty.", "This list is empty.");
+    plain empty_overdue = ("Nothing is overdue.", "Nothing is overdue.");
     plain empty_completed_body = ("Finished reminders appear here.", "Finished reminders appear here.");
     plain empty_starred_body = ("Starred reminders appear here.", "Starred reminders appear here.");
     plain field_title = ("Title", "Title");

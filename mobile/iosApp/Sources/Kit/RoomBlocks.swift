@@ -2603,7 +2603,6 @@ struct RoomEmptyBlock: View {
         var kitEmpty = Centraid_Core_V1_EmptyState()
         kitEmpty.headline = empty.title
         kitEmpty.body = empty.body
-        kitEmpty.hint = empty.hint
         kitEmpty.iconKey = empty.glyph.icon
         kitEmpty.actionLabel = empty.hasAction ? empty.action.label : ""
         return EmptyStateView(

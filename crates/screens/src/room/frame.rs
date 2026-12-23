@@ -470,7 +470,7 @@ impl Frame {
     #[must_use]
     pub fn failed(mut self, sel: &mut Sel, sentence: &str, retry_label: &str) -> Self {
         self.0.state = Some(wire::room::State::Failed(wire::RoomFailed {
-            sentence: sentence.to_owned(),
+            sentence: super::unread::sentence(&self.0.key, sentence),
             retry_label: retry_label.to_owned(),
             retry_selector_id: sel.on("retry", Handler::Tag("retry".to_owned())),
         }));

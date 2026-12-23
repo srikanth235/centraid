@@ -607,6 +607,7 @@ impl RoomScreen for LockerItemsRoom {
                     .title(&words::title(EN))
                     .secure()
                     .band(locker_band(&mut b.sel, LOCKER, true, true))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -660,27 +661,21 @@ impl RoomScreen for LockerItemsRoom {
         let blocks_out = if searching {
             let found = super::search_view::rows(&mut b.sel, b.ui, selecting);
             if found.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
-                vec![blocks::empty(
-                    glyph("Search", "app.locker"),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &term)]),
-                    None,
-                )]
+                vec![blocks::no_match("app.locker", &term)]
             } else {
                 found
             }
         } else if filtered.is_empty() {
-            let mut first = vec![blocks::empty_hinted(
+            let mut first = vec![blocks::empty(
                 glyph("Lock", "app.locker"),
-                &home_words::locker_step_two_title(EN),
-                &home_words::locker_step_two_body(EN),
-                blocks::action(
+                &words::items_empty_body(EN),
+                Some(blocks::action(
                     &mut b.sel,
                     "empty/add",
                     &words::item_add(EN),
                     "Plus",
                     Handler::Open(NEW_ITEM.to_owned()),
-                ),
+                )),
             )];
             if filtered_empty_first {
                 first.insert(0, blocks::steps(2, 2, &home_words::locker_step_two(EN)));
@@ -2855,7 +2850,6 @@ impl RoomScreen for ExpiryAlertsRoom {
         let blocks_out = if alerts.is_empty() {
             vec![blocks::empty(
                 glyph("Bell", "app.locker"),
-                &words::alerts_empty_title(EN),
                 &words::alerts_empty_body(EN),
                 None,
             )]
@@ -2963,7 +2957,6 @@ impl RoomScreen for EarlierVersionsRoom {
         let blocks_out = if versions.is_empty() {
             vec![blocks::empty(
                 glyph("History", "app.locker"),
-                &words::versions_empty_title(EN),
                 &words::versions_empty_body(EN),
                 None,
             )]

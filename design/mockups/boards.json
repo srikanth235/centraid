@@ -369,6 +369,8 @@
           "title": "States: empty, first run, permission, failure, status line",
           "boards": [
             {"name": "EmptyReminders", "title": "1 · Empty Reminders"},
+            {"name": "LoadFailed", "title": "1 · A page that did not load (#1301)"},
+            {"name": "NoMatch", "title": "1 · A search that finds nothing (#1301)"},
             {"name": "FirstHome", "title": "2 · Home on first run, imports first"},
             {"name": "PermissionPhotos", "title": "3 · Asking for photos"},
             {"name": "BackupFailed", "title": "4 · Backup needs attention"},

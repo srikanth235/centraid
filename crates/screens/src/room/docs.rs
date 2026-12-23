@@ -824,6 +824,7 @@ impl RoomScreen for DocsList {
                 return room(wire::RoomKind::AppPlace, DOCS)
                     .title(&words::recents_title(EN))
                     .band(docs_band(b, DOCS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -861,18 +862,11 @@ impl RoomScreen for DocsList {
         if !term.is_empty() {
             content = search_view::rows(&mut b.sel, b.ui, selecting);
             if content.is_empty() {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "docs"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
+                content.push(blocks::no_match("docs", &term));
             }
         } else if rows.is_empty() && b.ui.filtering() {
             content.push(blocks::empty(
                 glyph("FileText", "docs"),
-                &words::empty_filtered_title(EN),
                 &words::empty_filtered_body(EN),
                 None,
             ));
@@ -885,8 +879,7 @@ impl RoomScreen for DocsList {
                     icon: "Folder",
                     hue: "docs",
                     sentence: home_words::first_open_docs(EN),
-                    action: Some((Handler::Open(ADD_SHEET.to_owned()), add_label)),
-                    tail: first::Tail::None,
+                    action: (Handler::Open(ADD_SHEET.to_owned()), add_label, "Plus"),
                     refused: None,
                 },
             ));
@@ -979,9 +972,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             title: &words::title(EN),
             placeholder: &words::search_placeholder(EN),
             kinds: &["document", "folder"],
-            mark: glyph("Search", "docs"),
-            nothing: &words::empty_search_title(EN),
-            no_match: &words::empty_search_body(EN),
+            hue: "docs",
         },
         docs_band,
         |b, _| search_view::rows(&mut b.sel, b.ui, false),
@@ -1007,6 +998,7 @@ impl RoomScreen for StarredList {
                 return room(wire::RoomKind::AppPlace, STARRED)
                     .title(&words::starred_title(EN))
                     .band(docs_band(b, STARRED))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1022,7 +1014,6 @@ impl RoomScreen for StarredList {
         let content = if answer.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Star", "docs"),
-                &words::empty_starred_title(EN),
                 &words::empty_starred_body(EN),
                 None,
             )]
@@ -1219,6 +1210,7 @@ impl RoomScreen for FoldersList {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
                     .title(&words::browse_title(EN))
                     .band(docs_band(b, FOLDERS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1229,6 +1221,7 @@ impl RoomScreen for FoldersList {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
                     .title(&words::browse_title(EN))
                     .band(docs_band(b, FOLDERS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1247,7 +1240,6 @@ impl RoomScreen for FoldersList {
             );
             content.push(blocks::empty(
                 glyph("Folder", "docs"),
-                &words::empty_folders_title(EN),
                 &words::empty_folders_body(EN),
                 Some(add),
             ));
@@ -1340,7 +1332,6 @@ impl RoomScreen for FolderDetail {
                 .ready(vec![blocks::empty(
                     glyph("Folder", "docs"),
                     &words::folder_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -1390,7 +1381,6 @@ impl RoomScreen for FolderDetail {
             content.push(blocks::empty(
                 glyph("Folder", "docs"),
                 &words::empty_folder_title(EN),
-                &words::empty_folder_body(EN),
                 Some(add),
             ));
         } else {
@@ -2247,7 +2237,6 @@ impl RoomScreen for DocDetail {
                 .ready(vec![blocks::empty(
                     glyph("FileText", "docs"),
                     &words::not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -2607,7 +2596,6 @@ impl RoomScreen for FollowedFoldersPage {
         if origins.rows.is_empty() {
             content.push(blocks::empty(
                 glyph("Folder", "docs"),
-                &words::empty_followed_title(EN),
                 &words::empty_followed_body(EN),
                 None,
             ));

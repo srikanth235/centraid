@@ -133,9 +133,7 @@ pub struct Results<'a> {
     pub title: &'a str,
     pub placeholder: &'a str,
     pub kinds: &'a [&'a str],
-    pub mark: wire::RoomGlyph,
-    pub nothing: &'a str,
-    pub no_match: &'a str,
+    pub hue: &'a str,
 }
 
 /// The page `key` while a term is typed: the results in its place, or that nothing matches.
@@ -168,12 +166,7 @@ pub fn page(
         && !b.ui.search_pending
         && !b.ui.search_indexing
     {
-        content.push(blocks::empty(
-            results.mark,
-            results.nothing,
-            &fill(results.no_match, &[("term", &term)]),
-            None,
-        ));
+        content.push(blocks::no_match(results.hue, &term));
     }
     Some(frame.ready(content).build())
 }

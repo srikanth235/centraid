@@ -1452,8 +1452,6 @@ message RoomEmpty {
   string title = 2;
   string body = 3;
   RoomAction action = 4;
-  // The way to add by hand, drawn under the action.
-  string hint = 5;
 }
 
 message RoomWall {

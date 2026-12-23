@@ -134,7 +134,6 @@ impl RoomScreen for DayPage {
             vec![blocks::empty(
                 glyph("Image", "photos"),
                 &words::empty_filtered_photos(EN),
-                "",
                 None,
             )]
         } else {

@@ -491,8 +491,7 @@ impl RoomScreen for HistoryPage {
                 .back(&mut b.sel, &back_label)
                 .ready(vec![blocks::empty(
                     super::blocks::glyph("History", ""),
-                    &shared::empty_versions_title(EN),
-                    &doc_words::versions_empty_body(EN),
+                    &shared::empty_versions_body(EN),
                     None,
                 )])
                 .build();

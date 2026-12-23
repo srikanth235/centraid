@@ -405,6 +405,7 @@ fn calendar_failed(b: &mut Build<'_>, sentence: &str) -> wire::Room {
     room(wire::RoomKind::AppPlace, CALENDAR)
         .title(&words::app_title(EN))
         .band(calendar_band(b, CALENDAR))
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .failed(&mut b.sel, sentence, &shared::kit_retry(EN))
         .build()
 }
@@ -1902,9 +1903,7 @@ impl RoomScreen for CalendarRoot {
                     b,
                     "calendar",
                     blocks::glyph("Calendar", ""),
-                    &words::connected_title(EN),
                     &words::connected_empty(EN),
-                    home_words::first_open_or_write(EN),
                 ));
             } else {
                 let refused = status
@@ -1923,11 +1922,11 @@ impl RoomScreen for CalendarRoot {
                         icon: "Calendar",
                         hue: "",
                         sentence: home_words::first_open_calendar(EN),
-                        action: Some((
+                        action: (
                             first::import("calendar"),
                             home_words::first_open_import_calendar(EN),
-                        )),
-                        tail: first::Tail::OrWrite,
+                            "Download",
+                        ),
                         refused,
                     },
                 ));
@@ -2098,9 +2097,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             title: &words::app_title(EN),
             placeholder: &words::search_placeholder(EN),
             kinds: &["event", "calendar"],
-            mark: glyph("Search", ""),
-            nothing: &words::empty_search_title(EN),
-            no_match: &words::empty_search_body(EN),
+            hue: "",
         },
         calendar_band,
         |b, _| search_view::rows(&mut b.sel, b.ui, false),
@@ -2140,6 +2137,7 @@ impl RoomScreen for CalendarsPage {
                 return room(wire::RoomKind::AppPlace, CALENDARS)
                     .title(&words::tab_calendars(EN))
                     .band(calendar_band(b, CALENDARS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2160,7 +2158,6 @@ impl RoomScreen for CalendarsPage {
         let content = if calendars.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Calendar", ""),
-                &words::empty_calendars_title(EN),
                 &words::empty_calendars_body(EN),
                 Some(blocks::action(
                     &mut b.sel,

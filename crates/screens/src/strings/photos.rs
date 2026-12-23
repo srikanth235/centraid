@@ -72,23 +72,16 @@ catalog! {
     plain section_touches = ("Catch-ups", "Catch-ups");
     plain section_details = ("Details", "Details");
 
-    plain empty_library_title = ("No photos yet", "No photos yet");
-    plain empty_library_body = ("Connect Photos or add a photo.", "Connect Photos or add a photo.");
-    plain empty_albums_title = ("No albums yet", "No albums yet");
+    plain empty_library_title = ("No photos yet.", "No photos yet.");
     plain empty_albums_body = ("Group photos into albums without moving them.", "Group photos into albums without moving them.");
-    plain empty_album_title = ("Album is empty", "Album is empty");
-    plain empty_album_body = ("Add photos to gather them here.", "Add photos to gather them here.");
-    plain empty_places_title = ("No places yet", "No places yet");
-    plain empty_places_body = ("Name a place to see photos, events, and workouts there.", "Name a place to see photos, events, and workouts there.");
-    plain empty_place_title = ("Nothing at this place", "Nothing at this place");
-    plain empty_place_body = ("Photos, events, and workouts at this place appear here.", "Photos, events, and workouts at this place appear here.");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No photo matches “{term}”.", "No photo matches “{term}”.");
-    plain empty_filtered_photos = ("No photos match these filters", "No photos match these filters");
+    plain empty_album_title = ("This album is empty.", "This album is empty.");
+    plain empty_places_body = ("Name a place to see its photos, events and workouts.", "Name a place to see its photos, events and workouts.");
+    plain empty_place_body = ("Photos, events and workouts at this place appear here.", "Photos, events and workouts at this place appear here.");
+    plain empty_filtered_photos = ("No photos match these filters.", "No photos match these filters.");
 
     plain not_found = ("This photo isn’t here.", "This photo isn’t here.");
-    plain album_not_found = ("This album isn’t here", "This album isn’t here");
-    plain place_not_found = ("This place isn’t here", "This place isn’t here");
+    plain album_not_found = ("This album isn’t here.", "This album isn’t here.");
+    plain place_not_found = ("This place isn’t here.", "This place isn’t here.");
 
     plain starred_chip = ("Starred", "Starred");
     plain video_chip = ("Video", "Video");
@@ -207,7 +200,6 @@ catalog! {
 
     plain merge_place_title = ("Merge place", "Merge place");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
-    plain merge_empty_title = ("No other places", "No other places");
     plain merge_empty_body = ("Add another place before merging.", "Add another place before merging.");
     plain merge_confirm_title = ("Merge places?", "Merge places?");
     plain merge_confirm_body = ("Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");

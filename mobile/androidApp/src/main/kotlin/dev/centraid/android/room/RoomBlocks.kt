@@ -2195,15 +2195,6 @@ internal fun RoomEmptyBlock(
                 )
             }
         }
-        if (empty.hint.isNotEmpty()) {
-            Text(
-                empty.hint,
-                style = kitTextStyle(KitType.Meta),
-                color = Surface.meta,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 10.dp),
-            )
-        }
     }
 }
 

@@ -158,7 +158,6 @@ impl RoomScreen for RecurringRoom {
         let content = if candidates.is_empty() {
             vec![blocks::empty(
                 blocks::glyph("Repeat", "app.money"),
-                &words::recurring_empty_title(EN),
                 &words::recurring_empty_body(EN),
                 None,
             )]
@@ -370,7 +369,6 @@ impl ReviewRoom {
             content.push(blocks::empty(
                 blocks::glyph("Coin", "app.money"),
                 &words::review_empty_title(EN),
-                "",
                 None,
             ));
         }
@@ -567,7 +565,6 @@ impl RoomScreen for DifferentRoom {
         let content = if pairs.is_empty() {
             vec![blocks::empty(
                 blocks::glyph("Link", "app.money"),
-                &words::dismissals_empty_title(EN),
                 &words::dismissals_empty_body(EN),
                 None,
             )]

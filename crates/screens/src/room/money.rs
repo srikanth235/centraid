@@ -1102,9 +1102,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             title: &words::title(EN),
             placeholder: &words::search_placeholder(EN),
             kinds: &["txn", "account"],
-            mark: glyph("Coin", "app.money"),
-            nothing: &words::empty_search_title(EN),
-            no_match: &words::empty_search_body(EN),
+            hue: "app.money",
         },
         |b, key| money_band(&mut b.sel, key),
         |b, _| search_view::rows(&mut b.sel, b.ui, false),
@@ -1126,6 +1124,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1136,6 +1135,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1170,6 +1170,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1367,7 +1368,6 @@ impl RoomScreen for ActivityRoom {
                 vec![blocks::empty(
                     glyph("Search", "app.money"),
                     &words::empty_filtered(EN),
-                    "",
                     Some(clear),
                 )]
             } else if first::holds(b, "txn") {
@@ -1377,7 +1377,6 @@ impl RoomScreen for ActivityRoom {
                         &words::empty_month(EN),
                         &[("month", &crate::kit::civil::month_name(EN, month))],
                     ),
-                    "",
                     None,
                 )]
             } else {
@@ -1388,11 +1387,11 @@ impl RoomScreen for ActivityRoom {
                         icon: "Coin",
                         hue: "app.money",
                         sentence: home_words::first_open_money(EN),
-                        action: Some((
+                        action: (
                             Handler::Open(IMPORT_CSV.to_owned()),
                             words::empty_action(EN),
-                        )),
-                        tail: first::Tail::None,
+                            "Download",
+                        ),
                         refused: None,
                     },
                 )]
@@ -1559,6 +1558,7 @@ impl RoomScreen for SpendingRoom {
             room(wire::RoomKind::AppPlace, SPENDING)
                 .title(&words::spending_title(EN))
                 .band(money_band(&mut b.sel, SPENDING))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, reason, &shared::kit_retry(EN))
                 .build()
         };
@@ -2266,6 +2266,7 @@ impl RoomScreen for CashflowRoom {
             room(wire::RoomKind::AppPlace, CASHFLOW)
                 .title(&words::cashflow_title(EN))
                 .band(money_band(&mut b.sel, CASHFLOW))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, reason, &shared::kit_retry(EN))
                 .build()
         };
@@ -2516,7 +2517,6 @@ impl RoomScreen for TxnDetailRoom {
                 .ready(vec![blocks::empty(
                     glyph("Coin", "app.money"),
                     &words::txn_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -3028,7 +3028,6 @@ impl RoomScreen for TransferSheet {
                 .ready(vec![blocks::empty(
                     glyph("Link", "app.money"),
                     &words::transfer_none(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -5374,7 +5373,6 @@ impl RoomScreen for AccountsRoom {
         if all.is_empty() {
             let empty = blocks::empty(
                 glyph("Coin", "app.money"),
-                &words::accounts_empty_title(EN),
                 &words::accounts_empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -5589,7 +5587,6 @@ impl RoomScreen for AccountForm {
                         .ready(vec![blocks::empty(
                             glyph("Coin", "app.money"),
                             &words::account_not_found(EN),
-                            "",
                             None,
                         )])
                         .build();
@@ -5812,7 +5809,6 @@ impl RoomScreen for AccountDetailRoom {
                 .ready(vec![blocks::empty(
                     glyph("Coin", "app.money"),
                     &words::account_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -6091,7 +6087,6 @@ impl RoomScreen for CurrencyRoom {
                             .ready(vec![blocks::empty(
                                 glyph("Coin", "app.money"),
                                 &words::account_not_found(EN),
-                                "",
                                 None,
                             )])
                             .build();
@@ -6169,14 +6164,9 @@ impl RoomScreen for CurrencyRoom {
             .map(|(code, name)| Self::row(sel, code, name, *code == self.held))
             .collect();
         if firsts.is_empty() && rest.is_empty() {
-            content.push(blocks::empty(
-                glyph("Search", "app.money"),
-                &words::empty_search_title(EN),
-                &fill(
-                    &words::currency_no_match(EN),
-                    &[("term", b.ui.fields.value("search").unwrap_or("").trim())],
-                ),
-                None,
+            content.push(blocks::no_match(
+                "app.money",
+                b.ui.fields.value("search").unwrap_or("").trim(),
             ));
         }
         for (id, heading, rows) in [
@@ -6451,7 +6441,6 @@ impl RoomScreen for BudgetsRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let (year, month) = self.ym(b.door);
         let month_key = ym_string(year, month);
-        let month_label = short_month_label(year, month);
         let (from_day, to_day) = month_bounds(year, month);
         let order = match currencies(b) {
             Ok(order) => order,
@@ -6498,7 +6487,6 @@ impl RoomScreen for BudgetsRoom {
         if budgets.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Sliders", "app.money"),
-                &fill(&words::budgets_empty_title(EN), &[("month", &month_label)]),
                 &words::budgets_empty_body(EN),
                 None,
             ));
@@ -7009,7 +6997,6 @@ impl RoomScreen for RulesRoom {
         if all_rules.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("List", "app.money"),
-                &words::rules_empty_title(EN),
                 &words::rules_empty_body(EN),
                 None,
             ));
@@ -7308,7 +7295,6 @@ impl RoomScreen for CategoriesRoom {
         if categories.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Tag", "app.money"),
-                &words::categories_empty_title(EN),
                 &words::categories_empty_body(EN),
                 None,
             ));

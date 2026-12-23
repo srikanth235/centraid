@@ -359,7 +359,7 @@ impl RoomScreen for List {
         };
         if answer.rows.is_empty() {
             return frame
-                .ready(vec![blocks::empty(
+                .ready(vec![blocks::explained(
                     glyph("Trash", ""),
                     &words::trash_empty_headline(EN),
                     &words::trash_empty_state_body(EN),

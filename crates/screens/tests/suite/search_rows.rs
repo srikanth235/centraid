@@ -193,7 +193,7 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     assert!(found.contains("Chat settings"), "{found}");
 
     let missed = searched(&handle, "chat/threads", "tax");
-    assert!(missed.contains("No chats match “tax”."), "{missed}");
+    assert!(missed.contains("Nothing matches “tax”."), "{missed}");
     assert!(missed.contains("Ask about “tax”"), "{missed}");
     assert!(missed.contains("Chat settings"), "{missed}");
     assert!(!missed.contains("row #search/hit"), "{missed}");

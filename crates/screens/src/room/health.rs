@@ -251,8 +251,7 @@ fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wir
             icon: "Activity",
             hue: "app.health",
             sentence,
-            action: Some((Handler::Open(CONNECT.to_owned()), label)),
-            tail: first::Tail::None,
+            action: (Handler::Open(CONNECT.to_owned()), label, "Download"),
             refused: None,
         },
     )
@@ -596,12 +595,7 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
     }
     let rows = search_view::rows(&mut b.sel, b.ui, false);
     let content = if rows.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
-        vec![blocks::empty(
-            glyph("Search", "app.health"),
-            &words::empty_search_title(EN),
-            &fill(&words::empty_search_body(EN), &[("term", query)]),
-            None,
-        )]
+        vec![blocks::no_match("app.health", query)]
     } else {
         rows
     };
@@ -1411,7 +1405,6 @@ impl RoomScreen for TrendsRoom {
                 blocks::empty(
                     glyph("BarChart2", "app.health"),
                     &words::trends_empty(EN),
-                    "",
                     None,
                 ),
             ]
@@ -1462,15 +1455,6 @@ impl Period {
             Self::Month => shift_day(today, -29),
             Self::SixMonths | Self::Year => month_first(today, self.months().unwrap_or(1) - 1)
                 .unwrap_or_else(|| today.to_owned()),
-        }
-    }
-
-    fn caption(self, today: &str) -> String {
-        let first = self.first_day(today);
-        if self.months().is_some() {
-            crate::kit::civil::months(EN, &first, today)
-        } else {
-            crate::kit::civil::days(EN, &first, today, today)
         }
     }
 
@@ -1711,8 +1695,7 @@ impl RoomScreen for MetricRoom {
         if bars.is_empty() {
             content.push(blocks::empty(
                 glyph(metric_icon(&metric), "app.health"),
-                &words::period_empty_title(EN),
-                &caption,
+                &words::period_empty(EN),
                 None,
             ));
             return frame.ready(content).build();
@@ -2136,12 +2119,7 @@ impl RoomScreen for WorkoutsRoom {
             let selecting = b.ui.selecting();
             let mut content = search_view::rows(&mut b.sel, b.ui, selecting);
             if content.is_empty() {
-                content.push(blocks::empty(
-                    glyph("Search", "app.health"),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &query)]),
-                    None,
-                ));
+                content.push(blocks::no_match("app.health", &query));
             }
             let ids: Vec<String> =
                 b.ui.search_hits()
@@ -2176,6 +2154,7 @@ impl RoomScreen for WorkoutsRoom {
                 return room(wire::RoomKind::AppPlace, WORKOUTS)
                     .title(&words::workouts_title(EN))
                     .band(health_band(b, WORKOUTS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2199,7 +2178,6 @@ impl RoomScreen for WorkoutsRoom {
             } else {
                 vec![blocks::empty(
                     glyph("Activity", "app.health"),
-                    &words::workouts_empty_title(EN),
                     &words::workouts_empty_body(EN),
                     Some(blocks::action(
                         &mut b.sel,
@@ -2534,7 +2512,6 @@ impl WorkoutDetailRoom {
             .ready(vec![blocks::empty(
                 glyph("Gym", "app.health"),
                 &words::workout_gone(EN),
-                "",
                 None,
             )])
             .build()
@@ -3502,7 +3479,6 @@ impl RoomScreen for VitalsRoom {
         if page.rows.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::vitals_empty_title(EN),
                 &words::vitals_empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -3529,8 +3505,7 @@ impl RoomScreen for VitalsRoom {
         if shown.is_empty() && !page.rows.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::period_empty_title(EN),
-                &period.caption(&today),
+                &words::period_empty(EN),
                 None,
             ));
         }
@@ -4082,7 +4057,6 @@ impl RoomScreen for WorkoutKindsRoom {
         let blocks_out = if kinds.is_empty() {
             vec![blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::kinds_empty_title(EN),
                 &words::kinds_empty_body(EN),
                 None,
             )]

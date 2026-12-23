@@ -58,22 +58,15 @@ catalog! {
     plain section_documents = ("Documents", "Documents");
     plain section_details = ("Details", "Details");
 
-    plain empty_folders_title = ("No folders yet", "No folders yet");
     plain empty_folders_body = ("Group documents into folders.", "Group documents into folders.");
-    plain empty_folder_title = ("This folder is empty", "This folder is empty");
-    plain empty_folder_body = ("Add a document to start it.", "Add a document to start it.");
-    plain empty_starred_title = ("No starred documents", "No starred documents");
+    plain empty_folder_title = ("This folder is empty.", "This folder is empty.");
     plain empty_starred_body = ("Star a document to keep it here.", "Star a document to keep it here.");
-    plain empty_filtered_title = ("Nothing matches", "Nothing matches");
     plain empty_filtered_body = ("No document matches these filters.", "No document matches these filters.");
-    plain empty_followed_title = ("No connected folders", "No connected folders");
     plain empty_followed_body = ("Connect a folder on this phone to keep its files here.", "Connect a folder on this phone to keep its files here.");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
 
     plain not_found = ("This document isn’t here.", "This document isn’t here.");
     plain missing = ("This document isn’t on this phone yet.", "This document isn’t on this phone yet.");
-    plain folder_not_found = ("This folder isn’t here", "This folder isn’t here");
+    plain folder_not_found = ("This folder isn’t here.", "This folder isn’t here.");
 
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");

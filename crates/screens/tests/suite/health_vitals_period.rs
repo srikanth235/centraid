@@ -140,7 +140,11 @@ fn vitals_show_one_period_at_a_time_and_say_when_it_holds_nothing() {
     let handle = phone(dir.path(), "vitals-period");
 
     let none = rendered(&open(&handle, "health/vitals"));
-    assert_eq!(none.matches("No readings yet").count(), 1, "{none}");
+    assert_eq!(
+        none.matches("Add a weight, blood pressure").count(),
+        1,
+        "{none}"
+    );
     assert!(!none.contains("Nothing in this period"), "{none}");
     assert!(!none.contains("readings yet."), "{none}");
     assert!(!none.contains("choice/period"), "{none}");
@@ -160,7 +164,6 @@ fn vitals_show_one_period_at_a_time_and_say_when_it_holds_nothing() {
         "week",
     )));
     assert!(week.contains("Nothing in this period"), "{week}");
-    assert!(week.contains("20 Nov"), "{week}");
     assert_eq!(week.matches("row #reading/").count(), 0, "{week}");
     assert!(!week.contains("chart #chart/vitals"), "{week}");
 

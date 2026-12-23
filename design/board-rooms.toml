@@ -870,6 +870,12 @@ reach = "manual: needs an item id, typed text or a staged state"
 [FilterSheet]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[LoadFailed]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoMatch]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [EmptyReminders]
 room = "reminders"
 world = "empty"

@@ -57,6 +57,7 @@ pub mod snapshot;
 pub(crate) mod timeline;
 pub mod trash;
 pub mod ui;
+mod unread;
 pub mod versions;
 pub mod widgets;
 

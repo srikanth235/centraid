@@ -732,8 +732,11 @@ fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
             icon: "Book",
             hue: "notes",
             sentence: home_words::first_open_notes(EN),
-            action: None,
-            tail: first::Tail::Write,
+            action: (
+                Handler::Open(NEW_NOTE.to_owned()),
+                words::new_note_title(EN),
+                "Plus",
+            ),
             refused: None,
         },
     )
@@ -985,6 +988,7 @@ impl RoomScreen for NotesList {
                 return room(wire::RoomKind::AppPlace, NOTES)
                     .title(&words::title(EN))
                     .band(notes_band(&mut b.sel, NOTES))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1078,25 +1082,13 @@ impl RoomScreen for NotesList {
             content = search_view::rows(&mut b.sel, b.ui, selecting);
             say_why(b, &mut content, &term);
             if content.is_empty() {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "notes"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
+                content.push(blocks::no_match("notes", &term));
             }
         } else if rows.is_empty() {
             if term.is_empty() {
                 content.push(first_open_card(b));
             } else {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "notes"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
+                content.push(blocks::no_match("notes", &term));
             }
         } else if !only_starred && about_kind.is_none() && !first::holds(b, "note") {
             content.push(first_open_card(b));
@@ -1222,9 +1214,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             title: &words::title(EN),
             placeholder: &words::search_placeholder(EN),
             kinds: &["note", "notebook"],
-            mark: glyph("Search", "notes"),
-            nothing: &words::empty_search_title(EN),
-            no_match: &words::empty_search_body(EN),
+            hue: "notes",
         },
         |b, key| notes_band(&mut b.sel, key),
         |b, term| {
@@ -1261,6 +1251,7 @@ impl RoomScreen for NotebooksList {
                 return room(wire::RoomKind::AppPlace, NOTEBOOKS)
                     .title(&words::notebooks_title(EN))
                     .band(notes_band(&mut b.sel, NOTEBOOKS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1278,7 +1269,6 @@ impl RoomScreen for NotebooksList {
             );
             content.push(blocks::empty(
                 glyph("Book", "notes"),
-                &words::empty_notebooks_title(EN),
                 &words::empty_notebooks_body(EN),
                 Some(add),
             ));
@@ -1414,7 +1404,6 @@ impl RoomScreen for NotebookDetail {
                 .ready(vec![blocks::empty(
                     glyph("Book", "notes"),
                     &words::notebook_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -1453,7 +1442,6 @@ impl RoomScreen for NotebookDetail {
             content.push(blocks::empty(
                 glyph("Journal", "notes"),
                 &words::empty_notebook_title(EN),
-                &words::empty_notebook_body(EN),
                 Some(add),
             ));
         } else {
@@ -1671,6 +1659,7 @@ impl RoomScreen for JournalList {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
                     .title(&words::title(EN))
                     .band(notes_band(&mut b.sel, JOURNAL))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1686,9 +1675,14 @@ impl RoomScreen for JournalList {
         if answer.rows.is_empty() {
             content.push(blocks::empty(
                 wire::RoomGlyph::default(),
-                &words::empty_journal_title(EN),
                 &words::empty_journal_body(EN),
-                None,
+                Some(blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::add_entry(EN),
+                    "Plus",
+                    Handler::Open(new_today.clone()),
+                )),
             ));
         } else {
             let rows: Vec<_> = answer
@@ -2105,7 +2099,6 @@ impl RoomScreen for NoteEditor {
                     .ready(vec![blocks::empty(
                         glyph("Journal", "notes"),
                         &words::not_found(EN),
-                        "",
                         None,
                     )])
                     .build();
@@ -2947,7 +2940,6 @@ impl RoomScreen for TagsList {
             );
             content.push(blocks::empty(
                 glyph("Tag", "notes"),
-                &words::empty_tags_title(EN),
                 &words::empty_tags_body(EN),
                 Some(select),
             ));
@@ -3106,7 +3098,6 @@ impl RoomScreen for TagDetail {
                 .ready(vec![blocks::empty(
                     glyph("Tag", "notes"),
                     &words::tag_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -3134,7 +3125,6 @@ impl RoomScreen for TagDetail {
         if notes.rows.is_empty() {
             content.push(blocks::empty(
                 glyph("Tag", "notes"),
-                &words::empty_tag_notes_title(EN),
                 &words::empty_tag_notes_body(EN),
                 None,
             ));
@@ -3373,7 +3363,6 @@ impl RoomScreen for MergeTagPick {
         if others.is_empty() {
             content.push(blocks::empty(
                 glyph("Tag", "notes"),
-                &words::merge_empty_title(EN),
                 &words::merge_empty_body(EN),
                 None,
             ));
@@ -3606,7 +3595,6 @@ impl RoomScreen for NotePropertiesSheet {
                     .ready(vec![blocks::empty(
                         glyph("List", "notes"),
                         &words::not_found(EN),
-                        "",
                         None,
                     )])
                     .build();
@@ -3621,7 +3609,6 @@ impl RoomScreen for NotePropertiesSheet {
         if self.props.is_empty() {
             content.push(blocks::empty(
                 glyph("List", "notes"),
-                &words::properties_empty_title(EN),
                 &words::properties_empty_body(EN),
                 None,
             ));

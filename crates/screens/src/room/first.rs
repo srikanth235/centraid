@@ -156,24 +156,14 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         .build()
 }
 
-/// What follows a first-open sentence: the "Or" only where an import precedes it.
-#[derive(Clone, Copy)]
-pub enum Tail {
-    None,
-    OrWrite,
-    OrAdd,
-    Write,
-}
-
-/// One app's first-open card. `action` is the app's one add or import, when it has one, and
+/// One app's first-open card. `action` is the app's one add or import, and
 /// `refused` the title and body said instead when the member refused the OS permission.
 pub struct FirstOpen<'a> {
     pub app: &'a str,
     pub icon: &'a str,
     pub hue: &'a str,
     pub sentence: String,
-    pub action: Option<(Handler, String)>,
-    pub tail: Tail,
+    pub action: (Handler, String, &'a str),
     pub refused: Option<(String, String)>,
 }
 
@@ -183,26 +173,15 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
     if let Some((title, body)) = card.refused {
         return access_off(b, card.app, glyph(card.icon, card.hue), &title, &body);
     }
-    let tail = match card.tail {
-        Tail::None => String::new(),
-        Tail::OrWrite => words::first_open_or_write(EN),
-        Tail::OrAdd => words::first_open_or_add(EN),
-        Tail::Write => words::first_open_write(EN),
-    };
-    let action = card.action.map(|(handler, label)| {
-        blocks::action(
-            &mut b.sel,
-            &format!("first/{}/action", card.app),
-            &label,
-            "Download",
-            handler,
-        )
-    });
-    let mut empty = blocks::empty(glyph(card.icon, card.hue), &card.sentence, "", action);
-    if let Some(wire::room_block::Kind::Empty(held)) = empty.kind.as_mut() {
-        held.hint = tail;
-    }
-    empty
+    let (handler, label, icon) = card.action;
+    let action = blocks::action(
+        &mut b.sel,
+        &format!("first/{}/action", card.app),
+        &label,
+        icon,
+        handler,
+    );
+    blocks::empty(glyph(card.icon, card.hue), &card.sentence, Some(action))
 }
 
 /// The core's system for one of the stores a day-one widget or card names.
@@ -261,7 +240,7 @@ pub(super) fn access_off(
         "",
         settings(app),
     );
-    blocks::empty(icon, title, body, Some(action))
+    blocks::explained(icon, title, body, Some(action))
 }
 
 pub(super) fn store_access_off(b: &mut Build<'_>, system: &str) -> Option<wire::RoomBlock> {
@@ -306,9 +285,7 @@ pub(super) fn connected_empty(
     b: &mut Build<'_>,
     app: &str,
     icon: wire::RoomGlyph,
-    title: &str,
-    body: &str,
-    hint: String,
+    sentence: &str,
 ) -> wire::RoomBlock {
     let action = blocks::action(
         &mut b.sel,
@@ -317,9 +294,5 @@ pub(super) fn connected_empty(
         "",
         Handler::Open(super::follow::store_route(system(app))),
     );
-    let mut empty = blocks::empty(icon, title, body, Some(action));
-    if let Some(wire::room_block::Kind::Empty(card)) = empty.kind.as_mut() {
-        card.hint = hint;
-    }
-    empty
+    blocks::empty(icon, sentence, Some(action))
 }

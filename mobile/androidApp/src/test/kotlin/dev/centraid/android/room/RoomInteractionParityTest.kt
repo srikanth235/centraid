@@ -285,19 +285,17 @@ class RoomInteractionParityTest {
     }
 
     @Test
-    fun anEmptyStateReadsTitleThenBodyThenActionThenHint() {
+    fun anEmptyStateReadsTitleThenBodyThenAction() {
         val taps = mutableListOf<String>()
         val empty = RoomEmpty(
             title = "Calendar access is off.",
             body = "Turn it on in Settings.",
             action = RoomAction(selector_id = "settings", label = "Open Settings", enabled = true),
-            hint = "Or tap + to add one.",
         )
         rule.setContent { CentraidTheme(dark = false) { RoomEmptyBlock(empty, taps::add) } }
         val top = { text: String -> rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top }
         assertTrue(top("Calendar access is off.") < top("Turn it on in Settings."))
         assertTrue(top("Turn it on in Settings.") < top("Open Settings"))
-        assertTrue(top("Open Settings") < top("Or tap + to add one."))
         rule.onNodeWithTag("settings").performClick()
         assertEquals(listOf("settings"), taps)
     }

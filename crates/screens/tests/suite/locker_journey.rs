@@ -238,12 +238,11 @@ fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key(
             _ => None,
         })
         .expect("the first item card");
-    assert_eq!(empty.title, "Add your first item");
-    assert!(empty.body.is_empty());
     assert_eq!(
-        empty.hint,
-        "A password, a card, a Wi\u{2011}Fi network or a code."
+        empty.title,
+        "Keep a password, a card, a Wi\u{2011}Fi network or a code."
     );
+    assert!(empty.body.is_empty());
     assert_eq!(empty.action.as_ref().unwrap().label, "Add item");
 }
 
@@ -415,7 +414,7 @@ fn a_card_expiry_is_worded_as_the_card_shows_it_and_can_be_reminded() {
     assert_eq!(reminded(&handle), [(field.clone(), 0)]);
     let alerts = open(&handle, "locker/alerts", false);
     assert!(
-        text(&alerts).contains("No expiry alerts"),
+        text(&alerts).contains("An item shows here once its reminder is due."),
         "{}",
         text(&alerts)
     );
@@ -550,7 +549,7 @@ fn a_locker_search_that_finds_nothing_says_so() {
     );
     let missed = super::search_rows::searched(&handle, "locker", "xyz");
     assert!(
-        missed.contains("Nothing matches") && missed.contains("No item matches “xyz”."),
+        missed.contains("No matches") && missed.contains("Nothing matches “xyz”."),
         "{missed}"
     );
     assert!(!missed.contains("Ask about"), "{missed}");

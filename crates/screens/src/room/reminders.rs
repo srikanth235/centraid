@@ -684,12 +684,7 @@ impl RoomScreen for RemindersRoot {
             }
             let mut content = search_view::rows(&mut b.sel, b.ui, false);
             if content.is_empty() {
-                content.push(blocks::empty(
-                    glyph("Search", ""),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &search_term)]),
-                    None,
-                ));
+                content.push(blocks::no_match("", &search_term));
             }
             return room(wire::RoomKind::AppPlace, REMINDERS)
                 .title(&words::app_title(EN))
@@ -704,6 +699,7 @@ impl RoomScreen for RemindersRoot {
                 return room(wire::RoomKind::AppPlace, REMINDERS)
                     .title(&words::app_title(EN))
                     .band(reminders_band(b))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -714,6 +710,7 @@ impl RoomScreen for RemindersRoot {
                 return room(wire::RoomKind::AppPlace, REMINDERS)
                     .title(&words::app_title(EN))
                     .band(reminders_band(b))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -738,8 +735,11 @@ impl RoomScreen for RemindersRoot {
                     icon: "ListChecks",
                     hue: "",
                     sentence: home_words::first_open_reminders_by_hand(EN),
-                    action: None,
-                    tail: first::Tail::Write,
+                    action: (
+                        Handler::Tag(CAPTURE_OPEN.to_owned()),
+                        words::add_task(EN),
+                        "Plus",
+                    ),
                     refused: None,
                 }
             } else {
@@ -748,11 +748,11 @@ impl RoomScreen for RemindersRoot {
                     icon: "ListChecks",
                     hue: "",
                     sentence: home_words::first_open_reminders(EN),
-                    action: Some((
+                    action: (
                         first::import("reminders"),
                         home_words::first_open_import_reminders(EN),
-                    )),
-                    tail: first::Tail::OrWrite,
+                        "Download",
+                    ),
                     refused,
                 }
             };
@@ -1014,7 +1014,6 @@ impl RoomScreen for SmartListPage {
             };
             content.push(blocks::empty(
                 glyph("Check", ""),
-                &words::empty_title(EN),
                 &body,
                 self.landing().map(|_| {
                     blocks::action(
@@ -1295,7 +1294,6 @@ impl RoomScreen for InboxList {
         if rows.is_empty() && !self.capturing {
             content.push(blocks::empty(
                 glyph("Inbox", ""),
-                &words::empty_title(EN),
                 &words::empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -1777,8 +1775,7 @@ impl RoomScreen for TaskListDetail {
         if open.is_empty() && sections.is_empty() && done_count == 0 {
             content.push(blocks::empty(
                 glyph("List", ""),
-                &words::empty_title(EN),
-                &words::empty_body(EN),
+                &words::empty_list(EN),
                 None,
             ));
         }
@@ -2032,8 +2029,7 @@ impl RoomScreen for CatchUp {
         let content = if overdue.is_empty() {
             vec![blocks::empty(
                 glyph("Check", ""),
-                &words::empty_title(EN),
-                &words::empty_body(EN),
+                &words::empty_overdue(EN),
                 None,
             )]
         } else {

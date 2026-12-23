@@ -274,7 +274,6 @@ impl RoomScreen for PhotoEditor {
                 .ready(vec![blocks::empty(
                     glyph("Image", "photos"),
                     &words::edit_not_a_photo(EN),
-                    "",
                     None,
                 )])
                 .build();

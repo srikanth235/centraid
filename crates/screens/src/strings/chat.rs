@@ -44,7 +44,7 @@ catalog! {
     plain empty_title = ("Chat isn’t ready yet", "Chat isn’t ready yet");
     plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when Chat is ready.", "Saved chats stay on this phone. Sending a question will be available when Chat is ready.");
     plain threads_empty_title = ("Your chats appear here.", "Your chats appear here.");
-    plain threads_no_match = ("No chats match “{term}”.", "No chats match “{term}”.");
+    plain threads_no_match = ("Nothing matches “{term}”.", "Nothing matches “{term}”.");
     plain just_now = ("Just now", "Just now");
     plain minutes_ago = ("{n} min ago", "{n} min ago");
     plain hours_ago = ("{n} hr ago", "{n} hr ago");

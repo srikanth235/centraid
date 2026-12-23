@@ -33,9 +33,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
             b,
             "people",
             glyph("User", "people"),
-            &words::connected_title(EN),
             &words::connected_empty(EN),
-            home_words::first_open_or_add(EN),
         );
     }
     let refused = status
@@ -54,11 +52,11 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
             icon: "User",
             hue: "people",
             sentence,
-            action: Some((
+            action: (
                 first::import("people"),
                 home_words::first_open_import_contacts(EN),
-            )),
-            tail: first::Tail::OrAdd,
+                "Download",
+            ),
             refused,
         },
     )
@@ -916,9 +914,7 @@ impl RoomScreen for TouchPage {
                 title: &words::title(EN),
                 placeholder: &words::search_placeholder(EN),
                 kinds: &["person", "list"],
-                mark: glyph("Users", ""),
-                nothing: &words::empty_search_title(EN),
-                no_match: &words::empty_search_body(EN),
+                hue: "",
             },
             people_band,
             |b, _| search_view::rows(&mut b.sel, b.ui, false),
@@ -1518,12 +1514,7 @@ impl RoomScreen for PeopleList {
                 && !b.ui.search_pending
                 && !b.ui.search_indexing
             {
-                vec![blocks::empty(
-                    glyph("Users", ""),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &term)]),
-                    None,
-                )]
+                vec![blocks::no_match("", &term)]
             } else {
                 results
             }
@@ -1532,8 +1523,7 @@ impl RoomScreen for PeopleList {
         } else if visible.is_empty() {
             vec![blocks::empty(
                 glyph("Users", ""),
-                &words::empty_search_title(EN),
-                "",
+                &words::empty_filtered(EN),
                 None,
             )]
         } else {
@@ -1841,7 +1831,6 @@ impl RoomScreen for PersonDetail {
                 .ready(vec![blocks::empty(
                     glyph("User", ""),
                     &words::not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -2654,7 +2643,6 @@ impl RoomScreen for TouchKindSheet {
                 .ready(vec![blocks::empty(
                     glyph("User", ""),
                     &words::not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -4034,7 +4022,6 @@ impl RoomScreen for MergePick {
         let blocks_out = if people.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Users", ""),
-                &words::merge_empty_title(EN),
                 &words::merge_empty_body(EN),
                 None,
             )]
@@ -4179,9 +4166,14 @@ impl RoomScreen for ListsPage {
         let blocks_out = if answer.rows.is_empty() {
             vec![blocks::empty(
                 glyph("User", ""),
-                &words::empty_lists_title(EN),
                 &words::empty_lists_body(EN),
-                None,
+                Some(blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::new_list(EN),
+                    "Plus",
+                    Handler::Open(NEW_LIST.to_owned()),
+                )),
             )]
         } else {
             let mut rows = Vec::with_capacity(answer.rows.len());
@@ -4518,7 +4510,6 @@ impl RoomScreen for ListDetail {
                 .ready(vec![blocks::empty(
                     glyph("List", ""),
                     &words::list_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -4579,7 +4570,6 @@ impl RoomScreen for ListDetail {
             );
             vec![blocks::empty(
                 glyph("Users", ""),
-                &words::empty_list_members_title(EN),
                 &words::empty_list_members_body(EN),
                 Some(add),
             )]
@@ -4694,7 +4684,6 @@ impl RoomScreen for AddToList {
             vec![blocks::empty(
                 glyph("Users", ""),
                 &words::add_member_empty(EN),
-                "",
                 None,
             )]
         } else {
