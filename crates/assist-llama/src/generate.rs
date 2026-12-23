@@ -269,6 +269,8 @@ fn in_quoted_string(text: &str) -> bool {
             let before = text[..i].trim_end();
             let is_decision_single = before.ends_with("during(")
                 || before.ends_with("at(")
+                || before.ends_with("date(")
+                || before.ends_with("days(")
                 || before.ends_with("weekday(")
                 || before.ends_with("free_at(")
                 || before.ends_with("interval")
@@ -604,8 +606,11 @@ pub(crate) fn run_observed<B: Backend>(
         }
         let need_probs = reply.generated == 0 || (constrained && !in_quoted_string(&reply.text));
         let sampled = backend.sample(need_probs)?;
-        if reply.generated == 0 {
-            decision_prob = sampled.prob;
+        if let Some(prob) = sampled.prob
+            && (reply.generated == 0 || !in_quoted_string(&reply.text))
+            && decision_prob.is_none_or(|prev| prob < prev)
+        {
+            decision_prob = Some(prob);
         }
         if let (Some(prob), Some((second_token, second_prob))) = (sampled.prob, sampled.runner_up)
             && prob < DECISION_PROB_THRESHOLD
@@ -613,7 +618,6 @@ pub(crate) fn run_observed<B: Backend>(
             && lowest_low_margin.is_none_or(|prev| prob < prev)
         {
             lowest_low_margin = Some(prob);
-            decision_prob = Some(prob);
             backend.checkpoint_decision(
                 reply.generated,
                 prompt_tokens,
@@ -1428,6 +1432,37 @@ mod tests {
             fake.checkpoint.is_none(),
             "must not snapshot inside quoted string"
         );
+    }
+
+    #[test]
+    fn decision_prob_tracks_min_non_quoted_including_date_and_days() {
+        assert!(!in_quoted_string("EVAL date('last saturday"));
+        assert!(!in_quoted_string("EVAL days('this month"));
+        assert!(in_quoted_string("notes WHERE about('foo"));
+
+        let mut fake = WarmFake::new();
+        let mut req = base_request("done");
+        req.gbnf_grammar = Some(r#"root ::= "EVAL date('x')""#.to_owned());
+        let text = b"EVAL date('x')";
+        let mut samples = Vec::new();
+        for (i, &b) in text.iter().enumerate() {
+            let prob = if b == b'x' { 0.88 } else { 0.99 };
+            samples.push(SampleResult {
+                token: u16::from(b),
+                prob: Some(if i == 0 { 0.99 } else { prob }),
+                runner_up: None,
+            });
+        }
+        samples.push(SampleResult {
+            token: END,
+            prob: Some(0.99),
+            runner_up: None,
+        });
+        fake.load_script(samples, &req);
+        let out = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(out.text, "EVAL date('x')");
+        assert_eq!(out.decision_prob, Some(0.88));
+        assert!(fake.checkpoint.is_none());
     }
 
     #[test]

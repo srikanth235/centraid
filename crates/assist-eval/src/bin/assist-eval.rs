@@ -388,6 +388,7 @@ fn predict(
         let request = Request {
             static_prefix: prefix.to_owned(),
             dynamic_prompt,
+            prompt_head: 0,
             gbnf_grammar: Some(input.grammar),
             lora_on: paths.adapter_path.is_some(),
             max_tokens: 96,

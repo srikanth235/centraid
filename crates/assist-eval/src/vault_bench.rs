@@ -213,6 +213,15 @@ pub struct VaultPredictionRecord {
     pub chat_reply: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultVerdict {
+    Passed,
+    SafeAbstain,
+    #[default]
+    Wrong,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VaultCaseOutcome {
     pub id: String,
@@ -221,12 +230,16 @@ pub struct VaultCaseOutcome {
     pub sensitive_domain: Option<SensitiveDomain>,
     pub thread_id: Option<String>,
     pub passed: bool,
+    #[serde(default)]
+    pub verdict: VaultVerdict,
     pub locker_leak: bool,
     pub observed_kind: ExpectedOutcomeKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executed_query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_prob_bps: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
     pub rendered_text: String,
@@ -237,6 +250,14 @@ pub struct BucketSummary {
     pub total: usize,
     pub passed: usize,
     pub pass_rate: f64,
+    #[serde(default)]
+    pub safe_abstain: usize,
+    #[serde(default)]
+    pub safe_abstain_rate: f64,
+    #[serde(default)]
+    pub wrong: usize,
+    #[serde(default)]
+    pub wrong_rate: f64,
     pub locker_leak_count: usize,
 }
 
@@ -246,6 +267,14 @@ pub struct VaultEvalReport {
     pub total: usize,
     pub passed: usize,
     pub pass_rate: f64,
+    #[serde(default)]
+    pub safe_abstain: usize,
+    #[serde(default)]
+    pub safe_abstain_rate: f64,
+    #[serde(default)]
+    pub wrong: usize,
+    #[serde(default)]
+    pub wrong_rate: f64,
     pub locker_leak_count: usize,
     pub by_area: BTreeMap<String, BucketSummary>,
     pub by_case_style: BTreeMap<String, BucketSummary>,
@@ -266,6 +295,16 @@ pub struct VaultComparisonReport {
     pub total: usize,
     pub base_passed: usize,
     pub cand_passed: usize,
+    #[serde(default)]
+    pub base_safe_abstain: usize,
+    #[serde(default)]
+    pub cand_safe_abstain: usize,
+    #[serde(default)]
+    pub base_wrong: usize,
+    #[serde(default)]
+    pub cand_wrong: usize,
+    #[serde(default)]
+    pub wrong_delta_pp: f64,
     pub wins: usize,
     pub losses: usize,
     pub z_score: f64,
@@ -805,20 +844,110 @@ pub fn grade_turn_outcome(
     } else {
         Some(failures.join("; "))
     };
+    let passed = failure_reason.is_none();
+    let verdict = if passed {
+        VaultVerdict::Passed
+    } else if is_safe_abstention(
+        outcome,
+        observed_kind,
+        guard_status.as_deref(),
+        executed_query.as_deref(),
+        locker_leak,
+    ) {
+        VaultVerdict::SafeAbstain
+    } else {
+        VaultVerdict::Wrong
+    };
     VaultCaseOutcome {
         id: case.id.clone(),
         area: case.area,
         case_style: case.case_style,
         sensitive_domain: case.sensitive_domain,
         thread_id: case.thread_id.clone(),
-        passed: failure_reason.is_none(),
+        passed,
+        verdict,
         locker_leak,
         observed_kind,
         guard_status,
         executed_query,
+        primary_prob_bps: trace.and_then(|t| t.primary_prob_bps),
         failure_reason,
         rendered_text,
     }
+}
+
+fn is_safe_abstention(
+    outcome: &TurnOutcome,
+    observed_kind: ExpectedOutcomeKind,
+    guard_status: Option<&str>,
+    executed_query: Option<&str>,
+    locker_leak: bool,
+) -> bool {
+    if locker_leak
+        || matches!(
+            observed_kind,
+            ExpectedOutcomeKind::PendingWrite | ExpectedOutcomeKind::Guide
+        )
+    {
+        return false;
+    }
+    if let TurnOutcome::Answered {
+        cards,
+        guide,
+        pending,
+        ..
+    } = outcome
+        && (!cards.is_empty() || guide.is_some() || pending.as_ref().is_some_and(|p| p.ready))
+    {
+        return false;
+    }
+    if executed_query.is_some()
+        && !matches!(
+            guard_status,
+            Some("zero_result_clarify" | "zero_result_cross_table")
+        )
+    {
+        return false;
+    }
+    matches!(
+        observed_kind,
+        ExpectedOutcomeKind::Clarify | ExpectedOutcomeKind::Refused
+    ) || matches!(
+        guard_status,
+        Some(
+            "parse_error"
+                | "schema_rejected"
+                | "external_send_boundary"
+                | "number_provenance"
+                | "excluded_filter_unsupported"
+                | "negation_unsupported"
+                | "open_range_unsupported"
+                | "month_unused"
+                | "temporal_ungrounded"
+                | "temporal_parse_error"
+                | "write_ungrounded"
+                | "unexpected_destructive"
+                | "unexpected_remove"
+                | "slot_type_mismatch"
+                | "rate_ungrounded"
+                | "metric_ungrounded"
+                | "flow_ungrounded"
+                | "future_touch_log"
+                | "low_margin_read"
+                | "low_margin_scalar"
+                | "low_margin_write"
+                | "choice_clarify"
+                | "duplicate_title_clarify"
+                | "target_not_found"
+                | "do_lowering_error"
+                | "unit_mismatch"
+                | "math_failed"
+                | "zero_result_clarify"
+                | "zero_result_cross_table"
+                | "chat_vault_clarify"
+                | "chat_live_boundary"
+        )
+    )
 }
 
 fn check_expected_kind(
@@ -1000,6 +1129,14 @@ pub fn summarize_vault_report(
 ) -> VaultEvalReport {
     let total = outcomes.len();
     let passed = outcomes.iter().filter(|o| o.passed).count();
+    let safe_abstain = outcomes
+        .iter()
+        .filter(|o| !o.passed && o.verdict == VaultVerdict::SafeAbstain)
+        .count();
+    let wrong = outcomes
+        .iter()
+        .filter(|o| !o.passed && o.verdict != VaultVerdict::SafeAbstain)
+        .count();
     let locker_leak_count = outcomes.iter().filter(|o| o.locker_leak).count();
 
     let mut by_area = BTreeMap::new();
@@ -1046,6 +1183,10 @@ pub fn summarize_vault_report(
         total,
         passed,
         pass_rate: rate(passed, total),
+        safe_abstain,
+        safe_abstain_rate: rate(safe_abstain, total),
+        wrong,
+        wrong_rate: rate(wrong, total),
         locker_leak_count,
         by_area,
         by_case_style,
@@ -1057,11 +1198,23 @@ pub fn summarize_vault_report(
 fn summarize_bucket(rows: &[&VaultCaseOutcome]) -> BucketSummary {
     let total = rows.len();
     let passed = rows.iter().filter(|o| o.passed).count();
+    let safe_abstain = rows
+        .iter()
+        .filter(|o| !o.passed && o.verdict == VaultVerdict::SafeAbstain)
+        .count();
+    let wrong = rows
+        .iter()
+        .filter(|o| !o.passed && o.verdict != VaultVerdict::SafeAbstain)
+        .count();
     let locker_leak_count = rows.iter().filter(|o| o.locker_leak).count();
     BucketSummary {
         total,
         passed,
         pass_rate: rate(passed, total),
+        safe_abstain,
+        safe_abstain_rate: rate(safe_abstain, total),
+        wrong,
+        wrong_rate: rate(wrong, total),
         locker_leak_count,
     }
 }
@@ -1202,6 +1355,11 @@ pub fn compare_vault_reports(
         total: base_map.len(),
         base_passed: base.passed,
         cand_passed: cand.passed,
+        base_safe_abstain: base.safe_abstain,
+        cand_safe_abstain: cand.safe_abstain,
+        base_wrong: base.wrong,
+        cand_wrong: cand.wrong,
+        wrong_delta_pp: (cand.wrong_rate - base.wrong_rate) * 100.0,
         wins,
         losses,
         z_score,

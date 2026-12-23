@@ -15,9 +15,9 @@ pub use vault_bench::{
     BucketDelta, BucketSummary, CaseStyle, DEFAULT_ANCHOR_DATE, DEFAULT_ANCHOR_TZ,
     ExpectedOutcomeKind, SeededDemoVault, VaultArea, VaultCaseInput, VaultCaseOutcome,
     VaultComparisonReport, VaultEvalReport, VaultExpectation, VaultGoldCase, VaultPredictionRecord,
-    compare_vault_reports, evaluate_replay_predictions, evaluate_with_model, grade_turn_outcome,
-    load_vault_gold_jsonl, load_vault_inputs_jsonl, load_vault_predictions_jsonl,
-    summarize_vault_report, verify_inputs_match_gold,
+    VaultVerdict, compare_vault_reports, evaluate_replay_predictions, evaluate_with_model,
+    grade_turn_outcome, load_vault_gold_jsonl, load_vault_inputs_jsonl,
+    load_vault_predictions_jsonl, summarize_vault_report, verify_inputs_match_gold,
 };
 
 pub const EVAL_PROTOCOL_VERSION: u32 = 1;

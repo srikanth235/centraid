@@ -284,7 +284,7 @@ fn totals_and_means_keep_account_currencies_separate() {
     install(&s, &[&q1, &q2, &q3]);
     let id = s.start("money");
     assert_eq!(
-        answer(&s.send(id, 1, "Find all Perfume receipt transactions"))
+        answer(&s.send(id, 1, "Find all Perfume receipt transactions on 2026-03-02"))
             .cards
             .len(),
         4
@@ -517,10 +517,10 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     assert_eq!(pending.steps.len(), 3);
     confirm(&s, id, pending);
 
-    let total = s.send(id, 2, "How much did I spend on Coffee?");
+    let total = s.send(id, 2, "How much did I spend on Coffee on 2026-03-02?");
     assert!(answer(&total).text.contains("$30.00"), "{total:?}");
 
-    let chatted = s.send(id, 3, "Summarize my Coffee receipts");
+    let chatted = s.send(id, 3, "Summarize that briefly");
     assert_eq!(answer(&chatted).text, "A short answer.");
 
     let locker = s.send(id, 4, "Show my passwords");
@@ -647,8 +647,8 @@ fn a_category_is_found_by_its_key_as_well_as_its_title() {
     install(&s, &[&about, &column]);
     let id = s.start("money");
     for (turn, question) in [
-        (1, "Any transport payments?"),
-        (2, "Filed under transport?"),
+        (1, "Any transport payments on 2026-03-02?"),
+        (2, "Filed under transport on 2026-03-02?"),
     ] {
         let sent = s.send(id, turn, question);
         let cards = &answer(&sent).cards;

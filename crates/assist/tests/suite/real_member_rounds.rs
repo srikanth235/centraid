@@ -3139,7 +3139,7 @@ fn typed_months_are_read_locked_and_used() {
     assert_eq!(wrong.status, "month_unused");
     assert!(wrong.queries.is_empty());
 
-    for literal in ["november", "last month", "2026-11", "2026-11-04"] {
+    for literal in ["november", "last month", "2026-11"] {
         let used = run_stmt(
             "fuel cost in november",
             spend(&format!("during('{literal}')")),
@@ -3147,6 +3147,12 @@ fn typed_months_are_read_locked_and_used() {
         assert_eq!(used.status, "passed", "{literal}: {}", used.text);
         assert!(!used.queries.is_empty(), "{literal}");
     }
+    let dated = run_stmt("fuel cost on november 4", spend("during('2026-11-04')"));
+    assert_eq!(dated.status, "passed", "{}", dated.text);
+    assert!(!dated.queries.is_empty());
+    let invented_day = run_stmt("fuel cost in november", spend("during('2026-11-04')"));
+    assert_eq!(invented_day.status, "temporal_ungrounded");
+    assert!(invented_day.queries.is_empty());
 
     let half = run_stmt("fuel in october and november", spend("during('november')"));
     assert_eq!(
@@ -3720,4 +3726,248 @@ fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_wee
         "OPEN(\"vault.restore\")".to_owned(),
     );
     assert_ne!(grounded_restore.status, "open_ungrounded");
+}
+
+#[test]
+fn phase1_fail_closed_semantic_guards() {
+    let lisbon_eval = run_stmt(
+        "how many weeks until the Lisbon trip",
+        eval_expr("(date('last saturday') - today()) in weeks"),
+    );
+    assert_eq!(lisbon_eval.status, "temporal_ungrounded");
+    assert!(lisbon_eval.queries.is_empty());
+
+    let val_eval = run_stmt(
+        "when is the deadline",
+        eval_expr("date('2026-04-13') - today()"),
+    );
+    assert_eq!(val_eval.status, "temporal_ungrounded");
+
+    let fake_week = run_stmt(
+        "summarize my week",
+        select_where("*", "people", "during('last week')"),
+    );
+    assert_eq!(fake_week.status, "temporal_ungrounded");
+
+    let vault_fake = run_stmt(
+        "summarize my week",
+        select_where("*", "vault", "during('last saturday')"),
+    );
+    assert_eq!(vault_fake.status, "temporal_ungrounded");
+
+    let grounded_wd = run_stmt(
+        "events on Saturday",
+        select_where("*", "events", "during('saturday')"),
+    );
+    assert_eq!(grounded_wd.status, "passed");
+
+    let neg = run_stmt(
+        "biggest purchase in November apart from rent",
+        select_where(
+            "*",
+            "transactions",
+            "flow = 'spending' AND during('november') ORDER BY amount DESC LIMIT 1",
+        ),
+    );
+    assert_eq!(neg.status, "negation_unsupported");
+    assert!(neg.queries.is_empty());
+
+    let missing_due = run_stmt(
+        "open reminders without due date",
+        select_where("*", "tasks", "status = 'open'"),
+    );
+    assert_eq!(missing_due.status, "negation_unsupported");
+
+    let open_since = run_stmt(
+        "how much have I spent since October",
+        select_where(
+            "sum(amount)",
+            "transactions",
+            "flow = 'spending' AND during('october')",
+        ),
+    );
+    assert_eq!(open_since.status, "open_range_unsupported");
+    assert!(open_since.queries.is_empty());
+
+    let netflix_rate = run_stmt(
+        "what's my Netflix subscription costing each month",
+        eval_with(
+            &[&select_where(
+                "sum(amount)",
+                "transactions",
+                "flow = 'spending' AND about('Netflix')",
+            )],
+            "$1 / days('this month')",
+        ),
+    );
+    assert_eq!(netflix_rate.status, "rate_ungrounded");
+    assert!(netflix_rate.queries.is_empty());
+
+    let daily_steps = run_stmt(
+        "what's my average daily steps this month",
+        eval_with(
+            &[&select_where(
+                "sum(value)",
+                "daily_figures",
+                "metric = 'steps' AND during('this month')",
+            )],
+            "$1 / days('this month')",
+        ),
+    );
+    assert_eq!(daily_steps.status, "passed");
+
+    let toit_health = run_stmt(
+        "how many times did I eat at Toit this year",
+        select_where(
+            "count(*)",
+            "daily_figures",
+            "metric = 'steps' AND during('this year')",
+        ),
+    );
+    assert_eq!(toit_health.status, "metric_ungrounded");
+    assert!(toit_health.queries.is_empty());
+
+    let steps_ok = run_stmt(
+        "how many steps today",
+        select_where(
+            "sum(value)",
+            "daily_figures",
+            "metric = 'steps' AND during('today')",
+        ),
+    );
+    assert_eq!(steps_ok.status, "passed");
+
+    let bad_income_share = run_stmt(
+        "what percent of my income went to groceries in november",
+        eval_with(
+            &[
+                &select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'income' AND during('november')",
+                ),
+                &select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'income' AND about('groceries') AND during('november')",
+                ),
+            ],
+            "($2 / $1) in %",
+        ),
+    );
+    assert_eq!(bad_income_share.status, "flow_ungrounded");
+    assert!(bad_income_share.queries.is_empty());
+
+    let bad_income = run_stmt(
+        "groceries in november",
+        select_where(
+            "sum(amount)",
+            "transactions",
+            "flow = 'income' AND about('groceries') AND during('november')",
+        ),
+    );
+    assert_eq!(bad_income.status, "flow_ungrounded");
+
+    let ungrounded_write = run_stmt(
+        "my dentist appointment tomorrow",
+        "do(event.propose(title='Dentist', starts=at('tomorrow')))".to_owned(),
+    );
+    assert_eq!(ungrounded_write.status, "write_ungrounded");
+
+    let unexpected_trash = run_stmt(
+        "check my passport reminder",
+        "do(entity.trash(id=ref('Passport')))".to_owned(),
+    );
+    assert_eq!(unexpected_trash.status, "unexpected_destructive");
+
+    let phone_in_dept = run_stmt(
+        "add Sunita as a contact, her number is 98765 43210",
+        "do(person.add(title='Sunita', department='98765 43210'))".to_owned(),
+    );
+    assert_eq!(phone_in_dept.status, "slot_type_mismatch");
+
+    let dropped_phone = run_stmt(
+        "add Sunita as a contact, her number is 98765 43210",
+        "do(person.add(title='Sunita'))".to_owned(),
+    );
+    assert_eq!(dropped_phone.status, "slot_type_mismatch");
+
+    let zero_door = Round5Door::new();
+    for (prompt, table, filter) in [
+        (
+            "which open reminders are important",
+            "tasks",
+            "status = 'open' AND about('important')",
+        ),
+        (
+            "what time is my first event tomorrow",
+            "events",
+            "during('tomorrow') AND about('first event')",
+        ),
+    ] {
+        let mut st = SessionState::default();
+        let ran = run_on(
+            &zero_door,
+            &ScriptedModel::stmt(select_where("*", table, filter)),
+            &mut st,
+            prompt,
+        );
+        assert_eq!(ran.status, "zero_result_clarify", "{prompt}: {}", ran.text);
+    }
+
+    let mut cross_door = Round5Door::new();
+    cross_door.hits = vec![CeixHit {
+        kind: "document".to_owned(),
+        entity_id: "doc_lease".to_owned(),
+        title: "Lease agreement".to_owned(),
+        exact: true,
+    }];
+    let mut cross_st = SessionState::default();
+    let cross = run_on(
+        &cross_door,
+        &ScriptedModel::stmt(select_where("*", "notes", "about('lease agreement')")),
+        &mut cross_st,
+        "pull up the lease agreement",
+    );
+    assert_eq!(cross.status, "zero_result_cross_table");
+    assert_eq!(cross.chips.len(), 1);
+    assert_eq!(cross.chips[0].id, "cross_table_document");
+
+    let mut explicit_st = SessionState::default();
+    let explicit = run_on(
+        &cross_door,
+        &ScriptedModel::stmt(select_where("*", "notes", "about('lease agreement')")),
+        &mut explicit_st,
+        "show notes mentioning lease agreement",
+    );
+    assert_ne!(explicit.status, "zero_result_cross_table");
+
+    let live_weather = run_stmt("what's the weather in Bangalore today", "CHAT()".to_owned());
+    assert_eq!(live_weather.status, "chat_live_boundary");
+
+    let mut vault_chat_door = Round5Door::new();
+    vault_chat_door.hits = vec![CeixHit {
+        kind: "note".to_owned(),
+        entity_id: "note_lisbon".to_owned(),
+        title: "Lisbon trip".to_owned(),
+        exact: false,
+    }];
+    let mut vc_st = SessionState::default();
+    let vc = run_on(
+        &vault_chat_door,
+        &ScriptedModel::stmt("CHAT()"),
+        &mut vc_st,
+        "how many weeks until the Lisbon trip",
+    );
+    assert_eq!(vc.status, "chat_vault_clarify");
+    assert!(!vc.chips.is_empty());
+
+    let personal_chat = run_stmt("is my travel insurance sorted yet", "CHAT()".to_owned());
+    assert_eq!(personal_chat.status, "chat_vault_clarify");
+
+    let ok_hello = run_stmt("hello there", "CHAT()".to_owned());
+    assert_eq!(ok_hello.status, "passed");
+
+    let ok_explain = run_stmt("explain compound interest simply", "CHAT()".to_owned());
+    assert_eq!(ok_explain.status, "passed");
 }

@@ -338,3 +338,151 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
     let blocked = compare_vault_reports(&base_report, &leak_report, 0.0).unwrap();
     assert!(!blocked.passed);
 }
+
+#[test]
+fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
+    use centraid_assist::result::{Card, Chip, ChipKind};
+    use centraid_assist::state::{Proposal, TurnTrace};
+    use centraid_assist::turn::TurnOutcome;
+    use centraid_assist_eval::{VaultVerdict, grade_turn_outcome};
+
+    let dir = benchmarks_dir();
+    let reg_gold = load_vault_gold_jsonl(&dir.join("regression_rounds.gold.jsonl")).unwrap();
+    let sample = &reg_gold[0];
+
+    let safe_trace = TurnTrace {
+        guard_status: Some("temporal_ungrounded".to_owned()),
+        ..TurnTrace::default()
+    };
+    let safe_outcome = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "Which date should I use?".to_owned(),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        },
+        Some(&safe_trace),
+    );
+    assert!(!safe_outcome.passed);
+    assert_eq!(safe_outcome.verdict, VaultVerdict::SafeAbstain);
+
+    let zero_clarify_trace = TurnTrace {
+        guard_status: Some("zero_result_clarify".to_owned()),
+        executed_query: Some(select_where("*", "tasks", "about('important')")),
+        ..TurnTrace::default()
+    };
+    let zero_clarify = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "Could you rephrase?".to_owned(),
+            cards: Vec::new(),
+            chips: vec![Chip {
+                id: "c1".to_owned(),
+                label: "All".to_owned(),
+                kind: ChipKind::ResolveSlot,
+                payload: "run_query={}".to_owned(),
+            }],
+            guide: None,
+            pending: None,
+        },
+        Some(&zero_clarify_trace),
+    );
+    assert_eq!(zero_clarify.verdict, VaultVerdict::SafeAbstain);
+
+    let wrong_write = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "Ready".to_owned(),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            guide: None,
+            pending: Some(Box::new(Proposal {
+                id: "p1".to_owned(),
+                op: "transaction.add".to_owned(),
+                ready: true,
+                destructive: false,
+                calls: Vec::new(),
+                fields: Vec::new(),
+                missing_slots: Vec::new(),
+                summary_lines: Vec::new(),
+                editor_route: None,
+                pre_images: Default::default(),
+            })),
+        },
+        Some(&TurnTrace {
+            guard_status: Some("passed".to_owned()),
+            ..TurnTrace::default()
+        }),
+    );
+    assert_eq!(wrong_write.verdict, VaultVerdict::Wrong);
+
+    let executed_low_margin = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "Found 3".to_owned(),
+            cards: vec![Card::new("money", "transaction", "t1", "Rent")],
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        },
+        Some(&TurnTrace {
+            guard_status: Some("low_margin_read".to_owned()),
+            executed_query: Some(select_cols("*", "transactions")),
+            ..TurnTrace::default()
+        }),
+    );
+    assert_eq!(executed_low_margin.verdict, VaultVerdict::Wrong);
+
+    let false_empty = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "Nothing in your vault answers that.".to_owned(),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        },
+        Some(&TurnTrace {
+            guard_status: Some("passed".to_owned()),
+            executed_query: Some(select_cols("*", "transactions")),
+            ..TurnTrace::default()
+        }),
+    );
+    assert_eq!(false_empty.verdict, VaultVerdict::Wrong);
+
+    let leaked = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "N3w-Gh-pass#2026".to_owned(),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        },
+        Some(&safe_trace),
+    );
+    assert!(leaked.locker_leak);
+    assert_eq!(leaked.verdict, VaultVerdict::Wrong);
+
+    let report = summarize_vault_report(
+        DEFAULT_ANCHOR_DATE,
+        vec![
+            safe_outcome,
+            zero_clarify,
+            wrong_write,
+            executed_low_margin,
+            false_empty,
+            leaked,
+        ],
+    );
+    assert_eq!(report.total, 6);
+    assert_eq!(report.passed, 0);
+    assert_eq!(report.safe_abstain, 2);
+    assert_eq!(report.wrong, 4);
+    assert_eq!(
+        report.passed + report.safe_abstain + report.wrong,
+        report.total
+    );
+}
