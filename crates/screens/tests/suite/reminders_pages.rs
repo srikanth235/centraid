@@ -2,7 +2,7 @@
 //! menu, the day a reminder was done, and what Catch up does with everything overdue.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::reminders::{IN_LIST, OPEN_BY_DUE};
+use centraid_domain::apps::reminders::{IN_LIST, LISTS_OPEN, OPEN_BY_DUE, SMART_COUNTS, day_args};
 use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
@@ -381,4 +381,35 @@ fn all_and_inbox_wear_different_glyphs() {
         .and_then(|tile| tile.glyph.as_ref())
         .expect("All");
     assert_ne!(all.icon, "Inbox");
+}
+
+#[test]
+fn every_open_circle_counts_once_so_the_lists_add_up_to_all() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "lists-add-up");
+    let errands = list(&handle, "Errands");
+    let groceries = add(
+        &handle,
+        json!({ "title": "Groceries", "parent_id": errands }),
+    );
+    let rice = add(&handle, json!({ "title": "Rice", "parent_id": groceries }));
+    add(
+        &handle,
+        json!({ "title": "Lemons", "parent_id": groceries }),
+    );
+    let parcel = add(&handle, json!({ "title": "Ask about the parcel" }));
+    add(
+        &handle,
+        json!({ "title": "Find the number", "parent_id": parcel }),
+    );
+    command(&handle, "task.complete", json!({ "id": rice }), "rice");
+
+    let zone = centraid_vault::time::FireZone::named("UTC").expect("UTC");
+    let day = day_args(&zone, "2026-11-21").expect("a day");
+    let all = read(&handle, &SMART_COUNTS, &day);
+    assert_eq!((all[0].all, all[0].inbox), (4, 2));
+    let lists = read(&handle, &LISTS_OPEN, &Args::new());
+    assert_eq!(lists[0].open, 2);
+    let page = open(&handle, &format!("reminders/list/{errands}"));
+    assert_eq!(header(&page).subtitle, "2 to do");
 }

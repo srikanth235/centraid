@@ -180,7 +180,9 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
     ReadDecl {
         name: "reminders.smart_counts",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS all_open, ifnull(sum(e.parent_id IS NULL), 0) AS inbox, \
+        sql: "SELECT count(*) AS all_open, \
+                ifnull(sum(e.parent_id IS NULL \
+                  OR (p.kind = 'task' AND p.parent_id IS NULL)), 0) AS inbox, \
                 ifnull(sum(t.due IS NOT NULL), 0) AS scheduled, \
                 ifnull(sum(e.starred_at IS NOT NULL), 0) AS starred, \
                 ifnull(sum(t.due < iif(t.due_timing = 'zoned', :day_start, :today)), 0) AS overdue, \
@@ -191,6 +193,7 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
                   WHERE d.status = 'done' AND d.done_at IS NOT NULL \
                     AND f.deleted_at IS NULL) AS done \
               FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+                LEFT JOIN entity p ON p.id = e.parent_id \
               WHERE t.status = 'open' AND e.deleted_at IS NULL",
         params: &[
             param("today", ParamTy::Day),
@@ -216,15 +219,22 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
     },
 );
 
-/// Open tasks in one list: what its page has to do.
+/// Open tasks and subtasks in one list: what its page has to do.
 pub const LIST_OPEN_COUNT: Read<i64> = read(
     ReadDecl {
         name: "reminders.list_open_count",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
-                CROSS JOIN task t ON t.id = e.id \
-              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
-                AND t.status = 'open'",
+        sql: "SELECT \
+                (SELECT count(*) FROM entity e INDEXED BY entity_by_home \
+                   CROSS JOIN task t ON t.id = e.id \
+                  WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                    AND t.status = 'open') + \
+                (SELECT count(*) FROM entity p INDEXED BY entity_by_home \
+                   CROSS JOIN entity e INDEXED BY entity_by_home \
+                     ON e.parent_id = p.id AND e.kind = 'task' \
+                   CROSS JOIN task t ON t.id = e.id \
+                  WHERE p.parent_id = :list_id AND p.kind = 'task' AND p.deleted_at IS NULL \
+                    AND e.deleted_at IS NULL AND t.status = 'open') AS count",
         params: &[param("list_id", ParamTy::Id)],
         reads: &["task"],
         across: &["entity"],
@@ -663,7 +673,7 @@ pub const LISTS: Read<TaskListRow> = read(
     TaskListRow::of,
 );
 
-/// A list and how many open reminders it holds.
+/// A list and how many open reminders and subtasks it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskListOpen {
     pub list: TaskListRow,
@@ -678,7 +688,13 @@ pub const LISTS_OPEN: Read<TaskListOpen> = read(
                 (SELECT count(*) FROM entity h INDEXED BY entity_by_home \
                    CROSS JOIN task t ON t.id = h.id \
                   WHERE h.parent_id = c.id AND h.kind = 'task' AND h.deleted_at IS NULL \
-                    AND t.status = 'open') AS open \
+                    AND t.status = 'open') + \
+                (SELECT count(*) FROM entity p INDEXED BY entity_by_home \
+                   CROSS JOIN entity h INDEXED BY entity_by_home \
+                     ON h.parent_id = p.id AND h.kind = 'task' \
+                   CROSS JOIN task t ON t.id = h.id \
+                  WHERE p.parent_id = c.id AND p.kind = 'task' AND p.deleted_at IS NULL \
+                    AND h.deleted_at IS NULL AND t.status = 'open') AS open \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'task_list' AND e.deleted_at IS NULL AND c.id > :a \
               ORDER BY c.id ASC LIMIT :n",
