@@ -375,3 +375,67 @@ fn a_phone_that_does_not_know_whether_its_backup_device_answers_brings_photos_in
     assert_eq!(answer.need_bytes.len(), 8);
     assert_eq!(phone.gateway_tries(), 0);
 }
+
+fn standing(handle: &Handle) -> wire::BackupStatusResponse {
+    let wire::response::Kind::BackupStatus(status) = ask(
+        handle,
+        wire::request::Kind::BackupStatus(wire::BackupStatusRequest {}),
+    ) else {
+        panic!("a backup status")
+    };
+    status
+}
+
+struct Page {
+    shown: wire::BackupStatusResponse,
+}
+
+impl Page {
+    fn open(handle: &Handle) -> Self {
+        Self {
+            shown: standing(handle),
+        }
+    }
+
+    fn agrees(&mut self, handle: &Handle, after: &str) {
+        let mut told = false;
+        while let Some(event) = handle.next_event(Duration::ZERO).expect("the queue reads") {
+            told |= matches!(&event.kind, Some(wire::event::Kind::Change(change)) if change.table == "backup");
+        }
+        if told {
+            self.shown = standing(handle);
+        }
+        assert_eq!(self.shown, standing(handle), "after {after}");
+    }
+}
+
+#[test]
+fn a_page_that_rereads_when_the_backup_moves_never_shows_an_older_standing() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    drain(&phone, at_home());
+    let mut page = Page::open(&phone);
+    page.agrees(&phone, "opening it");
+
+    phone
+        .command(
+            "note.create",
+            &json!({ "title": "Boat trip", "body": "", "format": "plain" }),
+            "note-1",
+        )
+        .expect("a note is saved");
+    page.agrees(&phone, "an edit");
+
+    discover(&phone, 4);
+    page.agrees(&phone, "new photos in the library");
+
+    let needs = drain(&phone, at_home()).need_bytes;
+    page.agrees(&phone, "a pass");
+    for need in &needs {
+        import(&phone, need, 3217);
+        page.agrees(&phone, "a photo read");
+    }
+    assert_eq!(photos(&phone), needs.len());
+}

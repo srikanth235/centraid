@@ -280,7 +280,9 @@ impl HandleState {
             now.saturating_add(60_000_u64.saturating_mul(1_u64 << candidate.attempts.min(8)));
         ledger
             .wait_discovery_candidate(&candidate.origin_id, &candidate.external_id, reason, retry)
-            .map_err(plane_error)
+            .map_err(plane_error)?;
+        self.backup_moved();
+        Ok(())
     }
 
     // The order recovery relies on: the bytes are claimed, the ledger learns where they are, the
@@ -495,6 +497,7 @@ impl HandleState {
                 }
                 Ok(())
             })?;
+            self.backup_moved();
         }
         Ok(())
     }

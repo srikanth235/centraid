@@ -6,9 +6,10 @@
 //! content counts from the vault: it dials nobody, so drawing a line never
 //! waits on somebody else's network. It is not a vault table, so what lets a
 //! screen re-read it is a change event for [`TABLE`]: `Handle::call` announces
-//! one after every door that moves the ledger ([`moves_the_ledger`]). The
-//! `blob` table is the other reason: it is what the content counts are made of,
-//! so a photograph or a video arriving moves "1,203 of 1,240".
+//! one after every door that moves the ledger ([`moves_the_ledger`]), a commit
+//! that changed the vault announces one with its tables, and the camera roll's
+//! import announces one once its ledger half is written. So every page that
+//! shows the backup reads the same standing.
 
 use centraid_api_proto::core_v1 as wire;
 
@@ -66,6 +67,6 @@ pub(crate) fn status(handle: &HandleState) -> Result<wire::LoadResponse> {
                 }),
             )),
         }),
-        tables: vec![TABLE.to_owned(), "blob".to_owned()],
+        tables: vec![TABLE.to_owned()],
     })
 }

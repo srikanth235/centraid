@@ -1323,6 +1323,9 @@ impl crate::handle::HandleState {
             response.asked = 1;
         }
         self.follow_changed();
+        if store == Store::CameraRoll {
+            self.backup_moved();
+        }
         Ok(response)
     }
 
@@ -1772,6 +1775,9 @@ impl crate::handle::HandleState {
             self.follow_watch(store, true);
         }
         self.follow_changed();
+        if store == Store::CameraRoll {
+            self.backup_moved();
+        }
         Ok(wire::FollowResponse {
             output_json: json!({ "stopped": stopped }).to_string(),
             ..Default::default()

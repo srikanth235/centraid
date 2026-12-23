@@ -1222,9 +1222,12 @@ impl HandleState {
         // screen reading `backup-status` hears it as a change to
         // [`crate::phone::backup_reads::TABLE`].
         if crate::phone::backup_reads::moves_the_ledger(request) {
-            crate::events::ChangeFeed::new(self.events())
-                .tables_changed(&[crate::phone::backup_reads::TABLE.to_owned()]);
+            self.backup_moved();
         }
+    }
+
+    pub(crate) fn backup_moved(&self) {
+        self.events().invalidate(crate::phone::backup_reads::TABLE);
     }
 
     /// Answer one request under a request id the PEER minted.

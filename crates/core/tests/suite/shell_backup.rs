@@ -60,8 +60,7 @@ fn the_query_reads_the_ledger_the_door_reads_and_names_what_moves_it() {
         answer.now_ms > 1_700_000_000_000,
         "this phone's clock is stamped"
     );
-    // THE LEDGER'S PSEUDO-TABLE AND THE CONTENT THE COUNTS ARE MADE OF, sorted.
-    assert_eq!(tables, vec!["backup".to_owned(), "blob".to_owned()]);
+    assert_eq!(tables, vec!["backup".to_owned()]);
 
     let paired = pair(&phone, &gateway);
     let destination = paired.destination.expect("the gateway this pairing added");

@@ -469,7 +469,7 @@ pub(crate) fn invoke_raw(
     // AFTER THE COMMIT, because that is when the guard reads its census, and a
     // screen redrawn from a transaction that could still roll back is the
     // failure this ordering exists to prevent.
-    changes.tables_changed(&outcome.tables);
+    changes.committed(&outcome.tables);
     Ok(outcome)
 }
 

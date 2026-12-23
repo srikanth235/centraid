@@ -40,7 +40,7 @@ const DUE_TITLES: usize = 3;
 const ON_THIS_DAY_YEARS: i32 = 30;
 /// The newest photographs a mosaic draws: the board's five.
 const PHOTO_CELLS: usize = 5;
-const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
+const BACKUP_TABLES: [&str; 1] = ["backup"];
 
 #[must_use]
 pub fn registry() -> Registry {

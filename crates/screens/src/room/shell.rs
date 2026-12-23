@@ -24,7 +24,7 @@ pub const SETTINGS_DETAILS: &str = "settings/details";
 
 const EN: Locale = Locale::En;
 
-const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
+const BACKUP_TABLES: [&str; 1] = ["backup"];
 
 pub const APPEARANCE_KEY: &str = "settings.appearance";
 pub const LAUNCHER_KEY: &str = "settings.app-icon";
