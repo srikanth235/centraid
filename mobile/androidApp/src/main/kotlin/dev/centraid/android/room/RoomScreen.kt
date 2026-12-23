@@ -858,7 +858,11 @@ internal fun RoomSheetBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
-            CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null), LocalOnPlainPage provides roomOnPlainPage(room)) {
+            CompositionLocalProvider(
+                LocalSaveInHeader provides (sheetSave != null),
+                LocalOnPlainPage provides roomOnPlainPage(room),
+                LocalPhotoHeaderInset provides 0.dp,
+            ) {
                 blocks.forEachIndexed { index, block ->
                     val after = blocks.getOrNull(index + 1)?.facts
                     if (block.facts != null && blocks.getOrNull(index - 1)?.hero?.carded == true) {

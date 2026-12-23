@@ -20,6 +20,7 @@ struct RoomSheetHeader: View {
             } else {
                 ViewThatFits(in: .horizontal) {
                     compactHeader
+                    betweenHeader
                     expandedHeader
                 }
             }
@@ -34,6 +35,15 @@ struct RoomSheetHeader: View {
             ZStack { cancelButton }
             headline.lineLimit(1)
             ZStack { saveButton }
+        }
+    }
+
+    /// A wide Save leaves no middle of the page for the title, which then stands in the middle of what is left.
+    private var betweenHeader: some View {
+        HStack(spacing: 6) {
+            cancelButton
+            headline.lineLimit(1).frame(maxWidth: .infinity)
+            saveKey(padding: 14)
         }
     }
 
@@ -82,13 +92,15 @@ struct RoomSheetHeader: View {
         }
     }
 
-    @ViewBuilder private var saveButton: some View {
+    private var saveButton: some View { saveKey(padding: 18) }
+
+    @ViewBuilder private func saveKey(padding: CGFloat) -> some View {
         if !save.saveLabel.isEmpty {
             Button { onTap(save.saveSelectorID) } label: {
                 Text(save.saveLabel)
                     .multilineTextAlignment(.center)
                     .kitType(.key)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, padding)
                     .padding(.vertical, 8)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }

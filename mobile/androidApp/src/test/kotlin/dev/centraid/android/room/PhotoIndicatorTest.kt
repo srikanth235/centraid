@@ -8,6 +8,13 @@ import org.junit.Assert.assertNull
 
 class PhotoIndicatorTest {
     @Test
+    fun `a month heading is gone before it stands under the title and count`() {
+        assertEquals(1f, PhotoIndicatorMath.headingAlpha(84f, 84f, 12f))
+        assertEquals(0.5f, PhotoIndicatorMath.headingAlpha(78f, 84f, 12f))
+        assertEquals(0f, PhotoIndicatorMath.headingAlpha(60f, 84f, 12f))
+    }
+
+    @Test
     fun aFingerAtTheFootStandsForTheNewestPhoto() {
         assertEquals(0, PhotoIndicatorMath.libraryIndex(0f, 100))
         assertEquals(99, PhotoIndicatorMath.libraryIndex(1f, 100))

@@ -49,6 +49,10 @@ import kotlin.math.roundToInt
 
 /** The pure parts of the Photos grid's touch behaviours, so they are tested without a screen. */
 internal object PhotoIndicatorMath {
+    /** A heading leaves before it reaches the title and count drawn over the grid. */
+    fun headingAlpha(top: Float, headerInset: Float, fade: Float): Float =
+        ((top - headerInset + fade) / fade).coerceIn(0f, 1f)
+
     /** Prefix sums for layout-item photo counts, including the zero-count start. */
     fun countPrefix(counts: List<Int>): List<Int> = buildList(counts.size + 1) {
         add(0)

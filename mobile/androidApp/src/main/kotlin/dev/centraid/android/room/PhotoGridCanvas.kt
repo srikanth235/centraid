@@ -293,8 +293,9 @@ internal fun PhotoGridCanvas(
     val shelfColumns = remember(resolverScope) { if (grid.selecting) 4 else 3 }
     val columns = if (grid.library) photoGridColumns(grid.zoom) else shelfColumns
 
+    val gutter = if (grid.in_page && !LocalBlockInSection.current) KitGeometry.GUTTER else 0.dp
     BoxWithConstraints(
-        modifier.fillMaxWidth().testTag("canvas-photo-grid"),
+        modifier.fillMaxWidth().padding(horizontal = gutter).testTag("canvas-photo-grid"),
     ) {
         val pageDp = when {
             grid.next_page_selector_id.isNotEmpty() || !constraints.hasBoundedHeight -> 0f
@@ -526,7 +527,13 @@ internal fun PhotoGridCanvas(
                         color = if (item.note) Surface.meta else Surface.ink,
                         maxLines = if (item.note) 2 else 1,
                         modifier = Modifier
-                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = if (item.note) 0.dp else 22.dp)
+                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = if (item.note) 0.dp else HEADING_GAP)
+                            .graphicsLayer {
+                                if (grid.library) {
+                                    val top = state.layoutInfo.topOf(item.key) ?: return@graphicsLayer
+                                    alpha = PhotoIndicatorMath.headingAlpha(top + HEADING_GAP.toPx(), headerInsetPx, 12.dp.toPx())
+                                }
+                            }
                             .semantics { heading() },
                     )
                     is PhotoGridLayoutItem.Tiles -> Row(
@@ -616,6 +623,11 @@ internal fun LazyListLayoutInfo.itemAt(y: Float): Int? {
     val fromStart = viewportStartOffset + if (reverseLayout) viewportSize.height - y else y
     return visibleItemsInfo.firstOrNull { fromStart >= it.offset && fromStart < it.offset + it.size }?.index
 }
+
+private val HEADING_GAP = 22.dp
+
+private fun LazyListLayoutInfo.topOf(key: Any): Float? =
+    visibleItemsInfo.firstOrNull { it.key == key }?.let { (viewportEndOffset - it.offset - it.size).toFloat() }
 
 internal fun LazyListLayoutInfo.reachesUnder(headerInset: Float): Boolean {
     val top = visibleItemsInfo.lastOrNull() ?: return false

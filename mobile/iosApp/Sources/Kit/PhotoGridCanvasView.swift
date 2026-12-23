@@ -123,6 +123,11 @@ enum PhotoGridMath {
     /// The room left for the subtitle line the grid scrolls under at its first row.
     static let headerInset: CGFloat = 30
 
+    /// A heading leaves before it reaches the title and count drawn over the grid.
+    static func headingOpacity(top: CGFloat, under inset: CGFloat) -> Double {
+        min(max((top - inset + 12) / 12, 0), 1)
+    }
+
     /// Equal squares: the zoom level only changes how many fit across.
     static func columns(for zoom: Centraid_Core_V1_RoomPhotoZoom) -> Int {
         switch zoom {
@@ -290,6 +295,7 @@ struct PhotoGridCanvasView: View {
     @State private var pendingIndex: Int?
     @State private var topSectionID = ""
     @State private var pagedFor = ""
+    @State private var returning = false
     @StateObject private var indicator = PhotoIndicatorModel()
     @State private var places = PhotoTilePlaces()
     @State private var run: PhotoRunDrag?
@@ -362,6 +368,8 @@ struct PhotoGridCanvasView: View {
             }
         }
         .aspectRatio(CGFloat(columns) / CGFloat(lines), contentMode: .fit)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.bottom, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("photo-grid")
     }
@@ -425,6 +433,7 @@ struct PhotoGridCanvasView: View {
         grid.hasScrubber ? Int(grid.scrubber.total) : loadedCount
     }
 
+    @Environment(\.pagePlace) private var pagePlace
     @Environment(\.photoHeaderInset) private var measuredHeaderInset
     private var headerInset: CGFloat { grid.library ? measuredHeaderInset : 0 }
 
@@ -446,6 +455,11 @@ struct PhotoGridCanvasView: View {
                                         .lineLimit(section.note ? 2 : 1)
                                         .minimumScaleFactor(section.note ? 1 : 0.5)
                                         .padding(.horizontal, CentraidGeometry.pageMargin)
+                                        .visualEffect { [library = grid.library, headerInset] content, place in
+                                            content.opacity(library
+                                                ? PhotoGridMath.headingOpacity(top: place.frame(in: .named("photo-scroll")).minY, under: headerInset)
+                                                : 1)
+                                        }
                                         .padding(.top, section.note ? 0 : 24)
                                         .accessibilityAddTraits(.isHeader)
                                 }
@@ -489,6 +503,7 @@ struct PhotoGridCanvasView: View {
                             })
                     }
                     .padding(.bottom, grid.library ? 0 : 72)
+                    .keepsPlace(underBar: grid.library)
                     .onGeometryChange(for: Bool.self) { [headerInset] content in
                         content.frame(in: .named("photo-scroll")).minY < headerInset - 1
                     } action: { under in
@@ -498,7 +513,7 @@ struct PhotoGridCanvasView: View {
                 }
                 .coordinateSpace(name: "photo-scroll")
                 .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
-                .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset))
+                .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset, fromFoot: !returning))
                 .onPreferenceChange(PhotoFootKey.self) { foot in
                     guard grid.library else { return }
                     indicator.foot = foot
@@ -547,6 +562,9 @@ struct PhotoGridCanvasView: View {
                 }
             }
             .onChange(of: sectionLayouts) { old, new in
+                if grid.library, old.isEmpty, !returning {
+                    Task { proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom) }
+                }
                 if let target = pendingIndex, let id = sectionID(forLibraryIndex: target, in: new) {
                     pendingIndex = nil
                     proxy.scrollTo(id, anchor: .top)
@@ -557,6 +575,7 @@ struct PhotoGridCanvasView: View {
             }
             }
             .onAppear {
+                returning = pagePlace?.kept("") != nil
                 updateLayout(geo.size)
             }
             .onChange(of: geo.size) { _, size in
@@ -756,6 +775,8 @@ private struct PhotoTileView: View {
                         .kitHeld()
                         .kitStrong()
                         .foregroundStyle(Surface.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Surface.card, in: Capsule())
@@ -1298,12 +1319,13 @@ private struct PhotoViewerView: View {
 private struct PhotoLibraryScroll: ViewModifier {
     let library: Bool
     let inset: CGFloat
+    let fromFoot: Bool
 
     func body(content: Content) -> some View {
         if library {
             anchored(content)
                 .contentMargins(.top, inset, for: .scrollContent)
-                .scrollClipDisabled()
+                .scrollClipDisabled(inset > 0)
         } else {
             content
         }
@@ -1314,9 +1336,9 @@ private struct PhotoLibraryScroll: ViewModifier {
     @ViewBuilder
     private func anchored(_ content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.defaultScrollAnchor(.bottom, for: .initialOffset)
+            content.defaultScrollAnchor(fromFoot ? .bottom : .top, for: .initialOffset)
         } else {
-            content.defaultScrollAnchor(.bottom)
+            content.defaultScrollAnchor(fromFoot ? .bottom : .top)
         }
     }
 }

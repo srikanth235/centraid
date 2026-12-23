@@ -27,11 +27,19 @@ final class PagePlaceTests: XCTestCase {
         XCTAssertEqual(try open(page: 1, rows: 80).contentOffset.y, 0, accuracy: 0.5)
     }
 
-    private func open(page: UInt64, rows: Int) throws -> UIScrollView {
+    func testAPageUnderABarThatChangesHeightOpensAtTheSameRow() throws {
+        let first = try open(page: 1, rows: 80, bar: 120)
+        first.contentOffset.y = 640
+        close(first)
+        XCTAssertEqual(try open(page: 1, rows: 80, bar: 60).contentOffset.y, 640, accuracy: 0.5)
+    }
+
+    private func open(page: UInt64, rows: Int, bar: CGFloat? = nil) throws -> UIScrollView {
         let view = ScrollView {
             VStack(spacing: 0) { ForEach(0..<rows, id: \.self) { Text("\($0)").frame(height: 40) } }
-                .keepsPlace()
+                .keepsPlace(underBar: bar != nil)
         }
+        .contentMargins(.top, bar ?? 0, for: .scrollContent)
         .ignoresSafeArea()
         .environment(\.pagePlace, PagePlace(places: places, page: page))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 600))

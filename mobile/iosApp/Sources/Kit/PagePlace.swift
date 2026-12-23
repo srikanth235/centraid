@@ -40,12 +40,15 @@ extension EnvironmentValues {
 
 extension View {
     /// On the content of a vertical `ScrollView`: opens it where the page was left. `part` tells apart the
-    /// scroll views one page can show.
-    func keepsPlace(_ part: String = "") -> some View { background(PlaceKeeper(part: part)) }
+    /// scroll views one page can show; `underBar` is a page whose bar comes and goes over its content.
+    func keepsPlace(_ part: String = "", underBar: Bool = false) -> some View {
+        background(PlaceKeeper(part: part, underBar: underBar))
+    }
 }
 
 private struct PlaceKeeper: UIViewRepresentable {
     let part: String
+    let underBar: Bool
     @Environment(\.pagePlace) private var place
     @Environment(\.pageTop) private var top
 
@@ -55,12 +58,14 @@ private struct PlaceKeeper: UIViewRepresentable {
         view.place = place
         view.top = top
         view.part = part
+        view.underBar = underBar
     }
 
     final class Host: UIView {
         var place: PagePlace?
         var top: PageTop?
         var part = ""
+        var underBar = false
         private weak var scroll: UIScrollView?
         private var watches: [NSKeyValueObservation] = []
         private var returning: CGFloat?
@@ -90,14 +95,15 @@ private struct PlaceKeeper: UIViewRepresentable {
             guard let scroll else { return }
             defer { mark(scroll) }
             guard let place else { return }
-            let top = scroll.adjustedContentInset.top
+            let inset = scroll.adjustedContentInset.top
+            let top = underBar ? 0 : inset
             guard let returning, !scroll.isTracking else {
                 self.returning = nil
                 place.keep(scroll.contentOffset.y + top, part)
                 return
             }
             let lowest = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
-            let target = max(min(returning - top, lowest), -top)
+            let target = max(min(returning - top, lowest), -inset)
             if abs(scroll.contentOffset.y - target) > 0.5 { scroll.contentOffset.y = target }
             guard returning - top <= lowest else { return }
             DispatchQueue.main.async { [weak self] in self?.returning = nil }

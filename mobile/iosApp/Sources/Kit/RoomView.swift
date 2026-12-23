@@ -64,7 +64,7 @@ struct RoomHostView: View {
             if let shown = store.sheet {
                 RoomView(shown: store.presentingEdits(in: shown), store: store)
                     .id(shown.instance)
-                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm || shown.room.isCompactSheet, tall: shown.room.isTallForm))
+                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm || shown.room.isCompactSheet, tall: shown.room.opensTall))
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
                     .kitRootTint()
@@ -354,7 +354,7 @@ struct RoomView: View {
         ) {
             if let over = store.overlays[shown.instance] {
                 RoomView(shown: over, store: store, isOverlay: true)
-                    .modifier(RoutedSheetDetents(fits: over.room.isStandaloneConfirm || over.room.isCompactSheet, tall: over.room.isTallForm))
+                    .modifier(RoutedSheetDetents(fits: over.room.isStandaloneConfirm || over.room.isCompactSheet, tall: over.room.opensTall))
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
                     .kitRootTint()
@@ -620,6 +620,7 @@ struct RoomView: View {
                 roomFoot
             }
         }
+        .environment(\.photoHeaderInset, 0)
         .padding(.bottom, room.isCompactSheet ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: room.isCompactSheet ? nil : .infinity, alignment: .top)
         .modifier(CompactSheetFit(on: room.isCompactSheet))
@@ -768,12 +769,14 @@ struct RoomView: View {
                 Text(room.footCaption)
                     .kitType(room.footIntro ? .key : .meta)
                     .foregroundStyle(room.footIntro ? Surface.ink : Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("room-foot-caption")
             }
             if room.footIntro, !room.footNote.isEmpty {
                 Text(room.footNote)
                     .kitType(.row)
                     .foregroundStyle(Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("room-foot-note")
             }
@@ -1824,12 +1827,15 @@ private struct RoutedSheetDetents: ViewModifier {
 }
 
 extension Centraid_Core_V1_Room {
-    /// A sheet whose form holds more than a couple of fields opens at the large size, as the boards draw it.
-    var isTallForm: Bool {
+    /// A sheet of photographs, or whose form holds more than a couple of fields, opens at the large size, as the boards draw it.
+    var opensTall: Bool {
         guard kind == .sheet || kind == .editor, case .ready(let ready)? = state else { return false }
         return ready.blocks.contains { block in
-            guard case .form(let form)? = block.kind else { return false }
-            return form.fields.count + form.repeats.count > 2
+            switch block.kind {
+            case .photoGrid?: true
+            case .form(let form)?: form.fields.count + form.repeats.count > 2
+            default: false
+            }
         }
     }
 }

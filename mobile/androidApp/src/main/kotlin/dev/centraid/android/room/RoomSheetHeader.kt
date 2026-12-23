@@ -92,7 +92,7 @@ internal fun RoomSheetHeader(
             Spacer(Modifier.weight(1f))
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Headline(title, mark, maxLines = 1)
+                Headline(title, mark, maxLines = 2)
             }
         }
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {

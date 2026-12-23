@@ -15,6 +15,12 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertNil(result)
     }
 
+    func testAMonthHeadingIsGoneBeforeItStandsUnderTheTitleAndCount() {
+        XCTAssertEqual(PhotoGridMath.headingOpacity(top: 30, under: 30), 1)
+        XCTAssertEqual(PhotoGridMath.headingOpacity(top: 24, under: 30), 0.5)
+        XCTAssertEqual(PhotoGridMath.headingOpacity(top: 6, under: 30), 0)
+    }
+
     func testAspectRatioClampsAndDefaults() {
         XCTAssertEqual(PhotoGridMath.aspectRatio(for: 0), 1.0, accuracy: 0.001)
         XCTAssertEqual(PhotoGridMath.aspectRatio(for: 1333), 1.333, accuracy: 0.001)
