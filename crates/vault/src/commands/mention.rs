@@ -317,11 +317,12 @@ pub(crate) const NAMED_BY: &str = "SELECT e.id FROM entity_kind k
       WHERE k.linkable = 1 AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL AND e.id <> ?1
       ORDER BY e.created_at, e.id";
 pub(crate) const RESOLVE_WAITING_SQL: &str =
-    "INSERT INTO mention_match(token_id, source_id, target_id, binding)
+    "INSERT OR IGNORE INTO mention_match(token_id, source_id, target_id, binding)
     SELECT m.token_id, m.source_id, ?1, 0 FROM mention m INDEXED BY mention_by_words
     WHERE m.token_index IS NOT NULL AND m.source_id <> ?1
     AND m.wikilink = (SELECT title FROM entity WHERE id = ?1) COLLATE NOCASE
-    AND NOT EXISTS (SELECT 1 FROM mention_match x WHERE x.token_id=m.token_id)
+    AND NOT EXISTS (SELECT 1 FROM mention_match x JOIN entity t ON t.id = x.target_id
+                    WHERE x.token_id=m.token_id AND (x.binding <> 0 OR t.deleted_at IS NULL))
     AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
                 WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)";
 
@@ -400,8 +401,10 @@ fn rebuild(
             remaining -= 1;
             continue;
         }
+        // A match in Trash stays: restoring the item mends the link without an edit here.
         connection.execute(
-            "DELETE FROM mention_match WHERE token_id=?1 AND binding=0",
+            "DELETE FROM mention_match WHERE token_id=?1 AND binding=0
+                AND EXISTS (SELECT 1 FROM entity t WHERE t.id=target_id AND t.deleted_at IS NULL)",
             [&token],
         )?;
         let (fixed, held_count): (bool, i64) = connection.query_row(
@@ -484,8 +487,9 @@ pub(crate) fn derive(
     Ok(())
 }
 
-/// THE HOOK the kernel calls when an item is made or renamed: point every mention waiting for
-/// this item's title at it, if it is a live linkable item. A trashed item, a reading, a chat, a
+/// THE HOOK the kernel calls when an item is made, renamed or restored: point every mention waiting
+/// for this item's title at it, if it is a live linkable item. A mention whose only matches are in
+/// Trash is waiting too. A trashed item, a reading, a chat, a
 /// container or a label is never a target (`entity_kind.linkable`). Reads `mention_by_words`,
 /// the waiting rows by their words, and nothing else of the vault's texts.
 pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
