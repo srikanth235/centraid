@@ -1107,9 +1107,10 @@ internal fun RoomActionsBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val gutter = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
     val pillModifier = modifier
         .fillMaxWidth()
-        .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+        .padding(horizontal = gutter, vertical = 8.dp)
         .testTag("block-actions")
     if (pills.round && pills.actions.isNotEmpty()) {
         // ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
@@ -1194,7 +1195,7 @@ internal fun RoomActionsBlock(
     if (pills.wrap) {
         val accent = appAccent("")
         FlowRow(
-            modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).testTag("block-actions"),
+            modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag("block-actions"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             pills.actions.forEach { action ->
