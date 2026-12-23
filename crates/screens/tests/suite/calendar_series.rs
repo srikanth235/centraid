@@ -83,6 +83,7 @@ fn moving_a_day_of_a_series_to_trash_asks_which_days_and_each_answer_undoes() {
         let sheet = last(send(&handle, &page, tap("menu/trash")));
         let drawn = rendered(&sheet);
         assert!(drawn.contains("Move which days to trash?"), "{drawn}");
+        assert!(drawn.contains(", Mon 16 Nov\""), "{drawn}");
         let left = last(send(&handle, &sheet, tap(choice)));
         assert_eq!(
             left.room.as_ref().map(|room| room.key.as_str()),

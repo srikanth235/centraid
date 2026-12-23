@@ -115,6 +115,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(TrashDays {
                     picks: picks.split(',').map(str::to_owned).collect(),
                     rule_before: None,
+                    said_day: String::new(),
                 }));
             }
             if let Some(rest) = key.strip_prefix("calendar/event/") {
@@ -2825,6 +2826,7 @@ struct TrashDays {
     picks: Vec<String>,
     /// The series' rule when it ends before the picked day; none when that is its first.
     rule_before: Option<String>,
+    said_day: String,
 }
 
 impl TrashDays {
@@ -2889,11 +2891,10 @@ impl RoomScreen for TrashDays {
                     Handler::Tag("following".to_owned()),
                 ));
             }
-            let line = format!(
-                "{}, {}",
-                event.title,
-                civil::short(EN, day, &b.door.today())
-            );
+            let wall = local_wall(b.door, day, &event.timing).unwrap_or_else(|| day.to_owned());
+            let date = wall.get(..10).unwrap_or(&wall);
+            self.said_day = civil::short(EN, date, &b.door.today());
+            let line = format!("{}, {}", event.title, self.said_day);
             self.rule_before = rule_before;
             blocks::hero(&words::trash_days_title(EN)).line(&line)
         } else {
@@ -2927,14 +2928,14 @@ impl RoomScreen for TrashDays {
                 ),
                 Some(fill(
                     &words::status_day_removed(EN),
-                    &[("day", &civil::short(EN, day, &e.door.today()))],
+                    &[("day", &self.said_day)],
                 )),
             ),
             ("following", Some((id, day))) => (
                 Act::new("event.edit", json!({ "id": id, "rule": self.rule_before })),
                 Some(fill(
                     &words::status_days_removed(EN),
-                    &[("day", &civil::short(EN, day, &e.door.today()))],
+                    &[("day", &self.said_day)],
                 )),
             ),
             ("every", _) => {
