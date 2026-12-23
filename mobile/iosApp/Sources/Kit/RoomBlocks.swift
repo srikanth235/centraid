@@ -1156,7 +1156,7 @@ struct RoomRowBlock: View {
             } else {
                 joined
                     .kitType(.meta)
-                    .kitLineLimit(3, wide: 6)
+                    .kitLineLimit(2, wide: 6)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1179,6 +1179,40 @@ struct RoomRowBlock: View {
             inset: inset + (row.indent ? 28 : 0),
             marks: (row.picking ? [28] : []) + (row.hasMark ? [markWidth] : [])
         )
+    }
+
+    /// The trailing words stand on the title's line, so the meta line below has the row's whole width.
+    private var trailingOnTitle: Bool {
+        !dynamicTypeSize.isAccessibilitySize && !row.trailing.isEmpty && row.trailingSelectorID.isEmpty
+            && (row.chips.isEmpty || row.chipsInline)
+    }
+
+    private var trailingWords: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(row.trailing)
+                .centraidType(row.trailingFigure ? "smallStrong" : "small")
+                .monospacedDigit()
+                .foregroundStyle(
+                    row.trailingTone == .accent
+                        ? Surface.ink
+                        : row.dimmed
+                        ? Surface.body
+                        : RoomToneStyle.color(
+                            row.trailingTone,
+                            scheme: scheme,
+                            accent: accent,
+                            neutral: row.trailingFigure ? Surface.ink : Surface.body
+                        )
+                )
+                .kitLineLimit(1, wide: 2)
+            if !row.trailingRest.isEmpty {
+                Text(row.trailingRest)
+                    .centraidType("small")
+                    .monospacedDigit()
+                    .foregroundStyle(Surface.meta)
+                    .kitLineLimit(1, wide: 2)
+            }
+        }
     }
 
     private var rowBody: some View {
@@ -1211,6 +1245,10 @@ struct RoomRowBlock: View {
                     if row.starred {
                         CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true)
                             .accessibilityHidden(true)
+                    }
+                    if trailingOnTitle {
+                        Spacer(minLength: 8)
+                        trailingWords.layoutPriority(row.trailingFigure ? 1 : 0)
                     }
                 }
                 if !row.snippet.isEmpty {
@@ -1249,35 +1287,11 @@ struct RoomRowBlock: View {
                 }
             }
             .padding(.vertical, alignCheck ? 10 : 0)
-            if !stacked { Spacer(minLength: 8) }
-            if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
+            if !stacked, !trailingOnTitle { Spacer(minLength: 8) }
+            if !trailingOnTitle, !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
                     if !row.trailing.isEmpty, row.trailingSelectorID.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(row.trailing)
-                            .centraidType(row.trailingFigure ? "smallStrong" : "small")
-                            .monospacedDigit()
-                            .foregroundStyle(
-                                row.trailingTone == .accent
-                                    ? Surface.ink
-                                    : row.dimmed
-                                    ? Surface.body
-                                    : RoomToneStyle.color(
-                                        row.trailingTone,
-                                        scheme: scheme,
-                                        accent: accent,
-                                        neutral: row.trailingFigure ? Surface.ink : Surface.body
-                                    )
-                            )
-                            .kitLineLimit(1, wide: 2)
-                        if !row.trailingRest.isEmpty {
-                            Text(row.trailingRest)
-                                .centraidType("small")
-                                .monospacedDigit()
-                                .foregroundStyle(Surface.meta)
-                                .kitLineLimit(1, wide: 2)
-                        }
-                        }
+                        trailingWords
                     }
                     if !row.chips.isEmpty && !row.chipsInline {
                         HStack(spacing: 6) {
