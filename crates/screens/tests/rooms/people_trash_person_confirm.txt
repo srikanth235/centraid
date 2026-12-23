@@ -1,4 +1,0 @@
-room sheet key="people/trash/move/01900000-0000-7000-8000-000000000010"
-  header title="Move “Priya Nair” to trash?"
-  ready
-    confirm outlined "Move “Priya Nair” to trash?" body="2 catch-ups move too. You can restore them for 30 days." yes="Move to trash"#confirm/yes no="Cancel"#confirm/no
