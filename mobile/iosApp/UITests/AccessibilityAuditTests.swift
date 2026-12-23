@@ -1174,26 +1174,26 @@ final class AccessibilityAuditTests: XCTestCase {
     private static let sheetExemptions: [Exemption] = [
         // CALENDAR MORE. Proof: light-Calendar-More.png, dark-Calendar-More.png, accessibility-xxxl-Calendar-More.png.
         Exemption(screen: "Calendar More", type: .contrast, id: nil, label: "^(Calendar|Connect Calendar)$", exactScreen: true),
-        Exemption(screen: "Calendar More", type: .textClipped, id: nil, label: "^(Calendar|Connect Calendar|Changes on your phone come in\\. Nothing here is written back\\.|Events from a calendar file)$", exactScreen: true),
+        Exemption(screen: "Calendar More", type: .textClipped, id: nil, label: "^(Calendar|Connect Calendar|Changes on your phone come in\\. Nothing is sent back\\.|Events from a calendar file)$", exactScreen: true),
         // REMINDERS MORE. Proof: light-Reminders-More.png, dark-Reminders-More.png, accessibility-xxxl-Reminders-More.png.
         Exemption(screen: "Reminders More", type: .contrast, id: nil, label: "^(Export)$", exactScreen: true),
-        Exemption(screen: "Reminders More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Connect Reminders|Changes on your phone come in\\. Nothing here is written back\\.)$", exactScreen: true),
+        Exemption(screen: "Reminders More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Connect Reminders|Changes on your phone come in\\. Nothing is sent back\\.)$", exactScreen: true),
         // NOTES MORE. Proof: light-Notes-More.png, dark-Notes-More.png, accessibility-xxxl-Notes-More.png.
         Exemption(screen: "Notes More", type: .contrast, id: nil, label: "^(Export|Import|Trash)$", exactScreen: true),
         Exemption(screen: "Notes More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Every tag and its notes)$", exactScreen: true),
         // PEOPLE MORE. Proof: light-People-More.png, dark-People-More.png, accessibility-xxxl-People-More.png.
         Exemption(screen: "People More", type: .contrast, id: nil, label: "^(Export|Import|Lists)$", exactScreen: true),
-        Exemption(screen: "People More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Connect Contacts|Changes on your phone come in\\. Nothing here is written back\\.)$", exactScreen: true),
+        Exemption(screen: "People More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Connect Contacts|Changes on your phone come in\\. Nothing is sent back\\.)$", exactScreen: true),
         // DOCS MORE. Proof: light-Docs-More.png, dark-Docs-More.png, accessibility-xxxl-Docs-More.png.
         Exemption(screen: "Docs More", type: .contrast, id: nil, label: "^(Connected folders)$", exactScreen: true),
         Exemption(screen: "Docs More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
-        Exemption(screen: "Docs More", type: .textClipped, id: nil, label: "^(30 days, then erased|Connect a folder|Connected folders|Changes on your phone come in\\. Nothing here is written back\\.|Folders read from Files)$", exactScreen: true),
+        Exemption(screen: "Docs More", type: .textClipped, id: nil, label: "^(30 days, then erased|Connect a folder|Connected folders|Changes on your phone come in\\. Nothing is sent back\\.|Folders read from Files)$", exactScreen: true),
         // DOCS ADD. Proof: light-Docs-Add.png, dark-Docs-Add.png, accessibility-xxxl-Docs-Add.png.
         Exemption(screen: "Docs Add", type: .contrast, id: nil, label: "^(Add to Docs|Follow a folder|New folder|New text document|Scan a document|Upload a file)$", exactScreen: true),
         Exemption(screen: "Docs Add", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         Exemption(screen: "Docs Add", type: .textClipped, id: nil, label: "^(Add to Docs|Follow a folder|New folder|New text document|Scan a document|Upload a file)$", exactScreen: true),
         // HEALTH MORE. Proof: light-Health-More.png, dark-Health-More.png, accessibility-xxxl-Health-More.png.
-        Exemption(screen: "Health More", type: .textClipped, id: nil, label: "^(30 days, then erased|Daily totals and workouts as a spreadsheet|Connect Health|Changes on your phone come in\\. Nothing here is written back\\.|Weight, blood pressure, glucose)$", exactScreen: true),
+        Exemption(screen: "Health More", type: .textClipped, id: nil, label: "^(30 days, then erased|Daily totals and workouts as a spreadsheet|Connect Health|Changes on your phone come in\\. Nothing is sent back\\.|Weight, blood pressure, glucose)$", exactScreen: true),
         Exemption(screen: "Health More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         // MONEY MORE. Proof: light-Money-More.png, dark-Money-More.png, accessibility-xxxl-Money-More.png.
         Exemption(screen: "Money More", type: .contrast, id: nil, label: "^(Import statement|Accounts)$", exactScreen: true),

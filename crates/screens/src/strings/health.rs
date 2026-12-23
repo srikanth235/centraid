@@ -77,7 +77,7 @@ catalog! {
     plain connect_title = ("Connect", "Connect");
     plain connect_from = ("From {store}", "From {store}");
     plain connect_heading = ("Your daily totals, kept with you", "Your daily totals, kept with you");
-    plain connect_body = ("Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is written back.", "Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is written back.");
+    plain connect_body = ("Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is sent back.", "Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is sent back.");
     plain connect_steps = ("A total for each day", "A total for each day");
     plain connect_sleep = ("Time asleep each night", "Time asleep each night");
     plain connect_energy_title = ("Active energy and exercise", "Active energy and exercise");
@@ -90,7 +90,7 @@ catalog! {
     plain connect_unavailable = ("Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.");
     plain connect_manual = ("Open Vitals", "Open Vitals");
     plain connect_manual_meta = ("Add readings yourself", "Add readings yourself");
-    plain follow_health_note = ("Connect your phone’s health data to read it here.", "Connect your phone’s health data to read it here.");
+    plain follow_health_note = ("Health copies what you allow into your vault on this phone. Nothing is sent back.", "Health copies what you allow into your vault on this phone. Nothing is sent back.");
     plain export_title = ("Export health data", "Export health data");
     plain export_heading = ("Choose a kind", "Choose a kind");
     plain export_measurements = ("Daily measurements", "Daily measurements");

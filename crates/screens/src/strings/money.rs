@@ -78,7 +78,7 @@ catalog! {
     plain menu_archive = ("Archive", "Archive");
     plain menu_unarchive = ("Unarchive", "Unarchive");
     plain menu_currency = ("Change currency", "Change currency");
-    plain menu_checkpoint = ("Record checkpoint", "Record checkpoint");
+    plain menu_checkpoint = ("Record balance", "Record balance");
     plain category_sheet_title = ("Category", "Category");
     plain category_set = ("Category set", "Category set");
     plain category_removed = ("Category removed", "Category removed");
@@ -112,7 +112,7 @@ catalog! {
     plain field_memo = ("Memo", "Memo");
     plain field_memo_hint = ("Add a note", "Add a note");
     plain field_check_number = ("Check number", "Check number");
-    plain field_value_date = ("Value date", "Value date");
+    plain field_value_date = ("Counts from", "Counts from");
     plain field_status = ("Status", "Status");
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");
@@ -243,8 +243,8 @@ catalog! {
     counted csv_imported_rows = ("Imported 1 row", "Imported {n} rows");
 
     plain accounts_title = ("Accounts", "Accounts");
-    plain accounts_on_budget = ("On budget", "On budget");
-    plain accounts_off_budget = ("Off budget", "Off budget");
+    plain accounts_on_budget = ("Counts in budget", "Counts in budget");
+    plain accounts_off_budget = ("Not in budget", "Not in budget");
     plain account_closed = ("closed", "closed");
     plain net_worth = ("Net worth", "Net worth");
     plain net_worth_note = ("Each currency stands alone. Nothing is converted.", "Each currency stands alone. Nothing is converted.");
@@ -259,7 +259,7 @@ catalog! {
     plain account_balance_label = ("Balance", "Balance");
     plain account_opening_label = ("Opening balance", "Opening balance");
     plain account_recent_heading = ("Transactions", "Transactions");
-    plain account_checkpoints_heading = ("Checkpoints", "Checkpoints");
+    plain account_checkpoints_heading = ("Recorded balances", "Recorded balances");
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
     plain field_account_number = ("Account number · optional", "Account number · optional");
@@ -278,9 +278,8 @@ catalog! {
     plain currency_all = ("All currencies", "All currencies");
     plain currency_changed = ("Currency changed", "Currency changed");
 
-    plain checkpoint_title = ("Record checkpoint", "Record checkpoint");
-    plain checkpoint_saved = ("Checkpoint recorded", "Checkpoint recorded");
-    plain checkpoint_empty = ("No checkpoints yet.", "No checkpoints yet.");
+    plain checkpoint_title = ("Record balance", "Record balance");
+    plain checkpoint_saved = ("Balance recorded", "Balance recorded");
 
 
     plain budgets_empty_body = ("Set a monthly amount for a category below.", "Set a monthly amount for a category below.");

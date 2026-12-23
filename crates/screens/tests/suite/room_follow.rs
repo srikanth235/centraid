@@ -332,7 +332,7 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
         page.contains("fact \"Contacts\" \"2\"")
             && page.contains("fact \"Last read\" \"Today · ")
             && !page.contains("Status")
-            && page.contains("Nothing here is written back")
+            && page.contains("Nothing is sent back")
             && page.contains("Disconnect Contacts"),
         "the row opens the store's page: what the vault holds, when it was read, the disconnect:\n{page}"
     );
@@ -872,7 +872,7 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
     shell.pump();
     assert_eq!(shell.watches.last(), Some(&("contacts".to_owned(), false)));
     assert!(
-        shell.rendered().contains("Not connected"),
+        shell.rendered().contains("Bring in your phone’s contacts."),
         "{}",
         shell.rendered()
     );
@@ -1459,6 +1459,24 @@ fn connected_empty_phone_calendar_offers_details_and_month_navigation() {
     assert!(!shown.contains("Connect your calendar"));
     shell.tap_id("header/period");
     assert!(shell.rendered().contains("cal/next"));
+}
+
+#[test]
+fn a_store_not_connected_says_what_comes_in_and_offers_one_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("follow/store/calendar");
+    let drawn = shell.rendered();
+    assert!(
+        drawn.contains("Bring in your phone’s calendars.")
+            && drawn.contains("New and changed events keep coming in. Nothing is sent back."),
+        "{drawn}"
+    );
+    assert_eq!(drawn.matches("Connect").count(), 1, "{drawn}");
+    assert!(!drawn.contains("Not connected"), "{drawn}");
+    shell.tap_id("store/enrol");
+    assert_eq!(shell.pump().len(), 1, "the one key asks the phone");
 }
 
 #[test]

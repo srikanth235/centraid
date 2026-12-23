@@ -348,6 +348,7 @@
             {"name": "PhotosConnectedPartial", "title": "Photos connected · detail, partly read"},
             {"name": "PhotosDisconnect", "title": "Photos connected · disconnect"},
             {"name": "PhotosFreeUp", "title": "Photos · Free up space, albums to keep"},
+            {"name": "StoreConnect", "title": "Calendar · not connected yet"},
             {"name": "CalendarConnectedDetail", "title": "Calendar connected · detail"},
             {"name": "BackupTooLarge", "title": "Backup, a file is too large for a device (#1188)"}
           ]

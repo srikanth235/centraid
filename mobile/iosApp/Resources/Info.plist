@@ -47,7 +47,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Centraid copies your calendar's events into Calendar, in your own vault on this phone.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Centraid uses the camera to scan paper documents into Docs, and to read the square your laptop shows when you pair it.</string>
+	<string>Centraid uses the camera to scan paper into Docs, and to read the QR code when you pair a backup device.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Centraid copies the contacts you choose into People, in your own vault on this phone.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -55,11 +55,11 @@
 	<key>NSHealthShareUsageDescription</key>
 	<string>Centraid reads the daily totals and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Centraid finds and reaches your laptop on this network to back up your vault and to bring it back.</string>
+	<string>Centraid finds your backup device on this network, to back up your vault and to restore it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Centraid listens while you dictate a question to Chat, and the words are made on this phone and never leave it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Centraid backs up your photos into your own vault.</string>
+	<string>Centraid copies the photos you allow into Photos, in your own vault on this phone. They go to a backup device only if you pair one.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Centraid copies your open reminders into Reminders, in your own vault on this phone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

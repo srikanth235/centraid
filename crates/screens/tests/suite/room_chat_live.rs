@@ -323,7 +323,7 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     let composer = drawn.composer.expect("a disabled composer under the card");
     assert!(!composer.enabled);
     assert_eq!(composer.placeholder, "Ready after the download");
-    let mobile = action(&setup.actions, "Use mobile data instead")
+    let mobile = action(&setup.actions, "Use cellular instead")
         .selector_id
         .clone();
     action(&setup.actions, "Download on Wi‑Fi");
@@ -334,12 +334,12 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
         .setup
         .expect("still setting up");
     assert_eq!(setup.phase(), wire::RoomChatPhase::AskMobileData);
-    assert_eq!(setup.title, "Use mobile data?");
+    assert_eq!(setup.title, "Use cellular?");
     assert!(!setup.size_label.is_empty());
     assert_eq!(
         setup.body,
         format!(
-            "The model is {}. Downloading it now uses that much of your mobile data.",
+            "The model is {}. Downloading it now uses that much of your cellular plan.",
             setup.size_label
         )
     );
@@ -695,7 +695,7 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
     let setup = thread(shown.room.as_ref().expect("room"))
         .setup
         .expect("the offer shows");
-    let mobile = action(&setup.actions, "Use mobile data instead")
+    let mobile = action(&setup.actions, "Use cellular instead")
         .selector_id
         .clone();
     let asked = phone.tap(shown.instance, &mobile);
@@ -809,7 +809,7 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
     assert!(setup.body.contains("The new one is "), "{}", setup.body);
     assert!(setup.body.contains("MB;"), "{}", setup.body);
     action(&setup.actions, "Download on Wi\u{2011}Fi");
-    action(&setup.actions, "Use mobile data instead");
+    action(&setup.actions, "Use cellular instead");
 }
 
 /// Puts a working model on the phone, with a newer one on offer when `newer`; returns the file

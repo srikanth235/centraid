@@ -243,41 +243,42 @@ pub(super) fn access_off(
     blocks::explained(icon, title, body, Some(action))
 }
 
+/// The app a store feeds, with the icon and hue its pages draw it in.
+pub(super) fn store_mark(system: &str) -> (&'static str, &'static str, &'static str) {
+    match system {
+        "contacts" => ("people", "User", "people"),
+        "calendar" => ("calendar", "Calendar", ""),
+        "reminders" => ("reminders", "Bell", "reminders"),
+        "health" => ("health", "Activity", "app.health"),
+        "files" => ("docs", "Folder", "docs"),
+        _ => ("photos", "Image", "photos"),
+    }
+}
+
 pub(super) fn store_access_off(b: &mut Build<'_>, system: &str) -> Option<wire::RoomBlock> {
     if !refused(b.door, system) {
         return None;
     }
-    let (app, icon, hue, title, body) = match system {
+    let (title, body) = match system {
         "contacts" => (
-            "people",
-            "User",
-            "people",
             words::refused_contacts_title(EN),
             words::refused_contacts_body(EN),
         ),
         "calendar" => (
-            "calendar",
-            "Calendar",
-            "",
             words::refused_calendar_title(EN),
             words::refused_calendar_body(EN),
         ),
         "reminders" => (
-            "reminders",
-            "Bell",
-            "reminders",
             words::refused_reminders_title(EN),
             words::refused_reminders_body(EN),
         ),
         "health" => (
-            "health",
-            "Activity",
-            "app.health",
             words::refused_health_title(EN),
             words::refused_health_body(EN),
         ),
         _ => return None,
     };
+    let (app, icon, hue) = store_mark(system);
     Some(access_off(b, app, glyph(icon, hue), &title, &body))
 }
 

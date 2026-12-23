@@ -65,7 +65,7 @@ catalog! {
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_import_ics = ("Import events", "Import events");
     plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
-    plain ics_choose_file = ("Choose .ics file", "Choose .ics file");
+    plain ics_choose_file = ("Choose a calendar file (.ics)", "Choose a calendar file (.ics)");
     plain ics_choose_another = ("Choose another file", "Choose another file");
     plain ics_ready = ("Ready to import", "Ready to import");
     plain ics_events = ("Events", "Events");
@@ -76,7 +76,7 @@ catalog! {
     plain more_export = ("Export", "Export");
     plain more_export_meta = ("Events as a calendar file", "Events as a calendar file");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
-    plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
+    plain empty_body = ("Add an event or import a calendar file.", "Add an event or import a calendar file.");
     plain empty_calendars_body = ("Create a calendar to group events.", "Create a calendar to group events.");
     plain overdue_heading = ("Overdue", "Overdue");
     plain all_day_label = ("All day", "All day");
@@ -182,7 +182,7 @@ catalog! {
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("Some events in that file can’t be read, so nothing was imported.", "Some events in that file can’t be read, so nothing was imported.");
     plain error_not_found = ("This event is no longer here.", "This event is no longer here.");
-    plain origin_ics = ("Imported from .ics", "Imported from .ics");
+    plain origin_ics = ("Imported from a calendar file", "Imported from a calendar file");
     plain origin_labeled = ("From {label}", "From {label}");
     plain from_people = ("{date} · People", "{date} · People");
     plain person_birthday = ("{name}’s birthday", "{name}’s birthday");

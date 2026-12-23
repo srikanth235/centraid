@@ -842,6 +842,12 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[StoreConnect]
+room = "follow/store/calendar"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [CalendarConnectedDetail]
 reach = "manual: needs an item id, typed text or a staged state"
 

@@ -929,9 +929,12 @@ mod tests {
             "HEALTH_CONNECT_RATIONALE_CONTINUE".to_owned(),
             "Continue".to_owned()
         )));
-        assert!(words.constants.contains(&(
-            "FOLLOW_HEALTH_NOTE".to_owned(),
-            "Connect your phone’s health data to read it here.".to_owned()
-        )));
+        assert!(
+            words.constants.contains(&(
+                "FOLLOW_HEALTH_NOTE".to_owned(),
+                "Health copies what you allow into your vault on this phone. Nothing is sent back."
+                    .to_owned()
+            ))
+        );
     }
 }

@@ -349,8 +349,6 @@ pub struct Texts {
 pub struct ScaleStep {
     pub size: u32,
     pub weight: u32,
-    #[serde(default)]
-    pub caps: bool,
 }
 
 /// Radii of the redesign.
@@ -979,7 +977,6 @@ mod tests {
         assert_eq!(tokens.scale["row"].size, 16);
         assert_eq!(tokens.scale["meta"].size, 13);
         assert_eq!(tokens.scale["badge"].size, 11);
-        assert!(!tokens.scale["badge"].caps);
     }
 
     #[test]

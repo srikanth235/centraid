@@ -53,9 +53,9 @@ catalog! {
     plain sort_recent = ("Recently updated", "Recently updated");
 
     plain more_import = ("Import", "Import");
-    plain more_import_meta = ("A vCard or CSV file", "A vCard or CSV file");
+    plain more_import_meta = ("A contact file or CSV", "A contact file or CSV");
     plain more_export = ("Export", "Export");
-    plain more_export_meta = ("People as a vCard file", "People as a vCard file");
+    plain more_export_meta = ("People as a contact file", "People as a contact file");
 
     plain empty_title = ("No people yet", "No people yet");
     plain empty_body = ("Add someone you want to keep up with.", "Add someone you want to keep up with.");
@@ -182,10 +182,10 @@ catalog! {
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
     plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
-    plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
+    plain import_note = ("Choose a contact file (.vcf) or a CSV file on this phone.", "Choose a contact file (.vcf) or a CSV file on this phone.");
     plain import_failed = ("Couldn’t import this contacts file.", "Couldn’t import this contacts file.");
     plain import_review_title = ("Import people", "Import people");
-    plain import_intro = ("vCard files. People you already have are merged, not repeated.", "vCard files. People you already have are merged, not repeated.");
+    plain import_intro = ("Contact files. People you already have are merged, not repeated.", "Contact files. People you already have are merged, not repeated.");
     plain import_new_people = ("New people", "New people");
     plain import_merge_into = ("Merge into someone you have", "Merge into someone you have");
     plain import_already_here = ("Already here", "Already here");

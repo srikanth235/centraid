@@ -966,7 +966,7 @@ message RoomSection {
   // The line said when the next page could not be read: the shell waits for a tap on it, and never asks again by itself.
   string next_page_failed = 67;
   RoomSectionStyle style = 19;
-  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  // An app's results on Search: the heading in the app's colour, in words.
   string hue_key = 50;
   // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
   bool rail = 60;
@@ -1306,7 +1306,7 @@ message RoomFigure {
   repeated RoomShare segments = 23;
   // The value is drawn in the monospace face (an amount on a bank's own terms).
   bool mono = 24;
-  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
+  // No card around the figure: it sits on the page, its label over it (Health's metric).
   bool bare = 25;
   // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
   string note = 26;

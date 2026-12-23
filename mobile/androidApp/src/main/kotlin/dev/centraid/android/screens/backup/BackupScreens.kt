@@ -521,13 +521,13 @@ private fun openBatterySettings(context: Context) {
     }
 }
 
-/** ONE GROUP: its name in the small caps rung over one card of rows. */
+/** One group: its name over one card of rows. */
 @Composable
 private fun Group(heading: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (heading.isNotEmpty()) {
             Text(
-                heading.uppercase(),
+                heading,
                 style = kitTextStyle(KitType.Group),
                 color = Surface.meta,
                 modifier = Modifier.padding(start = 4.dp, top = 12.dp).semantics { heading() },

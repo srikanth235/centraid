@@ -238,7 +238,8 @@ themed_glyph = "#22374A"
 # inscribing the rounded outer corners inside the 66dp circular safe zone.
 ios_mark_share = 0.70
 
-# Type scale, in points (sp on Android). `caps` means the text is drawn in upper case.
+# Type scale, in points (sp on Android). Every rung draws its words as written: no capitals
+# (owner, #1301).
 [type.title]
 size = 34
 weight = 600
@@ -290,11 +291,9 @@ size = 13
 weight = 400
 
 [type.group]
-size = 12
+size = 13
 weight = 600
-caps = true
 
-# Mixed case (owner, 2026-12-04): a badge reads as written, "Overdue", never in capitals.
 [type.badge]
 size = 11
 weight = 600
