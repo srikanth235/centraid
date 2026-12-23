@@ -413,3 +413,19 @@ fn every_open_circle_counts_once_so_the_lists_add_up_to_all() {
     let page = open(&handle, &format!("reminders/list/{errands}"));
     assert_eq!(header(&page).subtitle, "2 to do");
 }
+
+#[test]
+fn today_runs_by_the_hour_and_offers_no_order_it_cannot_keep() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "today-by-hour");
+    for (title, due) in [
+        ("Later", "2026-11-21T11:00"),
+        ("Sooner", "2026-11-21T09:30"),
+    ] {
+        add(&handle, json!({ "title": title, "due": due }));
+    }
+    let page = rendered(&open(&handle, "reminders/smart/today"));
+    let at = |title: &str| page.find(&format!("\"{title}\"")).expect(title);
+    assert!(at("Sooner") < at("Later"), "{page}");
+    assert!(!page.contains("sort-manual"), "{page}");
+}

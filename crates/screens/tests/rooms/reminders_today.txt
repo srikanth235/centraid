@@ -10,8 +10,7 @@ room pushed_page key="reminders/smart/today"
           item "Starred only" #reminders-filter-show-starred
           item "Completed" checked #reminders-filter-show-completed
         section "Sort"
-          item "Manual" checked #reminders-filter-sort-manual
-          item "Due date" #reminders-filter-sort-due
+          item "Due date" checked #reminders-filter-sort-due
           item "Priority" #reminders-filter-sort-priority
           item "Title" #reminders-filter-sort-title
   band home=#band/home search=#band/search more=#band/more
