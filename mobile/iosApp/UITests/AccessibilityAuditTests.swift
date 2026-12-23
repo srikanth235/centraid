@@ -649,7 +649,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("key/add").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Reminders$", "^New reminder$", "^Today", "^Scheduled", "^All", "^Starred", "^Completed", "^My lists", "^Home$", "^Reminders, current place$", "^More$"],
+            ["^Reminders$", "^New reminder$", "^Today", "^Scheduled", "^All", "^Starred", "^My lists", "^New list$", "^Completed", "^Home$", "^Reminders, current place$", "^More$"],
             flow: "reminders room"
         )
     }
@@ -724,7 +724,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("backup-card-action").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^To pair$"],
+            ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^Set up your computer"],
             flow: "Backup room"
         )
     }
