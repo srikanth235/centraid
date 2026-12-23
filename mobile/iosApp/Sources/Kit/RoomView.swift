@@ -526,6 +526,7 @@ struct RoomView: View {
                 )
             }
             roomBodyContent(readable: true)
+                .hardTopScrollEdge()
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -540,7 +541,7 @@ struct RoomView: View {
                     VStack(spacing: 0) {
                         if !room.header.title.isEmpty {
                             Text(room.header.title)
-                                .kitType(.section)
+                                .kitType(.sheetTitle)
                                 .foregroundStyle(Surface.ink)
                                 .lineLimit(1)
                                 .accessibilityAddTraits(.isHeader)

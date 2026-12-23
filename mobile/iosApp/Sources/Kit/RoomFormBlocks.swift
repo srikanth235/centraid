@@ -522,9 +522,9 @@ private struct RoomMomentField: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    @ViewBuilder
     private var keys: some View {
-        HStack(spacing: 8) {
+        let layout = dynamicTypeSize >= Theme.reflowSize ? AnyLayout(KitWrapLayout()) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             if moment.value.isEmpty {
                 Button { send(Date()) } label: {
                     chipFace(moment.display.isEmpty ? KitWords.setMoment(label: label) : moment.display, ink: Surface.meta)
@@ -576,6 +576,7 @@ private struct RoomMomentField: View {
                     .foregroundStyle(StateColor.red.text)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
             if !moment.value.isEmpty {
                 if let parsed = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone) {

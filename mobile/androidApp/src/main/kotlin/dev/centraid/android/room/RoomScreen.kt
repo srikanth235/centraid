@@ -895,6 +895,7 @@ internal fun RoomHeaderSlot(
     val overPhotos = LocalHeaderGround.current == HeaderGround.Photos
     val inLibrary = LocalHeaderGround.current != HeaderGround.Page
     val titleRung = when {
+        writing -> KitType.SheetTitle
         editor || compactTitle || small -> KitType.Section
         inline || kind == RoomKind.ROOM_KIND_APP_PLACE -> KitType.AppTitle
         else -> KitType.Title

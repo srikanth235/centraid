@@ -124,8 +124,13 @@ struct RoomTextField: View {
         return hint.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var rung: KitType { quiet ? .meta : inCard && prominent ? .section : .row }
+
     private var accessiblePrompt: Text {
-        Text(hint).fontWeight(.regular).foregroundColor(Surface.meta)
+        let face = Theme.face(for: CentraidTypeStyle(family: "sans", fontSize: rung.size, lineHeight: rung.lineHeight, weight: 400))
+        return Text(hint)
+            .font(.custom(face.fontName, size: rung.size, relativeTo: Theme.swiftUITextStyle(forPointSize: rung.size)))
+            .foregroundColor(Surface.meta)
     }
 
     var body: some View {
@@ -196,7 +201,7 @@ struct RoomTextField: View {
                     .accessibilityIdentifier(infoSelectorID)
                 }
             }
-                .kitType(quiet ? .meta : inCard && prominent ? .section : .row)
+                .kitType(rung)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
                 .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
