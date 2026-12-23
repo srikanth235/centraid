@@ -325,6 +325,36 @@ class RunTest(Base):
         self.assertLess(abs(tot1 - tot2), 1e-5)
         self.assertLess(max_gdiff, 1e-5)
 
+    def test_label_smoothing_applies_to_training_loss_and_leaves_eval_unsmoothed(self):
+        recs = [
+            {"input_ids": [5, 6, 7, 8, 9, 10, 11, 12], "labels": [-100] * 5 + [10, 11, 12], "weights": [0.0] * 5 + [1.0, 3.0, 1.0]},
+            {"input_ids": [5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18], "labels": [-100] * 7 + [15, 16, 17, 18], "weights": [0.0] * 7 + [1.0, 1.0, 3.0, 1.0]},
+            {"input_ids": [5, 6, 7, 8, 9, 19, 20, 21, 22], "labels": [-100] * 6 + [20, 21, 22], "weights": [0.0] * 6 + [2.0, 1.0, 1.0]},
+        ]
+        m, _ = trainer.wrap(tiny_model(), self.job())
+        m.eval()
+        with torch.no_grad():
+            seq_tot = 0.0
+            seq_cnt = seq_hit = 0
+            for rec in recs:
+                loss, k, c = trainer.record_loss(m, rec, "cpu", label_smoothing=0.1)
+                seq_tot += float(loss.detach())
+                seq_cnt += k
+                seq_hit += c
+            batched_ls, bat_cnt, bat_hit = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.1)
+            batched_raw, _, _ = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.0)
+        self.assertEqual((seq_cnt, seq_hit), (bat_cnt, bat_hit))
+        self.assertLess(abs(seq_tot - float(batched_ls.detach())), 1e-5)
+        self.assertGreater(abs(float(batched_ls.detach()) - float(batched_raw.detach())), 1e-5)
+
+        job = self.job("ls", steps=2, label_smoothing=0.05)
+        with mock.patch.object(trainer, "batch_text_loss", wraps=trainer.batch_text_loss) as spy:
+            self.go(job, "w-ls")
+        self.assertEqual(spy.call_count, 3)
+        for call in spy.call_args_list[:2]:
+            self.assertEqual(call.kwargs.get("label_smoothing"), 0.05)
+        self.assertEqual(spy.call_args_list[2].kwargs.get("label_smoothing", 0.0), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
