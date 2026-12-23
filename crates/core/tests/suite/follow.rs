@@ -2017,14 +2017,19 @@ fn known(effect: &wire::ShellEffect) -> Vec<String> {
 }
 
 fn live_events(handle: &Handle) -> Vec<String> {
-    let connection = rusqlite::Connection::open(handle.path()).expect("vault opens");
-    connection
-        .prepare("SELECT title FROM entity WHERE kind = 'event' AND deleted_at IS NULL ORDER BY 1")
-        .expect("prepare")
-        .query_map([], |row| row.get(0))
-        .expect("query")
-        .collect::<rusqlite::Result<_>>()
-        .expect("titles")
+    let mut titles: Vec<String> = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "event"),
+        )
+        .expect("the events read")
+        .rows
+        .into_iter()
+        .map(|row| row.title)
+        .collect();
+    titles.sort();
+    titles
 }
 
 #[test]
@@ -2139,13 +2144,24 @@ fn an_event_the_member_restored_is_not_asked_about_again() {
         wire::FollowGrant::Granted,
         calendar_answer(Vec::new(), &["deleted"]),
     );
-    rusqlite::Connection::open(handle.path())
-        .expect("vault opens")
-        .execute(
-            "UPDATE entity SET deleted_at = NULL, purge_at = NULL WHERE kind = 'event'",
-            [],
+    assert!(live_events(&handle).is_empty());
+    let trashed = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::calendar::TRASH,
+            &centraid_domain::read::Args::new(),
         )
-        .expect("restored");
+        .expect("the trash reads")
+        .rows;
+    let restored = handle
+        .command("entity.restore", &json!({ "id": trashed[0].id }), "restore")
+        .expect("the command runs");
+    assert_eq!(
+        restored.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        restored.reason
+    );
     assert_eq!(live_events(&handle), ["deleted"]);
     assert!(known(&calendar_again(&handle)).is_empty());
 }
