@@ -264,6 +264,13 @@ fn replacing_keeps_the_earlier_bytes_through_its_history_slot_and_a_restore_brin
         ),
         1
     );
+    // The title the version is shown with comes back with it.
+    w.ok("entity.retitle", json!({ "id": id, "title": "Receipt" }));
+    w.ok("document.restore_version", json!({ "id": id, "seq": seq }));
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+        "Scan"
+    );
     let sentence = w.refused("document.restore_version", json!({ "id": id, "seq": 99 }));
     assert!(
         sentence.contains("That version is no longer here."),
