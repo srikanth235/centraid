@@ -41,6 +41,7 @@ pub struct RoomRuntime {
     vault: Mutex<Option<VaultBinding>>,
     platform: Mutex<String>,
     biometry: Mutex<String>,
+    no_camera: AtomicBool,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
     photo_delete_supported: AtomicBool,
@@ -67,6 +68,7 @@ impl RoomRuntime {
             vault: Mutex::new(None),
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
+            no_camera: AtomicBool::new(false),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
@@ -443,6 +445,10 @@ impl Door for CtxDoor<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn has_camera(&self) -> bool {
+        !self.runtime.no_camera.load(Ordering::Acquire)
     }
 
     fn first_weekday(&self) -> u32 {
@@ -1253,10 +1259,11 @@ impl RoomHost for RoomRuntime {
         // Locker's idle lock fires inside the core when it is next asked; when that ask is this
         // request, forget what Locker rooms revealed before anything is drawn.
         let epoch = ctx.locker_epoch();
-        if !ctx.locker_unlocked() && ctx.locker_epoch() != epoch {
+        let locked_itself = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
+        if locked_itself {
             rooms.forget_locker_reveals(&door);
         }
-        let shown = match &request.kind {
+        let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
@@ -1267,6 +1274,7 @@ impl RoomHost for RoomRuntime {
                             && open.photo_delete_supported,
                         Ordering::Release,
                     );
+                    self.no_camera.store(open.no_camera, Ordering::Release);
                 }
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday
@@ -1335,6 +1343,9 @@ impl RoomHost for RoomRuntime {
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         rooms.returned(&door, || ctx.locker_lock())
                     }
+                    Some(wire::room_lifecycle::Phase::Idle) if !ctx.locker_unlocked() => {
+                        rooms.lock_locker(&door)
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -1344,6 +1355,9 @@ impl RoomHost for RoomRuntime {
                 });
             }
         };
+        if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
+            shown.extend(rooms.lock_locker(&door));
+        }
         let effects = rooms.take_effects();
         if effects.iter().any(|effect| {
             effect.kind.as_ref().is_some_and(
@@ -1428,6 +1442,7 @@ fn response(
             .collect(),
         effects,
         secure_epoch,
+        locks_in_ms: ctx.locker_locks_in_ms(),
     }
 }
 

@@ -154,7 +154,6 @@ final class PhotoGridTests: XCTestCase {
         let callbacks = RoomCallbacks(
             tap: { _ in },
             change: { _, _, _ in },
-            scrolled: { _, _ in },
             canvas: { event in
                 guard case .photoPage(let page)? = event.kind else { return }
                 let selector = event.selectorID
@@ -452,5 +451,89 @@ private actor PhotoContentPathTestCore: ScreenCore {
         var response = Centraid_Core_V1_Response()
         response.kind = .contentUrls(answer)
         return response
+    }
+}
+
+@MainActor
+final class PhotosLibraryTests: XCTestCase {
+    func testTheBarIsOverPhotographsOnlyWhileSomeAreUnderIt() throws {
+        for (photos, expected) in [(4, false), (120, true)] {
+            let state = PhotoScrollState()
+            let (window, scroll) = try library(photos: photos, state: state)
+            defer { window.isHidden = true }
+            XCTAssertEqual(state.underBar, expected, "\(photos) photos")
+            guard photos > 4 else { continue }
+            scroll.contentOffset.y = -scroll.adjustedContentInset.top
+            settle()
+            XCTAssertFalse(state.underBar, "at the oldest photo")
+            scroll.contentOffset.y += 20
+            settle()
+            XCTAssertTrue(state.underBar)
+        }
+    }
+
+    private func settle() {
+        for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+
+    func testTheNewestRowStandsAboveTheBandWhenOpenedAndAfterScrolling() throws {
+        let shown = Centraid_Core_V1_RoomShown.with { shown in
+            shown.instance = 1
+            shown.room.key = "photos"
+            shown.room.kind = .appPlace
+            shown.room.header.title = "Photos"
+            shown.room.header.subtitle = "120 photos"
+            shown.room.state = .ready(.with { $0.blocks = [.with { $0.photoGrid = grid(photos: 120) }] })
+            shown.room.band.tabs = [.with { $0.label = "Library"; $0.selectorID = "band/library"; $0.selected = true }]
+        }
+        let (window, scroll) = try host(NavigationStack {
+            RoomView(shown: shown, store: RoomStore(core: PhotoContentPathTestCore(path: "")))
+        })
+        defer { window.isHidden = true }
+        func foot() -> CGFloat {
+            window.convert(CGPoint(x: 0, y: scroll.contentSize.height), from: scroll).y
+        }
+        let band = scroll.adjustedContentInset.bottom
+        XCTAssertGreaterThan(band, 40)
+        XCTAssertEqual(foot(), window.bounds.height - band, accuracy: 1, "when it opens")
+        scroll.contentOffset.y -= 600
+        settle()
+        scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        settle()
+        XCTAssertEqual(foot(), window.bounds.height - band, accuracy: 1, "after scrolling away and back")
+    }
+
+    private func grid(photos: Int) -> Centraid_Core_V1_RoomPhotoGrid {
+        .with { grid in
+            grid.library = true
+            grid.zoom = .all
+            grid.sections = [.with { section in
+                section.tiles = (0..<photos).map { index in .with { $0.selectorID = "tile/\(index)" } }
+            }]
+        }
+    }
+
+    private func library(photos: Int, state: PhotoScrollState) throws -> (UIWindow, UIScrollView) {
+        let callbacks = RoomCallbacks(
+            tap: { _ in }, change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
+        return try host(
+            PhotoGridCanvasView(grid: grid(photos: photos), callbacks: callbacks)
+                .environment(\.photoScroll, state)
+        )
+    }
+
+    private func host(_ view: some View) throws -> (UIWindow, UIScrollView) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let host = UIHostingController(rootView: view)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        settle()
+        func find(_ view: UIView) -> UIScrollView? {
+            (view as? UIScrollView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return (window, try XCTUnwrap(find(host.view)))
     }
 }

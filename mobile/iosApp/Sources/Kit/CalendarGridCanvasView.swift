@@ -301,6 +301,7 @@ struct CalendarGridCanvasView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.pagePlace) private var pagePlace
 
     private var gutterWidth: CGFloat { CalendarGridMath.hourGutterWidth(for: dynamicTypeSize) }
 
@@ -438,6 +439,7 @@ struct CalendarGridCanvasView: View {
                                 .padding(.vertical, 8)
                                 .padding(.bottom, 24)
                             }
+                            .keepsPlace(dayLayout.day.day)
                         }
                     } else {
                         GeometryReader { space in
@@ -455,9 +457,10 @@ struct CalendarGridCanvasView: View {
                                             dayTimeColumn(dayLayout: dayLayout, compact: false)
                                         }
                                         .padding(.bottom, 24)
+                                        .keepsPlace(dayLayout.day.day)
                                     }
                                     .clipped()
-                                    .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+                                    .onAppear { openAtHour(proxy, unlessKept: dayLayout.day.day) }
                                 }
                             }
                         }
@@ -611,6 +614,7 @@ struct CalendarGridCanvasView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .padding(.bottom, 24)
+                    .keepsPlace("week")
                 }
             } else {
             ScrollViewReader { proxy in
@@ -627,8 +631,9 @@ struct CalendarGridCanvasView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                .keepsPlace("week")
             }
-            .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+            .onAppear { openAtHour(proxy, unlessKept: "week") }
             }
             }
         }
@@ -641,6 +646,10 @@ struct CalendarGridCanvasView: View {
         }
         let first = dayLayouts.flatMap(\.timedPlacements).map(\.startMinute).min()
         return first.map { max(Int($0) / 60 - 1, 0) } ?? 8
+    }
+
+    private func openAtHour(_ proxy: ScrollViewProxy, unlessKept part: String) {
+        if pagePlace?.kept(part) == nil { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
     }
 
     @State private var overdueContentHeight: CGFloat = 0
@@ -940,6 +949,7 @@ struct CalendarGridCanvasView: View {
                 .padding(.horizontal, 12)
             }
             .padding(.bottom, 24)
+            .keepsPlace("month")
         }
     }
 
@@ -1120,6 +1130,7 @@ struct CalendarGridCanvasView: View {
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .padding(.vertical, 8)
+            .keepsPlace("year")
         }
     }
 
@@ -1163,23 +1174,15 @@ struct CalendarGridCanvasView: View {
 private struct StepSwipe: ViewModifier {
     let grid: Centraid_Core_V1_RoomCalendarGrid
     let onTap: (String) -> Void
-    @GestureState private var swiping = false
 
     func body(content: Content) -> some View {
         content
-            .disabled(swiping)
             .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 20)
-                    .updating($swiping) { drag, state, _ in
-                        if abs(drag.translation.width) > abs(drag.translation.height) * 2 { state = true }
-                    }
-                    .onEnded { drag in
-                        guard abs(drag.translation.width) > abs(drag.translation.height) * 2 else { return }
-                        if drag.translation.width < -50 { step(grid.nextSelectorID) }
-                        if drag.translation.width > 50 { step(grid.prevSelectorID) }
-                    }
-            )
+            .background(SidewaysPan(onEnd: { distance in
+                guard let distance else { return }
+                if distance < -50 { step(grid.nextSelectorID) }
+                if distance > 50 { step(grid.prevSelectorID) }
+            }))
             .accessibilityAction(named: Text(grid.prevLabel)) { step(grid.prevSelectorID) }
             .accessibilityAction(named: Text(grid.nextLabel)) { step(grid.nextSelectorID) }
             .accessibilityScrollAction { edge in

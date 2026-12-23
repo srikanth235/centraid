@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::promise_support::{call, command, last, phone, rendered, send, stage_bytes, tap};
 
-const TINY_PNG: &[u8] = &[
+pub(super) const TINY_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
     0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0xf8,
@@ -133,13 +133,96 @@ fn the_card_is_not_read_while_the_details_are_closed() {
     assert!(!text.contains("Add a tag"), "{text}");
 }
 
+fn attach(
+    handle: &Handle,
+    shown: &wire::RoomShown,
+    pick: &str,
+    name: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> wire::RoomResponse {
+    let asked = send(handle, shown, tap(pick));
+    let effect = asked.effects.last().expect("a picker").effect_id;
+    send(
+        handle,
+        shown,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: effect,
+            outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                wire::ShellPicked {
+                    items: vec![wire::ShellPickedItem {
+                        name: name.to_owned(),
+                        media_type: media_type.to_owned(),
+                        size: bytes.len() as u64,
+                        stage_handle: Some(stage_bytes(handle, media_type, bytes)),
+                        ..Default::default()
+                    }],
+                },
+            )),
+        }),
+    )
+}
+
 #[test]
-fn a_photos_add_attachment_menu_opens_the_picker() {
+fn a_photo_and_a_document_take_picked_files_and_say_why_one_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "info-card-attach");
     let photo = photo_with(&handle, None);
     let viewer = open_viewer(&handle, &photo);
-    let opened = last(send(&handle, &viewer, tap("viewer/verb/info")));
-    let asked = send(&handle, &opened, tap("attach/add/photo"));
-    assert!(!asked.effects.is_empty(), "{}", rendered(&opened));
+    let info = last(send(&handle, &viewer, tap("viewer/verb/info")));
+    let held = |item: &str| {
+        super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::entity::ATTACHMENTS,
+            &centraid_domain::read::Args::new().text("id", item),
+        )
+        .into_iter()
+        .map(|row| row.title)
+        .collect::<Vec<_>>()
+    };
+
+    let answered = attach(
+        &handle,
+        &info,
+        "attach/add/file",
+        "ticket.pdf",
+        "application/pdf",
+        b"%PDF-1.4 ticket",
+    );
+    assert!(rendered(&last(answered)).contains("ticket.pdf"));
+    assert_eq!(held(&photo), ["ticket.pdf"]);
+
+    let document = super::promise_support::read(
+        &handle,
+        &centraid_domain::apps::entity::ATTACHMENTS,
+        &centraid_domain::read::Args::new().text("id", &photo),
+    )
+    .remove(0)
+    .id;
+    let page = super::promise_support::push(&handle, &format!("docs/doc/{document}"));
+    attach(
+        &handle,
+        &page,
+        "attach/add/photo",
+        "walk.png",
+        "image/png",
+        TINY_PNG,
+    );
+    assert_eq!(held(&document), ["Morning walk"]);
+
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [photo] }),
+        "trash-photo",
+    );
+    let refused = attach(
+        &handle,
+        &page,
+        "attach/add/photo",
+        "walk.png",
+        "image/png",
+        TINY_PNG,
+    );
+    assert!(rendered(&last(refused)).contains("This photo is in the trash."));
 }

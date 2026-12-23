@@ -37,6 +37,13 @@ final class RoomSwipeTests: XCTestCase {
         XCTAssertFalse(RoomSwipeMath.performs(translation: -400, wasOpen: false, key: key, row: 0))
     }
 
+    @MainActor func testOnlyAClearlySidewaysDragBelongsToTheRow() {
+        XCTAssertTrue(SidewaysPan.isSideways(CGPoint(x: -300, y: 40)))
+        XCTAssertFalse(SidewaysPan.isSideways(CGPoint(x: -300, y: 260)))
+        XCTAssertFalse(SidewaysPan.isSideways(CGPoint(x: 20, y: -300)))
+        XCTAssertFalse(SidewaysPan.isSideways(.zero))
+    }
+
     func testADropNamesTheMovableRowItNowStandsBefore() {
         let rows = ["a", "b", "", "c"].map { id in
             Centraid_Core_V1_RoomRow.with { $0.selectorID = id; $0.moveSelectorID = id.isEmpty ? "" : "\(id)/move" }

@@ -626,6 +626,7 @@
             {"name": "PhotosOnThisDay", "title": "Photos, on this day (proposal)"},
             {"name": "PhotoViewerCamera", "title": "Photos viewer, camera and file details (proposal)"},
             {"name": "PhotosScrolling", "title": "Photos, scrolling shows the zoom switch"},
+            {"name": "PhotosFew", "title": "Photos, a few photos under a plain bar"},
             {"name": "PhotoViewerChromeHidden", "title": "Photos viewer, chrome hidden"},
             {"name": "ConnectApps", "title": "1 · Connect your apps (onboarding)"},
             {"name": "CourtyardSheet", "title": "2 · Finish setting up (from the Home mark)"},

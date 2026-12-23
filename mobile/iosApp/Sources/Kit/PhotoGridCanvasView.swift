@@ -29,6 +29,7 @@ final class PhotoScrollState: ObservableObject {
     @Published var away = false
     @Published var date = ""
     @Published var dragging = false
+    @Published var underBar = false
 }
 
 /// Where the thumb of the scroll indicator stands; read by the indicator alone, so a scroll redraws
@@ -36,6 +37,7 @@ final class PhotoScrollState: ObservableObject {
 final class PhotoIndicatorModel: ObservableObject {
     @Published var topIndex = 0
     @Published var visible = 0
+    var foot: CGFloat?
 }
 
 private struct PhotoScrollStateKey: EnvironmentKey {
@@ -47,7 +49,7 @@ private struct PhotoHeaderInsetKey: EnvironmentKey {
 }
 
 private struct OverMediaKey: EnvironmentKey {
-    static var defaultValue: Bool { false }
+    static var defaultValue: ColorScheme? { nil }
 }
 
 extension EnvironmentValues {
@@ -61,8 +63,9 @@ extension EnvironmentValues {
         set { self[PhotoScrollStateKey.self] = newValue }
     }
 
-    /// The header is drawn over photographs, so its title and keys are white.
-    var overMedia: Bool {
+    /// The page's own scheme while photographs are under its header. The bar is dark then and hands its
+    /// scheme to the inside of every button in it, so a key takes the page's from here.
+    var overMedia: ColorScheme? {
         get { self[OverMediaKey.self] }
         set { self[OverMediaKey.self] = newValue }
     }
@@ -105,7 +108,7 @@ enum PhotoGridMath {
     static let minZoomScale: CGFloat = 1
     static let maxZoomScale: CGFloat = 4
     static let doubleTapZoomScale: CGFloat = 2.5
-    static let contentSpace = "photo-grid-content"
+    static let foot = "photo-grid-foot"
     static let dismissPull: CGFloat = 120
     /// The room left for the subtitle line the grid scrolls under at its first row.
     static let headerInset: CGFloat = 30
@@ -274,7 +277,7 @@ struct PhotoGridCanvasView: View {
     @State private var topSectionID = ""
     @State private var pagedFor = ""
     @StateObject private var indicator = PhotoIndicatorModel()
-    @State private var tileFrames: [String: CGRect] = [:]
+    @State private var places = PhotoTilePlaces()
     @State private var run: PhotoRunDrag?
     @State private var runDeclined = false
 
@@ -335,7 +338,7 @@ struct PhotoGridCanvasView: View {
                             PhotoTileView(
                                 item: item,
                                 imageLocation: imageLocation(for: item.tile.thumb.ref),
-                                reportsFrame: false,
+                                places: nil,
                                 picker: false,
                                 onTap: callbacks.tap
                             )
@@ -439,7 +442,7 @@ struct PhotoGridCanvasView: View {
                                                 PhotoTileView(
                                                     item: item,
                                                     imageLocation: imageLocation(for: item.tile.thumb.ref),
-                                                    reportsFrame: grid.selecting,
+                                                    places: grid.selecting ? places : nil,
                                                     picker: grid.selecting && !grid.library,
                                                     onTap: callbacks.tap
                                                 )
@@ -463,6 +466,7 @@ struct PhotoGridCanvasView: View {
                         }
                         Color.clear
                             .frame(height: 0)
+                            .id(PhotoGridMath.foot)
                             .background(GeometryReader { marker in
                                 Color.clear.preference(
                                     key: PhotoFootKey.self,
@@ -471,14 +475,19 @@ struct PhotoGridCanvasView: View {
                             })
                     }
                     .padding(.bottom, grid.library ? 0 : 72)
-                    .coordinateSpace(name: PhotoGridMath.contentSpace)
-                    .onPreferenceChange(PhotoTileFrameKey.self) { tileFrames = $0 }
+                    .onGeometryChange(for: Bool.self) { [headerInset] content in
+                        content.frame(in: .named("photo-scroll")).minY < headerInset - 1
+                    } action: { under in
+                        guard grid.library else { return }
+                        scrollState?.underBar = under
+                    }
                 }
                 .coordinateSpace(name: "photo-scroll")
                 .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
                 .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset))
                 .onPreferenceChange(PhotoFootKey.self) { foot in
                     guard grid.library else { return }
+                    indicator.foot = foot
                     let away = foot.map { $0 > geo.size.height + 40 } ?? true
                     if scrollState?.away != away { scrollState?.away = away }
                 }
@@ -487,6 +496,7 @@ struct PhotoGridCanvasView: View {
                 }
                 .onDisappear {
                     scrollState?.away = false
+                    scrollState?.underBar = false
                     scrollState?.date = ""
                 }
                 .simultaneousGesture(
@@ -494,6 +504,7 @@ struct PhotoGridCanvasView: View {
                 )
                 .scrollDisabled(run != nil)
                 .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
+                .background { if grid.selecting { PhotoPlaceView.Ground(places: places) } }
                 .modifier(PhotoFootEdge(library: grid.library))
 
                 if grid.library, grid.hasScrubber, !grid.selecting {
@@ -506,10 +517,15 @@ struct PhotoGridCanvasView: View {
                         onPosition: { index in scrub(to: index, proxy: proxy) }
                     )
                     .padding(.top, headerInset + 8)
-                    .padding(.bottom, 96)
+                    .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
 
+            }
+            .onChange(of: geo.size.height) { old, _ in
+                if grid.library, let foot = indicator.foot, foot <= old + 1 {
+                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
+                }
             }
             .onChange(of: sectionLayouts) { old, new in
                 if let target = pendingIndex, let id = sectionID(forLibraryIndex: target, in: new) {
@@ -531,7 +547,6 @@ struct PhotoGridCanvasView: View {
                 updateLayout(width: containerWidth > 0 ? containerWidth : geo.size.width)
             }
         }
-        .ignoresSafeArea(edges: grid.library ? .bottom : [])
     }
 
     private func followScroll(tops: [String: CGFloat], viewport: CGFloat) {
@@ -611,18 +626,14 @@ struct PhotoGridCanvasView: View {
         sectionLayouts.flatMap { $0.rows.flatMap(\.items) }
     }
 
-    private func tileID(at point: CGPoint) -> String? {
-        tileFrames.first { $0.value.contains(point) }?.key
-    }
-
     private var runGesture: some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .named(PhotoGridMath.contentSpace))
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
                 if run == nil {
                     guard !runDeclined else { return }
                     let flat = flatTiles
                     guard abs(value.translation.width) >= abs(value.translation.height),
-                          let startID = tileID(at: value.startLocation),
+                          let startID = places.photo(at: value.startLocation),
                           let start = flat.firstIndex(where: { $0.tile.thumb.ref == startID })
                     else {
                         runDeclined = true
@@ -635,7 +646,7 @@ struct PhotoGridCanvasView: View {
                     )
                 }
                 guard var current = run,
-                      let id = tileID(at: value.location),
+                      let id = places.photo(at: value.location),
                       let index = current.ids.firstIndex(of: id)
                 else { return }
                 let selected = Dictionary(uniqueKeysWithValues: flatTiles.map { ($0.tile.thumb.ref, $0.tile.selected) })
@@ -672,7 +683,7 @@ struct PhotoGridCanvasView: View {
 private struct PhotoTileView: View {
     let item: PhotoSquareItem
     let imageLocation: PhotoContentLocation?
-    let reportsFrame: Bool
+    let places: PhotoTilePlaces?
     let picker: Bool
     let onTap: (String) -> Void
 
@@ -685,104 +696,98 @@ private struct PhotoTileView: View {
     private var mark: PickerMark { PhotoGridMath.pickerMark(picker: picker, selected: tile.selected, existing: tile.existing) }
 
     var body: some View {
-        Button {
-            if !tile.selectorID.isEmpty, !tile.existing {
-                onTap(tile.selectorID)
+        ZStack {
+            Surface.fill
+            if let imageLocation {
+                ContentImage(
+                    path: imageLocation.path,
+                    assetIdentifier: imageLocation.assetIdentifier,
+                    targetEdge: item.side
+                )
+                    .frame(width: item.side, height: item.side)
+                    .transition(.opacity)
             }
-        } label: {
-            ZStack {
-                Surface.fill
-                if let imageLocation {
-                    ContentImage(
-                        path: imageLocation.path,
-                        assetIdentifier: imageLocation.assetIdentifier,
-                        targetEdge: item.side
-                    )
-                        .frame(width: item.side, height: item.side)
-                        .transition(.opacity)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: imageLocation != nil)
+        .frame(width: item.side, height: item.side)
+        .clipped()
+        .overlay { if tile.existing { Surface.page.opacity(0.55) } }
+        .overlay(alignment: .bottomLeading) {
+            if tile.starred {
+                CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                    .padding(6)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 4) {
+                if !tile.durationLabel.isEmpty {
+                    Text(tile.durationLabel)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .kitStrong()
+                        .foregroundStyle(Color.white)
+                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                 }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: imageLocation != nil)
-            .frame(width: item.side, height: item.side)
-            .clipped()
-            .overlay { if tile.existing { Surface.page.opacity(0.55) } }
-            .overlay(alignment: .bottomLeading) {
-                if tile.starred {
-                    CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
-                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-                        .padding(6)
+                if !tile.badge.isEmpty {
+                    Text(tile.badge)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .kitStrong()
+                        .foregroundStyle(Surface.ink)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Surface.card, in: Capsule())
                 }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 4) {
-                    if !tile.durationLabel.isEmpty {
-                        Text(tile.durationLabel)
-                            .kitType(.badge)
-                            .kitHeld()
-                            .kitStrong()
-                            .foregroundStyle(Color.white)
-                            .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
-                    }
-                    if !tile.badge.isEmpty {
-                        Text(tile.badge)
-                            .kitType(.badge)
-                            .kitHeld()
-                            .kitStrong()
-                            .foregroundStyle(Surface.ink)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Surface.card, in: Capsule())
-                    }
-                    if tile.originalComing {
-                        CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
-                            .frame(width: 22, height: 22)
-                            .background(Surface.card.opacity(0.8), in: Circle())
-                    }
-                    if tile.selected, !picker {
-                        CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
-                            .frame(width: 22, height: 22)
-                            .background(accent.fill, in: Circle())
-                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
-                    }
-                }
-                .padding(6)
-            }
-            .overlay(alignment: .topTrailing) {
-                if mark == .existing {
-                    CentraidIconView(iconKey: "Check", tint: Surface.meta, size: 12)
+                if tile.originalComing {
+                    CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
                         .frame(width: 22, height: 22)
-                        .background(Color.white, in: Circle())
-                        .padding(6)
-                } else if mark == .chosen {
+                        .background(Surface.card.opacity(0.8), in: Circle())
+                }
+                if tile.selected, !picker {
                     CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
                         .frame(width: 22, height: 22)
                         .background(accent.fill, in: Circle())
                         .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
-                        .padding(6)
-                } else if mark == .open {
-                    Circle().strokeBorder(Color.white, lineWidth: 2)
-                        .frame(width: 22, height: 22)
-                        .padding(6)
                 }
             }
-            .overlay {
-                if mark == .chosen {
-                    Rectangle().strokeBorder(accent.fill, lineWidth: 4)
-                }
-            }
-            .contentShape(Rectangle())
+            .padding(6)
         }
-        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            if mark == .existing {
+                CentraidIconView(iconKey: "Check", tint: Surface.meta, size: 12)
+                    .frame(width: 22, height: 22)
+                    .background(Color.white, in: Circle())
+                    .padding(6)
+            } else if mark == .chosen {
+                CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
+                    .frame(width: 22, height: 22)
+                    .background(accent.fill, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                    .padding(6)
+            } else if mark == .open {
+                Circle().strokeBorder(Color.white, lineWidth: 2)
+                    .frame(width: 22, height: 22)
+                    .padding(6)
+            }
+        }
+        .overlay {
+            if mark == .chosen {
+                Rectangle().strokeBorder(accent.fill, lineWidth: 4)
+            }
+        }
+        .contentShape(Rectangle())
+        // Not a button: one also fires when a drag that began on it ends near it, which took the first
+        // photo of a run out again.
+        .onTapGesture {
+            if !tile.selectorID.isEmpty, !tile.existing {
+                onTap(tile.selectorID)
+            }
+        }
         .background {
-            if reportsFrame {
-                GeometryReader { geo in
-                    Color.clear.preference(
-                        key: PhotoTileFrameKey.self,
-                        value: [tile.thumb.ref: geo.frame(in: .named(PhotoGridMath.contentSpace))]
-                    )
-                }
-            }
+            if let places { PhotoPlaceView.Tile(ref: tile.thumb.ref, places: places) }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
         .modifier(OptionalIdentifier(identifier: tile.selectorID))

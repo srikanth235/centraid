@@ -19,6 +19,7 @@ import dev.centraid.android.glance.HealthSnapshot
 import dev.centraid.android.glance.HealthWidget
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.share.ShareInboxWriter
+import dev.centraid.android.theme.LastAppearance
 import dev.centraid.core.CentraidCore
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DeviceRequest
@@ -430,7 +431,8 @@ internal object AppSession {
         core.startReader()
         val screens = Screens(core, scope)
         screens.attach()
-        val rooms = RoomClient(core, scope)
+        val rooms = RoomClient(core, scope, LastAppearance.read(context))
+        scope.launch { rooms.appearance.collect { LastAppearance.keep(context, it) } }
         rooms.attach()
         val effects = ShellEffects(context, core, screens, scope)
         rooms.shellEffectPerformer = effects::performShell

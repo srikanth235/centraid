@@ -40,10 +40,49 @@ enum PhotoRunMath {
     }
 }
 
-struct PhotoTileFrameKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
+/// Which photo is drawn at a point, asked of the views themselves. A lazy stack first lays its rows out
+/// far from where it draws them and does not always say so again, so a place it told is not to be kept.
+@MainActor
+final class PhotoTilePlaces {
+    fileprivate weak var ground: UIView?
+    fileprivate let tiles = NSHashTable<PhotoPlaceView>.weakObjects()
+
+    func photo(at point: CGPoint) -> String? {
+        guard let ground else { return nil }
+        return tiles.allObjects.first {
+            $0.window != nil && $0.bounds.contains(ground.convert(point, to: $0))
+        }?.ref
+    }
+}
+
+final class PhotoPlaceView: UIView {
+    fileprivate(set) var ref = ""
+
+    struct Tile: UIViewRepresentable {
+        let ref: String
+        let places: PhotoTilePlaces
+
+        func makeUIView(context: Context) -> PhotoPlaceView {
+            let view = PhotoPlaceView()
+            view.isUserInteractionEnabled = false
+            places.tiles.add(view)
+            return view
+        }
+
+        func updateUIView(_ view: PhotoPlaceView, context: Context) { view.ref = ref }
+    }
+
+    struct Ground: UIViewRepresentable {
+        let places: PhotoTilePlaces
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            places.ground = view
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) {}
     }
 }
 

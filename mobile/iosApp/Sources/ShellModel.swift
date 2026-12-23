@@ -103,11 +103,9 @@ final class ShellModel: ObservableObject {
         }
     }
 
-    /// THE SCHEME THE WINDOW IS HELD TO, or nil to follow the phone: Home's
-    /// `scheme` (R-CHROME-7), which Rust keeps in the Keychain.
-    @Published var preferredScheme: ColorScheme?
-    /// Bumped on each open of the Backup place: `BackupHomeView` scrolls to its top.
-    @Published var backupScrollTop = 0
+    /// THE SCHEME THE WINDOW IS HELD TO, or nil to follow the phone (R-CHROME-7). Rust keeps the
+    /// choice beside the vault, which opens after the first frame, so the last one is drawn until then.
+    @Published private(set) var preferredScheme = LastAppearance.scheme
     /// REOPEN FOR RESTORE: the single place the core's `restoreDamaged` key is sent. The damaged
     /// screen's button calls it: open again over the same shelf with the key, and on success attach
     /// the core and let Home enter the Rust restore entry. If the open fails again the damaged
@@ -312,6 +310,7 @@ final class ShellModel: ObservableObject {
         }
         roomStore.onOpenScreenRoute = { [weak self] route in self?.open(route) }
         roomStore.onAppearanceChanged = { [weak self] scheme in
+            LastAppearance.scheme = scheme
             if self?.preferredScheme != scheme { self?.preferredScheme = scheme }
         }
         screens = store
@@ -518,5 +517,20 @@ final class ShellModel: ObservableObject {
                 await self.rooms?.refreshWidgetSnapshots()
             }
         }
+    }
+}
+
+enum LastAppearance {
+    private static let key = "centraid.appearance"
+
+    static var scheme: ColorScheme? {
+        get {
+            switch UserDefaults.standard.string(forKey: key) {
+            case "light": .light
+            case "dark": .dark
+            default: nil
+            }
+        }
+        set { UserDefaults.standard.set(newValue.map { $0 == .dark ? "dark" : "light" }, forKey: key) }
     }
 }

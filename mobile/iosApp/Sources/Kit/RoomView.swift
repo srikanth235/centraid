@@ -114,7 +114,6 @@ struct RoomView: View {
     var isOverlay = false
 
     @Environment(\.colorScheme) private var scheme
-    @State private var restoredAnchor = ""
     @State private var typing = RoomTyping()
     @State private var moreMenuPresented = false
     @StateObject private var photoScroll = PhotoScrollState()
@@ -274,6 +273,8 @@ struct RoomView: View {
         return grid.library && !grid.hasViewer
     }
 
+    private var photosUnderBar: Bool { photoLibrary && photoScroll.underBar }
+
     /// The Photos grid's zoom level, when this room is the library grid.
     private var photoZoom: Centraid_Core_V1_RoomPhotoZoom? {
         guard case .ready(let ready)? = room.state, let first = ready.blocks.first,
@@ -303,9 +304,6 @@ struct RoomView: View {
             change: { selector, seq, value in
                 store.change(instance: shown.instance, selectorID: selector, seq: seq, value: value)
             },
-            scrolled: { anchor, fraction in
-                store.scrolled(instance: shown.instance, anchorSelectorID: anchor, anchorFractionMilli: fraction)
-            },
             canvas: { event in
                 store.sendCanvas(instance: shown.instance, event: event)
             },
@@ -328,7 +326,7 @@ struct RoomView: View {
         .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.photoScroll, photoScroll)
         .environment(\.photoHeaderInset, photoHeaderInset)
-        .environment(\.overMedia, photoLibrary)
+        .environment(\.overMedia, photosUnderBar ? scheme : nil)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
         .sheet(
             isPresented: Binding(
@@ -377,18 +375,16 @@ struct RoomView: View {
                 RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
-            if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, room.header.filter.hasChip {
                 RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
-                    .padding(.top, photoLibrary ? photoHeaderInset : 0)
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
-                .ignoresSafeArea(.container, edges: photoLibrary ? .bottom : [])
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
             if photoLibrary {
-                PhotoHeaderScrim(subtitle: shownHeader.subtitle)
+                PhotoLibraryHeader(header: shownHeader, overPhotos: photosUnderBar, onTap: callbacks.tap)
                     .onGeometryChange(for: CGFloat.self) { max(PhotoGridMath.headerInset, $0.size.height) } action: {
                         photoHeaderInset = $0
                     }
@@ -407,7 +403,7 @@ struct RoomView: View {
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(plainGround ? Surface.plainPage : Surface.page, for: .navigationBar)
-        .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
+        .toolbarColorScheme(photosUnderBar ? .dark : nil, for: .navigationBar)
         .toolbar {
             if !moreMenuPresented && !lockedUp && !ownsChrome {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)
@@ -632,13 +628,7 @@ struct RoomView: View {
             Theme.color("stage", scheme).ignoresSafeArea()
             roomBodyContent(readable: false)
                 .environment(\.colorScheme, .dark)
-            Button {
-                if room.header.hasBack, !room.header.back.selectorID.isEmpty {
-                    callbacks.tap(room.header.back.selectorID)
-                } else {
-                    store.dismissStage()
-                }
-            } label: {
+            Button(action: closeStage) {
                 CentraidIconView(iconKey: "X", tint: Theme.color("onStage", scheme), size: 18)
                     .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                     .background(Color.black.opacity(0.45), in: Circle())
@@ -647,18 +637,20 @@ struct RoomView: View {
             .accessibilityLabel(KitWords.DISMISS)
             .padding(16)
         }
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 36)
                 .onEnded { drag in
-                    if drag.translation.height > 80 {
-                        if room.header.hasBack, !room.header.back.selectorID.isEmpty {
-                            callbacks.tap(room.header.back.selectorID)
-                        } else {
-                            store.dismissStage()
-                        }
-                    }
+                    if drag.translation.height > max(80, abs(drag.translation.width)) { closeStage() }
                 }
         )
+    }
+
+    private func closeStage() {
+        if room.header.hasBack, !room.header.back.selectorID.isEmpty {
+            callbacks.tap(room.header.back.selectorID)
+        } else {
+            store.dismissStage()
+        }
     }
 
     @ToolbarContentBuilder
@@ -744,12 +736,11 @@ struct RoomView: View {
                 blocks: ready.blocks,
                 head: contentHead,
                 search: search,
-                restore: room.hasRestore ? room.restore : nil,
-                restoredAnchor: $restoredAnchor,
                 readable: readable,
                 callbacks: callbacks,
                 pullsMark: lockedUp
             )
+            .environment(\.pagePlace, PagePlace(places: store.places, page: shown.instance))
         } else if let search {
             ScrollView {
                 VStack(spacing: 0) {
@@ -899,8 +890,6 @@ struct RoomReadyContent: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
     var head: AnyView? = nil
     let search: Centraid_Core_V1_RoomSearch?
-    let restore: Centraid_Core_V1_RoomPlace?
-    @Binding var restoredAnchor: String
     let readable: Bool
     let callbacks: RoomCallbacks
     var pullsMark = false
@@ -913,7 +902,6 @@ struct RoomReadyContent: View {
         !dynamicTypeSize.isAccessibilitySize
             && (scrollHeight == 0 || CGFloat(railSections.count) * railRowHeight <= scrollHeight)
     }
-    @State private var hasPaged = false
 
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
@@ -960,30 +948,20 @@ struct RoomReadyContent: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    Group {
-                        if hasPaged || growsInPlace || eagerColumnContent {
-                            VStack(spacing: 0) { columnContent }
-                        } else {
-                            LazyVStack(spacing: 0) { columnContent }
-                        }
-                    }
+                    // A lazy column guesses the height of what it has not drawn. Blocks differ so much in height
+                    // that the guess can move the screen, and the screen the guess, without end.
+                    VStack(spacing: 0) { columnContent }
                     .environment(\.letterJump, railSections.isEmpty || showsRail ? nil : LetterJump(letters: railSections) {
                         proxy.scrollTo($0, anchor: .top)
                     })
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
+                    .keepsPlace()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .clearBottomScrollEdge()
-                .onChange(of: growsInPlace, initial: true) { _, grows in
-                    if grows { hasPaged = true }
-                }
-                .onAppear { applyRestore(using: proxy) }
-                .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
-                    applyRestore(using: proxy)
-                }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
                 .overlay(alignment: .trailing) {
                     if !railSections.isEmpty, showsRail {
@@ -1008,7 +986,7 @@ struct RoomReadyContent: View {
         if let head { head }
         if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
         ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-            // Two blocks sharing one id make the lazy column rebuild a field under the member's typing.
+            // Two blocks sharing one id make the column rebuild a field under the member's typing.
             let anchor = blockAnchor(block).isEmpty ? "block-\(index)" : blockAnchor(block)
             if isPinned(block) || (isFacts(block) && index > 0 && isCardedHead(blocks[index - 1])) {
                 EmptyView()
@@ -1068,47 +1046,6 @@ struct RoomReadyContent: View {
         return false
     }
 
-    /// A lazy column moves the member down by the height of the rows a paged block gains, so such a page is laid
-    /// out whole. A form is too: its chooser can start paging while its field is being typed in.
-    private var growsInPlace: Bool {
-        blocks.contains { block in
-            switch block.kind {
-            case .section(let section)?: !section.nextPageSelectorID.isEmpty
-            case .mentionedIn(let mentioned)?: !mentioned.nextPageSelectorID.isEmpty
-            case .trash?, .form?: true
-            default: false
-            }
-        }
-    }
-
-    private var eagerColumnContent: Bool {
-        guard search == nil else { return false }
-        if containsHealthMetrics(blocks) { return true }
-        var hasChoice = false
-        for block in blocks {
-            guard case .section(let section)? = block.kind, section.style == .eyebrow,
-                  !section.rail else { return false }
-            for child in section.blocks {
-                switch child.kind {
-                case .choice?: hasChoice = true
-                case .row?, .prose?: break
-                default: return false
-                }
-            }
-        }
-        return hasChoice
-    }
-
-    private func containsHealthMetrics(_ blocks: [Centraid_Core_V1_RoomBlock]) -> Bool {
-        blocks.contains { block in
-            switch block.kind {
-            case .healthMetrics?: true
-            case .section(let section)?: containsHealthMetrics(section.blocks)
-            default: false
-            }
-        }
-    }
-
     private var railSections: [(letter: String, anchor: String)] {
         blocks.compactMap { block in
             guard case .section(let section)? = block.kind, section.rail else { return nil }
@@ -1157,16 +1094,11 @@ struct RoomReadyContent: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: geometry.size.height, alignment: .top)
+                .keepsPlace()
             }
             .scrollDismissesKeyboard(.interactively)
             .clearBottomScrollEdge()
         }
-    }
-
-    private func applyRestore(using proxy: ScrollViewProxy) {
-        guard let anchor = restore?.anchorSelectorID, !anchor.isEmpty, anchor != restoredAnchor else { return }
-        restoredAnchor = anchor
-        proxy.scrollTo(anchor, anchor: .top)
     }
 
     private func blockAnchor(_ block: Centraid_Core_V1_RoomBlock) -> String {
@@ -1292,10 +1224,9 @@ struct RoomTrailingKeys: ToolbarContent {
     let onTap: (String) -> Void
     var accessibilityHidden = false
     var roomScheme: ColorScheme = .light
-    @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
-        if keys.count > 2, !overMedia {
+        if keys.count > 2 {
             // Three separate items beside a large title do not fit, and the bar folds them into its own "…".
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 10) {
@@ -1318,15 +1249,8 @@ struct RoomTrailingKeys: ToolbarContent {
     @ToolbarContentBuilder
     private func slot(_ index: Int) -> some ToolbarContent {
         if keys.indices.contains(index) {
-            if overMedia, #available(iOS 26, *) {
-                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
-                    .sharedBackgroundVisibility(.hidden)
-            } else if overMedia {
-                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
-            } else {
-                ToolbarItem(placement: .primaryAction) { face(keys[index]) }
-                    .withoutSharedGlass()
-            }
+            ToolbarItem(placement: .primaryAction) { face(keys[index]) }
+                .withoutSharedGlass()
         }
     }
 
@@ -1337,11 +1261,8 @@ struct RoomTrailingKeys: ToolbarContent {
             case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
             }
         }
+        .environment(\.colorScheme, roomScheme)
         .accessibilityHidden(accessibilityHidden)
-    }
-
-    private func mediaKey(_ key: RoomTrailingKey) -> some View {
-        face(key).environment(\.colorScheme, roomScheme)
     }
 
     @ToolbarContentBuilder
@@ -1513,7 +1434,7 @@ struct RoomSearchResultsHeader: View {
     let onTap: (String) -> Void
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(search.recent, id: \.selectorID) { row in
                 RoomRowBlock(row: row, onTap: onTap)
             }
@@ -2101,35 +2022,52 @@ private struct RoomActionBarView: View {
     }
 }
 
-struct PhotoHeaderScrim: View {
-    let subtitle: String
+/// What stands under the Photos title: the count or the date, and the filter in use. It is part of
+/// the page until photographs scroll under it, and only then does it lay a dark ground over them.
+struct PhotoLibraryHeader: View {
+    let header: Centraid_Core_V1_RoomHeader
+    let overPhotos: Bool
+    let onTap: (String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            GeometryReader { geometry in
-                let headerHeight = max(0, geometry.frame(in: .global).minY)
-                VStack(spacing: 0) {
-                    Surface.tile.opacity(0.7)
-                        .frame(height: headerHeight + geometry.size.height)
-                    LinearGradient(
-                        colors: [Surface.tile.opacity(0.7), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 80)
-                }
-                .offset(y: -headerHeight)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            Text(subtitle)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(header.subtitle)
                 .kitType(.meta)
-                .foregroundStyle(Color.white)
+                .foregroundStyle(overPhotos ? Color.white : Surface.meta)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .accessibilityIdentifier("photo-subtitle")
+            if header.filter.hasChip {
+                RoomFilterChipBar(chip: header.filter.chip, onTap: onTap)
+            }
+        }
+        .background(alignment: .top) {
+            scrim
+                .opacity(overPhotos ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: overPhotos)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var scrim: some View {
+        GeometryReader { geometry in
+            let barHeight = max(0, geometry.frame(in: .global).minY)
+            VStack(spacing: 0) {
+                Surface.tile.opacity(0.7)
+                    .frame(height: barHeight + geometry.size.height)
+                LinearGradient(
+                    colors: [Surface.tile.opacity(0.7), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 80)
+            }
+            .offset(y: -barHeight)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

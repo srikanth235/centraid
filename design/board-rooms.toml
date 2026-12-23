@@ -1591,6 +1591,9 @@ reach = "manual: needs an item id or a staged state"
 [PhotosScrolling]
 reach = "manual: needs an item id or a staged state"
 
+[PhotosFew]
+reach = "manual: needs an item id or a staged state"
+
 [PhotoViewerChromeHidden]
 reach = "manual: needs an item id or a staged state"
 

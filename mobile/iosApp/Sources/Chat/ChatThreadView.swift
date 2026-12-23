@@ -127,12 +127,12 @@ struct RoomChatThreadBlock: View {
     private var threadBody: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 16) {
                     if thread.hasEarlier {
                         ChatReplyChips(choices: [thread.earlier], onTap: onTap)
                     }
                     ForEach(thread.messages[..<tailStart], id: \.key) { message in
-                        ChatMessageView(message: message, env: environment).id(message.key)
+                        ChatMessageView(message: message, env: environment).equatable().id(message.key)
                     }
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(thread.messages[tailStart...], id: \.key) { message in
@@ -450,13 +450,6 @@ private struct ChatSelectTextSheet: View {
 enum ChatShare {
     @MainActor
     static func present(_ text: String) {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-        while let next = controller?.presentedViewController { controller = next }
-        guard let controller else { return }
-        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = controller.view
-        controller.present(sheet, animated: true)
+        FrontPage.present(UIActivityViewController(activityItems: [text], applicationActivities: nil))
     }
 }

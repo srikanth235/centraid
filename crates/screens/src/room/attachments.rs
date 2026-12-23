@@ -1,11 +1,12 @@
 //! Attach a shell-picked, core-staged file to the item whose detail page opened the picker.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::entity::AttachmentRow;
+use centraid_domain::apps::entity::{self, AttachmentRow};
+use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
-use super::screen::{Event, Input, Outcome};
+use super::screen::{Build, Event, Input, Outcome};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, fill, shared};
 
@@ -18,9 +19,11 @@ pub fn edited_tag(home: &str) -> String {
     format!("{PREFIX}edited:{home}")
 }
 
+/// Asks the phone for a file. `kind` is what comes back in the tag; its last word picks the picker, so a
+/// note's own `note-photo` opens the photos like `photo` does.
 pub fn ask(kind: &str, home: &str) -> Outcome {
     let suffix = format!("{kind}:{home}");
-    match kind {
+    match kind.rsplit('-').next().unwrap_or(kind) {
         "scan" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument {}),
@@ -34,7 +37,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
             }),
         ),
         _ => Outcome::effect(
-            &format!("{PREFIX}{kind}:{home}"),
+            &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: Vec::new(),
                 multiple: false,
@@ -87,7 +90,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
                 );
                 return Some(match e.door.act(&act) {
                     Ok(done) => Outcome::done(&done.sentence, done.undo),
-                    Err(_) => Outcome::refuse(&shared::attachment_unavailable(EN)),
+                    Err(refused) => Outcome::refuse(&refused.0),
                 });
             }
             let is_image = media_type.starts_with("image/");
@@ -107,7 +110,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             if !home.is_empty() && kind == "edited" {
                 input["edited_from"] = json!(home);
             } else if !home.is_empty() {
-                input["home"] = json!(home);
+                input[place_in(e, home, command)] = json!(home);
                 input["title"] = json!(title);
             } else {
                 input["title"] = json!(title);
@@ -118,10 +121,28 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             let act = Act::new(command, input);
             Some(match e.door.act(&act) {
                 Ok(done) => Outcome::done(&done.sentence, done.undo),
-                Err(_) => Outcome::refuse(&shared::attachment_unavailable(EN)),
+                Err(refused) => Outcome::refuse(&refused.0),
             })
         }
         _ => Some(Outcome::refuse(&shared::attachment_unavailable(EN))),
+    }
+}
+
+fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
+    let file = command.trim_end_matches(".add");
+    let homes = centraid_domain::KINDS
+        .iter()
+        .find(|decl| decl.id == file)
+        .map_or(&[][..], |decl| decl.home.sits_in);
+    let kind = e.door.reader().ok().and_then(|reader| {
+        let answer = reader
+            .run(&entity::META_BY_ID, &Args::new().text("id", item))
+            .ok()?;
+        answer.rows.into_iter().next().map(|meta| meta.kind)
+    });
+    match kind {
+        Some(kind) if !homes.contains(&kind.as_str()) => "attach_to",
+        _ => "home",
     }
 }
 
@@ -162,7 +183,12 @@ pub fn item(sel: &mut Sel, att: &AttachmentRow, handler: Handler, hue: &str) -> 
 }
 
 #[must_use]
-pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
+pub fn add_menu(b: &mut Build<'_>) -> wire::RoomMenu {
+    let camera = b.door.has_camera();
+    add_choices(&mut b.sel, camera)
+}
+
+fn add_choices(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
     let item = |sel: &mut Sel, kind: &str, label: String, icon: &str| wire::RoomMenuItem {
         icon: icon.to_owned(),
         ..blocks::menu_item(
@@ -172,14 +198,12 @@ pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
             Handler::Tag(format!("attach:{kind}")),
         )
     };
-    let photo = item(sel, "photo", shared::footer_add_photo(EN), "Image");
-    let camera = item(sel, "scan", shared::footer_camera(EN), "Camera");
-    let file = item(sel, "file", shared::footer_add_file(EN), "Paperclip");
-    blocks::menu(
-        "attach/add",
-        vec![blocks::menu_section("", vec![photo, camera, file])],
-        sel,
-    )
+    let mut picks = vec![item(sel, "photo", shared::footer_add_photo(EN), "Image")];
+    if camera {
+        picks.push(item(sel, "scan", shared::footer_camera(EN), "Camera"));
+    }
+    picks.push(item(sel, "file", shared::footer_add_file(EN), "Paperclip"));
+    blocks::menu("attach/add", vec![blocks::menu_section("", picks)], sel)
 }
 
 /// A detail page's attachment tags: the + menu's three picks and the picker's answer.
@@ -212,7 +236,7 @@ mod tests {
     use centraid_domain::apps::entity::AttachmentRow;
 
     use super::super::selector::{Handler, Sel};
-    use super::{add_menu, content_route, display_name, item, valid_hash};
+    use super::{add_choices, ask, content_route, display_name, item, valid_hash};
 
     fn attached(kind: &str, media_type: &str, size: Option<i64>) -> AttachmentRow {
         AttachmentRow {
@@ -253,21 +277,43 @@ mod tests {
 
     #[test]
     fn the_add_menu_is_photos_camera_files_with_their_icons() {
-        let menu = add_menu(&mut Sel::new());
-        assert_eq!(menu.sections.len(), 1);
-        let picks: Vec<(&str, &str)> = menu.sections[0]
-            .items
-            .iter()
-            .map(|item| (item.label.as_str(), item.icon.as_str()))
-            .collect();
+        let picks = |camera| {
+            let menu = add_choices(&mut Sel::new(), camera);
+            assert_eq!(menu.sections.len(), 1);
+            menu.sections[0]
+                .items
+                .iter()
+                .map(|item| (item.label.clone(), item.icon.clone()))
+                .collect::<Vec<_>>()
+        };
+        let pick = |label: &str, icon: &str| (label.to_owned(), icon.to_owned());
         assert_eq!(
-            picks,
+            picks(true),
             [
-                ("Photos", "Image"),
-                ("Camera", "Camera"),
-                ("Files", "Paperclip")
+                pick("Photos", "Image"),
+                pick("Camera", "Camera"),
+                pick("Files", "Paperclip")
             ]
         );
+        assert_eq!(
+            picks(false),
+            [pick("Photos", "Image"), pick("Files", "Paperclip")]
+        );
+    }
+
+    #[test]
+    fn each_pick_opens_its_own_picker_from_a_note_too() {
+        use wire::shell_effect::Kind;
+        for prefix in ["", "note-"] {
+            let asked = |kind: &str| {
+                let (tag, effect) = ask(&format!("{prefix}{kind}"), "n1").effect.expect("asks");
+                assert_eq!(tag, format!("attachment:pick:{prefix}{kind}:n1"));
+                effect
+            };
+            assert!(matches!(asked("photo"), Kind::PickPhoto(_)));
+            assert!(matches!(asked("scan"), Kind::ScanDocument(_)));
+            assert!(matches!(asked("file"), Kind::PickFile(_)));
+        }
     }
 
     #[test]

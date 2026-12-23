@@ -5707,13 +5707,13 @@ mod tests {
         );
     }
 
-    struct Foreground(Handle);
+    struct Foreground(Option<Handle>);
     impl crate::vaults::Vaults for Foreground {
         fn foreground_id(&self) -> Option<String> {
             Some("new".to_owned())
         }
         fn foreground_core(&self) -> Option<Handle> {
-            Some(self.0.clone())
+            self.0.clone()
         }
         fn held(&self) -> Vec<crate::vaults::HeldVault> {
             Vec::new()
@@ -5722,7 +5722,7 @@ mod tests {
             None
         }
         fn awake(&self) -> Vec<Handle> {
-            vec![self.0.clone()]
+            self.0.iter().cloned().collect()
         }
         fn holdings(&self) -> wire::Holdings {
             wire::Holdings::default()
@@ -5732,6 +5732,38 @@ mod tests {
         }
         fn freeze(&self, _: &str, _: &str, _: u64) {}
         fn close_all(&self) {}
+    }
+
+    #[test]
+    fn a_setting_kept_beside_the_vault_is_not_called_unset_before_a_vault_is_open() {
+        let read = |scratch: &Scratch| {
+            scratch.handle.call(&wire::Request {
+                kind: Some(wire::request::Kind::Device(wire::DeviceRequest {
+                    kind: Some(wire::device_request::Kind::Get(wire::DeviceGet {
+                        key: "settings.appearance".to_owned(),
+                    })),
+                })),
+            })
+        };
+        let opening = Scratch::founded();
+        opening.handle.attach_vaults(Arc::new(Foreground(None)));
+        assert!(matches!(read(&opening), Err(CoreError::Unavailable { .. })));
+
+        let vault = Scratch::founded();
+        crate::rooms::RoomCtx::device_core_write(
+            &*vault.handle,
+            "settings.appearance",
+            Some(r#"{"v":1,"value":"dark"}"#),
+        )
+        .expect("a kept choice");
+        let open = Scratch::founded();
+        open.handle
+            .attach_vaults(Arc::new(Foreground(Some(vault.handle.clone()))));
+        let Some(wire::response::Kind::Device(answer)) = read(&open).expect("an answer").kind
+        else {
+            panic!("not a device answer");
+        };
+        assert!(answer.found && answer.value.contains("dark"));
     }
 
     #[test]
@@ -5753,7 +5785,7 @@ mod tests {
             .use_host(Arc::new(ModelHost::new(Box::new(StubLoader))));
         let shelf = Scratch::founded();
         let front = &shelf.handle;
-        front.attach_vaults(Arc::new(Foreground(child.handle.clone())));
+        front.attach_vaults(Arc::new(Foreground(Some(child.handle.clone()))));
         let load = |path: &str| {
             front.call(&wire::Request {
                 kind: Some(wire::request::Kind::Assist(wire::AssistRequest {
@@ -5807,7 +5839,7 @@ mod tests {
         let next = Scratch::founded();
         shelf
             .handle
-            .attach_vaults(Arc::new(Foreground(next.handle.clone())));
+            .attach_vaults(Arc::new(Foreground(Some(next.handle.clone()))));
         shelf
             .handle
             .lock_forwarded()
@@ -5897,7 +5929,7 @@ mod tests {
             .insert(42, original.handle.clone());
         shelf
             .handle
-            .attach_vaults(Arc::new(Foreground(current.handle.clone())));
+            .attach_vaults(Arc::new(Foreground(Some(current.handle.clone()))));
         shelf
             .handle
             .cancel(42)

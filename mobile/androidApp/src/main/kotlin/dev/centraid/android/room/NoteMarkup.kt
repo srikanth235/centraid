@@ -1,6 +1,8 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
 
 /** A run of the source drawn as something else: `[from, until)` shows as [shown]. */
 private class Swap(val from: Int, val until: Int, val shown: String)
@@ -70,4 +72,24 @@ internal class NoteMarkup(val raw: String, private val caret: IntRange = -1..-1)
         }
         return (offset - delta).coerceIn(0, raw.length)
     }
+}
+
+/** The place in [source] of the [within]th drawn character of its [line]th line, whose first drawn words are [words]. */
+internal fun noteOffsetAt(source: String, line: Int, words: String, within: Int): Int {
+    var start = 0
+    repeat(line) {
+        val end = source.indexOf('\n', start)
+        if (end < 0) return source.length
+        start = end + 1
+    }
+    val markup = NoteMarkup(source.substring(start).substringBefore('\n'))
+    val lead = markup.shown.indexOf(words).coerceAtLeast(0)
+    return start + maxOf(markup.raw.indexOf(words), markup.transformedToOriginal(lead + within))
+}
+
+/** A title is one paragraph, so a pasted line break is a space. */
+internal fun noteTitle(typed: TextFieldValue): TextFieldValue {
+    if (typed.text.none { it == '\n' || it == '\r' }) return typed
+    fun oneParagraph(text: String) = text.replace(Regex("[\r\n]+"), " ")
+    return TextFieldValue(oneParagraph(typed.text), TextRange(oneParagraph(typed.text.take(typed.selection.max)).length))
 }

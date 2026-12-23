@@ -24,7 +24,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -35,6 +40,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.toSize
 import centraid.core.v1.RoomRichLine
 import centraid.core.v1.RoomRichLineKind
 import centraid.core.v1.RoomRichSpanKind
@@ -55,10 +62,45 @@ import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.design.CentraidCatalog
 
+internal class ProseTap(val offset: Int, val lead: Int, val top: Float)
+
+/** The drawn lines and the text the member edits are two views of the same text; this carries a place from one to the other. */
+internal class ProsePlaces {
+    private val layouts = HashMap<Int, TextLayoutResult>()
+    private val places = HashMap<Int, LayoutCoordinates>()
+    var page: LayoutCoordinates? = null
+    var prose: LayoutCoordinates? = null
+    var tap: ProseTap? = null
+
+    fun laidOut(line: Int, layout: TextLayoutResult) { layouts[line] = layout }
+
+    fun placed(line: Int, at: LayoutCoordinates) { places[line] = at }
+
+    fun point(part: LayoutCoordinates?, at: Offset): Offset? = part?.takeIf { it.isAttached }?.localToRoot(at)
+
+    fun isBelow(point: Offset): Boolean = prose?.takeIf { it.isAttached }?.let { point.y > it.positionInRoot().y + it.size.height } == true
+
+    fun hit(point: Offset, lines: List<RoomRichLine>, source: String): ProseTap? {
+        val drawn = lines.indices.mapNotNull { line ->
+            places[line]?.takeIf { it.isAttached }?.let { line to Rect(it.positionInRoot(), it.size.toSize()) }
+        }
+        if (drawn.isEmpty() || point.y > drawn.maxOf { it.second.bottom }) return null
+        val (line, bounds) = drawn.minBy { (_, bounds) -> maxOf(bounds.top - point.y, point.y - bounds.bottom, 0f) }
+        val within = layouts[line]?.getOffsetForPosition(point - bounds.topLeft) ?: 0
+        val words = lines[line].spans.firstOrNull()?.text.orEmpty()
+        return ProseTap(noteOffsetAt(source, line, words, within), noteOffsetAt(source, line, words, 0), bounds.top)
+    }
+}
+
 @Composable
-internal fun RoomRichText(lines: List<RoomRichLine>, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun RoomRichText(
+    lines: List<RoomRichLine>,
+    onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    places: ProsePlaces? = null,
+) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        lines.forEach { line ->
+        lines.forEachIndexed { index, line ->
             if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_BLANK) {
                 Spacer(Modifier.height(6.dp))
             } else {
@@ -90,7 +132,11 @@ internal fun RoomRichText(lines: List<RoomRichLine>, onTap: (String) -> Unit, mo
                         RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, style = kitTextStyle(KitType.Row), color = Surface.meta)
                         else -> Unit
                     }
-                    RichWords(line, onTap, Modifier.weight(1f))
+                    RichWords(
+                        line, onTap,
+                        Modifier.weight(1f).then(if (places != null) Modifier.onGloballyPositioned { places.placed(index, it) } else Modifier),
+                        onLayout = { places?.laidOut(index, it) },
+                    )
                 }
             }
         }
@@ -105,7 +151,7 @@ private val CHIP_KINDS = setOf(
 )
 
 @Composable
-private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Modifier) {
+private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Modifier, onLayout: (TextLayoutResult) -> Unit) {
     val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
     val style = kitTextStyle(if (heading && line.level <= 2) KitType.Section else KitType.Row)
     val density = LocalDensity.current
@@ -162,7 +208,7 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                 }
             }
         }
-        Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, modifier = Modifier.fillMaxWidth()
+        Text(text.toAnnotatedString(), inlineContent = inline, style = style, color = Surface.ink, onTextLayout = onLayout, modifier = Modifier.fillMaxWidth()
             .then(if (heading) Modifier.semantics { heading() } else Modifier)
             .then(if (line.kind != RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK && line.a11y_label.isNotEmpty()) Modifier.semantics { contentDescription = line.a11y_label } else Modifier))
     }

@@ -8,6 +8,7 @@ import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomLifecycle
 import centraid.core.v1.RoomResponse
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomSecret
@@ -80,6 +81,38 @@ class RoomClientSecureCacheTest {
         val reopened = client.tabs.value.getValue("locker")
         assertNotNull(reopened.room?.ready)
         assertEquals("", secretValue(reopened.room))
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun aLockerLeftOpenLocksWhenItsTimeIsUpAndTheSheetOverItCloses() = runTest {
+        val asks = mutableListOf<RoomLifecycle.Phase>()
+        val client = RoomClient({ envelope ->
+            val room = envelope.request?.room
+            val phase = room?.lifecycle?.phase?.also { asks += it }
+            val shown = when {
+                room?.open_?.key == "item" -> secureShown(1, 1, "revealed", transition = RoomTransition.ROOM_TRANSITION_REPLACE)
+                room?.open_?.key == "form" -> secureShown(2, 2, "typed", transition = RoomTransition.ROOM_TRANSITION_PUSH)
+                    .let { it.copy(room = it.room!!.copy(kind = RoomKind.ROOM_KIND_SHEET)) }
+                phase == RoomLifecycle.Phase.PHASE_IDLE -> secureShown(3, 3, "", masked = true)
+                else -> null
+            }
+            val left = if (phase == RoomLifecycle.Phase.PHASE_IDLE) 0L else 90_000L
+            CoreOutcome.Answered(
+                Envelope(response = Response(room = RoomResponse(secure_epoch = 1, shown = listOfNotNull(shown), locks_in_ms = left))),
+            )
+        }, this)
+
+        client.open("item", tab = "locker")
+        client.open("form", tab = "locker")
+        runCurrent()
+        assertEquals("typed", secretValue(client.tabs.value["locker"]?.room))
+        assertTrue(asks.isEmpty())
+
+        advanceUntilIdle()
+        assertEquals(listOf(RoomLifecycle.Phase.PHASE_IDLE), asks)
+        assertEquals("the wall takes the place of the page and its sheet", 3L, client.tabs.value["locker"]?.instance)
+        assertTrue(client.underSheets.value.isEmpty())
     }
 
     @Test

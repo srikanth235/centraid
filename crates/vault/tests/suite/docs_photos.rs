@@ -588,6 +588,42 @@ fn a_picked_photograph_is_an_arrival_and_the_form_follows_the_bytes() {
 }
 
 #[test]
+fn a_file_added_to_a_photo_or_a_document_stays_in_its_own_app_and_is_attached_there() {
+    let w = world("dp_attach_to");
+    let walk = id_of(&photo(&w, "walk", json!({})));
+    let ticket = id_of(&w.ok(
+        "document.add",
+        json!({ "title": "Ticket", "blob": bytes(&w, "ticket"), "media_type": "application/pdf",
+                 "attach_to": walk }),
+    ));
+    let attached = |from: &str| {
+        w.strings(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'attached'",
+            &[from],
+        )
+    };
+    assert_eq!(attached(&walk), std::slice::from_ref(&ticket));
+    assert_eq!(home(&w, &ticket), None);
+
+    let again = photo(&w, "walk", json!({ "attach_to": ticket }));
+    assert_eq!(id_of(&again), walk);
+    assert_eq!(again["changed_ids"], json!([]));
+    assert_eq!(attached(&ticket), std::slice::from_ref(&walk));
+
+    w.ok("entity.trash", json!({ "ids": [walk] }));
+    let other = document(&w, "Map", "map", None);
+    let sentence = w.refused(
+        "photo.add",
+        json!({ "blob": bytes(&w, "walk"), "media_type": "image/jpeg", "attach_to": other }),
+    );
+    assert_eq!(
+        sentence,
+        "This photo is in the trash. Restore it, then add it here."
+    );
+    assert!(attached(&other).is_empty());
+}
+
+#[test]
 fn an_edit_keeps_the_originals_date_place_coordinates_and_caption() {
     let w = world("dp_photo_edit");
     let cabin = place(&w, "The cabin", json!({ "lat": 61.0, "lon": 7.0 }));

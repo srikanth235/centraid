@@ -114,6 +114,7 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
         Settings,
         Opaque,
     ),
+    key("centraid.appearance", "D8", Shell, Settings, Opaque),
     key("centraid.store-asked", "D8", Shell, Settings, Opaque),
     key("centraid.clipboard", "D10", Shell, Settings, Opaque),
     key("sqlcipher-recovery-v1", "D8", Shell, Keychain, Opaque),

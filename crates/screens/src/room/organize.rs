@@ -256,7 +256,7 @@ fn typed_label(value: Option<&str>) -> String {
         .join(" ")
 }
 
-/// The inline tag field's own events: open, close, Return, a picked suggestion.
+/// The inline tag field's own events: open, Return, a picked suggestion, and close, which keeps the typed word.
 pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
     let rest = tag.strip_prefix("tag-field:")?;
     let label = match rest {
@@ -267,7 +267,7 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
         }
         "close" => {
             e.ui.fields.reset(TAG_OPEN, "0");
-            return Some(Outcome::default());
+            typed_label(e.ui.fields.value(TAG_FIELD))
         }
         "return" => typed_label(e.ui.fields.value(TAG_FIELD)),
         other => {
@@ -290,9 +290,15 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
             if let Some(field) = e.ui.fields.get_mut(TAG_FIELD) {
                 field.set("");
             }
+            if done.output.is_some_and(|output| output["added"] == false) {
+                return Some(Outcome::default());
+            }
             Outcome::done(&done.sentence, done.undo)
         }
-        Err(refused) => Outcome::refuse(&refused.0),
+        Err(refused) => {
+            e.ui.fields.reset(TAG_OPEN, "1");
+            Outcome::refuse(&refused.0)
+        }
     })
 }
 
@@ -302,7 +308,7 @@ pub fn registry() -> Registry {
             let route = key.strip_prefix("organize/")?;
             Some(Box::new(TagSheet {
                 ids: parse_ids(route)?,
-                touched: None,
+                touched: false,
                 what: String::new(),
             }))
         }))
@@ -324,7 +330,7 @@ struct MoveTo {
 
 struct TagSheet {
     ids: Vec<String>,
-    touched: Option<bool>,
+    touched: bool,
     what: String,
 }
 
@@ -395,26 +401,22 @@ impl RoomScreen for TagSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "tag-sheet:done" {
-            let mut out = Outcome {
-                nav: super::screen::Nav::Pop,
-                ..Outcome::default()
-            };
-            if self.touched.is_some() {
-                let said = crate::strings::fill(&shared::tagged_what(EN), &[("what", &self.what)]);
-                out.status = Outcome::done(&said, true).status;
-            }
-            return out;
-        }
-        let Some(outcome) = tag_on(e, &self.ids, tag) else {
+        let done = tag == "tag-sheet:done";
+        let tag = if done { "tag-field:return" } else { tag };
+        let Some(mut outcome) = tag_on(e, &self.ids, tag) else {
             return Outcome::default();
         };
-        if outcome
-            .status
-            .as_ref()
-            .is_some_and(|status| !status.refused)
-        {
-            self.touched = Some(true);
+        match &outcome.status {
+            Some(status) if status.refused => return outcome,
+            Some(_) => self.touched = true,
+            None => {}
+        }
+        if done {
+            outcome.nav = super::screen::Nav::Pop;
+            if self.touched {
+                let said = crate::strings::fill(&shared::tagged_what(EN), &[("what", &self.what)]);
+                outcome.status = Outcome::done(&said, true).status;
+            }
         }
         outcome
     }

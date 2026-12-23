@@ -1606,18 +1606,7 @@ impl RoomScreen for PeopleList {
             return outcome;
         }
         if let Some(id) = tag.strip_prefix("share:") {
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(person) = detail else {
-                return Outcome::refuse(&words::not_found(EN));
-            };
-            return super::export::share(&person.title, "person", None, &words::shared(EN));
+            return super::export::share_contact(e, id, &words::shared(EN));
         }
         if tag == "bulk:star" || tag == "bulk:trash" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
@@ -2328,7 +2317,7 @@ impl RoomScreen for PersonDetail {
                 row
             })
             .collect();
-        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        let attach_menu = super::attachments::add_menu(b);
         blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
@@ -2532,18 +2521,7 @@ impl RoomScreen for PersonDetail {
             };
         }
         if tag == "share" {
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(person) = detail else {
-                return Outcome::refuse(&words::not_found(EN));
-            };
-            return super::export::share(&person.title, "person", None, &words::shared(EN));
+            return super::export::share_contact(e, &self.id, &words::shared(EN));
         }
         if let Some(point_id) = tag.strip_prefix("copy:cp:") {
             let reader = match e.door.reader() {

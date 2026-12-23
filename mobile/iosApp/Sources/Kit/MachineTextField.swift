@@ -15,7 +15,7 @@ struct MachineTextEditor: View {
     @Environment(\.wordsReveal) private var reveal
 
     var body: some View {
-        TextEditor(text: $typed)
+        TextEditor(text: $typed.onTyping { if echoes.edited(next: $0) { onEdit($0) } })
             .focused($focused)
             .onChange(of: focused) { _, now in if now { reveal() } }
             .scrollContentBackground(.hidden)
@@ -32,9 +32,6 @@ struct MachineTextEditor: View {
             .onAppear {
                 echoes = TypedText(initial: value)
                 typed = value
-            }
-            .onChange(of: typed) { _, text in
-                if echoes.edited(next: text) { onEdit(text) }
             }
             .onChange(of: value) { _, text in
                 let open = text.isEmpty || !focused
@@ -59,16 +56,13 @@ struct MachineTextField: View {
     @Environment(\.wordsReveal) private var reveal
 
     var body: some View {
-        TextField("", text: $typed, prompt: Text(placeholder).foregroundStyle(Surface.meta))
+        TextField("", text: $typed.onTyping { if echoes.edited(next: $0) { onEdit($0) } }, prompt: Text(placeholder).foregroundStyle(Surface.meta))
             .focused($focused)
             .onChange(of: focused) { _, now in if now { reveal() } }
             .onAppear {
                 echoes = TypedText(initial: value)
                 typed = value
                 if autofocus { focused = true }
-            }
-            .onChange(of: typed) { _, text in
-                if echoes.edited(next: text) { onEdit(text) }
             }
             .onChange(of: value) { _, text in
                 if reformats {

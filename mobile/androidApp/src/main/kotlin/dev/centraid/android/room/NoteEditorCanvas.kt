@@ -35,11 +35,15 @@ import androidx.compose.ui.text.style.TextIndent
 import centraid.core.v1.RoomRichLine
 import centraid.core.v1.RoomRichSpanKind
 import dev.centraid.android.theme.centraidColor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
@@ -77,6 +81,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +92,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
@@ -124,45 +130,37 @@ import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalView
 
-internal class NoteEditorState(
-    initialTitle: String,
-    initialBody: String,
-    initialRev: Long = 0L,
-) {
-    var title: String = initialTitle
-        private set
+internal class NoteEditorState(editor: RoomNoteEditor) {
+    private var lastSentSeq = editor.accepted_seq
+    private var rev = editor.rev
+    private var title = editor.title
+    private var body = editor.body
 
-    var body: String = initialBody
-        private set
-
-    var seq: Long = initialRev
-        private set
-
-    private var lastSentSeq: Long = initialRev
-
-    fun onEdit(nextTitle: String, nextBody: TextFieldValue, baseRevisionId: String): RoomNoteEdited? {
+    fun onEdit(nextTitle: String, nextBody: TextFieldValue): RoomNoteEdited? {
         if (nextTitle == title && nextBody.text == body) return null
         title = nextTitle
         body = nextBody.text
-        seq += 1L
-        lastSentSeq = seq
+        lastSentSeq += 1L
         return RoomNoteEdited(
             title = title,
             body = body,
-            seq = seq,
-            base_revision_id = baseRevisionId,
+            seq = lastSentSeq,
+            rev = rev,
             caret = nextBody.selection.min,
         )
     }
 
-    // Adopt Rust's document only when it differs and no local edit above Rust's rev is unsent.
-    fun onRustUpdate(remoteTitle: String, remoteBody: String, rev: Long): Boolean {
-        if (rev < lastSentSeq) return false
-        if (rev > seq) seq = rev
-        if (remoteTitle == title && remoteBody == body) return false
-        title = remoteTitle
-        body = remoteBody
-        lastSentSeq = rev
+    /**
+     * Whether the page now shows the core's words: never an answer to an earlier edit, and never a change
+     * from outside while the member is writing.
+     */
+    fun takes(editor: RoomNoteEditor, writing: Boolean): Boolean {
+        if (editor.accepted_seq < lastSentSeq || (writing && editor.rev != rev)) return false
+        if (editor.rev == rev && editor.title == title && editor.body == body) return false
+        lastSentSeq = editor.accepted_seq
+        rev = editor.rev
+        title = editor.title
+        body = editor.body
         return true
     }
 }
@@ -231,20 +229,24 @@ internal fun NoteEditorCanvas(
 ) {
     val selectorId = editor.selector_id.ifEmpty { "note_editor" }
     val bodyOnly = editor.body_only
-    val remoteTitle = if (bodyOnly) "" else editor.title
-    val controller = remember(selectorId) { NoteEditorState(remoteTitle, editor.body, editor.rev) }
+    val controller = remember(selectorId) { NoteEditorState(editor) }
     var titleValue by remember(selectorId) {
-        mutableStateOf(TextFieldValue(text = remoteTitle, selection = TextRange(remoteTitle.length)))
+        mutableStateOf(TextFieldValue(text = editor.title, selection = TextRange(editor.title.length)))
     }
     var bodyValue by remember(selectorId) {
         mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange(editor.body.length)))
     }
     var bodyEditing by remember(selectorId) { mutableStateOf(editor.focused || bodyOnly || editor.body.isEmpty()) }
     var bodyHadFocus by remember(selectorId) { mutableStateOf(false) }
+    var titleFocused by remember(selectorId) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     var lastTrigger by remember(selectorId) { mutableStateOf<DetectedNoteTrigger?>(null) }
 
 
     val bodyFocus = remember(selectorId) { FocusRequester() }
+    var bodyAsked by remember(selectorId) { mutableStateOf(0) }
+    val places = remember(selectorId) { ProsePlaces() }
+    val scroll = rememberScrollState()
     val caretReveal = remember(selectorId) { BringIntoViewRequester() }
     var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
     val mentionListOpen = !editor.read_only && (editor.suggest?.let { it.candidates.isNotEmpty() || it.unavailable.isNotEmpty() } == true)
@@ -261,16 +263,27 @@ internal fun NoteEditorCanvas(
             bodyEditing = true
         }
     }
-    LaunchedEffect(selectorId, bodyEditing) {
+    LaunchedEffect(selectorId, bodyEditing, bodyAsked) {
         if (bodyEditing && !editor.read_only) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching { bodyFocus.requestFocus() }
         }
     }
 
+    fun write(at: Int) {
+        bodyValue = bodyValue.copy(selection = TextRange(at))
+        bodyEditing = true
+        bodyAsked++
+    }
+
+    fun writeAt(point: Offset?) {
+        val tap = point?.let { places.hit(it, editor.rich, bodyValue.text) }
+        places.tap = tap
+        write(tap?.offset ?: bodyValue.text.length)
+    }
+
     fun emitEdit() {
-        val title = if (bodyOnly) "" else titleValue.text
-        val edit = controller.onEdit(title, bodyValue, editor.base_revision_id) ?: return
+        val edit = controller.onEdit(titleValue.text, bodyValue) ?: return
         onCanvas(RoomCanvasEvent(selector_id = selectorId, note_edit = edit))
     }
 
@@ -291,12 +304,13 @@ internal fun NoteEditorCanvas(
         }
     }
 
-    LaunchedEffect(remoteTitle, editor.body, editor.rev) {
-        if (controller.onRustUpdate(remoteTitle, editor.body, editor.rev)) {
-            if (titleValue.text != remoteTitle) {
+    val writing = titleFocused || bodyHadFocus
+    LaunchedEffect(editor, writing) {
+        if (controller.takes(editor, writing)) {
+            if (titleValue.text != editor.title) {
                 titleValue = TextFieldValue(
-                    text = remoteTitle,
-                    selection = TextRange(titleValue.selection.start.coerceAtMost(remoteTitle.length)),
+                    text = editor.title,
+                    selection = TextRange(titleValue.selection.start.coerceAtMost(editor.title.length)),
                 )
             }
             if (bodyValue.text != editor.body) {
@@ -343,9 +357,22 @@ internal fun NoteEditorCanvas(
             .testTag(selectorId),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FillScroll {
+        FillScroll(
+            state = scroll,
+            page = Modifier
+                .onGloballyPositioned { places.page = it }
+                .pointerInput(selectorId, editor.read_only) {
+                    if (editor.read_only) return@pointerInput
+                    detectTapGestures { point ->
+                        if (places.point(places.page, point)?.let(places::isBelow) == true) write(bodyValue.text.length)
+                    }
+                },
+        ) {
             editor.autosave?.let { autosave ->
-                NoteAutosaveStrip(autosave = autosave, onTap = onTap)
+                NoteAutosaveStrip(autosave = autosave, onTap = {
+                    focusManager.clearFocus()
+                    onTap(it)
+                })
             }
 
             NoteEditorContext(editor.chips)
@@ -379,15 +406,20 @@ internal fun NoteEditorCanvas(
                             BasicTextField(
                                 value = titleValue,
                                 onValueChange = { incoming ->
-                                    titleValue = incoming
+                                    titleValue = noteTitle(incoming)
                                     emitEdit()
                                 },
                                 singleLine = true,
                                 textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
                                 cursorBrush = SolidColor(notesAccent.fill),
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                keyboardActions = KeyboardActions(onNext = { write(0) }),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged { titleFocused = it.isFocused }
                                     .testTag("$selectorId-title")
                                     .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
                             )
@@ -397,8 +429,22 @@ internal fun NoteEditorCanvas(
                     NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
-                        Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
-                            RoomRichText(editor.rich, onTap)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { places.prose = it }
+                                .pointerInput(selectorId, editor.rich) {
+                                    detectTapGestures { point -> writeAt(places.point(places.prose, point)) }
+                                }
+                                .semantics {
+                                    onClick {
+                                        writeAt(null)
+                                        true
+                                    }
+                                }
+                                .testTag("$selectorId-rendered"),
+                        ) {
+                            RoomRichText(editor.rich, onTap, places = places)
                         }
                     } else {
                         val paper = if (bodyOnly) {
@@ -434,6 +480,17 @@ internal fun NoteEditorCanvas(
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onGloballyPositioned { field ->
+                                        places.prose = field
+                                        val tap = places.tap
+                                        val layout = bodyLayout
+                                        if (tap != null && layout != null && layout.layoutInput.text.length == bodyMarkup.shown.length) {
+                                            places.tap = null
+                                            val lead = bodyMarkup.originalToTransformed(tap.lead.coerceAtMost(bodyValue.text.length))
+                                            val top = field.localToRoot(Offset(0f, layout.getLineTop(layout.getLineForOffset(lead)))).y
+                                            scroll.dispatchRawDelta(top - tap.top)
+                                        }
+                                    }
                                     .notePills(
                                         markup = bodyMarkup,
                                         layout = { bodyLayout },

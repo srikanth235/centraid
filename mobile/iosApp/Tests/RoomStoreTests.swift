@@ -177,10 +177,6 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNil(sync.appear(remoteValue: "Friday", acceptedSeq: 1), "an older value must not replace typing in flight")
         XCTAssertEqual(sync.sent, "Friday 1pm")
         XCTAssertEqual(sync.nextSeq(), 3)
-
-        _ = sync.send("Friday 1pm!")
-        XCTAssertFalse(sync.shouldTake(remoteValue: "Friday 1pm!", acceptedSeq: 4, localText: "Friday 1pm!?"), "a keystroke not yet sent outranks the echo")
-        XCTAssertTrue(sync.shouldTake(remoteValue: "", acceptedSeq: 4, localText: "Friday 1pm!"))
     }
 
     func testParseAppearance() {
@@ -206,6 +202,26 @@ final class RoomStoreTests: XCTestCase {
         await core.emitChange(table: "appearance")
         await fulfillment(of: [systemReset], timeout: 2)
         XCTAssertNil(schemes[1])
+        store.stop()
+    }
+
+    func testTheKeptAppearanceIsReadOnceAVaultIsInFrontAndNotTakenAwayBefore() async {
+        let core = RoomEffectTestCore(appearance: #"{"v":1,"value":"dark"}"#)
+        await core.closeVault(true)
+        let store = RoomStore(core: core)
+        let applied = expectation(description: "the kept appearance is applied")
+        var schemes: [ColorScheme?] = []
+        store.onAppearanceChanged = { scheme in
+            schemes.append(scheme)
+            applied.fulfill()
+        }
+        await store.start()
+        XCTAssertTrue(schemes.isEmpty)
+        XCTAssertNil(store.errorSentence)
+        await core.closeVault(false)
+        await core.emitChange(table: "shelf")
+        await fulfillment(of: [applied], timeout: 2)
+        XCTAssertEqual(schemes, [.dark])
         store.stop()
     }
 
@@ -1247,6 +1263,16 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.currentStack.map(\.room.key), ["photos"])
     }
 
+    func testTheNextPhotoTakesThePlaceOfTheOneBeforeIt() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        store.apply(shown(instance: 1, depth: 1, key: "photos", secure: false, transition: .replace, revision: 1))
+        store.apply(shown(instance: 2, depth: 2, key: "photos/photo/a", secure: false, transition: .push, revision: 2))
+        store.apply(shown(instance: 3, depth: 2, key: "photos/photo/b", secure: false, transition: .push, revision: 3))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["photos", "photos/photo/b"])
+        store.apply(shown(instance: 2, depth: 2, key: "photos/photo/a", secure: false, transition: .reload, revision: 4))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["photos", "photos/photo/b"])
+    }
+
     func testALateReloadOfACoveredRoomKeepsTheRoomAboveIt() {
         let store = RoomStore(core: RoomEffectTestCore())
         func room(_ instance: UInt64, _ key: String, depth: UInt32, _ transition: Centraid_Core_V1_RoomTransition, revision: UInt64) -> Centraid_Core_V1_RoomShown {
@@ -1300,6 +1326,35 @@ final class RoomStoreTests: XCTestCase {
         store.apply(wall)
         XCTAssertEqual(store.currentStack.last?.room.key, "locker")
         XCTAssertTrue(store.currentStack.last?.room.secure == true)
+    }
+
+    func testALockerLeftOpenLocksWhenItsTimeIsUpAndTheSheetOverItCloses() async {
+        let locker = shown(instance: 1, depth: 1, key: "locker", secure: true, transition: .replace, revision: 1)
+        let item = shown(instance: 2, depth: 2, key: "locker/item/a", secure: true, transition: .push, revision: 2)
+        var form = shown(instance: 3, depth: 3, key: "locker/item/a/edit", secure: true, transition: .push, revision: 3)
+        form.room.kind = .sheet
+        let wall = shown(instance: 1, depth: 1, key: "locker", secure: true, transition: .reload, revision: 4)
+        let core = RoomEffectTestCore { request in
+            guard case .lifecycle(let lifecycle)? = request.kind, lifecycle.phase == .idle else {
+                return .with { $0.locksInMs = 90_000 }
+            }
+            return .with { $0.shown = [wall] }
+        }
+        let store = RoomStore(core: core)
+        for room in [locker, item, form] { store.apply(room) }
+        XCTAssertEqual(store.sheet?.room.key, "locker/item/a/edit")
+
+        let waited = expectation(description: "waits for the time the core gave")
+        store.waitForLock = { wait in
+            if wait == .milliseconds(90_000) { waited.fulfill() }
+        }
+        _ = await store.reportDeviceFacts(.init())
+        await store.lockTimer?.value
+
+        await fulfillment(of: [waited], timeout: 0)
+        XCTAssertNil(store.sheet)
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["locker"])
+        XCTAssertNil(store.lockTimer)
     }
 
     func testBackgroundDismissesPresentationsBeforeCoreLifecycleReturns() {
@@ -1890,7 +1945,9 @@ private actor RoomEffectTestCore: ScreenCore {
     private let followSentence: String?
     private let failShareIn: Bool
     private let failStageRequestAt: Int?
+    private let roomAnswer: @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse
     private var appearance: String?
+    private var vaultClosed = false
     private var stageCount = 0
     private var stageVerbs: [String] = []
     private var followTriggers = 0
@@ -1901,7 +1958,14 @@ private actor RoomEffectTestCore: ScreenCore {
     private var shareInGate: CheckedContinuation<Void, Never>?
     private var shareInStartWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(followSentence: String? = nil, appearance: String? = nil, failShareIn: Bool = false, failStageRequestAt: Int? = nil) {
+    init(
+        followSentence: String? = nil,
+        appearance: String? = nil,
+        failShareIn: Bool = false,
+        failStageRequestAt: Int? = nil,
+        roomAnswer: @escaping @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse = { _ in .init() }
+    ) {
+        self.roomAnswer = roomAnswer
         self.followSentence = followSentence
         self.appearance = appearance
         self.failShareIn = failShareIn
@@ -1960,6 +2024,7 @@ private actor RoomEffectTestCore: ScreenCore {
             followTriggers += 1
         }
         if case .device(let device)? = request.kind, case .get(let get)? = device.kind, get.key == "settings.appearance" {
+            if vaultClosed { throw RoomTestBridgeFailure.failed }
             var answer = Centraid_Core_V1_DeviceResponse()
             answer.found = appearance != nil
             answer.value = appearance ?? ""
@@ -1982,10 +2047,13 @@ private actor RoomEffectTestCore: ScreenCore {
             response.kind = .follow(follow)
             return response
         }
-        return .with { $0.kind = .room(.init()) }
+        guard case .room(let room)? = request.kind else { return .with { $0.kind = .room(.init()) } }
+        return .with { $0.kind = .room(roomAnswer(room)) }
     }
 
     func setAppearance(_ value: String?) { appearance = value }
+
+    func closeVault(_ closed: Bool) { vaultClosed = closed }
 
     func stageRequestCount() -> Int { stageCount }
 

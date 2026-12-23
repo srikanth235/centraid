@@ -762,6 +762,13 @@ enum PhoneLibrary {
         }
     }
 
+    /// Asks the person, then deletes. The library runs its change block on a queue of its own.
+    static func delete(_ identifiers: [String]) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil))
+        }
+    }
+
     // MARK: Refs and resources
 
     private static func asset(for ref: String) -> PHAsset? {

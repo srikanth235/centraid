@@ -1410,6 +1410,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
+            opt("attach_to", Ty::NullableText),
             req("blob", Ty::Text),
             opt("expires_on", Ty::NullableText),
             opt("file_created_at", Ty::NullableText),
@@ -1500,6 +1501,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
+            opt("attach_to", Ty::NullableText),
             req("blob", Ty::Text),
             opt("burst", Ty::NullableText),
             opt("companion_blob", Ty::NullableText),
@@ -1938,6 +1940,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("list_id", Ty::NullableText),
             opt("person_id", Ty::NullableText),
+            opt("to_share", Ty::Bool),
         ],
     )
     .irreversible()
@@ -1950,6 +1953,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("list_id", Ty::NullableText),
             opt("person_id", Ty::NullableText),
+            opt("to_share", Ty::Bool),
         ],
     )
     .irreversible()

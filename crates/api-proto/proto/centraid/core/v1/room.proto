@@ -2076,8 +2076,11 @@ message RoomNoteEditor {
   string selector_id = 1;
   string title = 2;
   string body = 3;
+  // How often a change from outside this page has replaced the words. The shell holds such a change back
+  // while the member is writing.
   uint64 rev = 4;
-  string base_revision_id = 5;
+  reserved 5;
+  reserved "base_revision_id";
   bool read_only = 6;
   bool focused = 7;
   RoomAutosave autosave = 8;
@@ -2107,6 +2110,8 @@ message RoomNoteEditor {
   // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
   // star when `starred`.
   string byline = 21;
+  // The newest edit the core has taken. The words above answer that edit and no later one.
+  uint64 accepted_seq = 22;
 }
 
 enum RoomChartMark {
@@ -2233,10 +2238,13 @@ message RoomNoteEdited {
   string title = 1;
   string body = 2;
   uint64 seq = 3;
-  string base_revision_id = 4;
+  reserved 4;
+  reserved "base_revision_id";
   // Where the caret stands in `body` after the edit, in UTF-16 code units: a Return in a list
   // continues or ends the list where it was typed.
   uint32 caret = 5;
+  // The editor's `rev` the words were typed over. An older one is refused as a change made elsewhere.
+  uint64 rev = 6;
 }
 
 message RoomNoteTriggered {
@@ -2322,6 +2330,8 @@ message RoomOpen {
   uint32 first_weekday = 10;
   // The currency the phone's region uses, as an ISO 4217 code. Empty keeps the last one told.
   string currency = 11;
+  // The phone has no camera to scan with: no screen offers one.
+  bool no_camera = 12;
 }
 
 message RoomSend {
@@ -2367,6 +2377,8 @@ message RoomLifecycle {
     PHASE_UNSPECIFIED = 0;
     PHASE_FOREGROUND = 1;
     PHASE_BACKGROUND = 2;
+    // The time `RoomResponse.locks_in_ms` gave has passed with Centraid still open.
+    PHASE_IDLE = 3;
   }
   Phase phase = 1;
 }
@@ -2378,6 +2390,8 @@ message RoomResponse {
   repeated ShellEffect effects = 2;
   // Current Locker epoch, including when no room changed.
   uint64 secure_epoch = 3;
+  // How long an open Locker has before it locks itself; zero while it is locked.
+  uint64 locks_in_ms = 4;
 }
 
 // The device store (app-plane §10), through the core's key registry: a key that is not listed, or a

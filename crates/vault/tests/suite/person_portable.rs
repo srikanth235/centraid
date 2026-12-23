@@ -577,3 +577,30 @@ fn export_vcf_includes_uid_photo_note_and_extra_orgs() {
     assert!(vcf.contains("PHOTO;ENCODING=b;TYPE=PNG:"), "{vcf}");
     assert!(vcf.contains("ORG:Board Inc;Advisor"), "{vcf}");
 }
+
+#[test]
+fn a_card_for_another_person_leaves_out_what_the_member_wrote_about_them() {
+    let w = World::with_blobs("vcards_to_share");
+    let ada = w.ok(
+        "person.add",
+        json!({ "title": "Ada Lovelace", "met": "At the fair", "notes": "Owes me a book" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": ada, "kind": "phone", "value": "+44 20 7946 0000" }),
+    );
+    let input = json!({ "person_id": &ada, "to_share": true });
+    assert_eq!(
+        w.ok("person.export_vcf", input.clone())["name"],
+        "Ada Lovelace.vcf"
+    );
+    let vcf = w.text("person.export_vcf", input);
+    assert!(vcf.contains("FN:Ada Lovelace"), "{vcf}");
+    assert!(vcf.contains("TEL"), "{vcf}");
+    for private in ["At the fair", "Owes me a book", ada.as_str()] {
+        assert!(!vcf.contains(private), "{vcf}");
+    }
+}

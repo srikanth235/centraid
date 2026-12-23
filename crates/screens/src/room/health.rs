@@ -2713,7 +2713,7 @@ impl RoomScreen for WorkoutDetailRoom {
                 )
             })
             .collect();
-        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        let attach_menu = super::attachments::add_menu(b);
         blocks_out.push(blocks::attachments(attachment_rows, Some(attach_menu)));
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
@@ -2856,7 +2856,36 @@ impl WorkoutDetailRoom {
             &detail.starts,
             detail.offset_min,
         );
-        super::export::share(&title, "workout", None, &words::workout_shared(EN))
+        let day = e
+            .door
+            .wall_time(&detail.starts)
+            .unwrap_or_else(|| detail.starts.clone());
+        let day = day.get(..10).unwrap_or(&day);
+        let mut lines = vec![format!(
+            "{} {}",
+            crate::kit::civil::day_month(EN, day),
+            day.get(..4).unwrap_or_default()
+        )];
+        if let Some(metres) = detail.distance_m {
+            lines.push(format!(
+                "{}: {}",
+                words::workout_distance_label(EN),
+                distance_words(e.door, metres)
+            ));
+        }
+        if let Some(secs) = detail.moving_s {
+            lines.push(format!(
+                "{}: {}",
+                words::workout_time_label(EN),
+                crate::kit::quantity::stopwatch(secs)
+            ));
+        }
+        super::export::share(
+            &title,
+            "workout",
+            Some(&lines.join("\n")),
+            &words::workout_shared(EN),
+        )
     }
 }
 

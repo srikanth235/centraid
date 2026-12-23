@@ -27,10 +27,6 @@ enum PairScan {
         _ scan: Centraid_Core_V1_ScanCode,
         done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
     ) {
-        guard let top = frontmost() else {
-            done(.failed(ScreenStore.failure(EffectReason.noWindow)))
-            return
-        }
         if PairScanner.available {
             let controller = PairScannerController()
             controller.modalPresentationStyle = .fullScreen
@@ -50,7 +46,7 @@ enum PairScan {
             // The camera screen's photo choice is the controller's own; Rust is told
             // only what it reads.
             controller.onPhoto = {}
-            top.present(controller, animated: true)
+            show(controller, done)
         } else {
             let chosen = PairPhotoPicker { code, cancelled in
                 picker = nil
@@ -61,7 +57,18 @@ enum PairScan {
                 }
             }
             picker = chosen
-            chosen.present(over: top)
+            show(chosen.page(), done)
+        }
+    }
+
+    private static func show(
+        _ page: UIViewController,
+        _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
+    ) {
+        FrontPage.present(page) { shown in
+            guard !shown else { return }
+            picker = nil
+            done(.failed(ScreenStore.failure(EffectReason.noWindow)))
         }
     }
 
@@ -69,14 +76,6 @@ enum PairScan {
         var scanned = Centraid_Core_V1_CodeScanned()
         scanned.text = text
         return scanned
-    }
-
-    private static func frontmost() -> UIViewController? {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController
-        else { return nil }
-        while let next = top.presentedViewController { top = next }
-        return top
     }
 }
 
@@ -87,13 +86,13 @@ private final class PairPhotoPicker: NSObject, PHPickerViewControllerDelegate {
 
     init(finish: @escaping (String?, Bool) -> Void) { self.finish = finish }
 
-    func present(over top: UIViewController) {
+    func page() -> UIViewController {
         var config = PHPickerConfiguration()
         config.filter = .images
         config.selectionLimit = 1
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
-        top.present(picker, animated: true)
+        return picker
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {

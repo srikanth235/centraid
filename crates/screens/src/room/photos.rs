@@ -167,7 +167,7 @@ impl Gallery {
         Ok(position)
     }
 
-    fn page(&self, door: &dyn Door, current: &str, route: &str, index: u32) -> Outcome {
+    fn at(&self, door: &dyn Door, current: &str, index: u32) -> Result<String, String> {
         let cached = self
             .0
             .lock()
@@ -177,7 +177,7 @@ impl Gallery {
             .as_ref()
             .filter(|p| p.target(p.index) == Some(current));
         if displayed.is_some_and(|p| index as usize >= p.count) {
-            return Outcome::refuse(&words::not_found(EN));
+            return Err(words::not_found(EN));
         }
         let hint = displayed.and_then(|p| Some((p.rank.as_ref()?, p.target(index as usize)?)));
         let args = if let Some((rank, id)) = hint {
@@ -192,7 +192,7 @@ impl Gallery {
                 .text("candidate", "")
         };
         let Ok(reader) = door.reader() else {
-            return Outcome::refuse(&shared::read_failed(EN));
+            return Err(shared::read_failed(EN));
         };
         let Ok(answer) = reader.run(
             &reads::LIBRARY_JUMP,
@@ -200,16 +200,14 @@ impl Gallery {
                 .text("current", current)
                 .int("target", i64::from(index)),
         ) else {
-            return Outcome::refuse(&shared::read_failed(EN));
+            return Err(shared::read_failed(EN));
         };
-        let Some(id) = answer.rows.into_iter().next().flatten() else {
-            return Outcome::refuse(&words::not_found(EN));
-        };
-        if id == current {
-            Outcome::default()
-        } else {
-            Outcome::replace(&format!("{route}/{id}"))
-        }
+        answer
+            .rows
+            .into_iter()
+            .next()
+            .flatten()
+            .ok_or_else(|| words::not_found(EN))
     }
 }
 
@@ -1848,7 +1846,7 @@ impl RoomScreen for PhotoViewer {
                         )
                     })
                     .collect();
-                let add_menu = super::attachments::add_menu(&mut b.sel);
+                let add_menu = super::attachments::add_menu(b);
                 details_blocks.push(blocks::attachments(items, Some(add_menu)));
             }
 
@@ -2134,9 +2132,11 @@ impl RoomScreen for PhotoViewer {
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
-            return self
-                .gallery
-                .page(e.door, &self.id, "photos/photo", page.index);
+            return match self.gallery.at(e.door, &self.id, page.index) {
+                Ok(id) if id == self.id => Outcome::default(),
+                Ok(id) => Outcome::swap(&format!("photos/photo/{id}")),
+                Err(why) => Outcome::refuse(&why),
+            };
         }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
@@ -2419,9 +2419,10 @@ impl RoomScreen for SlideshowStage {
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
-            return self
-                .gallery
-                .page(e.door, &self.id, "photos/slideshow", page.index);
+            match self.gallery.at(e.door, &self.id, page.index) {
+                Ok(id) => self.id = id,
+                Err(why) => return Outcome::refuse(&why),
+            }
         }
         Outcome::default()
     }

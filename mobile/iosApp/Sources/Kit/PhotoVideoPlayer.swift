@@ -16,7 +16,7 @@ final class PhotoVideoModel: ObservableObject {
     private var bag: Set<AnyCancellable> = []
     private var ended = false
 
-    static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
+    nonisolated static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
         if let path = location.path, !path.isEmpty {
             return AVPlayerItem(url: URL(fileURLWithPath: path))
         }
@@ -25,6 +25,7 @@ final class PhotoVideoModel: ObservableObject {
         else { return nil }
         return await withCheckedContinuation { continuation in
             PHImageManager.default().requestPlayerItem(forVideo: asset, options: nil) { item, _ in
+                nonisolated(unsafe) let item = item
                 continuation.resume(returning: item)
             }
         }

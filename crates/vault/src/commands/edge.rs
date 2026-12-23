@@ -245,6 +245,32 @@ pub(crate) fn put(
     Ok(true)
 }
 
+pub(crate) fn attach_refusal(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<String>> {
+    let Some(item) = ctx.optional_str("attach_to") else {
+        return Ok(None);
+    };
+    let item = match lookup_live(ctx.connection(), item)? {
+        Ok(found) => found,
+        Err(sentence) => return Ok(Some(sentence)),
+    };
+    Ok(shape_of(ctx.connection(), Rel::Attached, item.kind, kind)?
+        .is_none()
+        .then(|| {
+            format!(
+                "A {} can’t have a {} attached.",
+                item.kind.noun(),
+                kind.noun()
+            )
+        }))
+}
+
+pub(crate) fn attach(ctx: &CommandCtx<'_, '_>, item: Option<&str>, file: &str) -> Result<()> {
+    if let Some(item) = item {
+        put(ctx, item, Rel::Attached, file, None, &Extras::default())?;
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct AddEdgeInput {
     from: String,

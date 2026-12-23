@@ -41,6 +41,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,8 +61,10 @@ internal class RoomClient internal constructor(
     private val eventStream: Flow<Event>?,
     private val callCore: suspend (Envelope) -> CoreOutcome<Envelope>,
     private val scope: CoroutineScope,
+    lastAppearance: String = APPEARANCE_SYSTEM,
 ) {
-    constructor(core: CentraidCore, scope: CoroutineScope) : this(core.events, { core.call(it) }, scope)
+    constructor(core: CentraidCore, scope: CoroutineScope, lastAppearance: String) :
+        this(core.events, { core.call(it) }, scope, lastAppearance)
 
     internal constructor(callCore: suspend (Envelope) -> CoreOutcome<Envelope>, scope: CoroutineScope) :
         this(null, callCore, scope)
@@ -82,7 +85,7 @@ internal class RoomClient internal constructor(
     /** The Chat room last shown on a tab: what the list of chats is drawn over after a page pushed on it is closed. */
     private val chatBelow = mutableMapOf<String, RoomShown>()
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
-    private val appearanceState = MutableStateFlow(APPEARANCE_SYSTEM)
+    private val appearanceState = MutableStateFlow(lastAppearance)
     private val noticeState = MutableStateFlow<List<String>>(emptyList())
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
@@ -107,7 +110,7 @@ internal class RoomClient internal constructor(
             events.collect { event ->
                 event.room?.let(::applyShown)
                 event.effect?.let(::performCoreEffect)
-                if (event.change?.table == "appearance") loadAppearance()
+                if (event.change?.table == "appearance" || event.change?.table == "shelf") loadAppearance()
             }
         }
     }
@@ -121,10 +124,7 @@ internal class RoomClient internal constructor(
                 ),
             ),
         )
-        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: run {
-            showCoreFailure(outcome)
-            return
-        }
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: return
         appearanceState.value = appearanceValue(response.found, response.value_)
     }
 
@@ -145,6 +145,7 @@ internal class RoomClient internal constructor(
                                 biometry = biometry,
                                 first_weekday = firstWeekday(),
                                 currency = regionCurrency(),
+                                no_camera = noCamera,
                             ),
                         ),
                     ),
@@ -372,15 +373,7 @@ internal class RoomClient internal constructor(
     suspend fun background() {
         coverSecureRoomsImmediately()
         sendLock.withLock {
-            val outcome = callCore(
-                Envelope(
-                    request_id = 0,
-                    request = Request(
-                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_BACKGROUND)),
-                    ),
-                ),
-            )
-            showCoreFailure(applyResponse(outcome, asker = null))
+            showCoreFailure(applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_BACKGROUND), asker = null))
         }
     }
 
@@ -388,16 +381,27 @@ internal class RoomClient internal constructor(
         sendLock.withLock {
             // Core returns an authoritative locked top for secure tabs. Keep the epoch floor
             // raised while applying it so queued pre-background events cannot win this race.
-            val outcome = callCore(
-                Envelope(
-                    request_id = 0,
-                    request = Request(
-                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_FOREGROUND)),
-                    ),
-                ),
-            )
+            val outcome = callLifecycle(RoomLifecycle.Phase.PHASE_FOREGROUND)
             if (outcome is CoreOutcome.Answered) synchronized(secureCacheLock) { backgrounded = false }
             showCoreFailure(applyResponse(outcome, asker = null))
+        }
+    }
+
+    private suspend fun callLifecycle(phase: RoomLifecycle.Phase): CoreOutcome<Envelope> =
+        callCore(Envelope(request_id = 0, request = Request(room = RoomRequest(lifecycle = RoomLifecycle(phase = phase)))))
+
+    private var lockTimer: Job? = null
+
+    private fun askWhenLockIsDue(inMs: Long) {
+        lockTimer?.cancel()
+        lockTimer = null
+        if (inMs <= 0) return
+        lockTimer = scope.launch {
+            delay(inMs)
+            sendLock.withLock {
+                lockTimer = null
+                applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_IDLE), asker = null)
+            }
         }
     }
 
@@ -417,6 +421,7 @@ internal class RoomClient internal constructor(
                 biometry = biometry,
                 first_weekday = firstWeekday(),
                 currency = regionCurrency(),
+                no_camera = noCamera,
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -510,6 +515,7 @@ internal class RoomClient internal constructor(
                     ownerPromptCancellationRevision.get(),
                 )
             }
+            askWhenLockIsDue(room?.locks_in_ms ?: 0L)
             CoreOutcome.Answered(Unit)
         }
     }
@@ -666,8 +672,9 @@ internal class RoomClient internal constructor(
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
             val sheet = shown.room?.kind.drawsOver()
             val covered = current?.room?.kind.drawsOver()
+            val locks = shown.room?.secure == true && current?.room?.secure == true && shown.revision > current.revision
             if (covered && !sheet && shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD &&
-                current?.instance != shown.instance
+                current?.instance != shown.instance && !locks
             ) {
                 val under = underByTab.value[tab]
                 if (under?.instance == shown.instance && shown.revision > under.revision) {
@@ -753,6 +760,10 @@ internal class RoomClient internal constructor(
 
         @Volatile
         var biometry: String = ""
+
+        @Volatile
+        var noCamera: Boolean = false
+
         const val DEFAULT_TAB: String = "home"
         const val CHAT_TAB: String = "chat"
         const val APPEARANCE_KEY: String = "settings.appearance"

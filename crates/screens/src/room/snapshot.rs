@@ -1682,7 +1682,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", sel(&editor.selector_id)),
                     ("title", q(&editor.title)),
                     ("rev", num(editor.rev)),
-                    ("base", q(&editor.base_revision_id)),
+                    ("accepted", num(editor.accepted_seq)),
                     ("read_only", flag(editor.read_only)),
                     ("focused", flag(editor.focused)),
                     ("body_only", flag(editor.body_only)),

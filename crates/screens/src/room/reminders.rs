@@ -4160,7 +4160,7 @@ impl TaskForm {
                 )
             })
             .collect();
-        let add = super::attachments::add_menu(&mut b.sel);
+        let add = super::attachments::add_menu(b);
         content.push(blocks::attachments(rows, Some(add)));
         Ok(content)
     }

@@ -14,6 +14,29 @@ enum NoteCaret {
               a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
         return b.count - suffix
     }
+
+    static func line(_ index: Int, in text: NSString) -> NSRange? {
+        var start = 0
+        for _ in 0 ..< index {
+            let end = text.range(of: "\n", options: .literal, range: NSRange(location: start, length: text.length - start))
+            guard end.length > 0 else { return nil }
+            start = NSMaxRange(end)
+        }
+        let end = text.range(of: "\n", options: .literal, range: NSRange(location: start, length: text.length - start))
+        return NSRange(location: start, length: (end.length > 0 ? end.location : text.length) - start)
+    }
+}
+
+/// A title is one paragraph: Return goes on to the text, and a pasted line break is a space.
+enum NoteTitle {
+    static func asksForTheText(_ typed: String, after title: String) -> Bool {
+        typed.filter(\.isNewline).count == 1 && typed.filter { !$0.isNewline } == title
+    }
+
+    static func oneParagraph(_ typed: String) -> String {
+        guard typed.contains(where: \.isNewline) else { return typed }
+        return typed.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
 }
 
 enum NoteMissingLink {
@@ -24,36 +47,39 @@ enum NoteMissingLink {
 }
 
 struct NoteEditorSync: Equatable, Sendable {
-    private(set) var lastSentSeq: UInt64 = 0
+    private var lastSentSeq: UInt64
+    private var rev: UInt64
+    private var title: String
+    private var body: String
 
-    mutating func nextSeq(after revision: UInt64 = 0) -> UInt64 {
-        lastSentSeq = max(lastSentSeq, revision) &+ 1
-        return lastSentSeq
+    init(_ editor: Centraid_Core_V1_RoomNoteEditor) {
+        lastSentSeq = editor.acceptedSeq
+        rev = editor.rev
+        title = editor.title
+        body = editor.body
     }
 
-    mutating func edit(
-        title: String,
-        body: String,
-        selection: NSRange,
-        editor: Centraid_Core_V1_RoomNoteEditor
-    ) -> Centraid_Core_V1_RoomNoteEdited {
+    mutating func edit(title: String, body: String, selection: NSRange) -> Centraid_Core_V1_RoomNoteEdited? {
+        guard title != self.title || body != self.body else { return nil }
+        self.title = title
+        self.body = body
+        lastSentSeq &+= 1
         var edited = Centraid_Core_V1_RoomNoteEdited()
         edited.title = title
         edited.body = body
-        edited.seq = nextSeq(after: editor.rev)
-        edited.baseRevisionID = editor.baseRevisionID
+        edited.seq = lastSentSeq
+        edited.rev = rev
         edited.caret = UInt32(clamping: selection.location)
         return edited
     }
 
-    func shouldAdopt(
-        remoteTitle: String,
-        remoteBody: String,
-        remoteRev: UInt64,
-        localTitle: String,
-        localBody: String
-    ) -> Bool {
-        (remoteTitle != localTitle || remoteBody != localBody) && remoteRev >= lastSentSeq
+    /// Whether the page now shows the core's words: never an answer to an earlier edit, and never a change
+    /// from outside while the member is writing.
+    mutating func takes(_ editor: Centraid_Core_V1_RoomNoteEditor, writing: Bool) -> Bool {
+        guard editor.acceptedSeq >= lastSentSeq, editor.rev == rev || !writing else { return false }
+        guard editor.rev != rev || editor.title != title || editor.body != body else { return false }
+        self = NoteEditorSync(editor)
+        return true
     }
 }
 
@@ -389,12 +415,15 @@ struct NoteChipStyle: Equatable {
 
 @MainActor
 struct NoteBodyTextEditor: UIViewRepresentable {
-    @Binding var text: String
-    @Binding var selection: NSRange
+    let text: String
+    let selection: NSRange
+    let onEdit: (String, NSRange) -> Void
+    let onSelect: (NSRange) -> Void
     @Binding var isFocused: Bool
     let accessibilityID: String
     @Binding var caret: CGRect?
     var chipStyles: [String: NoteChipStyle] = [:]
+    var places: ProsePlaces?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -427,6 +456,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.updating = true
+        defer { context.coordinator.updating = false }
         applyStyle(to: view)
         if view.text != text { view.text = text }
         let length = (text as NSString).length
@@ -435,9 +466,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             length: min(selection.length, max(length - min(selection.location, length), 0))
         )
         if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
-        if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
-        if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
         applyMention(to: view, coordinator: context.coordinator)
+        context.coordinator.settleFocus(view)
         context.coordinator.publishCaret(view)
     }
 
@@ -601,6 +631,9 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteBodyTextEditor
+        /// The page is writing to the view: its own changes are not the member's.
+        var updating = false
+        private var focusAsked = false
         private var scrollObservation: NSKeyValueObservation?
 
         private var boxes: [UIHostingController<NoteEditCheck>] = []
@@ -632,20 +665,64 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                     action: { [weak self, weak view] in
                         guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
                         view.text = next
-                        self.parent.text = next
-                        self.parent.selection = view.selectedRange
+                        self.parent.onEdit(next, view.selectedRange)
                     }
                 )
             }
         }
 
+        /// Taking or leaving the keyboard changes SwiftUI state, and inside an update that starts the
+        /// update again without end, so it waits for the next turn of the run loop.
+        func settleFocus(_ view: UITextView) {
+            guard !focusAsked, view.isFirstResponder != parent.isFocused else { return }
+            focusAsked = true
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self else { return }
+                focusAsked = false
+                guard let view, view.isFirstResponder != parent.isFocused else { return }
+                guard parent.isFocused else {
+                    view.resignFirstResponder()
+                    return
+                }
+                if let tap = parent.places?.tap {
+                    parent.places?.tap = nil
+                    place(tap, in: view)
+                }
+                view.becomeFirstResponder()
+            }
+        }
+
+        private func place(_ tap: ProseTap, in view: UITextView) {
+            view.layoutIfNeeded()
+            let text = view.text as NSString
+            guard let line = NoteCaret.line(tap.line, in: text) else { return }
+            let lead = text.range(of: tap.words, options: [], range: line)
+            let start = lead.length > 0 ? lead.location : line.location
+            guard let from = view.position(from: view.beginningOfDocument, offset: start),
+                  let to = view.position(from: view.beginningOfDocument, offset: NSMaxRange(line)),
+                  let words = view.textRange(from: from, to: to) else { return }
+            let first = view.caretRect(for: from)
+            let point = CGPoint(x: first.minX + tap.point.x, y: first.minY + tap.point.y)
+            guard let position = view.closestPosition(to: point, within: words) else { return }
+            view.selectedRange = NSRange(location: view.offset(from: view.beginningOfDocument, to: position), length: 0)
+            guard let page = Self.page(of: view) else { return }
+            let moved = view.convert(view.caretRect(for: from), to: nil).minY - tap.top
+            let least = -page.adjustedContentInset.top
+            let most = max(least, page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height)
+            page.contentOffset.y = min(max(page.contentOffset.y + moved, least), most)
+        }
+
+        private static func page(of textView: UITextView) -> UIScrollView? {
+            var ancestor = textView.superview
+            while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+            return ancestor as? UIScrollView
+        }
+
         static func revealCaret(in textView: UITextView) {
             DispatchQueue.main.async { [weak textView] in
                 guard let textView, textView.isFirstResponder,
-                      let end = textView.selectedTextRange?.end else { return }
-                var ancestor = textView.superview
-                while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
-                guard let scrollView = ancestor as? UIScrollView else { return }
+                      let end = textView.selectedTextRange?.end,
+                      let scrollView = page(of: textView) else { return }
                 let caret = textView.caretRect(for: end)
                 let rect = textView.convert(caret, to: scrollView).insetBy(dx: 0, dy: -12)
                 scrollView.scrollRectToVisible(rect, animated: false)
@@ -653,14 +730,15 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text ?? ""
-            parent.selection = textView.selectedRange
+            guard !updating else { return }
+            parent.onEdit(textView.text ?? "", textView.selectedRange)
             Self.revealCaret(in: textView)
             publishCaret(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            parent.selection = textView.selectedRange
+            guard !updating else { return }
+            parent.onSelect(textView.selectedRange)
             Self.revealCaret(in: textView)
             publishCaret(textView)
         }
@@ -681,10 +759,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         private func observeScroll(of textView: UITextView) {
-            guard scrollObservation == nil else { return }
-            var ancestor = textView.superview
-            while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
-            guard let scrollView = ancestor as? UIScrollView else { return }
+            guard scrollObservation == nil, let scrollView = Self.page(of: textView) else { return }
             scrollObservation = scrollView.observe(\.contentOffset, options: []) { [weak self, weak textView] _, _ in
                 guard let self, let textView else { return }
                 self.publishCaret(textView)
@@ -716,13 +791,12 @@ struct NoteEditorCanvasView: View {
     @State private var localTitle: String
     @State private var localBody: String
     @State private var bodySelection: NSRange
-    @State private var lastEmittedTitle: String
-    @State private var lastEmittedBody: String
-    @State private var sync = NoteEditorSync()
+    @State private var sync: NoteEditorSync
     @State private var lastTrigger: NoteTriggerDetector.Match?
     @State private var caretRect: CGRect?
     @FocusState private var focusedField: Field?
     @State private var bodyEditing = false
+    @State private var places = ProsePlaces()
     @Environment(\.colorScheme) private var colorScheme
 
     init(
@@ -738,8 +812,7 @@ struct NoteEditorCanvasView: View {
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
         _bodySelection = State(initialValue: NSRange(location: editor.body.utf16.count, length: 0))
-        _lastEmittedTitle = State(initialValue: editor.title)
-        _lastEmittedBody = State(initialValue: editor.body)
+        _sync = State(initialValue: NoteEditorSync(editor))
     }
 
     private var mentionListOpen: Bool {
@@ -806,8 +879,12 @@ struct NoteEditorCanvasView: View {
             }
             .padding(.vertical, 12)
             .readableColumn()
+            .keepsPlace()
         }
         .scrollDismissesKeyboard(.interactively)
+        .onTapGesture(coordinateSpace: .global) { point in
+            if !editor.readOnly, point.y > places.frame.maxY { write(at: (localBody as NSString).length) }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
@@ -830,25 +907,11 @@ struct NoteEditorCanvasView: View {
                 }
             }
         }
-        .onChange(of: localTitle) { _, _ in
-            emitEditIfNeeded()
-        }
-        .onChange(of: localBody) { _, _ in
-            let edited = emitEditIfNeeded()
-            emitTriggerIfNeeded(afterEdit: edited)
-        }
         .onChange(of: bodySelection) { _, _ in
             emitTriggerIfNeeded(afterEdit: false)
         }
-        .onChange(of: editor.rev) { _, _ in
-            adoptRemoteIfNeeded()
-        }
-        .onChange(of: editor.title) { _, _ in
-            adoptRemoteIfNeeded()
-        }
-        .onChange(of: editor.body) { _, _ in
-            adoptRemoteIfNeeded()
-        }
+        .onChange(of: editor) { _, _ in takeFromCore() }
+        .onChange(of: writing) { _, _ in takeFromCore() }
     }
 
     private var readOnlyContent: some View {
@@ -906,42 +969,64 @@ struct NoteEditorCanvasView: View {
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !editor.bodyOnly {
-                TextField("", text: $localTitle, axis: .vertical)
+                TextField("", text: titleText, axis: .vertical)
                     .focused($focusedField, equals: .title)
                     .kitType(.hero)
                     .foregroundStyle(Surface.ink)
                     .submitLabel(.next)
-                    .onSubmit { bodyEditing = true }
+                    .onSubmit { write(at: 0) }
+                    .onChange(of: localTitle) { title, typed in
+                        guard typed.contains(where: \.isNewline) else { return }
+                        localTitle = NoteTitle.asksForTheText(typed, after: title) ? title : NoteTitle.oneParagraph(typed)
+                    }
                     .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
                     .accessibilityIdentifier("\(editor.selectorID)-title")
             }
 
             tagChipsView(titleGap: 10)
             if !bodyEditing && !localBody.isEmpty && !editor.rich.isEmpty && localBody == editor.body {
-                KitRichText(lines: editor.rich, onTap: onTap)
+                KitRichText(lines: editor.rich, places: places, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .modifier(KitEditProse(
                         lines: editor.rich,
-                        label: editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY
-                    ) {
-                        bodySelection = NSRange(location: (localBody as NSString).length, length: 0)
-                        bodyEditing = true
+                        label: editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY,
+                        places: places
+                    ) { tap in
+                        places.tap = tap
+                        write(at: (localBody as NSString).length)
                     })
                     .accessibilityIdentifier("\(editor.selectorID)-rendered")
             } else {
                 NoteBodyTextEditor(
-                    text: $localBody,
-                    selection: $bodySelection,
+                    text: localBody,
+                    selection: bodySelection,
+                    onEdit: { writeBody($0, selection: $1) },
+                    onSelect: { bodySelection = $0 },
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
                     caret: $caretRect,
-                    chipStyles: NoteChipStyle.map(editor.rich)
+                    chipStyles: NoteChipStyle.map(editor.rich),
+                    places: places
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .accessibilityLabel(editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY)
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { places.frame = $0 }
         .padding(.horizontal, CentraidGeometry.pageMargin)
+    }
+
+    private var titleText: Binding<String> {
+        Binding(get: { localTitle }, set: { typed in
+            let next = NoteTitle.asksForTheText(typed, after: localTitle)
+            localTitle = typed
+            if next { write(at: 0) } else { sendEdit() }
+        })
+    }
+
+    private func write(at place: Int) {
+        bodySelection = NSRange(location: place, length: 0)
+        bodyEditing = true
     }
 
     @ViewBuilder
@@ -960,7 +1045,11 @@ struct NoteEditorCanvasView: View {
                         label: autosave.reloadLabel,
                         dense: true,
                         identifier: autosave.reloadSelectorID,
-                        action: { onTap(autosave.reloadSelectorID) }
+                        action: {
+                            focusedField = nil
+                            bodyEditing = false
+                            onTap(autosave.reloadSelectorID)
+                        }
                     )
                 }
             }
@@ -1026,40 +1115,36 @@ struct NoteEditorCanvasView: View {
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }
         let edit = NoteMarkdownFormat.apply(action, to: localBody, selection: bodySelection)
-        localBody = edit.text
-        bodySelection = edit.selection
+        writeBody(edit.text, selection: edit.selection)
         bodyEditing = true
     }
 
-    private func adoptRemoteIfNeeded() {
-        guard sync.shouldAdopt(
-            remoteTitle: editor.title,
-            remoteBody: editor.body,
-            remoteRev: editor.rev,
-            localTitle: localTitle,
-            localBody: localBody
-        ) else { return }
-        let caret = NoteCaret.after(replacing: localBody, with: editor.body)
-        lastEmittedTitle = editor.title
-        lastEmittedBody = editor.body
+    private var writing: Bool { bodyEditing || focusedField == .title }
+
+    private func takeFromCore() {
+        guard sync.takes(editor, writing: writing) else { return }
+        bodySelection = NSRange(location: NoteCaret.after(replacing: localBody, with: editor.body), length: 0)
         localTitle = editor.title
-        bodySelection = NSRange(location: caret, length: 0)
         localBody = editor.body
     }
 
-    @discardableResult
-    private func emitEditIfNeeded() -> Bool {
-        guard !editor.readOnly else { return false }
-        guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return false }
-        lastEmittedTitle = localTitle
-        lastEmittedBody = localBody
-        guard !editor.selectorID.isEmpty else { return false }
-        let edited = sync.edit(title: localTitle, body: localBody, selection: bodySelection, editor: editor)
+    private func writeBody(_ text: String, selection: NSRange) {
+        bodySelection = selection
+        guard text != localBody else { return }
+        localBody = text
+        sendEdit()
+        emitTriggerIfNeeded(afterEdit: true)
+    }
+
+    private func sendEdit() {
+        guard !editor.readOnly, !editor.selectorID.isEmpty,
+              let edited = sync.edit(
+                  title: NoteTitle.oneParagraph(localTitle), body: localBody, selection: bodySelection
+              ) else { return }
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = editor.selectorID
         event.kind = .noteEdit(edited)
         onCanvas(event)
-        return true
     }
 
     private func emitTriggerIfNeeded(afterEdit: Bool) {

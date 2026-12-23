@@ -12,6 +12,7 @@ import Photos
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
+import VisionKit
 @preconcurrency import HealthKit
 #endif
 
@@ -91,12 +92,12 @@ private final class RoomFileWatch: NSObject, NSFilePresenter {
 }
 
 private final class RoomPhotoLibraryWatch: NSObject, PHPhotoLibraryChangeObserver {
-    private let onChange: ([String]) -> Void
+    private let onChange: @Sendable ([String]) -> Void
     /// Every asset the library lists, tracked so a change names what it REMOVED: the platform's own
     /// deletion signal, the only thing the camera roll's "Deleted on your phone" believes.
     private var tracked: PHFetchResult<PHAsset>
 
-    init(onChange: @escaping ([String]) -> Void) {
+    init(onChange: @escaping @Sendable ([String]) -> Void) {
         self.onChange = onChange
         self.tracked = PHAsset.fetchAssets(with: nil)
         super.init()
@@ -244,7 +245,7 @@ final class RoomStore: ObservableObject {
         changeTask = Task { [weak self] in
             for await change in changes {
                 if Task.isCancelled { break }
-                if change.table == "appearance" { await self?.refreshAppearance() }
+                if change.table == "appearance" || change.table == "shelf" { await self?.refreshAppearance() }
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
@@ -372,6 +373,7 @@ final class RoomStore: ObservableObject {
         open.biometry = Self.biometry
         open.firstWeekday = Self.firstWeekday
         open.currency = Locale.current.currency?.identifier ?? ""
+        open.noCamera = !VNDocumentCameraViewController.isSupported
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -391,6 +393,7 @@ final class RoomStore: ObservableObject {
         open.biometry = Self.biometry
         open.firstWeekday = Self.firstWeekday
         open.currency = Locale.current.currency?.identifier ?? ""
+        open.noCamera = !VNDocumentCameraViewController.isSupported
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -446,13 +449,29 @@ final class RoomStore: ObservableObject {
             backgrounded = false
         }
         if foreground, !filesWatchers.isEmpty { scheduleFilesTrigger() }
-        var lifecycle = Centraid_Core_V1_RoomLifecycle()
-        lifecycle.phase = foreground ? .foreground : .background
-        var roomReq = Centraid_Core_V1_RoomRequest()
-        roomReq.kind = .lifecycle(lifecycle)
+        let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)
         Task { [weak self] in
             if foreground { await self?.observeStoreAccess() }
             await self?.sendRoomRequest(roomReq)
+        }
+    }
+
+    private static func lifecycleRequest(_ phase: Centraid_Core_V1_RoomLifecycle.Phase) -> Centraid_Core_V1_RoomRequest {
+        .with { $0.kind = .lifecycle(.with { $0.phase = phase }) }
+    }
+
+    var waitForLock: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    private(set) var lockTimer: Task<Void, Never>?
+
+    private func askWhenLockIsDue(inMs: UInt64) {
+        lockTimer?.cancel()
+        lockTimer = nil
+        guard inMs > 0 else { return }
+        let wait = waitForLock
+        lockTimer = Task { [weak self] in
+            guard (try? await wait(.milliseconds(Int64(clamping: inMs)))) != nil else { return }
+            self?.lockTimer = nil
+            await self?.sendRoomRequest(Self.lifecycleRequest(.idle), quiet: true)
         }
     }
 
@@ -470,6 +489,11 @@ final class RoomStore: ObservableObject {
         request.kind = .follow(follow)
         _ = try? await core.call(request)
         #endif
+    }
+
+    private static func isLocked(_ open: Centraid_Core_V1_RoomShown?, by page: Centraid_Core_V1_RoomShown) -> Bool {
+        guard let open else { return false }
+        return page.room.secure && open.room.secure && open.tab == page.tab && open.revision < page.revision
     }
 
     private static func maskSecureRoom(_ shown: Centraid_Core_V1_RoomShown) -> Centraid_Core_V1_RoomShown {
@@ -607,14 +631,6 @@ final class RoomStore: ObservableObject {
         change.seq = seq
         change.value = value
         send(instance: instance, event: .change(change))
-    }
-
-    func scrolled(instance: UInt64, anchorSelectorID: String, anchorFractionMilli: UInt32) {
-        guard !anchorSelectorID.isEmpty else { return }
-        var scrolled = Centraid_Core_V1_RoomScrolled()
-        scrolled.anchorSelectorID = anchorSelectorID
-        scrolled.anchorFractionMilli = min(anchorFractionMilli, 999)
-        send(instance: instance, event: .scrolled(scrolled))
     }
 
     func sendCanvas(instance: UInt64, event: Centraid_Core_V1_RoomCanvasEvent) {
@@ -849,17 +865,8 @@ final class RoomStore: ObservableObject {
         device.kind = .get(get)
         var request = Centraid_Core_V1_Request()
         request.kind = .device(device)
-        do {
-            let response = try await core.call(request)
-            guard case .device(let answer)? = response.kind else { return }
-            onAppearanceChanged?(answer.found ? Self.parseAppearance(answer.value) : nil)
-        } catch let Core.Failure.refused(error) {
-            errorSentence = error.sentence
-        } catch let Core.Failure.poisoned(_, sentence) {
-            errorSentence = sentence
-        } catch {
-            errorSentence = Self.coreFailureSentence(error)
-        }
+        guard let response = try? await core.call(request), case .device(let answer)? = response.kind else { return }
+        onAppearanceChanged?(answer.found ? Self.parseAppearance(answer.value) : nil)
     }
 
     @discardableResult
@@ -938,7 +945,7 @@ final class RoomStore: ObservableObject {
         for shown in answer.shown {
             let tab = shown.tab.isEmpty ? activeTab : shown.tab
             if shown.room.secure, shown.transition == .reload,
-               !isVisiblePresentation(instance: shown.instance, tab: tab) {
+               !isVisiblePresentation(shown, tab: tab) {
                 inactiveSecureReloads.insert(shown.instance)
             }
             apply(shown)
@@ -957,6 +964,7 @@ final class RoomStore: ObservableObject {
             instance: instance ?? answer.shown.last?.instance,
             responseEpoch: responseEpoch
         )
+        askWhenLockIsDue(inMs: answer.locksInMs)
         return true
     }
 
@@ -2808,32 +2816,34 @@ final class RoomStore: ObservableObject {
             guard !backgrounded,
                   Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
             else { return }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
             var items: [Any] = []
             for item in share.items {
                 if !item.text.isEmpty { items.append(item.text) }
                 if !item.path.isEmpty {
-                    guard FileManager.default.fileExists(atPath: item.path) else {
+                    guard let named = try? DocumentPreview.link(item.path, as: item.name, mediaType: item.mediaType, in: folder) else {
                         answer(effect, instance: instance, failed: EffectReason.unreadable)
                         return
                     }
-                    items.append(URL(fileURLWithPath: item.path))
+                    items.append(named)
                 }
             }
-            guard !items.isEmpty, let controller = Self.frontController() else {
+            guard !items.isEmpty else {
                 answer(effect, instance: instance, failed: EffectReason.unavailable)
                 return
             }
             let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
             activeShareController = sheet
-            sheet.completionWithItemsHandler = { [weak self, weak sheet] _, _, _, _ in
+            sheet.completionWithItemsHandler = { [weak self, weak sheet] activity, completed, _, _ in
                 Task { @MainActor in
+                    if activity == nil || completed { try? FileManager.default.removeItem(at: folder) }
                     if self?.activeShareController === sheet { self?.activeShareController = nil }
                 }
             }
             if !share.subject.isEmpty { sheet.setValue(share.subject, forKey: "subject") }
-            sheet.popoverPresentationController?.sourceView = controller.view
-            controller.present(sheet, animated: true) { [weak self] in
-                self?.answer(effect, instance: instance, done: true)
+            FrontPage.present(sheet) { [weak self] shown in
+                self?.answer(effect, instance: instance, done: shown, failed: shown ? nil : EffectReason.unavailable)
             }
         case .clipboardCopy(let copy)?:
             if copy.clearOwned_p {
@@ -3883,18 +3893,9 @@ final class RoomStore: ObservableObject {
                 }
             }
 
-            let outcome: Result<Void, Error> = await withCheckedContinuation { continuation in
-                PHPhotoLibrary.shared().performChanges({
-                    PHAssetChangeRequest.deleteAssets(current)
-                }) { success, error in
-                    if success {
-                        continuation.resume(returning: .success(()))
-                    } else {
-                        continuation.resume(returning: .failure(error ?? NSError(domain: "Photos", code: 0)))
-                    }
-                }
-            }
-            if case .failure(let error) = outcome {
+            do {
+                try await PhoneLibrary.delete(identifiers)
+            } catch {
                 let nsError = error as NSError
                 let reason = nsError.domain == PHPhotosErrorDomain
                     && nsError.code == PHPhotosError.userCancelled.rawValue
@@ -3990,17 +3991,12 @@ final class RoomStore: ObservableObject {
     }
     #endif
 
-    private static func frontController() -> UIViewController? {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-        while let next = controller?.presentedViewController { controller = next }
-        return controller
-    }
-
     /// Rooms the core has closed. A change line that was already on its way for one must not put it
     /// back on the stack, where the core no longer answers it.
-    private var closedInstances: Set<UInt64> = []
+    let places = PagePlaces()
+    private var closedInstances: Set<UInt64> = [] {
+        didSet { places.forget(closedInstances.subtracting(oldValue)) }
+    }
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         #if DEBUG
@@ -4020,7 +4016,7 @@ final class RoomStore: ObservableObject {
         if tab == RustScreens.chatTab, chatRoomsShown.insert(shown.instance).inserted { onChatRoomShown?() }
         let maskInactiveReload = shown.room.secure
             && shown.transition == .reload
-            && !isVisiblePresentation(instance: shown.instance, tab: tab)
+            && !isVisiblePresentation(shown, tab: tab)
         lastTransition = shown.transition
 
         if shown.transition == .reload {
@@ -4080,6 +4076,8 @@ final class RoomStore: ObservableObject {
                 let depth = max(Int(shown.depth), 1)
                 stack = Array(stack.prefix(depth - 1)) + [value]
                 stacks[tab] = stack
+                if Self.isLocked(sheet, by: shown) { sheet = nil }
+                if Self.isLocked(stage, by: shown) { stage = nil }
             }
         case .push:
             activeTab = tab
@@ -4096,7 +4094,9 @@ final class RoomStore: ObservableObject {
                 if let idx = stack.lastIndex(where: { $0.instance == shown.instance }) {
                     stack[idx] = shown
                 } else {
-                    stack.append(shown)
+                    let under = max(Int(shown.depth), 1) - 1
+                    closedInstances.formUnion(stack.dropFirst(under).map(\.instance))
+                    stack = Array(stack.prefix(under)) + [shown]
                 }
                 stacks[tab] = stack
             }
@@ -4183,11 +4183,11 @@ final class RoomStore: ObservableObject {
         )
     }
 
-    private func isVisiblePresentation(instance: UInt64, tab: String) -> Bool {
+    /// The page on screen, or the locked wall that has taken its place in the core.
+    private func isVisiblePresentation(_ shown: Centraid_Core_V1_RoomShown, tab: String) -> Bool {
         guard tab == activeTab else { return false }
-        if let stage { return stage.instance == instance }
-        if let sheet { return sheet.instance == instance }
-        return stacks[tab]?.last?.instance == instance
+        let open = stage ?? sheet ?? stacks[tab]?.last
+        return open?.instance == shown.instance || Self.isLocked(open, by: shown)
     }
 
     private func isVisiblePresentation(instance: UInt64) -> Bool {

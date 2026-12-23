@@ -112,6 +112,9 @@ import centraid.core.v1.RoomStatusLine
 import dev.centraid.android.kit.rememberStatusLineShown
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import dev.centraid.android.kit.AppBand
 import dev.centraid.android.kit.AppBandTab
 import dev.centraid.android.kit.BandPolicy
@@ -300,6 +303,7 @@ private fun RoomStandardLayout(
     val listState = rememberRoomListState()
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }
+    var photoHeaderInset by remember { mutableStateOf(PHOTO_HEADER_INSET) }
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val readyBlocks = room.ready?.blocks.orEmpty()
     val capturing = readyBlocks.any { top ->
@@ -375,7 +379,12 @@ private fun RoomStandardLayout(
     CompositionLocalProvider(
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
-        LocalOverMedia provides photoLibrary,
+        LocalHeaderGround provides when {
+            !photoLibrary -> HeaderGround.Page
+            PhotoLibraryChrome.underHeader -> HeaderGround.Photos
+            else -> HeaderGround.LibraryPage
+        },
+        LocalPhotoHeaderInset provides photoHeaderInset,
         LocalLockupTurn provides { pull.degrees },
         LocalOnPlainPage provides roomOnPlainPage(room),
     ) {
@@ -570,17 +579,28 @@ private fun RoomStandardLayout(
                 )
             }
             if (photoLibrary) {
+                val scrim by animateFloatAsState(
+                    if (PhotoLibraryChrome.underHeader) 1f else 0f,
+                    if (rememberReducedMotion()) snap() else tween(150),
+                    label = "photo-header-ground",
+                )
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.8f), Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.2f), Color.Transparent),
-                            ),
-                        )
+                        .drawBehind {
+                            drawRect(
+                                Brush.verticalGradient(PHOTO_HEADER_GROUND.map { Color.Black.copy(alpha = it * scrim) }),
+                            )
+                        }
                         .padding(bottom = 48.dp),
-                ) { Box(Modifier.statusBarsPadding()) { headerContent() } }
+                ) {
+                    Column(
+                        Modifier
+                            .onSizeChanged { photoHeaderInset = with(density) { it.height.toDp() } }
+                            .statusBarsPadding(),
+                    ) { headerContent() }
+                }
             }
             Column(
                 Modifier
@@ -845,8 +865,11 @@ internal fun RoomSheetBody(
     }
 }
 
-/** The header is drawn over photographs, so its title and subtitle are white. */
-internal val LocalOverMedia = androidx.compose.runtime.compositionLocalOf { false }
+private val PHOTO_HEADER_GROUND = listOf(0.8f, 0.55f, 0.2f, 0f)
+
+internal enum class HeaderGround { Page, LibraryPage, Photos }
+
+internal val LocalHeaderGround = androidx.compose.runtime.compositionLocalOf { HeaderGround.Page }
 
 @Composable
 internal fun RoomHeaderSlot(
@@ -867,16 +890,17 @@ internal fun RoomHeaderSlot(
     // A pushed page's title shares the back key's row (behaviour.md); a hero leads with the title itself.
     val titleBeside = !compactTitle && inline && !editor && header.back != null &&
         header.lockup == null && header.lead == null
-    val overMedia = LocalOverMedia.current
+    val overPhotos = LocalHeaderGround.current == HeaderGround.Photos
+    val inLibrary = LocalHeaderGround.current != HeaderGround.Page
     val titleRung = when {
         editor || compactTitle || small -> KitType.Section
         inline || kind == RoomKind.ROOM_KIND_APP_PLACE -> KitType.AppTitle
         else -> KitType.Title
     }
-    val pageLine = titleRung == KitType.AppTitle && !overMedia
+    val pageLine = titleRung == KitType.AppTitle && !inLibrary
     var titleWraps by remember(header.title) { mutableStateOf(false) }
     var lineWraps by remember(header.subtitle, header.crumbs_caption) { mutableStateOf(false) }
-    val titleLines = if (overMedia) 1 else if (rememberLargestText()) Int.MAX_VALUE else TITLE_MAX_LINES
+    val titleLines = if (inLibrary) 1 else if (rememberLargestText()) Int.MAX_VALUE else TITLE_MAX_LINES
     // AT THE LARGEST TEXT a worded key stands under the title's lines, so the title keeps its width.
     val wordsBelow = kind == RoomKind.ROOM_KIND_APP_PLACE && rememberLargestText()
     Row(
@@ -948,7 +972,7 @@ internal fun RoomHeaderSlot(
                 KitText(
                     header.title,
                     titleRung,
-                    if (overMedia) Color.White else Surface.ink,
+                    if (overPhotos) Color.White else Surface.ink,
                     Modifier.semantics { heading() },
                     maxLines = titleLines,
                     onTextLayout = { titleWraps = it.lineCount > 1 },
@@ -979,8 +1003,8 @@ internal fun RoomHeaderSlot(
                     KitText(
                         line,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
-                        if (overMedia) Color.White else if (pageLine) Surface.body else Surface.meta,
-                        maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (overMedia) 1 else 2,
+                        if (overPhotos) Color.White else if (pageLine) Surface.body else Surface.meta,
+                        maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else 2,
                         onTextLayout = { lineWraps = it.lineCount > 1 },
                     )
                     if (lead != null) CentraidIcon(lead.icon.ifEmpty { "ChevronDown" }, tint = if (pageLine) Surface.body else Surface.meta, size = 14.dp)
@@ -1068,9 +1092,9 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
 internal fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val ink = appAccent("")
-    val overMedia = LocalOverMedia.current
+    val inLibrary = LocalHeaderGround.current != HeaderGround.Page
     Box {
-        if (key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD)) {
+        if (key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || (inLibrary && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD)) {
             Box(
                 Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)

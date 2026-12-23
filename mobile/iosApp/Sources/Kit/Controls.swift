@@ -496,8 +496,8 @@ private struct HeaderKeyPlate: ViewModifier {
     @Environment(\.overMedia) private var overMedia
 
     func body(content: Content) -> some View {
-        if overMedia {
-            content.mediaKeyPlate(words: words)
+        if let overMedia {
+            content.mediaKeyPlate(overMedia, words: words)
         } else {
             content
                 .padding(.leading, words ? 10 : 0)
@@ -514,7 +514,7 @@ private struct MediaPlateWhenOver: ViewModifier {
     @Environment(\.overMedia) private var overMedia
 
     func body(content: Content) -> some View {
-        if overMedia { content.mediaKeyPlate() } else { content }
+        if let overMedia { content.mediaKeyPlate(overMedia) } else { content }
     }
 }
 
@@ -522,13 +522,13 @@ extension View {
     /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
     func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
 
-    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
-    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
-    /// room's own scheme (the caller sets it), reads on any photo. The one place that plate is drawn.
-    func mediaKeyPlate(words: Bool = false) -> some View {
+    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284), light on a light page and dark on a dark
+    /// one, so it reads on any photo. The one place that plate is drawn.
+    func mediaKeyPlate(_ page: ColorScheme, words: Bool = false) -> some View {
         padding(.horizontal, words ? 8 : 0)
             .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
             .bandGround(Capsule(), interactive: true)
+            .environment(\.colorScheme, page)
     }
 
     /// The key's face on its plate (see `HeaderKeyPlate`); `words` gives a label the pill's padding.

@@ -13,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.centerLeft
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.core.view.drawToBitmap
@@ -48,6 +52,7 @@ import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMedia
+import centraid.core.v1.RoomNoteEdited
 import centraid.core.v1.RoomNoteEditor
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoInfo
@@ -151,6 +156,39 @@ class QaRegressionTest {
         rule.onNodeWithTag("editor-rendered").performClick()
         rule.onNodeWithTag("editor-body").performTextInput(" more")
         assertEquals("Pack more", edits.last())
+    }
+
+    @Test
+    fun aTapWritesWhereTheDrawnNoteWasTapped() {
+        val edits = mutableListOf<String>()
+        val lines = listOf("Pack a hat", "Lemons", "Book the ferry")
+        val editor = RoomNoteEditor(
+            selector_id = "editor", title = "Trip", body = "Pack a hat\n- **Lemons**\nBook the ferry",
+            rich = lines.map { RoomRichLine(spans = listOf(RoomRichSpan(text = it))) },
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) { NoteEditorCanvas(editor, {}, {}, { it.note_edit?.let { edit -> edits.add(edit.body) } }) }
+        }
+        rule.onNodeWithText("Lemons", useUnmergedTree = true).performTouchInput { click(centerLeft) }
+        rule.onNodeWithTag("editor-body").performTextInput("six ")
+        assertEquals("Pack a hat\n- **six Lemons**\nBook the ferry", edits.last())
+    }
+
+    @Test
+    fun nextGoesFromTheTitleToTheStartOfTheText() {
+        val edits = mutableListOf<RoomNoteEdited>()
+        val editor = RoomNoteEditor(
+            selector_id = "editor", title = "", body = "Pack",
+            rich = listOf(RoomRichLine(spans = listOf(RoomRichSpan(text = "Pack")))),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) { NoteEditorCanvas(editor, {}, {}, { it.note_edit?.let(edits::add) }) }
+        }
+        rule.onNodeWithTag("editor-title").performTextInput("Trip\nto Lisbon")
+        assertEquals("Trip to Lisbon", edits.last().title)
+        rule.onNodeWithTag("editor-title").performImeAction()
+        rule.onNodeWithTag("editor-body").assertIsFocused().performTextInput("Now ")
+        assertEquals("Now Pack", edits.last().body)
     }
 
     @Test

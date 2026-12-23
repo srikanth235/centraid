@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,9 +53,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import kotlin.math.abs
@@ -67,6 +65,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -348,13 +347,19 @@ internal fun PhotoGridCanvas(
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose {
                     awayState?.value = false
+                    PhotoLibraryChrome.underHeader = false
                     dateState?.value = ""
                 }
             }
-            val tileBounds = remember { HashMap<String, androidx.compose.ui.geometry.Rect>() }
-            var listOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            val currentRows by rememberUpdatedState(rows)
             var pendingFromNewest by remember { mutableStateOf<Int?>(null) }
+            val headerInset = LocalPhotoHeaderInset.current
+            val headerInsetPx = with(LocalDensity.current) { headerInset.toPx() }
             if (grid.library) {
+                LaunchedEffect(state, headerInsetPx) {
+                    snapshotFlow { state.layoutInfo.reachesUnder(headerInsetPx) }
+                        .collect { PhotoLibraryChrome.underHeader = it }
+                }
                 LaunchedEffect(state, rows) {
                     snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                         .distinctUntilChanged()
@@ -425,7 +430,7 @@ internal fun PhotoGridCanvas(
             userScrollEnabled = !grid.in_page,
             reverseLayout = grid.library,
             contentPadding = if (grid.library) {
-                PaddingValues(top = PHOTO_HEADER_INSET, bottom = footerInset + 8.dp)
+                PaddingValues(top = headerInset, bottom = footerInset + 8.dp)
             } else {
                 PaddingValues(0.dp)
             },
@@ -438,7 +443,6 @@ internal fun PhotoGridCanvas(
                         else -> estimatedContentHeight.coerceAtMost(viewportHeight)
                     },
                 )
-                .onGloballyPositioned { listOrigin = it.positionInRoot() }
                 .pointerInput(grid.zoom, grid.selecting) {
                     if (grid.selecting) return@pointerInput
                     awaitEachGesture {
@@ -469,12 +473,16 @@ internal fun PhotoGridCanvas(
                     if (!grid.selecting) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val flat = rows.filterIsInstance<PhotoGridLayoutItem.Tiles>()
+                        val rows = currentRows
+                        val flat = (if (grid.library) rows.asReversed() else rows)
+                            .filterIsInstance<PhotoGridLayoutItem.Tiles>()
                             .flatMap { it.row.tiles }
                         val refs = flat.map { it.thumb?.ref.orEmpty() }
                         fun tileAt(point: androidx.compose.ui.geometry.Offset): Int? {
-                            val root = point + listOrigin
-                            return refs.indices.firstOrNull { tileBounds[refs[it]]?.contains(root) == true }
+                            val item = state.layoutInfo.itemAt(point.y) ?: return null
+                            val row = (rows.getOrNull(item) as? PhotoGridLayoutItem.Tiles)?.row ?: return null
+                            val column = (point.x / (row.sideDp.dp + GRID_GAP).toPx()).toInt()
+                            return row.tiles.getOrNull(column)?.let { refs.indexOf(it.thumb?.ref.orEmpty()) }
                         }
                         val start = tileAt(down.position) ?: return@awaitEachGesture
                         var run: PhotoRunDrag? = null
@@ -528,16 +536,7 @@ internal fun PhotoGridCanvas(
                                 onTap = onTap,
                                 selecting = grid.selecting,
                                 picker = grid.selecting && !grid.library,
-                                modifier = Modifier
-                                    .size(item.row.sideDp.dp)
-                                    .then(
-                                        if (grid.selecting) {
-                                            val ref = tile.thumb?.ref.orEmpty()
-                                            Modifier.onGloballyPositioned { tileBounds[ref] = it.boundsInRoot() }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
+                                modifier = Modifier.size(item.row.sideDp.dp),
                             )
                         }
                     }
@@ -558,7 +557,7 @@ internal fun PhotoGridCanvas(
                     }
                 }
                 Box(
-                    Modifier.matchParentSize().padding(top = PHOTO_HEADER_INSET + 8.dp, bottom = 96.dp),
+                    Modifier.matchParentSize().padding(top = headerInset + 8.dp, bottom = 96.dp),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     PhotoScrollIndicator(
@@ -598,9 +597,26 @@ internal fun PhotoGridCanvas(
 
 internal val LocalPhotoScrollDate = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String>?> { null }
 
-private val PHOTO_HEADER_INSET = 84.dp
+internal val LocalPhotoHeaderInset = androidx.compose.runtime.compositionLocalOf { PHOTO_HEADER_INSET }
+
+internal val PHOTO_HEADER_INSET = 84.dp
+
+internal object PhotoLibraryChrome {
+    var underHeader by mutableStateOf(false)
+}
 
 internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
+
+/** The row drawn at [y] in the list's own frame, asked of the layout itself so a scroll leaves nothing stale. */
+internal fun LazyListLayoutInfo.itemAt(y: Float): Int? {
+    val fromStart = viewportStartOffset + if (reverseLayout) viewportSize.height - y else y
+    return visibleItemsInfo.firstOrNull { fromStart >= it.offset && fromStart < it.offset + it.size }?.index
+}
+
+internal fun LazyListLayoutInfo.reachesUnder(headerInset: Float): Boolean {
+    val top = visibleItemsInfo.lastOrNull() ?: return false
+    return viewportEndOffset - top.offset - top.size < headerInset - 1
+}
 
 private sealed class PhotoGridLayoutItem(val key: String) {
     abstract val date: String
