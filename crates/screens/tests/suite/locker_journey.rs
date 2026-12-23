@@ -471,6 +471,11 @@ fn a_locker_search_that_finds_nothing_says_so() {
         found.contains("row #search/hit") && !found.contains("Nothing matches"),
         "{found}"
     );
+    let (_, page) = found.split_once("\n  ready").expect("results");
+    assert!(
+        !page.contains("Locker"),
+        "the page's title has said it: {page}"
+    );
     let missed = super::search_rows::searched(&handle, "locker", "xyz");
     assert!(
         missed.contains("No matches") && missed.contains("Nothing matches “xyz”."),

@@ -297,6 +297,7 @@ fn kind_heading(kind: &str) -> String {
         "event" => crate::strings::people::section_events(EN),
         "workout" => crate::strings::health::workouts_title(EN),
         "metric" => crate::strings::health::search_kind_metric(EN),
+        "locker_item" => String::new(),
         _ => app_label(app_of(kind)),
     }
 }
@@ -730,9 +731,8 @@ pub(super) fn decorate(
     } else {
         ask_row(sel, ui.search_term())
     };
-    search.scope_label = app_label(&ui.search_scope);
-    if ui.search_scope.is_empty() {
-        search.scope_label.clear();
+    if !ui.search_scope.is_empty() && room_key != super::locker::LOCKER {
+        search.scope_label = app_label(&ui.search_scope);
     }
     if ui.search_term().trim().is_empty() && !private {
         search.recent = recent(door)
