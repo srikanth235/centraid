@@ -2849,7 +2849,7 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Date,
             ));
         }
-        blocks_out.push(blocks::facts(facts));
+        blocks_out.push(blocks::inline_facts(facts));
         if splits.len() <= 1 {
             let category = splits.first().map_or_else(
                 || words::no_category_chip(EN),
