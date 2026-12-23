@@ -128,6 +128,10 @@ fn a_currency_is_chosen_from_a_list_and_a_change_can_be_undone() {
     assert!(at("\"US dollar\"") < at("\"Euro\""), "{shown}");
     assert!(at("\"Euro\"") < at("All currencies"), "{shown}");
     assert!(at("All currencies") < at("\"Japanese yen\""), "{shown}");
+    assert!(
+        at("\"Afghan afghani\"") < at("\"United Arab Emirates dirham\""),
+        "{shown}"
+    );
 
     let found = text(&first(change_text(
         &handle,

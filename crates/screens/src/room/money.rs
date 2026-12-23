@@ -6847,7 +6847,9 @@ impl RoomScreen for CurrencyRoom {
             .filter(|(code, name)| found(code, name))
             .map(|(code, name)| Self::row(sel, code, name, code == self.held))
             .collect();
-        let rest: Vec<wire::RoomBlock> = CURRENCY_CODES
+        let mut by_name = CURRENCY_CODES.to_vec();
+        by_name.sort_unstable_by_key(|(_, name)| *name);
+        let rest: Vec<wire::RoomBlock> = by_name
             .iter()
             .filter(|(code, name)| !first.iter().any(|held| held == code) && found(code, name))
             .map(|(code, name)| Self::row(sel, code, name, *code == self.held))
