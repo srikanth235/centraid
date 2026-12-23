@@ -105,6 +105,8 @@ pub struct ShelfConfig {
     /// real seed lives so the demo vault opens keyed through the ordinary path.
     /// Never `Debug`-printed: it is a key.
     pub dev_seed: Option<String>,
+    /// [`CoreConfig::pkarr_relays`] of the door and of every vault it opens.
+    pub pkarr_relays: Option<Vec<String>>,
 }
 
 impl ShelfConfig {
@@ -114,6 +116,7 @@ impl ShelfConfig {
             dir: dir.into(),
             restoring: false,
             dev_seed: None,
+            pkarr_relays: None,
         }
     }
 
@@ -175,6 +178,7 @@ impl CoreConfig {
     #[must_use]
     pub fn fronting(shelf: ShelfConfig) -> Self {
         let mut config = Self::new(shelf.front_path()).opening_existing();
+        config.pkarr_relays.clone_from(&shelf.pkarr_relays);
         config.shelf = Some(shelf);
         config
     }

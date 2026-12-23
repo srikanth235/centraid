@@ -18,6 +18,10 @@
 //! Afterwards it hears the app's lifecycle: the app leaving the foreground
 //! settles the crash window's markers, and the operating system asking for
 //! memory back rests every vault but the one in front.
+//!
+//! A vault a restored one replaced leaves keys and tokens in the phone's stores
+//! ([`Shelf::leaving_ops`]). They are deleted batch by batch, once the vaults are open and whenever
+//! the shelf changes; a batch the stores refused is tried again at the next of these.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -55,6 +59,7 @@ pub fn registry(shelf: &Arc<Shelf>, secrets: &VaultSecrets) -> Registry {
             prompt: None,
             in_flight: None,
             waiting: VecDeque::new(),
+            removing: Vec::new(),
         }) as Box<dyn Screen>)
     })
 }
@@ -83,6 +88,8 @@ enum Then {
     Open(Option<Issue>),
     /// Nothing follows: a settle's or a command's writes.
     Nothing,
+    /// What a removed vault left was deleted: whatever of it still stands.
+    Removed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,6 +126,8 @@ struct Service {
     in_flight: Option<(Vec<wire::SecretOp>, Then)>,
     /// Batches that wait for it.
     waiting: VecDeque<(Vec<wire::SecretOp>, Then)>,
+    /// The deletes of a removed vault's keys that are out.
+    removing: Vec<wire::SecretOp>,
 }
 
 impl Service {
@@ -133,6 +142,14 @@ impl Service {
         }
         self.in_flight = Some((ops.clone(), then));
         vec![secrets::effect(ops)]
+    }
+
+    fn remove_left(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        if self.launch != Launch::Ready || !self.removing.is_empty() {
+            return Vec::new();
+        }
+        self.removing = self.shelf.leaving_ops();
+        self.send(self.removing.clone(), Then::Removed, ctx)
     }
 
     fn report(&mut self, issue: Issue) -> Vec<wire::Effect> {
@@ -274,9 +291,20 @@ impl Service {
                 self.secrets
                     .conductor()
                     .ask(ctx, wire::pass_asked::Ask::SessionOpened);
-                issue.map_or_else(Vec::new, |problem| self.report(problem))
+                let mut effects = self.remove_left(ctx);
+                effects.extend(issue.map_or_else(Vec::new, |problem| self.report(problem)));
+                effects
             }
             Then::Nothing => Vec::new(),
+            Then::Removed => {
+                let sent = std::mem::take(&mut self.removing);
+                let left = self.shelf.leaving_ops();
+                if left.is_empty() || left == sent {
+                    return Vec::new();
+                }
+                self.removing = left.clone();
+                self.send(left, Then::Removed, ctx)
+            }
         }
     }
 
@@ -359,17 +387,19 @@ impl Screen for Service {
                 _ => Vec::new(),
             },
             Some(E::DataChanged(changed)) => {
-                if changed
+                if !changed
                     .tables
                     .iter()
                     .any(|table| table == centraid_core::vaults::SHELF_TABLE)
-                    && self.shelf.take_restored()
                 {
+                    return Vec::new();
+                }
+                if self.shelf.take_restored() {
                     self.secrets
                         .conductor()
                         .ask(ctx, wire::pass_asked::Ask::RestoreFinished);
                 }
-                Vec::new()
+                self.remove_left(ctx)
             }
             Some(E::MemoryWarning(_)) => {
                 if self.launch == Launch::Ready {
@@ -387,7 +417,9 @@ impl Screen for Service {
                     return Vec::new();
                 }
                 let owed = self.shelf.settle();
-                self.send(owed, Then::Nothing, ctx)
+                let mut effects = self.send(owed, Then::Nothing, ctx);
+                effects.extend(self.remove_left(ctx));
+                effects
             }
             _ => Vec::new(),
         }

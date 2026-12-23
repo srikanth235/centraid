@@ -79,6 +79,31 @@ pub trait Vaults: Send + Sync {
     /// closes nothing, and there is no way back.
     fn freeze(&self, vault_id: &str, at: &str, unacked: u64);
 
+    /// The vault in front, when a restore into `homes` would put a different one in its place and
+    /// the member has to agree or is stopped. `None` when there is nothing to ask.
+    fn vault_here(&self, _homes: &[std::path::PathBuf]) -> Option<wire::VaultHere> {
+        None
+    }
+
+    /// Right before a claim for the vault kept in `home`: judge the vault in front once more and,
+    /// when it may go, note on disk that `home` is being brought back, so a process that dies
+    /// before the end leaves the vault in front whole. `Some` is the question or the stop that
+    /// `agreed`, the id the member said yes to, does not answer; nothing may be claimed then.
+    ///
+    /// # Errors
+    /// The note could not be written: nothing may be claimed.
+    fn make_room(
+        &self,
+        _home: &std::path::Path,
+        _agreed: &str,
+    ) -> crate::error::Result<Option<wire::VaultHere>> {
+        Ok(None)
+    }
+
+    /// The restore [`Self::make_room`] noted for `home` ended without a vault that can be kept:
+    /// what it laid down goes, and the vault in front stays.
+    fn keep_here(&self, _home: &std::path::Path) {}
+
     /// Close every core: the front is closing.
     fn close_all(&self);
 }

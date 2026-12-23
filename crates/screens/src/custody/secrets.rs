@@ -83,6 +83,8 @@ pub const LOCAL_OWN_SEED_PREFIX: &str = "vault-seed.this-device.";
 pub const LOCAL_OWN_INDEX: &str = "vault-seeds.this-device";
 /// Device-only: a vault's own 24 words.
 pub const LOCAL_OWN_WORDS_PREFIX: &str = "vault-words.this-device.";
+/// Device-only, per entry: the member has a copy of that vault's own key.
+pub const OWN_WORDS_SAVED_PREFIX: &str = "vault-words-saved.";
 /// Device-only, per vault: the entry it is kept on.
 pub const OWN_VAULT_PREFIX: &str = "vault-own.";
 
@@ -137,6 +139,8 @@ struct Cache {
     /// The identity (64 hex, the spelling of a token's key) of each vault the shelf opened keyed this
     /// session, by the shelf's own id for it. Memory only.
     identities: BTreeMap<String, String>,
+    /// The vault in front, by the shelf's id for it: whose key the screens speak of.
+    front: Option<String>,
     /// Tokens taken out of `device` ahead of the store's answer to their delete, by key, so a delete
     /// the store refuses puts them back (the store still holds them, and a later forget retries).
     unconfirmed_deletes: BTreeMap<String, String>,
@@ -541,11 +545,96 @@ impl VaultSecrets {
         }
     }
 
+    /// The vault with id `shelf_id` is in front: the key the screens speak of is the one it opens
+    /// with, the member's or its own.
+    pub fn note_front(&self, shelf_id: Option<&str>) {
+        self.cache().front = shelf_id.map(str::to_owned);
+    }
+
+    fn front_own(&self) -> Option<String> {
+        let front = self.cache().front.clone()?;
+        self.own_seed_of(&front)
+    }
+
+    /// Whether this phone holds the key of the vault in front.
+    #[must_use]
+    pub fn key_held(&self) -> bool {
+        match self.front_own() {
+            Some(own) => self.own_seed(&own).is_some(),
+            None => self.seed().is_some(),
+        }
+    }
+
+    /// Whether the member has a copy of the key of the vault in front.
+    #[must_use]
+    pub fn key_saved(&self) -> bool {
+        self.saved_for(self.front_own().as_deref())
+    }
+
+    /// Whether the member has a copy of entry `own`'s key, or of theirs with none named.
+    #[must_use]
+    pub fn saved_for(&self, own: Option<&str>) -> bool {
+        own.map_or_else(
+            || self.words_saved(),
+            |own| {
+                self.device_get(&format!("{OWN_WORDS_SAVED_PREFIX}{own}"))
+                    .as_deref()
+                    == Some(SETTLED)
+            },
+        )
+    }
+
+    /// Record [`Self::saved_for`].
+    #[must_use]
+    pub fn mark_saved_for(own: Option<&str>) -> wire::SecretOp {
+        own.map_or_else(Self::mark_words_saved, |own| {
+            set_device(&format!("{OWN_WORDS_SAVED_PREFIX}{own}"), SETTLED)
+        })
+    }
+
+    /// Whether this phone can show the words of the vault in front.
+    #[must_use]
+    pub fn key_words_here(&self) -> bool {
+        match self.front_own() {
+            Some(own) => self.own_words(&own).is_some(),
+            None => self.words().is_some(),
+        }
+    }
+
     /// The member has no copy of their own. A synchronised key does not count: no phone says
     /// whether that store really leaves it.
     #[must_use]
     pub fn needs_a_saved_copy(&self) -> bool {
-        self.seed().is_some() && !self.words_saved()
+        self.key_held() && !self.key_saved()
+    }
+
+    /// Whether the synchronised store holds the key of the vault in front right now, read from what
+    /// the shell last said.
+    #[must_use]
+    pub fn key_synced(&self) -> bool {
+        match self.front_own() {
+            Some(own) => self
+                .synced_get(&format!("{OWN_SEED_PREFIX}{own}"))
+                .is_some_and(|seed| is_seed(&seed)),
+            None => self.seed_synced(),
+        }
+    }
+
+    /// Move the key of the vault in front into the synchronised store, or out of it onto this
+    /// phone alone; `None` with no key here.
+    #[must_use]
+    pub fn move_key(&self, sync: bool) -> Option<KeyMove> {
+        let Some(own) = self.front_own() else {
+            return Some(KeyMove::Member(Self::remember_seed(&self.seed()?, sync)));
+        };
+        let seed = self.own_seed(&own)?;
+        let label = self
+            .own_seeds()
+            .into_iter()
+            .find(|entry| entry.id == own)
+            .map(|entry| entry.label)
+            .unwrap_or_default();
+        Some(KeyMove::Own(self.keep_own_seed(&own, &seed, &label, sync)))
     }
 
     /// Whether the synchronised store holds this phone's seed right now, read
@@ -571,8 +660,16 @@ impl VaultSecrets {
     /// Forget the seed everywhere this object put it, and the words with it.
     #[must_use]
     pub fn forget_seed() -> Vec<wire::SecretOp> {
+        let mut ops = vec![synced(wire::secret_op::Op::Delete, SEED_KEY, "")];
+        ops.extend(Self::forget_seed_here());
+        ops
+    }
+
+    /// Forget this phone's own copy of the seed and the words. The synchronised copy stays: it is
+    /// the key of another phone too.
+    #[must_use]
+    pub fn forget_seed_here() -> Vec<wire::SecretOp> {
         vec![
-            synced(wire::secret_op::Op::Delete, SEED_KEY, ""),
             set_device(LOCAL_SEED, ""),
             set_device(LOCAL_WORDS, ""),
             set_device(WORDS_SAVED, ""),
@@ -765,7 +862,7 @@ impl VaultSecrets {
                 .get(&op.key)
                 .is_some_and(|held| held.as_bytes() == op.value.as_slice()),
             Ok(wire::secret_op::Op::Set | wire::secret_op::Op::Delete) => {
-                !entries.contains_key(&op.key)
+                !entries.contains_key(&op.key) && !cache.unconfirmed_deletes.contains_key(&op.key)
             }
             _ => false,
         }
@@ -965,8 +1062,18 @@ impl VaultSecrets {
                 &write_index(&kept),
             ));
         }
-        ops.push(set_device(&format!("{LOCAL_OWN_SEED_PREFIX}{id}"), ""));
-        ops.push(set_device(&format!("{LOCAL_OWN_WORDS_PREFIX}{id}"), ""));
+        ops.extend(self.forget_own_seed_here(id));
+        ops
+    }
+
+    /// Forget this phone's own copy of entry `id`, as [`Self::forget_seed_here`] does the seed.
+    #[must_use]
+    pub fn forget_own_seed_here(&self, id: &str) -> Vec<wire::SecretOp> {
+        let mut ops = vec![
+            set_device(&format!("{LOCAL_OWN_SEED_PREFIX}{id}"), ""),
+            set_device(&format!("{LOCAL_OWN_WORDS_PREFIX}{id}"), ""),
+            set_device(&format!("{OWN_WORDS_SAVED_PREFIX}{id}"), ""),
+        ];
         let kept: Vec<_> = self
             .local_index()
             .into_iter()
@@ -1065,9 +1172,15 @@ impl VaultSecrets {
         let Some(own) = self.own_seed_of(vault_id) else {
             return Vec::new();
         };
-        let mut ops = vec![set_device(&format!("{OWN_VAULT_PREFIX}{vault_id}"), "")];
+        let mut ops = vec![Self::unbind_own_vault(vault_id)];
         ops.extend(self.forget_own_seed(&own));
         ops
+    }
+
+    /// `vault_id` is on no entry of its own any more. The entry stays.
+    #[must_use]
+    pub fn unbind_own_vault(vault_id: &str) -> wire::SecretOp {
+        set_device(&format!("{OWN_VAULT_PREFIX}{vault_id}"), "")
     }
 }
 
@@ -1188,17 +1301,90 @@ impl OwnSeedWrite {
         if self.synchronised(answers) {
             return Vec::new();
         }
+        let mut ops = self.keep_here();
+        ops.push(self.delete_synced());
+        ops
+    }
+
+    fn keep_here(&self) -> Vec<wire::SecretOp> {
         let mut entries = self.local_index.clone();
+        entries.retain(|(entry, _)| *entry != self.id);
         entries.push((self.id.clone(), self.label.clone()));
         vec![
-            synced(
-                wire::secret_op::Op::Delete,
-                &format!("{OWN_SEED_PREFIX}{}", self.id),
-                "",
-            ),
             set_device(&format!("{LOCAL_OWN_SEED_PREFIX}{}", self.id), &self.seed),
             set_device(LOCAL_OWN_INDEX, &write_index(&entries)),
         ]
+    }
+
+    fn delete_synced(&self) -> wire::SecretOp {
+        synced(
+            wire::secret_op::Op::Delete,
+            &format!("{OWN_SEED_PREFIX}{}", self.id),
+            "",
+        )
+    }
+
+    fn leave_synced(&self) -> Vec<wire::SecretOp> {
+        let kept: Vec<_> = (self.synced_index.iter())
+            .filter(|(entry, _)| *entry != self.id)
+            .cloned()
+            .collect();
+        vec![
+            self.delete_synced(),
+            synced(
+                wire::secret_op::Op::Set,
+                OWN_SEED_INDEX,
+                &write_index(&kept),
+            ),
+        ]
+    }
+
+    fn leave_here(&self) -> Vec<wire::SecretOp> {
+        let kept: Vec<_> = (self.local_index.iter())
+            .filter(|(entry, _)| *entry != self.id)
+            .cloned()
+            .collect();
+        vec![
+            set_device(&format!("{LOCAL_OWN_SEED_PREFIX}{}", self.id), ""),
+            set_device(LOCAL_OWN_INDEX, &write_index(&kept)),
+        ]
+    }
+}
+
+/// Moving the key of the vault in front between the synchronised store and this phone alone: the
+/// member's, or the entry's a vault is kept on.
+#[derive(Debug)]
+pub enum KeyMove {
+    Member(SeedWrite),
+    Own(OwnSeedWrite),
+}
+
+impl KeyMove {
+    /// The first batch: the key is written where it goes before anything is taken away.
+    #[must_use]
+    pub fn first(&self) -> Vec<wire::SecretOp> {
+        match self {
+            Self::Member(write) => write.first(),
+            Self::Own(write) if write.sync => write.first(),
+            Self::Own(write) => write.keep_here(),
+        }
+    }
+
+    /// The second batch, once the first answered: the copy it left behind goes.
+    #[must_use]
+    pub fn second(&self, answers: &[wire::SecretAnswer]) -> Vec<wire::SecretOp> {
+        match self {
+            Self::Member(write) => write.second(answers),
+            Self::Own(write) if !write.sync => {
+                if answers.iter().all(|answer| answer.ok) {
+                    write.leave_synced()
+                } else {
+                    Vec::new()
+                }
+            }
+            Self::Own(write) if write.synchronised(answers) => write.leave_here(),
+            Self::Own(write) => write.second(answers),
+        }
     }
 }
 

@@ -349,7 +349,7 @@ fn no_words_here_a_synced_seed_says_where_they_are_and_no_seed_says_to_make_or_r
 }
 
 #[test]
-fn the_vault_in_front_on_its_own_words_shows_its_words_by_its_name() {
+fn the_vault_in_front_on_its_own_words_shows_and_saves_its_own() {
     let mut phone = show_phone();
     let id = "0123456789abcdef";
     phone.shell.device.insert(
@@ -371,13 +371,15 @@ fn the_vault_in_front_on_its_own_words_shows_its_words_by_its_name() {
     phone.keeper.set_foreground("v-family", "Family");
     answer_check(&mut phone, Checked::Succeeded);
     let state = phone.show();
-    assert_eq!(state.title, "Recovery key for Family");
+    assert_eq!(state.title, "Your recovery key");
     assert_eq!(state.words[0].word, "zoo");
-    // A VAULT'S OWN KEY claims nothing about the member's.
-    assert_eq!(state.primary_label, "Done");
+    assert_eq!(state.primary_label, "I’ve saved it");
     phone.send_show(K::Primary(wire::WordsPrimary {}));
     assert!(phone.show().finished);
+    // A VAULT'S OWN KEY claims nothing about the member's.
     assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));
+    assert!(phone.secrets.saved_for(Some(id)));
+    assert!(!phone.secrets.saved_for(None));
 
     // A VAULT ON THE MEMBER'S WORDS in front shows the member's.
     let mut member = show_phone();

@@ -12,7 +12,7 @@
 //! showing an empty grid.
 //!
 //! **Whose words** follows the vault in front: one kept on its own words
-//! (R-1047-E18) shows ITS words, by its name; any other shows the member's.
+//! (R-1047-E18) shows ITS words; any other shows the member's.
 
 use std::fmt;
 
@@ -25,7 +25,7 @@ use super::keeper::{Absent, Keeper, KeeperSlot};
 use super::secrets::{VaultSecrets, WORDS};
 use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
 use crate::screen::{Ctx, Screen};
-use crate::strings::{Locale, custody as words, fill};
+use crate::strings::{Locale, custody as words};
 
 #[must_use]
 pub fn build(
@@ -51,8 +51,8 @@ pub struct Show {
     /// NONE_HERE: a seed is held (it came by sync), so the sentence says where
     /// the words are.
     seed_held: bool,
-    /// The vault in front, when it is on its own words (R-1047-E18).
-    own_name: Option<String>,
+    /// The entry the vault in front is kept on, when it is on its own words (R-1047-E18).
+    own: Option<String>,
     failure: Option<Failure>,
     opened: bool,
     /// The warning before the file saver is up.
@@ -91,7 +91,7 @@ impl Show {
             saving: false,
             words: Vec::new(),
             seed_held: false,
-            own_name: None,
+            own: None,
             failure: None,
             opened: false,
             warning: false,
@@ -153,23 +153,20 @@ impl Show {
             return;
         }
         let front = self.keeper.get().and_then(|keeper| keeper.foreground());
-        let own = front
-            .as_ref()
-            .and_then(|front| self.secrets.own_seed_of(&front.vault_id));
-        let (words, seed_held, own_name) = match (own, front) {
-            (Some(own), Some(front)) => (
-                self.secrets.own_words(&own),
-                self.secrets.own_seed(&own).is_some(),
-                Some(front.name),
+        let own = front.and_then(|front| self.secrets.own_seed_of(&front.vault_id));
+        let (words, seed_held) = match &own {
+            Some(own) => (
+                self.secrets.own_words(own),
+                self.secrets.own_seed(own).is_some(),
             ),
-            _ => (self.secrets.words(), self.secrets.seed().is_some(), None),
+            None => (self.secrets.words(), self.secrets.seed().is_some()),
         };
         if !self.secrets.device_loaded() || (words.is_none() && !self.secrets.loaded()) {
             self.phase = Phase::Ask;
             self.failure = Some(Failure::Store);
             return;
         }
-        self.own_name = own_name;
+        self.own = own;
         match words {
             Some(words) if words.len() == WORDS => {
                 self.phase = Phase::Show;
@@ -224,14 +221,16 @@ impl Show {
         }
     }
 
-    /// THE MEMBER HAS THEIR OWN KEY SAVED: that quiets the Backup tab's warning (R-ONBOARD-10); a
-    /// vault's own key is filed in Locker and claims nothing. The words are dropped at once; the
-    /// screen closes once the claim is recorded.
+    /// THE MEMBER HAS THIS KEY SAVED: that quiets the Backup tab's warning (R-ONBOARD-10). The words
+    /// are dropped at once; the screen closes once the claim is recorded.
     fn saved(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
         self.words.clear();
         self.phase = Phase::Loading;
         self.saving = true;
-        self.begin(Job::write(vec![VaultSecrets::mark_words_saved()]), ctx)
+        self.begin(
+            Job::write(vec![VaultSecrets::mark_saved_for(self.own.as_deref())]),
+            ctx,
+        )
     }
 
     /// The file's text: what it is, the words numbered as they are typed back, and the warning.
@@ -255,8 +254,7 @@ impl Show {
         use wire::effect_result::Outcome;
         self.filing = false;
         match &result.outcome {
-            Some(Outcome::Done(_)) if self.own_name.is_none() => return self.saved(ctx),
-            Some(Outcome::Done(_)) => {}
+            Some(Outcome::Done(_)) => return self.saved(ctx),
             Some(Outcome::Failed(failed)) if failed.cancelled => {}
             _ => self.failure = Some(Failure::File),
         }
@@ -273,9 +271,7 @@ impl Show {
                 self.close();
                 Vec::new()
             }
-            Some(K::Primary(_)) if self.phase == Phase::Show && self.own_name.is_none() => {
-                self.saved(ctx)
-            }
+            Some(K::Primary(_)) if self.phase == Phase::Show => self.saved(ctx),
             Some(K::Primary(_)) if self.phase == Phase::Ask && !self.gate.asking() => {
                 self.ask(ctx.locale())
             }
@@ -306,9 +302,8 @@ impl Show {
     }
 
     fn title(&self, locale: Locale) -> String {
-        match (self.phase, self.own_name.as_deref()) {
-            (Phase::NoneHere, _) => words::show_again_none_title(locale),
-            (Phase::Show, Some(name)) => fill(&words::show_own_title(locale), &[("name", name)]),
+        match self.phase {
+            Phase::NoneHere => words::show_again_none_title(locale),
             _ => words::show_again_title(locale),
         }
     }
@@ -316,18 +311,10 @@ impl Show {
     fn render(&self, locale: Locale) -> wire::WordsShowState {
         let phase = self.phase;
         let show = phase == Phase::Show && !self.finished;
-        let own = self.own_name.as_deref();
-        let name = own.unwrap_or_default();
         let title = self.title(locale);
         let body = match phase {
             Phase::Ask => words::show_again_ask_body(locale),
-            Phase::Show if own.is_some() => {
-                fill(&words::show_again_own_body(locale), &[("name", name)])
-            }
             Phase::Show => words::show_again_body(locale),
-            Phase::NoneHere if own.is_some() => {
-                fill(&words::show_again_own_none(locale), &[("name", name)])
-            }
             Phase::NoneHere if self.seed_held => words::show_again_none_synced(locale),
             Phase::NoneHere => words::show_again_none(locale),
             _ => String::new(),
@@ -335,8 +322,8 @@ impl Show {
         let primary = match phase {
             Phase::Ask if self.gate.asking() => String::new(),
             Phase::Ask => words::show_again_primary(locale),
-            Phase::Show if own.is_none() => words::show_again_saved(locale),
-            Phase::Show | Phase::NoneHere => words::done(locale),
+            Phase::Show => words::show_again_saved(locale),
+            Phase::NoneHere => words::done(locale),
             _ => String::new(),
         };
         let notice = match self.failure {

@@ -13,7 +13,7 @@ use centraid_api_proto::core_v1 as wire;
 use crate::custody::secrets::VaultSecrets;
 use crate::strings::{Locale, backup_home as words};
 
-/// Where this phone's recovery key is.
+/// Where the recovery key of the vault in front is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeyCustody {
     /// This phone holds a key at all.
@@ -45,9 +45,9 @@ impl KeyCustody {
     ) -> Self {
         let android = platform == "android";
         let accepts = probe.is_some_and(|status| status.accepts);
-        let saved = secrets.words_saved();
-        let synced = secrets.seed_synced();
-        let sentence = if secrets.seed().is_none() || (synced && probe.is_none()) {
+        let saved = secrets.key_saved();
+        let synced = secrets.key_synced();
+        let sentence = if !secrets.key_held() || (synced && probe.is_none()) {
             words::key_saved_unknown(locale)
         } else if synced && accepts {
             let syncs = if android {
@@ -67,10 +67,10 @@ impl KeyCustody {
             crate::strings::backup::backup_key_phone_only(locale)
         };
         Self {
-            held: secrets.seed().is_some(),
+            held: secrets.key_held(),
             synced,
             saved,
-            words_here: secrets.words().is_some(),
+            words_here: secrets.key_words_here(),
             sentence,
             place: if !accepts {
                 String::new()
