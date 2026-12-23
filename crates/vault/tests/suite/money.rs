@@ -909,7 +909,7 @@ fn a_pending_line_the_bank_posts_later_and_a_foreign_purchase_are_the_banks_word
 }
 
 #[test]
-fn a_rule_names_a_line_when_it_is_added_and_the_banks_words_stay_in_the_statement() {
+fn a_rule_names_and_files_a_line_when_it_is_added_and_a_correction_survives_a_re_import() {
     let w = world("statement_named");
     let id = account(&w, "Everyday");
     w.ok(
@@ -930,12 +930,21 @@ fn a_rule_names_a_line_when_it_is_added_and_the_banks_words_stay_in_the_statemen
         ),
         COFFEE.3
     );
-    // A name the member chose is not taken back by a re-import.
+    assert_eq!(
+        parts(&w, &coffee),
+        [("category:food.dining".to_owned(), COFFEE.2)]
+    );
+    // What the member chose is not taken back by a re-import.
     w.ok(
         "entity.retitle",
         json!({ "id": coffee, "title": "Morning coffee" }),
     );
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [coffee], "category_id": "category:fees" }),
+    );
     import(&w, &id, &[COFFEE]);
+    assert_eq!(parts(&w, &coffee), [("category:fees".to_owned(), COFFEE.2)]);
     assert_eq!(
         w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&coffee]),
         "Morning coffee"

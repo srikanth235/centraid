@@ -1840,7 +1840,7 @@ pub const PHONE_REMINDERS: SystemMap = SystemMap {
     founds: None,
     shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 #[test]

@@ -870,7 +870,7 @@ pub const CONTACTS: SystemMap = SystemMap {
     founds: None,
     shape: contact_shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 // ---------------------------------------------------------------------------

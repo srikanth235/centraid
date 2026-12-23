@@ -1072,7 +1072,7 @@ pub const ROLL: SystemMap = SystemMap {
     founds: None,
     shape: roll_shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 const ROLL_IDS_SCHEMA: &str = r#"{

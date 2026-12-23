@@ -78,7 +78,7 @@ pub const MAP: SystemMap = SystemMap {
     founds: None,
     shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 fn no_defaults(

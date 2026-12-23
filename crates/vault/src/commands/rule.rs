@@ -28,6 +28,8 @@
 //! `apply` and `centraid_apps_money::rules` implement ONE spec, independently,
 //! and a test in the app crate runs both against the same fixture.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value as Json, json};
 
 use crate::commands::money::{fileable, is_live};
@@ -146,6 +148,16 @@ impl Rule {
                 .as_deref()
                 .is_none_or(|c| c == currency)
             && self.account.as_deref().is_none_or(|id| id == account_id)
+    }
+
+    fn shown_name(&self) -> Option<&str> {
+        self.display_name.as_deref().or_else(|| {
+            let action = self.action_json.as_ref()?;
+            action
+                .get("display_name")
+                .or_else(|| action.get("title"))
+                .and_then(Json::as_str)
+        })
     }
 }
 
@@ -797,6 +809,21 @@ fn apply_action_effects(
     Ok((changed_star, tagged))
 }
 
+macro_rules! line_sql {
+    ($which:literal) => {
+        concat!(
+            "SELECT t.id, t.account_id, abs(t.amount_minor),
+                    (SELECT p.category_id FROM txn_split p WHERE p.txn_id = t.id ORDER BY p.position LIMIT 1),
+                    (SELECT COUNT(*) FROM txn_split p WHERE p.txn_id = t.id),
+                    COALESCE(s.stated_title, e.title), e.title, e.starred_at IS NOT NULL, a.currency
+               FROM txn t JOIN account a ON a.id = t.account_id JOIN entity e ON e.id = t.id
+               LEFT JOIN source s ON s.entity_id = t.id
+              WHERE ",
+            $which
+        )
+    };
+}
+
 /// Apply enabled rules for a scope: transaction rules file and rename statement lines;
 /// non-transaction rules (`note`, `document`, `task`, `event`, `photo`) apply `action_json`
 /// (`star`, `tag`, `display_name`/`title`) to live entities of that kind.
@@ -837,16 +864,7 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             for rule in rules.iter().filter(|rule| rule.matches(&text, 0, "", "")) {
                 any_match = true;
                 asked |= only == Some(rule.id.as_str());
-                named = rule
-                    .display_name
-                    .as_deref()
-                    .or_else(|| {
-                        rule.action_json
-                            .as_ref()
-                            .and_then(|a| a.get("display_name").or_else(|| a.get("title")))
-                            .and_then(Json::as_str)
-                    })
-                    .or(named);
+                named = rule.shown_name().or(named);
                 if let Some(action) = &rule.action_json {
                     actions.push(action);
                 }
@@ -884,110 +902,21 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }));
     }
 
-    type History = (
-        String,
-        String,
-        i64,
-        Option<String>,
-        i64,
-        String,
-        String,
-        bool,
-        String,
-    );
-    let lines: Vec<History> = ctx
+    let lines = ctx
         .connection()
-        .prepare(
-            "SELECT t.id, t.account_id, abs(t.amount_minor),
-                    (SELECT p.category_id FROM txn_split p WHERE p.txn_id = t.id ORDER BY p.position LIMIT 1),
-                    (SELECT COUNT(*) FROM txn_split p WHERE p.txn_id = t.id),
-                    COALESCE(s.stated_title, e.title), e.title, e.starred_at IS NOT NULL, a.currency
-               FROM txn t JOIN account a ON a.id=t.account_id JOIN entity e ON e.id = t.id
-               LEFT JOIN source s ON s.entity_id = t.id
-              WHERE e.deleted_at IS NULL
-              ORDER BY t.id",
-        )?
-        .query_map([], |row| {
-            Ok((
-                crate::id::get_id(row, 0)?,
-                crate::id::get_id(row, 1)?,
-                row.get(2)?,
-                crate::id::get_opt_id(row, 3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                row.get(7)?, row.get(8)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+        .prepare(line_sql!("e.deleted_at IS NULL ORDER BY t.id"))?
+        .query_map([], HeldLine::of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let (mut matched, mut recategorised, mut renamed, mut updated) =
         (0usize, 0usize, 0usize, 0usize);
-    for (id, account, magnitude, held, parts, words, title, starred, currency) in lines {
-        let text = normalise(&words);
-        let mut decided: Option<&str> = None;
-        let mut named: Option<&str> = None;
-        let mut actions: Vec<&Json> = Vec::new();
-        let mut asked = only.is_none();
-        let mut any_match = false;
-        for rule in rules
-            .iter()
-            .filter(|rule| rule.matches(&text, magnitude, &account, &currency))
-        {
-            any_match = true;
-            asked |= only == Some(rule.id.as_str());
-            if let Some(category) = rule.category.as_deref() {
-                decided = Some(category);
-            }
-            named = rule
-                .display_name
-                .as_deref()
-                .or_else(|| {
-                    rule.action_json
-                        .as_ref()
-                        .and_then(|a| a.get("display_name").or_else(|| a.get("title")))
-                        .and_then(Json::as_str)
-                })
-                .or(named);
-            if let Some(action) = &rule.action_json {
-                actions.push(action);
-            }
-        }
-        if !any_match || !asked {
+    for line in &lines {
+        let Some(filed) = file_line(ctx, &rules, line, only, overwrite)? else {
             continue;
-        }
+        };
         matched += 1;
-        let mut row_updated = false;
-        // A line the member split is theirs: a rule files only a line with one category or none.
-        if let Some(category) = decided
-            && parts <= 1
-            && (overwrite || held.is_none())
-            && held.as_deref() != Some(category)
-            && crate::commands::txn::file_whole(ctx.connection(), &id, category)?
-        {
-            recategorised += 1;
-            row_updated = true;
-        }
-        let id_bytes = crate::id::parse_id_bytes(&id)?;
-        // The bank's words are the line's name until the member or a rule gives it another.
-        if let Some(name) = named
-            && (overwrite || title == words)
-            && title != name
-            && ctx.connection().execute(
-                "UPDATE entity SET title = ?2 WHERE id = ?1",
-                rusqlite::params![id_bytes, name],
-            )? > 0
-        {
-            renamed += 1;
-            row_updated = true;
-        }
-        if !actions.is_empty() {
-            let (changed_star, tagged) =
-                apply_action_effects(ctx, &id, &id_bytes, &actions, starred)?;
-            row_updated |= changed_star || tagged;
-        }
-        if row_updated {
-            updated += 1;
-        }
+        recategorised += usize::from(filed.recategorised);
+        renamed += usize::from(filed.renamed);
+        updated += usize::from(filed.recategorised || filed.renamed || filed.marked);
     }
     Ok(json!({
         "scope": scope,
@@ -998,29 +927,112 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     }))
 }
 
-/// A statement line the vault has just added takes the payee the rules name for it: the last
-/// matching rule with a display name decides, as for the category. The title still holds the bank's
-/// words (the statement states them in `source.stated`, which this never touches). Only an ADDED
-/// line runs this, so a re-import never takes a name the member has since changed.
-pub(crate) fn name_new_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    let (account, magnitude, words, currency): (String, i64, String, String) = ctx.connection().query_row(
-        "SELECT t.account_id, abs(t.amount_minor), e.title, a.currency
-           FROM txn t JOIN account a ON a.id=t.account_id JOIN entity e ON e.id = t.id WHERE t.id = ?1",
-        [id_bytes],
-        |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-    )?;
-    let text = normalise(&words);
-    let named = load(ctx.connection())?
-        .into_iter()
-        .filter(|rule| rule.matches(&text, magnitude, &account, &currency))
-        .filter_map(|rule| rule.display_name)
-        .next_back();
-    if let Some(name) = named.filter(|name| *name != words) {
-        ctx.connection().execute(
+struct HeldLine {
+    id: String,
+    account: String,
+    magnitude: i64,
+    category: Option<String>,
+    parts: i64,
+    words: String,
+    title: String,
+    starred: bool,
+    currency: String,
+}
+
+impl HeldLine {
+    fn of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: crate::id::get_id(row, 0)?,
+            account: crate::id::get_id(row, 1)?,
+            magnitude: row.get(2)?,
+            category: crate::id::get_opt_id(row, 3)?,
+            parts: row.get(4)?,
+            words: row.get(5)?,
+            title: row.get(6)?,
+            starred: row.get(7)?,
+            currency: row.get(8)?,
+        })
+    }
+}
+
+struct Filed {
+    recategorised: bool,
+    renamed: bool,
+    marked: bool,
+}
+
+/// File one line as the rules say, or `None` when no rule (or not the rule `only`) matches it.
+fn file_line(
+    ctx: &CommandCtx<'_, '_>,
+    rules: &[Rule],
+    line: &HeldLine,
+    only: Option<&str>,
+    overwrite: bool,
+) -> Result<Option<Filed>> {
+    let text = normalise(&line.words);
+    let matching: Vec<&Rule> = rules
+        .iter()
+        .filter(|rule| rule.matches(&text, line.magnitude, &line.account, &line.currency))
+        .collect();
+    if matching.is_empty() || only.is_some_and(|only| matching.iter().all(|rule| rule.id != only)) {
+        return Ok(None);
+    }
+    let decided = matching
+        .iter()
+        .rev()
+        .find_map(|rule| rule.category.as_deref());
+    let named = matching.iter().rev().find_map(|rule| rule.shown_name());
+    let actions: Vec<&Json> = matching
+        .iter()
+        .filter_map(|rule| rule.action_json.as_ref())
+        .collect();
+    let mut filed = Filed {
+        recategorised: false,
+        renamed: false,
+        marked: false,
+    };
+    // A line the member split is theirs: a rule files only a line with one category or none.
+    if let Some(category) = decided
+        && line.parts <= 1
+        && (overwrite || line.category.is_none())
+        && line.category.as_deref() != Some(category)
+    {
+        filed.recategorised =
+            crate::commands::txn::file_whole(ctx.connection(), &line.id, category)?;
+    }
+    let id_bytes = crate::id::parse_id_bytes(&line.id)?;
+    // The bank's words are the line's name until the member or a rule gives it another.
+    if let Some(name) = named
+        && (overwrite || line.title == line.words)
+        && line.title != name
+    {
+        filed.renamed = ctx.connection().execute(
             "UPDATE entity SET title = ?2 WHERE id = ?1",
-            rusqlite::params![id_bytes, &name],
-        )?;
+            rusqlite::params![id_bytes, name],
+        )? > 0;
+    }
+    if !actions.is_empty() {
+        let (starred, tagged) =
+            apply_action_effects(ctx, &line.id, &id_bytes, &actions, line.starred)?;
+        filed.marked = starred || tagged;
+    }
+    Ok(Some(filed))
+}
+
+/// File the lines a statement has just added. A re-import adds nothing, so what the member has
+/// since changed stays.
+pub(crate) fn file_added_lines(ctx: &CommandCtx<'_, '_>, added: &BTreeSet<String>) -> Result<()> {
+    if added.is_empty() {
+        return Ok(());
+    }
+    let rules = load(ctx.connection())?;
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let mut select = ctx.connection().prepare(line_sql!("t.id = ?1"))?;
+    for id in added {
+        let line = select.query_row([crate::id::parse_id_bytes(id)?], HeldLine::of)?;
+        file_line(ctx, &rules, &line, None, false)?;
     }
     Ok(())
 }

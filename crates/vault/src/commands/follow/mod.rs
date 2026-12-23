@@ -60,7 +60,7 @@ mod sources;
 mod systems;
 mod totals;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Connection;
 use serde_json::{Map, Value as Json, json};
@@ -273,10 +273,13 @@ pub struct SystemMap {
     /// What a row derives from what the source stated (a rule's support), run
     /// after the fields are written.
     pub settle: Settle,
-    /// What a row the source has just ADDED is called, run once after its fields are written
-    /// (a statement line takes the payee a rule names; a re-import never renames).
-    pub named: Settle,
+    /// Run once after a pass with the ids of the rows the source has just ADDED (a statement line
+    /// is filed as the member's rules say; a re-import files nothing again).
+    pub added: Option<Added>,
 }
+
+/// See [`SystemMap::added`].
+pub type Added = fn(&CommandCtx<'_, '_>, &BTreeSet<String>) -> Result<()>;
 
 /// See [`SystemMap::shape`].
 pub type Shape = fn(&CommandCtx<'_, '_>, &mut Map<String, Json>) -> std::result::Result<(), String>;

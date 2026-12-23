@@ -687,7 +687,6 @@ fn add(
     }
     (map.settle)(ctx, &id)?;
     merge_children(ctx, map, &id, None, &record.fields)?;
-    (map.named)(ctx, &id)?;
     Ok(id)
 }
 
@@ -1821,6 +1820,9 @@ pub fn apply_input_with_home(
         claim(ctx, map, record)?;
         merge_record(ctx, map, &origin, record, &mut tally, new_home, ambiguous)?;
         seen.push((record.external_id.clone(), record.device_id.clone()));
+    }
+    if let Some(added) = map.added {
+        added(ctx, &tally.added_ids)?;
     }
     keep_in_a_trashed_home(ctx, &origin)?;
     forget_gone(ctx, map, &origin, &mut tally, input)?;
