@@ -74,7 +74,7 @@ class SelectingTest {
                         title = "Select items",
                         keys = listOf(
                             RoomKey(selector_id = "selection/more", role = RoomKeyRole.ROOM_KEY_ROLE_TOOL, icon = "MoreHoriz", label = "More", enabled = true),
-                            RoomKey(selector_id = "selection/done", role = RoomKeyRole.ROOM_KEY_ROLE_VERB, label = "Done", enabled = true),
+                            RoomKey(selector_id = "selection/done", role = RoomKeyRole.ROOM_KEY_ROLE_WORD, label = "Done", enabled = true),
                         ),
                     ),
                     onTap = { taps += it },

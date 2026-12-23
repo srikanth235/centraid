@@ -50,6 +50,7 @@ import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
+import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomStatusLine
 import dev.centraid.android.R
 import dev.centraid.android.kit.KitWords
@@ -177,6 +178,21 @@ class RoomInteractionParityTest {
         }
         rule.onNodeWithTag("row/12").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf("row/12"), taps)
+    }
+
+    @Test
+    fun aLooseRowInASheetStandsInACardAsTheRowsOfASectionDo() {
+        val loose = RoomBlock(row = RoomRow(selector_id = "new", title = "New notebook"))
+        val section = RoomBlock(section = RoomSection(blocks = listOf(RoomBlock(row = RoomRow(selector_id = "place", title = "Travel")))))
+        val room = Room(kind = RoomKind.ROOM_KIND_SHEET, ready = RoomReady(blocks = listOf(loose, section)))
+        rule.setContent {
+            CentraidTheme(dark = false) { RoomSheetBody(room, {}, {}, modifier = Modifier.height(400.dp)) }
+        }
+        val new = rule.onNodeWithTag("new").fetchSemanticsNode().boundsInRoot
+        val place = rule.onNodeWithTag("place").fetchSemanticsNode().boundsInRoot
+        assertTrue(new.left > 0f)
+        assertEquals(place.left, new.left, 0.5f)
+        assertEquals(place.right, new.right, 0.5f)
     }
 
     @Test
