@@ -133,10 +133,8 @@ catalog! {
     plain field_more = ("More details", "More details");
     plain field_add_value = ("Add", "Add");
     plain field_cadence = ("Reach out", "Reach out");
-    plain cadence_fortnight = ("Every 2 weeks", "Every 2 weeks");
-    plain cadence_month = ("Every month", "Every month");
-    plain cadence_quarter = ("Every 3 months", "Every 3 months");
-    plain cadence_half_year = ("Every 6 months", "Every 6 months");
+    counted cadence_weeks = ("Every week", "Every {n} weeks");
+    counted cadence_months = ("Every month", "Every {n} months");
     plain cadence_year = ("Every year", "Every year");
     plain cadence_never = ("Never", "Never");
     plain field_list_name = ("List name", "List name");

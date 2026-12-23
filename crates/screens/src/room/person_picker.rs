@@ -144,8 +144,10 @@ impl PersonPicker {
                 add(person.0);
             }
             for word in name_words(&self.name).into_iter().take(NAME_WORDS) {
-                for id in self.search(b, &word)? {
-                    add(id);
+                for (id, title) in self.search(b, &word)? {
+                    if name_words(&title).iter().any(|own| own.starts_with(&word)) {
+                        add(id);
+                    }
                 }
             }
             found.sort_by_key(|(times, _)| std::cmp::Reverse(*times));
@@ -159,13 +161,15 @@ impl PersonPicker {
             .collect())
     }
 
-    fn search(&self, b: &mut Build<'_>, term: &str) -> Result<Vec<String>, String> {
+    fn search(&self, b: &mut Build<'_>, term: &str) -> Result<Vec<(String, String)>, String> {
         let request = SearchRequest::across(vec!["person".to_owned()], term, MATCHES)
             .excluding(vec![self.id.clone()]);
         match b.door.search_page(&request).map_err(|refused| refused.0)? {
-            SearchAnswer::Data { page, .. } => {
-                Ok(page.rows.into_iter().map(|hit| hit.id).collect())
-            }
+            SearchAnswer::Data { page, .. } => Ok(page
+                .rows
+                .into_iter()
+                .map(|hit| (hit.id, hit.title))
+                .collect()),
             _ => Err(super::search_view::unavailable()),
         }
     }
@@ -268,7 +272,11 @@ impl PersonPicker {
             .filter(|person| fold_label(&person.title).contains(&wanted))
             .cloned()
             .collect();
-        let ids = self.search(b, term)?;
+        let ids: Vec<String> = self
+            .search(b, term)?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         found.extend(picks_of(b, &ids)?);
         let exact = found
             .iter()

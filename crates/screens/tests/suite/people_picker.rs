@@ -148,6 +148,12 @@ fn who_shares_a_name_or_a_number_comes_first_when_merging() {
     let ada = person(&handle, "Ada Lindell", Some(("phone", "+44 7700 900111")));
     let twin = person(&handle, "Ada Lindell", Some(("email", "ada@example.com")));
     let other = person(&handle, "Zed", Some(("phone", "+44 7700 900111")));
+    command(
+        &handle,
+        "person.add",
+        json!({ "title": "Yusuf", "met": "Through Ada" }),
+        "met-through-ada",
+    );
 
     open(&handle, &format!("person/{ada}"));
     let picker = push(&handle, &format!("person/{ada}/merge"));
@@ -163,6 +169,10 @@ fn who_shares_a_name_or_a_number_comes_first_when_merging() {
         "{drawn}"
     );
     assert!(at("Everyone") < at("Aaron"), "{drawn}");
+    assert!(
+        at("Everyone") < at("Yusuf"),
+        "only the name says who: {drawn}"
+    );
     assert!(!drawn.contains(&format!("pick/{ada}")), "{drawn}");
 
     let question = push(&handle, &format!("person/{ada}/merge/{twin}"));

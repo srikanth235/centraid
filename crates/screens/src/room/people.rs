@@ -110,11 +110,9 @@ const CADENCE_CHOICES: [u32; 5] = [14, 30, 90, 180, 365];
 
 fn cadence_words(days: u64) -> String {
     match days {
-        14 => words::cadence_fortnight(EN),
-        30 => words::cadence_month(EN),
-        90 => words::cadence_quarter(EN),
-        180 => words::cadence_half_year(EN),
         365 => words::cadence_year(EN),
+        n if n > 0 && n.is_multiple_of(30) => words::cadence_months(EN, n / 30),
+        n if n > 0 && n.is_multiple_of(7) => words::cadence_weeks(EN, n / 7),
         n => words::cadence_days(EN, n),
     }
 }
@@ -4486,5 +4484,27 @@ mod contact_kind_tests {
         assert_eq!(contact_kind_of("www.ada.example"), "url");
         assert_eq!(contact_kind_of("12 Crescent Road London"), "address");
         assert_eq!(contact_kind_of("@ada"), "handle");
+    }
+}
+
+#[cfg(test)]
+mod cadence_tests {
+    use super::cadence_words;
+
+    #[test]
+    fn a_rhythm_is_said_in_the_largest_whole_unit() {
+        for (days, words) in [
+            (1, "Every day"),
+            (7, "Every week"),
+            (10, "Every 10 days"),
+            (14, "Every 2 weeks"),
+            (21, "Every 3 weeks"),
+            (30, "Every month"),
+            (60, "Every 2 months"),
+            (90, "Every 3 months"),
+            (365, "Every year"),
+        ] {
+            assert_eq!(cadence_words(days), words);
+        }
     }
 }
