@@ -173,6 +173,9 @@ pub trait RoomCtx {
     /// The monotonic Locker session epoch used to reject stale secure room payloads.
     fn locker_epoch(&self) -> u64;
 
+    /// How long an open Locker has before it locks itself; zero while it is locked.
+    fn locker_locks_in_ms(&self) -> u64;
+
     /// Advance the secure response epoch after a pending owner check is cancelled by navigation.
     /// This does not relock an already-open session.
     fn locker_cancel_check(&self);

@@ -1241,10 +1241,11 @@ impl RoomHost for RoomRuntime {
         // Locker's idle lock fires inside the core when it is next asked; when that ask is this
         // request, forget what Locker rooms revealed before anything is drawn.
         let epoch = ctx.locker_epoch();
-        if !ctx.locker_unlocked() && ctx.locker_epoch() != epoch {
+        let locked_itself = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
+        if locked_itself {
             rooms.forget_locker_reveals(&door);
         }
-        let shown = match &request.kind {
+        let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
@@ -1319,6 +1320,9 @@ impl RoomHost for RoomRuntime {
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         rooms.returned(&door, || ctx.locker_lock())
                     }
+                    Some(wire::room_lifecycle::Phase::Idle) if !ctx.locker_unlocked() => {
+                        rooms.lock_locker(&door)
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -1328,6 +1332,9 @@ impl RoomHost for RoomRuntime {
                 });
             }
         };
+        if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
+            shown.extend(rooms.lock_locker(&door));
+        }
         let effects = rooms.take_effects();
         if effects.iter().any(|effect| {
             effect.kind.as_ref().is_some_and(
@@ -1412,6 +1419,7 @@ fn response(
             .collect(),
         effects,
         secure_epoch,
+        locks_in_ms: ctx.locker_locks_in_ms(),
     }
 }
 

@@ -447,13 +447,29 @@ final class RoomStore: ObservableObject {
             backgrounded = false
         }
         if foreground, !filesWatchers.isEmpty { scheduleFilesTrigger() }
-        var lifecycle = Centraid_Core_V1_RoomLifecycle()
-        lifecycle.phase = foreground ? .foreground : .background
-        var roomReq = Centraid_Core_V1_RoomRequest()
-        roomReq.kind = .lifecycle(lifecycle)
+        let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)
         Task { [weak self] in
             if foreground { await self?.observeStoreAccess() }
             await self?.sendRoomRequest(roomReq)
+        }
+    }
+
+    private static func lifecycleRequest(_ phase: Centraid_Core_V1_RoomLifecycle.Phase) -> Centraid_Core_V1_RoomRequest {
+        .with { $0.kind = .lifecycle(.with { $0.phase = phase }) }
+    }
+
+    var waitForLock: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    private(set) var lockTimer: Task<Void, Never>?
+
+    private func askWhenLockIsDue(inMs: UInt64) {
+        lockTimer?.cancel()
+        lockTimer = nil
+        guard inMs > 0 else { return }
+        let wait = waitForLock
+        lockTimer = Task { [weak self] in
+            guard (try? await wait(.milliseconds(Int64(clamping: inMs)))) != nil else { return }
+            self?.lockTimer = nil
+            await self?.sendRoomRequest(Self.lifecycleRequest(.idle), quiet: true)
         }
     }
 
@@ -471,6 +487,11 @@ final class RoomStore: ObservableObject {
         request.kind = .follow(follow)
         _ = try? await core.call(request)
         #endif
+    }
+
+    private static func isLocked(_ open: Centraid_Core_V1_RoomShown?, by page: Centraid_Core_V1_RoomShown) -> Bool {
+        guard let open else { return false }
+        return page.room.secure && open.room.secure && open.tab == page.tab && open.revision < page.revision
     }
 
     private static func maskSecureRoom(_ shown: Centraid_Core_V1_RoomShown) -> Centraid_Core_V1_RoomShown {
@@ -922,7 +943,7 @@ final class RoomStore: ObservableObject {
         for shown in answer.shown {
             let tab = shown.tab.isEmpty ? activeTab : shown.tab
             if shown.room.secure, shown.transition == .reload,
-               !isVisiblePresentation(instance: shown.instance, tab: tab) {
+               !isVisiblePresentation(shown, tab: tab) {
                 inactiveSecureReloads.insert(shown.instance)
             }
             apply(shown)
@@ -941,6 +962,7 @@ final class RoomStore: ObservableObject {
             instance: instance ?? answer.shown.last?.instance,
             responseEpoch: responseEpoch
         )
+        askWhenLockIsDue(inMs: answer.locksInMs)
         return true
     }
 
@@ -4001,7 +4023,7 @@ final class RoomStore: ObservableObject {
         if tab == RustScreens.chatTab, chatRoomsShown.insert(shown.instance).inserted { onChatRoomShown?() }
         let maskInactiveReload = shown.room.secure
             && shown.transition == .reload
-            && !isVisiblePresentation(instance: shown.instance, tab: tab)
+            && !isVisiblePresentation(shown, tab: tab)
         lastTransition = shown.transition
 
         if shown.transition == .reload {
@@ -4061,6 +4083,8 @@ final class RoomStore: ObservableObject {
                 let depth = max(Int(shown.depth), 1)
                 stack = Array(stack.prefix(depth - 1)) + [value]
                 stacks[tab] = stack
+                if Self.isLocked(sheet, by: shown) { sheet = nil }
+                if Self.isLocked(stage, by: shown) { stage = nil }
             }
         case .push:
             activeTab = tab
@@ -4164,11 +4188,11 @@ final class RoomStore: ObservableObject {
         )
     }
 
-    private func isVisiblePresentation(instance: UInt64, tab: String) -> Bool {
+    /// The page on screen, or the locked wall that has taken its place in the core.
+    private func isVisiblePresentation(_ shown: Centraid_Core_V1_RoomShown, tab: String) -> Bool {
         guard tab == activeTab else { return false }
-        if let stage { return stage.instance == instance }
-        if let sheet { return sheet.instance == instance }
-        return stacks[tab]?.last?.instance == instance
+        let open = stage ?? sheet ?? stacks[tab]?.last
+        return open?.instance == shown.instance || Self.isLocked(open, by: shown)
     }
 
     private func isVisiblePresentation(instance: UInt64) -> Bool {

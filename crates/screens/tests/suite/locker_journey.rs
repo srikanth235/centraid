@@ -2,20 +2,63 @@
 //! open draws none again once the app leaves the foreground. What the lock and its idle limit do
 //! is tested in `crates/core/tests/suite/locker_session.rs`.
 
+use std::sync::Arc;
+
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_screens::room::snapshot;
+use centraid_vault::clock::FixedClock;
 use centraid_vault::commands::locker::field_id_of;
 use serde_json::json;
 
 use super::room_support::{
-    add_login, background, cancelled, change_flag, change_moment, change_option, change_text,
-    command, first, foreground, open, owner_answer, owner_prompt, passed, phone, reader, refused,
-    tap, text, unlock_wall,
+    NOW, add_login, background, cancelled, change_flag, change_moment, change_option, change_text,
+    command, first, foreground, lifecycle, open, owner_answer, owner_prompt, passed, phone,
+    phone_at, reader, refused, room_call, tap, text, unlock_wall,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
 const SECRET: &str = "never-render-this-secret";
+
+#[test]
+fn an_open_page_left_alone_is_locked_when_its_time_is_up() {
+    use wire::room_lifecycle::Phase;
+    use wire::room_request::Kind;
+
+    let progress = || Kind::Progress(wire::RoomDownloadProgress::default());
+    for ask in [
+        (|handle: &_| lifecycle(handle, Phase::Idle)) as fn(&_) -> _,
+        |handle: &_| {
+            room_call(
+                handle,
+                Kind::Progress(wire::RoomDownloadProgress::default()),
+            )
+        },
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let clock = Arc::new(FixedClock::at(NOW));
+        let handle = phone_at(dir.path(), "locker-left-open", clock.clone());
+        handle.locker_unlock().expect("unlock to seed");
+        let field = field_id_of(ITEM, "password");
+        add_login(&handle, ITEM, "GitHub", &field, SECRET);
+        open(&handle, "locker", true);
+        let page = open(&handle, &format!("locker/item/{ITEM}"), false);
+        let revealed = tap(&handle, page.instance, &format!("field/{field}/reveal"));
+        assert!(text(&first(revealed.clone())).contains(SECRET));
+
+        let early = room_call(&handle, progress());
+        assert!(early.shown.is_empty(), "nothing changes while time is left");
+        clock.advance_ms(i64::try_from(early.locks_in_ms).expect("a wait"));
+
+        let due = ask(&handle);
+        assert_eq!(due.locks_in_ms, 0, "a locked Locker has no time left");
+        let [wall] = due.shown.as_slice() else {
+            panic!("only the wall is drawn: {:?}", due.shown);
+        };
+        assert_eq!(wall.room.as_ref().expect("room").key, "locker");
+        assert!(!text(wall).contains("GitHub"));
+    }
+}
 
 #[test]
 fn a_closed_locker_draws_no_secret_and_an_open_one_draws_none_after_leaving() {

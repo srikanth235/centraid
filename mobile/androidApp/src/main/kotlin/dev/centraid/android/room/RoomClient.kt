@@ -41,6 +41,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -371,15 +372,7 @@ internal class RoomClient internal constructor(
     suspend fun background() {
         coverSecureRoomsImmediately()
         sendLock.withLock {
-            val outcome = callCore(
-                Envelope(
-                    request_id = 0,
-                    request = Request(
-                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_BACKGROUND)),
-                    ),
-                ),
-            )
-            showCoreFailure(applyResponse(outcome, asker = null))
+            showCoreFailure(applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_BACKGROUND), asker = null))
         }
     }
 
@@ -387,16 +380,27 @@ internal class RoomClient internal constructor(
         sendLock.withLock {
             // Core returns an authoritative locked top for secure tabs. Keep the epoch floor
             // raised while applying it so queued pre-background events cannot win this race.
-            val outcome = callCore(
-                Envelope(
-                    request_id = 0,
-                    request = Request(
-                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_FOREGROUND)),
-                    ),
-                ),
-            )
+            val outcome = callLifecycle(RoomLifecycle.Phase.PHASE_FOREGROUND)
             if (outcome is CoreOutcome.Answered) synchronized(secureCacheLock) { backgrounded = false }
             showCoreFailure(applyResponse(outcome, asker = null))
+        }
+    }
+
+    private suspend fun callLifecycle(phase: RoomLifecycle.Phase): CoreOutcome<Envelope> =
+        callCore(Envelope(request_id = 0, request = Request(room = RoomRequest(lifecycle = RoomLifecycle(phase = phase)))))
+
+    private var lockTimer: Job? = null
+
+    private fun askWhenLockIsDue(inMs: Long) {
+        lockTimer?.cancel()
+        lockTimer = null
+        if (inMs <= 0) return
+        lockTimer = scope.launch {
+            delay(inMs)
+            sendLock.withLock {
+                lockTimer = null
+                applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_IDLE), asker = null)
+            }
         }
     }
 
@@ -509,6 +513,7 @@ internal class RoomClient internal constructor(
                     ownerPromptCancellationRevision.get(),
                 )
             }
+            askWhenLockIsDue(room?.locks_in_ms ?: 0L)
             CoreOutcome.Answered(Unit)
         }
     }
@@ -665,8 +670,9 @@ internal class RoomClient internal constructor(
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
             val sheet = shown.room?.kind.drawsOver()
             val covered = current?.room?.kind.drawsOver()
+            val locks = shown.room?.secure == true && current?.room?.secure == true && shown.revision > current.revision
             if (covered && !sheet && shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD &&
-                current?.instance != shown.instance
+                current?.instance != shown.instance && !locks
             ) {
                 val under = underByTab.value[tab]
                 if (under?.instance == shown.instance && shown.revision > under.revision) {

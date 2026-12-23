@@ -2372,6 +2372,8 @@ message RoomLifecycle {
     PHASE_UNSPECIFIED = 0;
     PHASE_FOREGROUND = 1;
     PHASE_BACKGROUND = 2;
+    // The time `RoomResponse.locks_in_ms` gave has passed with Centraid still open.
+    PHASE_IDLE = 3;
   }
   Phase phase = 1;
 }
@@ -2383,6 +2385,8 @@ message RoomResponse {
   repeated ShellEffect effects = 2;
   // Current Locker epoch, including when no room changed.
   uint64 secure_epoch = 3;
+  // How long an open Locker has before it locks itself; zero while it is locked.
+  uint64 locks_in_ms = 4;
 }
 
 // The device store (app-plane §10), through the core's key registry: a key that is not listed, or a
