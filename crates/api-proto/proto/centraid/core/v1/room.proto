@@ -1531,11 +1531,14 @@ message RoomWidget {
   RoomGlyph glyph = 9;
   // The finished sentence a screen reader speaks for the whole widget.
   string a11y_label = 10;
-  // Where a tap goes: the app, or the import or settings door when it has nothing to show.
+  // Where a tap goes: always the app.
   string selector_id = 11;
   // The app holds something of the member's even though the widget has nothing to show now, so
   // `invite` is a quiet line and not an invitation to import.
   bool holds = 12;
+  // The card's own small key, "Open Settings", when the phone refuses the app what it reads: the
+  // one tap on the card that does not open the app.
+  RoomAction settings = 13;
   oneof face {
     RoomWidgetDay day = 20;
     RoomWidgetChecklist checklist = 21;

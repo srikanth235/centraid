@@ -537,6 +537,13 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 ("", sel(&widget.selector_id)),
             ],
         );
+        if let Some(settings) = &widget.settings {
+            out.line(
+                depth + 2,
+                "settings",
+                &[("", q(&settings.label)), ("", sel(&settings.selector_id))],
+            );
+        }
         match &widget.face {
             Some(wire::room_widget::Face::Day(day)) => {
                 out.line(

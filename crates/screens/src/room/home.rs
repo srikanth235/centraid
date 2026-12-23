@@ -40,9 +40,6 @@ const DUE_TITLES: usize = 3;
 const ON_THIS_DAY_YEARS: i32 = 30;
 /// The newest photographs a mosaic draws: the board's five.
 const PHOTO_CELLS: usize = 5;
-/// The stores whose tile opens the app's first-open page, where the access request is the page's
-/// own button (ruled 2026-11-30), instead of asking the OS from Home.
-const FIRST_OPEN_STORES: [&str; 5] = ["calendar", "people", "health", "photos", "reminders"];
 const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
 
 #[must_use]
@@ -172,7 +169,7 @@ impl Home {
 
     /// A widget with nothing to show: the app's invitation, or its quiet line when it holds something.
     fn empty(
-        b: &Build<'_>,
+        b: &mut Build<'_>,
         mut widget: wire::RoomWidget,
         store: &str,
         has: bool,
@@ -183,6 +180,15 @@ impl Home {
         widget.state = wire::RoomWidgetState::Empty as i32;
         widget.holds = has;
         widget.invite = Self.empty_line(b, store, has, quiet, teach, refused);
+        if !has && first::refused(b.door, store) {
+            widget.settings = Some(blocks::action(
+                &mut b.sel,
+                &format!("tile/{store}/settings"),
+                &home_words::refused_open_settings(EN),
+                "",
+                first::settings(store),
+            ));
+        }
         widget.a11y_label = spoken(&widget.name, &widget.invite);
         widget
     }
@@ -211,7 +217,7 @@ impl Home {
 
     fn calendar_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
         let day = b.door.today();
-        let handler = self.widget_handler(b, "calendar", has, calendar::CALENDAR);
+        let handler = Handler::Open(calendar::CALENDAR.to_owned());
         let mut widget = self.widget(
             b,
             "calendar",
@@ -300,7 +306,7 @@ impl Home {
 
     fn reminders_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
         let day = b.door.today();
-        let handler = self.widget_handler(b, "reminders", has, reminders::REMINDERS);
+        let handler = Handler::Open(reminders::REMINDERS.to_owned());
         let widget = self.widget(
             b,
             widgets::REMINDERS,
@@ -352,7 +358,7 @@ impl Home {
         has: bool,
         live_counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
-        let handler = self.widget_handler(b, "photos", has, PHOTOS);
+        let handler = Handler::Open(PHOTOS.to_owned());
         let widget = self.widget(
             b,
             "photos",
@@ -505,7 +511,7 @@ impl Home {
     }
 
     fn health_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
-        let handler = self.widget_handler(b, "health", has, HEALTH);
+        let handler = Handler::Open(HEALTH.to_owned());
         let widget = self.widget(
             b,
             "health",
@@ -555,7 +561,7 @@ impl Home {
         has: bool,
         live_counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
-        let handler = self.widget_handler(b, "people", has, people::PEOPLE);
+        let handler = Handler::Open(people::PEOPLE.to_owned());
         let widget = self.widget(
             b,
             "people",
@@ -757,24 +763,6 @@ impl Home {
             quiet.to_owned()
         } else {
             teach.to_owned()
-        }
-    }
-
-    fn importable(&self, b: &Build<'_>, store: &str) -> bool {
-        store != "reminders" || b.door.reminders_source()
-    }
-
-    fn widget_handler(&self, b: &Build<'_>, store: &str, has: bool, app: &str) -> Handler {
-        if has {
-            Handler::Open(app.to_owned())
-        } else if first::refused(b.door, store) {
-            first::settings(store)
-        } else if FIRST_OPEN_STORES.contains(&store) {
-            Handler::Open(app.to_owned())
-        } else if self.importable(b, store) && !first::following(b.door, store) {
-            first::import(store)
-        } else {
-            Handler::Open(app.to_owned())
         }
     }
 }
