@@ -60,7 +60,7 @@ internal fun PairCodeField(
 ) {
     val text = remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val echoes = remember { TypedText(value) }
-    echoes.answerFormatted(value, shown = text.value.text)?.let { adopted ->
+    echoes.answerCode(value, shown = text.value.text, slots = slots)?.let { adopted ->
         text.value = TextFieldValue(adopted, TextRange(adopted.length))
     }
     val focus = remember { FocusRequester() }

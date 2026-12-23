@@ -99,16 +99,40 @@ class TypedTextTest {
     }
 
     @Test
-    fun `a formatted answer is adopted and a late shorter echo is not`() {
+    fun `a code stays as typed while its answers come in`() {
         val t = TypedText("")
-        assertTrue(t.edited("k"))
-        assertTrue(t.edited("k7"))
-        assertTrue(t.edited("k7q"))
-        assertNull(t.answerFormatted("K", shown = "k7q"))
-        assertNull(t.answerFormatted("K7", shown = "k7q"))
-        assertEquals("K7Q", t.answerFormatted("K7Q", shown = "k7q"))
-        assertFalse(t.edited("K7Q"))
-        assertTrue(t.edited("K7QM4"))
-        assertEquals("K7QM-4", t.answerFormatted("K7QM-4", shown = "K7QM4"))
+        for (code in listOf("k", "k7", "k7q", "k7qm", "k7qm4")) assertTrue(t.edited(code))
+        assertNull(t.answerCode("K7", shown = "k7qm4", slots = 8))
+        assertNull(t.answerCode("K7QM-4", shown = "k7qm4", slots = 8))
+        assertTrue(t.edited("k7qm"))
+        assertNull(t.answerCode("K7QM-4", shown = "k7qm", slots = 8))
+        assertNull(t.answerCode("K7QM", shown = "k7qm", slots = 8))
+        assertNull(t.answerCode("K01M-1", shown = "koim1", slots = 8))
+    }
+
+    @Test
+    fun `a fast delete is not undone by an earlier answer`() {
+        val t = TypedText("")
+        assertTrue(t.edited("k7qm4xpd"))
+        assertNull(t.answerCode("K7QM-4XPD", shown = "k7qm4xpd", slots = 8))
+        for (code in listOf("k7qm4xp", "k7qm4x", "k7qm4")) assertTrue(t.edited(code))
+        assertNull(t.answerCode("K7QM-4XP", shown = "k7qm4", slots = 8))
+        assertNull(t.answerCode("K7QM-4", shown = "k7qm4", slots = 8))
+    }
+
+    @Test
+    fun `what runs past a full code goes`() {
+        val t = TypedText("")
+        assertTrue(t.edited("k7qm4xpd99"))
+        assertEquals("K7QM-4XPD", t.answerCode("K7QM-4XPD", shown = "k7qm4xpd99", slots = 8))
+        assertFalse(t.edited("K7QM-4XPD"))
+    }
+
+    @Test
+    fun `a code cleared by the machine is cleared`() {
+        val t = TypedText("")
+        assertTrue(t.edited("k7qm4xpd"))
+        assertNull(t.answerCode("K7QM-4XPD", shown = "k7qm4xpd", slots = 8))
+        assertEquals("", t.answerCode("", shown = "k7qm4xpd", slots = 8))
     }
 }

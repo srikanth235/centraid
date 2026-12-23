@@ -64,21 +64,30 @@ class TypedText(initial: String) {
     }
 
     /**
-     * A field whose machine formats what is typed (a pairing code's capitals and hyphen): the text the
-     * field adopts, or `null`. An answer that is the typed text formatted is adopted; one that is an
-     * earlier, shorter state of it is a late echo and is kept out, so fast typing never loses a character.
+     * A code whose boxes draw the machine's [value] over a field nobody sees: the text that field adopts, or
+     * `null`. The same code in other letters stays as typed and a shorter one is a late echo, so fast typing
+     * never loses a character. What runs past a full code goes, or Delete would seem to do nothing.
      */
-    fun answerFormatted(value: String, shown: String): String? {
+    fun answerCode(value: String, shown: String, slots: Int): String? {
         val said = squashed(value)
         val typed = squashed(shown)
-        if (said == typed) {
-            if (value == shown) return null
+        val at = inFlight.indexOfFirst { squashed(it) == said }
+        if (at >= 0) {
+            repeat(at + 1) { inFlight.removeFirst() }
             heard = value
-            last = value
-            return value
+            return null
         }
-        if (typed.startsWith(said)) return null
-        return answer(value, shown)
+        val cleared = said.isEmpty() && heard.isNotEmpty()
+        if (!typed.startsWith(said) || cleared) return answer(value, shown)
+        heard = value
+        if (said == typed) {
+            inFlight.clear()
+            return null
+        }
+        if (said.length != slots) return null
+        inFlight.clear()
+        last = value
+        return value
     }
 
     private fun squashed(text: String): String =

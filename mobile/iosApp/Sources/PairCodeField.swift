@@ -11,9 +11,17 @@ struct PairCodeField: View {
     let onEdit: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.wordsReveal) private var reveal
+    @State private var typed = ""
+    @State private var echoes = TypedText(initial: "")
+    @FocusState private var focused: Bool
 
     private var symbols: [String] {
         value.filter { $0 != "-" }.map(String.init)
+    }
+
+    private func answer() {
+        if let adopted = echoes.answerCode(value: value, shown: typed, slots: slots) { typed = adopted }
     }
 
     private func cell(_ index: Int) -> some View {
@@ -42,17 +50,27 @@ struct PairCodeField: View {
                 }
             }
             .accessibilityHidden(true)
-            MachineTextField(value: value, reformats: true, autofocus: autofocus, onEdit: onEdit)
+            TextField("", text: $typed.onTyping { if echoes.edited(next: $0) { onEdit($0) } })
+                .focused($focused)
+                .onChange(of: focused) { _, now in if now { reveal() } }
+                .onAppear {
+                    echoes = TypedText(initial: value)
+                    typed = value
+                    if autofocus { focused = true }
+                }
+                .onChange(of: value) { answer() }
+                .onChange(of: typed) { answer() }
                 .keyboardType(.asciiCapable)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.characters)
                 .textContentType(.none)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { focused = true })
                 .foregroundStyle(Color.clear)
                 .tint(Color.clear)
-                .opacity(0.011)
                 .accessibilityLabel(label)
+                .accessibilityValue(value)
                 .accessibilityIdentifier(identifier)
         }
     }
