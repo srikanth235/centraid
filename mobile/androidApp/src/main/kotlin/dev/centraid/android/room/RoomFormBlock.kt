@@ -401,7 +401,7 @@ private fun RoomMoneyField(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (symbol.lastOrNull()?.isLetter() == true) 6.dp else 0.dp),
         ) {
             val large = LocalStackedFields.current
             val figure = if (large) KitType.Title else KitType.Section

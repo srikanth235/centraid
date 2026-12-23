@@ -403,7 +403,7 @@ struct RoomMoneyField: View {
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
                     .accessibilityHidden(true)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: symbol.last?.isLetter == true ? 6 : 0) {
                 Text(symbol)
                     .kitType(stacked ? .title : .section)
                     .foregroundStyle(stacked ? Surface.ink : Surface.meta)
