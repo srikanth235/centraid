@@ -2064,6 +2064,13 @@ fn form_of(out: &mut Out, depth: usize, form: &wire::RoomForm) {
                 field_of(out, depth + 3, field);
             }
         }
+        if !repeat.note.is_empty() {
+            out.line(
+                depth + 2,
+                "note",
+                &[("", q(&repeat.note)), ("", tone(repeat.note_tone))],
+            );
+        }
         if let Some(add) = &repeat.add {
             action_of(out, depth + 2, "add", add);
         }

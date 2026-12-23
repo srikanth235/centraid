@@ -472,6 +472,7 @@ pub fn repeat(
             "Plus",
             add,
         )),
+        ..wire::RoomRepeat::default()
     }
 }
 

@@ -1233,6 +1233,9 @@ message RoomRepeat {
   string label = 2;
   repeated RoomFieldGroup rows = 3;
   RoomAction add = 4;
+  // One line under the rows: what they still need as a whole ("Left to split: ₹120").
+  string note = 5;
+  RoomTone note_tone = 6;
 }
 
 enum RoomAutosavePhase {

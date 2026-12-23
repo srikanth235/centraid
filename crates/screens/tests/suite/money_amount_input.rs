@@ -3,7 +3,8 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::room_support::{
-    change_flag, change_option, change_text, command, first, open, phone, reader, tap, text,
+    change_flag, change_option, change_text, change_text_seq, command, first, open, phone, reader,
+    tap, text,
 };
 
 #[test]
@@ -135,7 +136,8 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
             change_option(&handle, id, "field/account/choice", account);
             change_flag(&handle, id, "field/more", true);
             tap(&handle, id, "repeat/splits/add");
-            change_text(&handle, id, "field/amount", "20");
+            change_option(&handle, id, "field/split_cat_0/choice", category);
+            change_text(&handle, id, "field/amount", "10");
         }
         let selector = format!("field/{field}");
         let edit = |seq, value| {
@@ -159,7 +161,7 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
                 id,
                 "field/amount",
                 2,
-                "30",
+                "25",
             ));
             assert!(text(&other).contains("save_disabled"));
         }
@@ -204,7 +206,7 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
 }
 
 #[test]
-fn one_category_follows_a_changed_amount_and_two_parts_that_no_longer_add_up_refuse() {
+fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_off() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-split-follows");
     let id_of = |name: &str, input, key: &str| {
@@ -261,14 +263,69 @@ fn one_category_follows_a_changed_amount_and_two_parts_that_no_longer_add_up_ref
         "two",
     );
     let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
-    change_text(&handle, form, "field/amount", "20");
-    let refused = text(&first(tap(&handle, form, "form/save")));
-    let at = refused
-        .find("field/split_amt_1")
-        .expect("the splits are open");
+    let changed = text(&first(change_text(&handle, form, "field/amount", "20")));
     assert!(
-        refused[at..].lines().next().unwrap().contains("error"),
-        "{refused}"
+        changed.contains("Left to split: $10.00") && changed.contains("save_disabled"),
+        "{changed}"
     );
+    tap(&handle, form, "form/save");
     assert_eq!(parts(&txn), [(books.clone(), -600), (music.clone(), -400)]);
+    let over = text(&first(change_text_seq(
+        &handle,
+        form,
+        "field/amount",
+        2,
+        "8",
+    )));
+    assert!(
+        over.contains("$2.00 too much") && over.contains("save_disabled"),
+        "{over}"
+    );
+    let even = text(&first(change_text_seq(
+        &handle,
+        form,
+        "field/split_amt_1",
+        3,
+        "2",
+    )));
+    assert!(
+        even.contains("Left to split: $0.00") && !even.contains("save_disabled"),
+        "{even}"
+    );
+    tap(&handle, form, "form/save");
+    assert_eq!(parts(&txn), [(books, -600), (music, -200)]);
+}
+
+#[test]
+fn a_part_without_a_category_is_never_dropped_on_save() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-part-without-category");
+    command(
+        &handle,
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let id = open(&handle, "money/new", false).instance;
+    change_text(&handle, id, "field/amount", "500");
+    change_flag(&handle, id, "field/more", true);
+    let whole = text(&first(tap(&handle, id, "repeat/splits/add")));
+    assert!(
+        whole.contains("Each part needs a category and an amount")
+            && whole.contains("save_disabled"),
+        "{whole}"
+    );
+    let over = text(&first(change_text(&handle, id, "field/split_amt_0", "800")));
+    assert!(
+        over.contains("$300.00 too much") && over.contains("save_disabled"),
+        "{over}"
+    );
+    let collapsed = text(&first(change_flag(&handle, id, "field/more", false)));
+    assert!(collapsed.contains("$300.00 too much"), "{collapsed}");
+    tap(&handle, id, "form/save");
+    let saved = reader(&handle)
+        .run(&reads::TXN_ACTIVITY, &Args::new())
+        .expect("the ledger")
+        .rows;
+    assert!(saved.is_empty(), "nothing was saved");
 }

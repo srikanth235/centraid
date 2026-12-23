@@ -3010,6 +3010,22 @@ struct SplitDraft {
     memo: String,
 }
 
+impl SplitDraft {
+    fn magnitude(&self) -> i128 {
+        self.raw_amount_minor
+            .map_or(i128::from(self.amount_minor), i128::from)
+            .abs()
+    }
+
+    fn blank(&self) -> bool {
+        self.category_id.is_empty() && self.magnitude() == 0
+    }
+
+    fn complete(&self) -> bool {
+        !self.category_id.is_empty() && self.magnitude() > 0
+    }
+}
+
 struct TxnForm {
     editing_id: Option<String>,
     expected_rev: Option<i64>,
@@ -3026,8 +3042,6 @@ struct TxnForm {
     next_split: usize,
     splits_edited: bool,
     split_typed: bool,
-    splits_error: Option<String>,
-    loaded_minor: Option<i64>,
     category_id: String,
     category_chosen: bool,
     more: bool,
@@ -3041,6 +3055,49 @@ struct TxnForm {
 impl TxnForm {
     fn amounts_valid(&self) -> bool {
         self.edit.valid() && self.splits.values().all(|split| split.edit.valid())
+    }
+
+    fn left_to_split(&self) -> i128 {
+        let amount = self
+            .raw_amount_minor
+            .map_or(i128::from(self.amount_minor), i128::from)
+            .abs();
+        amount
+            - self
+                .splits
+                .values()
+                .map(SplitDraft::magnitude)
+                .sum::<i128>()
+    }
+
+    fn parts_match(&self) -> bool {
+        self.splits.is_empty()
+            || (self.left_to_split() == 0
+                && self
+                    .splits
+                    .values()
+                    .all(|split| split.blank() || split.complete()))
+    }
+
+    fn parts_note(&self) -> (String, wire::RoomTone) {
+        let left = self.left_to_split();
+        let amount = fmt_minor(
+            i64::try_from(left.abs()).unwrap_or(i64::MAX),
+            &self.currency,
+        );
+        if left < 0 {
+            (
+                fill(&words::split_too_much(EN), &[("amount", &amount)]),
+                wire::RoomTone::Warning,
+            )
+        } else if left > 0 || self.parts_match() {
+            (
+                fill(&words::split_left(EN), &[("amount", &amount)]),
+                wire::RoomTone::Neutral,
+            )
+        } else {
+            (words::split_incomplete(EN), wire::RoomTone::Neutral)
+        }
     }
 
     fn new_txn() -> Self {
@@ -3060,8 +3117,6 @@ impl TxnForm {
             next_split: 0,
             splits_edited: false,
             split_typed: false,
-            splits_error: None,
-            loaded_minor: None,
             category_id: String::new(),
             category_chosen: false,
             more: false,
@@ -3290,7 +3345,6 @@ impl RoomScreen for TxnForm {
                 self.amount_minor = magnitude.unwrap_or_default();
                 self.raw_amount_minor = magnitude.is_none().then_some(txn.amount_minor);
                 self.is_income = txn.amount_minor > 0;
-                self.loaded_minor = Some(txn.amount_minor);
                 self.account_id = txn.account_id;
                 self.status = txn.status;
                 self.fields.set_str("title", &txn.title);
@@ -3536,7 +3590,6 @@ impl RoomScreen for TxnForm {
             ],
         );
 
-        let last_split = self.splits.keys().next_back().copied();
         let split_groups: Vec<wire::RoomFieldGroup> = self
             .splits
             .iter()
@@ -3557,19 +3610,17 @@ impl RoomScreen for TxnForm {
                     || fmt_minor(sp.amount_minor, &currency),
                     |minor| fmt_minor_signed(minor, &currency),
                 );
-                let amt_field = sp.edit.field(
-                    &mut b.sel,
-                    &format!("split_amt_{key}"),
-                    &words::field_amount(EN),
-                    sp.raw_amount_minor.unwrap_or(sp.amount_minor),
-                    &currency,
-                    &sp_display,
-                );
-                let amt_field = match &self.splits_error {
-                    Some(error) if last_split == Some(*key) => amt_field.error(error),
-                    _ => amt_field,
-                }
-                .build();
+                let amt_field = sp
+                    .edit
+                    .field(
+                        &mut b.sel,
+                        &format!("split_amt_{key}"),
+                        &words::field_amount(EN),
+                        sp.raw_amount_minor.unwrap_or(sp.amount_minor),
+                        &currency,
+                        &sp_display,
+                    )
+                    .build();
                 form::group(
                     &format!("split/{key}"),
                     vec![cat_field, amt_field],
@@ -3590,6 +3641,11 @@ impl RoomScreen for TxnForm {
         if let Some(add) = splits_repeat.add.as_mut() {
             add.quiet = true;
         }
+        if !self.splits.is_empty() {
+            let (note, tone) = self.parts_note();
+            splits_repeat.note = note;
+            splits_repeat.note_tone = tone as i32;
+        }
 
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
@@ -3600,7 +3656,8 @@ impl RoomScreen for TxnForm {
                 cancel: Handler::Tag("cancel".to_owned()),
                 save_enabled: self.amount_minor > 0
                     && !self.account_id.is_empty()
-                    && self.amounts_valid(),
+                    && self.amounts_valid()
+                    && self.parts_match(),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -3661,6 +3718,8 @@ impl RoomScreen for TxnForm {
                 check_field.build(),
                 value_date_field.build(),
             ]);
+        }
+        if self.more || !self.splits.is_empty() {
             repeats.push(splits_repeat);
         }
         let mut content = vec![form::stacked(form::form(fields, repeats, save))];
@@ -3708,10 +3767,17 @@ impl RoomScreen for TxnForm {
             }
             "amount" => {
                 self.error = None;
-                self.splits_error = None;
                 if let Some(magnitude) = self.edit.magnitude(input, &self.currency) {
                     self.amount_minor = magnitude;
                     self.raw_amount_minor = None;
+                    if self.splits.len() == 1
+                        && !self.split_typed
+                        && let Some(only) = self.splits.values_mut().next()
+                    {
+                        only.amount_minor = magnitude;
+                        only.raw_amount_minor = None;
+                        self.splits_edited = true;
+                    }
                     self.dirty = true;
                     self.persist_draft(e.door);
                 }
@@ -3724,6 +3790,7 @@ impl RoomScreen for TxnForm {
                         self.edit = AmountEdit::TooLarge;
                     } else {
                         self.is_income = is_income;
+                        self.splits_edited |= !self.splits.is_empty();
                         self.dirty = true;
                         self.persist_draft(e.door);
                     }
@@ -3781,8 +3848,14 @@ impl RoomScreen for TxnForm {
                 Outcome::default()
             }
             "split:add" => {
-                self.splits_error = None;
-                self.splits.insert(self.next_split, SplitDraft::default());
+                let left = i64::try_from(self.left_to_split().max(0)).unwrap_or_default();
+                self.splits.insert(
+                    self.next_split,
+                    SplitDraft {
+                        amount_minor: left,
+                        ..SplitDraft::default()
+                    },
+                );
                 self.next_split += 1;
                 self.splits_edited = true;
                 self.dirty = true;
@@ -3819,7 +3892,6 @@ impl RoomScreen for TxnForm {
                     return Outcome::default();
                 }
                 self.splits_edited = true;
-                self.splits_error = None;
                 self.dirty = true;
                 self.persist_draft(e.door);
                 Outcome::default()
@@ -3847,7 +3919,7 @@ impl TxnForm {
             return Outcome::default();
         }
         self.value_date_error = None;
-        if !self.amounts_valid() {
+        if !self.amounts_valid() || !self.parts_match() {
             return Outcome::default();
         }
         if self.raw_amount_minor.is_none() && self.amount_minor <= 0 {
@@ -3867,47 +3939,10 @@ impl TxnForm {
         });
         let sign_mult: i64 = if self.is_income { 1 } else { -1 };
 
-        if self.splits.len() == 1
-            && !self.split_typed
-            && self.loaded_minor != Some(signed)
-            && let Some(split) = self.splits.values_mut().next()
-        {
-            split.amount_minor = self.amount_minor;
-            split.raw_amount_minor = self.raw_amount_minor;
-            self.splits_edited = true;
-        }
-
-        let active_splits: Vec<&SplitDraft> = self
+        let splits_json: Vec<Value> = self
             .splits
             .values()
-            .filter(|s| {
-                !s.category_id.is_empty() && (s.amount_minor > 0 || s.raw_amount_minor.is_some())
-            })
-            .collect();
-        if !active_splits.is_empty() {
-            let sum: i128 = active_splits
-                .iter()
-                .map(|s| {
-                    s.raw_amount_minor
-                        .map_or(i128::from(s.amount_minor), |amount| {
-                            i128::from(amount).abs()
-                        })
-                })
-                .sum();
-            let expected = self
-                .raw_amount_minor
-                .map_or(i128::from(self.amount_minor), |amount| {
-                    i128::from(amount).abs()
-                });
-            if sum != expected {
-                self.splits_error = Some(words::field_splits_mismatch(EN));
-                self.more = true;
-                return Outcome::default();
-            }
-        }
-
-        let splits_json: Vec<Value> = active_splits
-            .iter()
+            .filter(|split| split.complete())
             .map(|s| {
                 let amount_minor = s
                     .raw_amount_minor

@@ -77,6 +77,7 @@ import centraid.core.v1.RoomRepeat
 import centraid.core.v1.RoomSecret
 import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomToggle
+import centraid.core.v1.RoomTone
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ChoiceStack
@@ -876,6 +877,10 @@ private fun RoomRepeatView(
                     }
                 }
             }
+        }
+        if (repeat.note.isNotEmpty()) {
+            val tone = if (repeat.note_tone == RoomTone.ROOM_TONE_NEUTRAL) Surface.meta else roomToneColor(repeat.note_tone)
+            KitText(repeat.note, KitType.Meta, tone)
         }
         repeat.add?.let { action ->
             Row(

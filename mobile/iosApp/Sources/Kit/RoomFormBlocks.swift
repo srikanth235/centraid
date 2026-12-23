@@ -907,6 +907,8 @@ private struct RoomRepeatView: View {
     let callbacks: RoomCallbacks
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appAccent) private var accent
 
     private var stackLayout: AnyLayout {
         dynamicTypeSize >= Theme.reflowSize
@@ -957,6 +959,13 @@ private struct RoomRepeatView: View {
                 }
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
+            if !repeatGroup.note.isEmpty {
+                Text(repeatGroup.note)
+                    .kitType(.meta)
+                    .foregroundStyle(RoomToneStyle.color(repeatGroup.noteTone, scheme: scheme, accent: accent, neutral: Surface.meta))
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .accessibilityIdentifier("\(repeatGroup.selectorID)/note")
             }
             if repeatGroup.hasAdd, !repeatGroup.add.label.isEmpty {
                 Button { callbacks.tap(repeatGroup.add.selectorID) } label: {

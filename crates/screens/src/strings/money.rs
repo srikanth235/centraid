@@ -127,7 +127,9 @@ catalog! {
     plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
     plain field_account_required = ("Choose an account", "Choose an account");
     plain add_account_row = ("Add an account", "Add an account");
-    plain field_splits_mismatch = ("The parts must add up to the amount.", "The parts must add up to the amount.");
+    plain split_left = ("Left to split: {amount}", "Left to split: {amount}");
+    plain split_too_much = ("{amount} too much", "{amount} too much");
+    plain split_incomplete = ("Each part needs a category and an amount", "Each part needs a category and an amount");
 
     plain repeat_splits = ("Splits", "Splits");
     plain add_split = ("Add split", "Add split");
