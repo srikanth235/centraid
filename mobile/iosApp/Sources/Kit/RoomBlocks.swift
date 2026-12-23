@@ -496,7 +496,7 @@ struct RoomHeroBlock: View {
             heroText
         }
         .frame(maxWidth: .infinity, alignment: hero.leading ? .leading : .center)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, hero.carded ? 14 : CentraidGeometry.pageMargin)
         .padding(.vertical, 16)
     }
 
@@ -1352,7 +1352,7 @@ struct RoomRowBlock: View {
         .padding(.vertical, alignCheck ? 0 : 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
+        .background(row.picking && row.selected ? Surface.fill : Color.clear)
         .overlay(alignment: .bottom) {
             if inCard != .last, row.boxHue.isEmpty {
                 Rectangle()
@@ -3123,7 +3123,7 @@ private struct RoomDocCardView: View {
                 Text(card.meta)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .truncationMode(.tail)
                     .accessibilityIdentifier("docs-tile-text/meta/\(card.selectorID)")
             }

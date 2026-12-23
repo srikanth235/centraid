@@ -170,6 +170,7 @@ struct DocumentViewer: View {
             }
         }
         .background(Surface.page.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("doc-preview")
         .task { await load() }
     }

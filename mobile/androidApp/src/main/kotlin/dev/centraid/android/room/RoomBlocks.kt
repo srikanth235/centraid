@@ -4,6 +4,9 @@ import dev.centraid.android.kit.KitMenu
 import dev.centraid.android.kit.MetaLine
 import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.KitMenuCheck
+import dev.centraid.android.kit.KitMenuAction
+import dev.centraid.android.kit.KitMenuDivider
+import dev.centraid.android.kit.KIT_MENU_WORDS
 import dev.centraid.android.kit.OutlineButton
 import androidx.compose.ui.graphics.compositeOver
 import dev.centraid.android.kit.RowLift
@@ -853,6 +856,7 @@ internal fun RoomRowBlock(
                     KitRowAction(
                         id = item.selector_id.ifEmpty { item.label },
                         label = item.label,
+                        icon = item.icon,
                         tone = if (item.destructive) KitRowAction.Tone.Red else KitRowAction.Tone.Neutral,
                         menuOnly = true,
                         enabled = item.enabled,
@@ -871,6 +875,7 @@ internal fun RoomRowBlock(
         Row(
             Modifier
                 .fillMaxWidth()
+                .background(if (row.picking && row.selected) Surface.fill else Color.Transparent)
                 .padding(start = if (row.indent) 28.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -878,7 +883,7 @@ internal fun RoomRowBlock(
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
             }
             row.mark?.let { mark ->
-                Box(Modifier.padding(start = if (inboxTask) 0.dp else LocalMarkInset.current)) {
+                Box(Modifier.padding(start = if (inboxTask) 0.dp else LocalMarkInset.current).padding(vertical = 6.dp)) {
                     RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 32.dp, description = row.title)
                 }
             }
@@ -1028,13 +1033,14 @@ private fun QuietRowKey(icon: String, size: Dp, label: String, selector: String,
 
 @Composable
 internal fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
+    val tone = appAccent(LocalAppAccentId.current.removePrefix("app.").takeIf { it == "health" }.orEmpty())
     Box(
         modifier
             .size(28.dp.grown())
             .clip(CircleShape)
             .then(
                 if (on) {
-                    Modifier.background(appAccent().fill)
+                    Modifier.background(tone.fill)
                 } else {
                     Modifier.border(1.6.dp, Surface.stroke, CircleShape)
                 },
@@ -1042,7 +1048,7 @@ internal fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        if (on) CentraidIcon("Check", tint = appAccent().onFill, size = 14.dp.grown())
+        if (on) CentraidIcon("Check", tint = tone.onFill, size = 14.dp.grown())
     }
 }
 
@@ -2542,19 +2548,16 @@ internal fun RoomDropdownMenu(
         } else {
             val choice = menu.sections.any { section -> section.items.any { it.checked } }
             menu.sections.forEachIndexed { sIndex, section ->
-                if (sIndex > 0) {
-                    Spacer(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(KitGeometry.HAIRLINE).background(Surface.border))
-                }
+                if (sIndex > 0) KitMenuDivider()
                 if (section.heading.isNotEmpty()) {
                     KitText(
                         section.heading,
                         KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(start = if (choice) 42.dp else 16.dp, top = 4.dp, bottom = 2.dp),
+                        Modifier.padding(start = if (choice) KIT_MENU_WORDS else 16.dp, top = 4.dp, bottom = 2.dp),
                     )
                 }
-                section.items.forEachIndexed { index, item ->
-                    if (index > 0 && !choice) RoomHairline()
+                section.items.forEach { item ->
                     RoomDropdownItem(
                         item = item,
                         choice = choice,
@@ -2577,33 +2580,14 @@ internal fun RoomDropdownItem(
     onOpenSubmenu: () -> Unit,
 ) {
     val hasSub = item.submenu.isNotEmpty()
-    KitMenuItem(
-        text = {
-            Column(Modifier.padding(vertical = 4.dp)) {
-                Text(
-                    item.label,
-                    color = when {
-                        !item.enabled -> Surface.meta
-                        item.destructive -> StateColor.Red.text
-                        else -> Surface.ink
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.secondary.isNotEmpty()) {
-                    KitText(item.secondary, KitType.Meta, Surface.meta, maxLines = 2)
-                }
-            }
-        },
-        leadingIcon = if (choice) ({ KitMenuCheck(item.checked) }) else null,
-        trailingIcon = when {
-            hasSub || item.chevron -> ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) })
-            glyph && item.icon.isNotEmpty() -> ({
-                CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 18.dp)
-            })
-            else -> null
-        },
+    KitMenuAction(
+        label = item.label,
+        icon = if (glyph) item.icon else "",
+        secondary = item.secondary,
+        destructive = item.destructive,
         enabled = item.enabled,
+        opens = hasSub || item.chevron,
+        check = if (choice && !(glyph && item.icon.isNotEmpty())) ({ KitMenuCheck(item.checked) }) else null,
         onClick = { if (hasSub) onOpenSubmenu() else onTap() },
         modifier = Modifier
             .testTag(item.selector_id.ifEmpty { "dropdown-${item.label}" })

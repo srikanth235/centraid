@@ -605,7 +605,6 @@ private struct RoomMomentField: View {
         Text(label)
             .kitType(.row)
             .foregroundStyle(Surface.ink)
-            .accessibilityHidden(true)
     }
 
     var body: some View {

@@ -64,7 +64,7 @@ public data class KitRowAction(
     val menuOnly: Boolean = false,
     /** A full swipe performs it: only the move to the trash, which Undo and the trash cover. */
     val fullSwipe: Boolean = false,
-    /** The glyph drawn above the label on the swipe key; empty draws the label alone. */
+    /** The glyph above the label on the swipe key and before it in the menu; empty draws the label alone. */
     val icon: String = "",
     val enabled: Boolean = true,
     val opensSubmenu: Boolean = false,
@@ -248,22 +248,15 @@ public fun KitSwipeRow(
         ) {
             content()
             KitMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
-                menuActions.forEach { action ->
-                    KitMenuItem(
-                        text = {
-                            Text(
-                                action.label,
-                                color = when {
-                                    !action.enabled -> Surface.meta
-                                    action.tone == KitRowAction.Tone.Red -> StateColor.Red.text
-                                    else -> Surface.ink
-                                },
-                            )
-                        },
+                val apart = menuActions.indexOfFirst { it.tone == KitRowAction.Tone.Red }
+                menuActions.forEachIndexed { index, action ->
+                    if (index > 0 && index == apart) KitMenuDivider()
+                    KitMenuAction(
+                        label = action.label,
+                        icon = action.icon,
+                        destructive = action.tone == KitRowAction.Tone.Red,
                         enabled = action.enabled,
-                        trailingIcon = if (action.opensSubmenu) {
-                            { CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }
-                        } else null,
+                        opens = action.opensSubmenu,
                         onClick = {
                             menu = false
                             action.onPress()

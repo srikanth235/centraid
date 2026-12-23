@@ -555,7 +555,7 @@ fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
         .lines()
         .find(|line| line.contains("Packing list.txt"))
         .unwrap_or_else(|| panic!("{tiles}"));
-    assert!(tile.contains("meta=\"Today · 17 bytes\""), "{tile}");
+    assert!(tile.contains("meta=\"Today · 17\\u{a0}bytes\""), "{tile}");
 }
 
 fn byline_of(page: &str) -> Option<String> {

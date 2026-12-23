@@ -447,8 +447,7 @@ struct RoomView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilitySortPriority(-1)
         }
-        .accessibilityHidden(moreMenuPresented)
-        .background { NavigationBarReading(hidden: moreMenuPresented) }
+        .background { CoveredPageReading(covered: moreMenuPresented) }
         #if DEBUG
         .onChange(of: devShell.pending) { _, _ in takeDevShell() }
         .onAppear { takeDevShell() }

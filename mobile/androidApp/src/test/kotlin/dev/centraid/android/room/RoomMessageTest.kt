@@ -81,6 +81,29 @@ class RoomMessageTest {
     }
 
     @Test
+    fun aLongMessageStaysAboveTheBarOnHomeToo() {
+        var sentence by mutableStateOf("Reminder added")
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(
+                    room = page.copy(
+                        kind = RoomKind.ROOM_KIND_HOME,
+                        status_line = RoomStatusLine(sentence = sentence, action_label = "Undo", action_selector_id = "undo"),
+                    ),
+                    onTap = {},
+                    onChange = {},
+                )
+            }
+        }
+        val short = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
+        sentence = "Couldn’t add the reminder. Your words are still in the box, so try again in a moment."
+        val long = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
+        val bar = top("room-glass-footer")
+        assertTrue("it takes more lines", long.bottom - long.top > short.bottom - short.top + 8.dp)
+        assertTrue("and still ends above the bar", long.bottom <= bar && long.bottom >= bar - 24.dp)
+    }
+
+    @Test
     fun aMessageOnAPageWithoutABarStandsAtTheFoot() {
         val pushed = page.copy(kind = RoomKind.ROOM_KIND_PUSHED_PAGE, band = null)
         rule.setContent {

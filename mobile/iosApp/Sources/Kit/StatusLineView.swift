@@ -150,12 +150,15 @@ struct KitStatusPill: ViewModifier {
     var refused = false
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var beside: Bool { acts && !dynamicTypeSize.isAccessibilitySize }
 
     func body(content: Content) -> some View {
         content
             .padding(.leading, 16)
-            .padding(.trailing, acts ? 6 : 16)
-            .padding(.vertical, refused && acts ? 6 : 0)
+            .padding(.trailing, beside ? 6 : 16)
+            .padding(.vertical, acts && (refused || !beside) ? 6 : 0)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
             .background(Surface.card, in: shape)
             .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))

@@ -496,7 +496,7 @@ fn build_doc_card(
         &shared::footer_date_size(EN),
         &[
             ("date", &super::said::day(EN, door, &doc.at)),
-            ("size", &format_bytes(doc.size)),
+            ("size", &format_bytes(doc.size).replace(' ', "\u{a0}")),
         ],
     );
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);

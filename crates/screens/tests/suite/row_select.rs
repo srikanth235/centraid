@@ -111,9 +111,12 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
             header
                 .keys
                 .iter()
-                .map(|key| key.label.as_str())
+                .map(|key| (key.label.as_str(), key.role()))
                 .collect::<Vec<_>>(),
-            ["More", "Done"],
+            [
+                ("More", wire::RoomKeyRole::Menu),
+                ("Done", wire::RoomKeyRole::Word)
+            ],
             "{page}"
         );
         assert!(only_circles(blocks(&shown)), "{page}: {}", rendered(&shown));

@@ -133,7 +133,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             card.meta,
             style = kitTextStyle(KitType.Meta),
             color = Surface.meta,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (menu != null) {

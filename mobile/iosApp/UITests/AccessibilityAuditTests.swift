@@ -158,8 +158,8 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
-                let month = app.el("header/month")
-                let rootHeader = root.name == "Calendar" && month.exists ? month : app.el("kit-header-title")
+                let period = app.el("header/period")
+                let rootHeader = root.name == "Calendar" && period.exists ? period : app.el("kit-header-title")
                 let rootTitle = rootHeader.label
                 XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
                 app.el("band/more").tap()
@@ -1442,6 +1442,9 @@ final class AccessibilityAuditTests: XCTestCase {
         return ContrastVerification(retained: visible, visibleConfirmed: visibleConfirmed)
     }
 
+    /// A page fades out above its bar; words are judged once scrolled clear of both.
+    private static let fadeAboveBar: CGFloat = 32
+
     @MainActor private func contentViewport(_ app: XCUIApplication, scroll: XCUIElement) -> CGRect {
         let appFrame = app.frame
         let scrollFrame = scroll.frame.intersection(appFrame)
@@ -1450,11 +1453,13 @@ final class AccessibilityAuditTests: XCTestCase {
             .max { $0.frame.maxY < $1.frame.maxY }
         let navigationBottom = navigationBar.map { $0.frame.maxY } ?? scrollFrame.minY
         let top = max(scrollFrame.minY, navigationBottom)
+        let bar = app.el("band/home")
+        let bottom = bar.exists ? min(scrollFrame.maxY, bar.frame.minY - Self.fadeAboveBar) : scrollFrame.maxY
         return CGRect(
             x: scrollFrame.minX,
             y: top,
             width: scrollFrame.width,
-            height: max(0, scrollFrame.maxY - top)
+            height: max(0, bottom - top)
         )
     }
 
