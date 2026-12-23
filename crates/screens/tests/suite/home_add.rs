@@ -220,7 +220,7 @@ fn a_transaction_takes_the_words_as_its_payee() {
 fn photo_document_health_and_locker_leave_the_words_in_the_box() {
     for (choice, opens) in [
         ("add/document", "docs/add"),
-        ("add/health", "home/add/health"),
+        ("add/health", "health/add"),
         ("add/locker", "locker"),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");

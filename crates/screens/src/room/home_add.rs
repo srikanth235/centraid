@@ -14,7 +14,7 @@ use crate::strings::{Locale, health as health_words, home as words, shared};
 const EN: Locale = Locale::En;
 pub(super) const HOME_ADD: &str = "home/add";
 pub(super) const DRAFT: &str = "home_note";
-const HEALTH_ENTRY: &str = "home/add/health";
+const HEALTH_ENTRY: &str = "health/add";
 const WORDS: &str = "words";
 const PHOTO: &str = "photo";
 const MAX_WORDS: usize = 100_000;
