@@ -1093,6 +1093,7 @@ struct RoomRowBlock: View {
         .padding(.trailing, keyRoom)
         .modifier(RoomRowBox(hueKey: row.boxHue))
         .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
+        .accessibilityAddTraits(row.selected || row.current ? .isSelected : [])
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
@@ -1408,7 +1409,7 @@ struct RoomRowBlock: View {
         .padding(.vertical, alignCheck ? 0 : 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(row.picking && row.selected ? Surface.fill : Color.clear)
+        .background { if row.picking, row.selected { Rectangle().fill(Surface.fill) } }
         .overlay(alignment: .bottom) {
             if inCard != .last, row.boxHue.isEmpty {
                 Rectangle()
