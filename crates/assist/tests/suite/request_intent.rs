@@ -509,16 +509,14 @@ fn an_unsure_read_of_the_wrong_kind_reads_the_named_one() {
     assert!(out.text.contains("Offsite ideas"), "{}", out.text);
     assert_eq!(vault.queries.lock().unwrap().last().unwrap().kind, "note");
 
-    turn(
+    let clarified = turn(
         &vault,
         unsure(weights.clone(), 0.3, weights),
         &mut SessionState::default(),
         "add up the numbers",
     );
-    assert_eq!(
-        vault.queries.lock().unwrap().last().unwrap().kind,
-        "daily_figure"
-    );
+    assert!(clarified.text.contains("clarify"), "{}", clarified.text);
+    assert_eq!(vault.queries.lock().unwrap().last().unwrap().kind, "note");
 }
 
 #[test]

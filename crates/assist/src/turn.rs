@@ -1024,7 +1024,7 @@ impl TurnEngine {
                     None => alternate(),
                 };
                 let low_margin = prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB);
-                if low_margin {
+                if low_margin && !replaced {
                     guard_status = Some("low_margin_read".to_owned());
                     let other = match alternate() {
                         Ok(Some(Statement::Select(SelectStmt::Table(other))))
@@ -4017,18 +4017,6 @@ pub(crate) fn plain_answer(text: &str) -> TurnOutcome {
         guide: None,
         pending: None,
     }
-}
-
-fn dedupe_do_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::with_capacity(steps.len());
-    for step in steps {
-        let key = step.to_string();
-        if seen.insert(key) {
-            out.push(step);
-        }
-    }
-    out
 }
 
 fn diff_do_choice_labels(
