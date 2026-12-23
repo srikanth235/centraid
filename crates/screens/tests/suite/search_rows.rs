@@ -43,7 +43,10 @@ fn made(handle: &Handle, name: &str, input: serde_json::Value) -> String {
 }
 
 pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
-    let root = open(handle, key);
+    searched_from(handle, &open(handle, key), term)
+}
+
+pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> String {
     let field = |shown: &wire::RoomShown| {
         shown
             .room
@@ -53,7 +56,7 @@ pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
             .selector_id
             .clone()
     };
-    let opened = last(send(handle, &root, tap(&field(&root))));
+    let opened = last(send(handle, root, tap(&field(root))));
     let input = field(&opened);
     let mut shown = last(send(handle, &opened, text_change(&input, 1, term)));
     for _ in 0..200 {
@@ -301,5 +304,26 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
             .unwrap_or_else(|| panic!("{term}: {found}"));
         assert!(row.contains(day), "{term}: {row}");
         assert!(!found.contains(other), "{term}: {found}");
+    }
+}
+
+#[test]
+fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "corrected-search");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Dentist on Tuesday", "body": "Ask about the crown", "format": "plain" }),
+    );
+    for key in ["notes", "home"] {
+        let found = searched(&handle, key, "dentsit");
+        assert!(
+            found.contains("subtitle=\"Including results for “dentist”\""),
+            "{key}: {found}"
+        );
+        assert_eq!(found.matches("Including results").count(), 1, "{key}");
+        let exact = searched(&handle, key, "crown");
+        assert!(!exact.contains("Including results"), "{key}: {exact}");
     }
 }

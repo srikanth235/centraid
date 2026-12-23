@@ -1,6 +1,6 @@
 # Home and first use
 
-Home is one stable view of the vault, from empty to full. Every app has a named tile. At large text, reflow the tiles. Settings is reached only from the Home header, search covers the vault and backup owns the line under the vault name. Keep permission refusals local to the affected tile and app.
+Home is one stable view of the vault, from empty to full. Every app has a named tile. At large text, reflow the tiles. Settings is reached only from the Home header, where the plus stands beside it. Search covers the vault and backup owns the line under the vault name. Keep permission refusals local to the affected tile and app.
 
 ## What ends day one?
 
@@ -12,6 +12,16 @@ The founding person alone does not count. The first addition or import counts. O
 - Offer Reminders connection only on iOS. Android invites the member to write one (#1202). Ask for a permission in context once. A refusal puts one line on that app’s own page, above what the app already holds: “Centraid can’t see your contacts.” and Open Settings, without another prompt, alert or global message. It is kept across launches, since the phone ends the app when a permission changes, and the store connects by itself once the phone allows it (#1301, 2026-12-23).
 
 - A card tells an app that was never used from one that is empty now. With everything in Trash it says “No notes”, not “Write your first note”, and day one does not come back. A starter note is on no card and in no count, and Home and Notes say the same number: neither starters nor journal entries. With nothing left today, Calendar and Reminders name what comes next with its day (2026-12-23, #1301).
+
+## What does the plus do?
+
+The plus opens one sheet, Add, with the keyboard up: a box for a note, and under it eight fixed choices in two rows that never move or scroll: Reminder, Event, Transaction, Person, Photo, Document, Health entry and Locker item (owner, locked 2026-12-23).
+
+- Save note makes a note of what was typed. The box reads no dates or amounts and never becomes anything else. A guess that is sometimes wrong costs more than one tap on a choice.
+- A choice opens that app’s own form. Reminder and Event take the typed words as the title, Transaction as the payee and Person as the name, exactly as typed. Photo, Document, Health entry and Locker item leave the words in the box as a draft. Words typed here never reach Locker.
+- Every save returns to Home, names what was added and offers Undo. Closing keeps the words.
+- At the largest text the choices are one list under the box.
+- A Home card opens its app. Holding it offers nothing.
 
 ## Where actions belong
 

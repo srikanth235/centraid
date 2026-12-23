@@ -113,7 +113,7 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
             json!({"month": month, "category_id": id, "amount_minor": 12345}),
             month,
         );
-        let target = open(&handle, &format!("money/target/{id}/{month}/USD"), false);
+        let target = open(&handle, &format!("money/budget/{id}/{month}/USD"), false);
         let cleared = first(change_text(&handle, target.instance, "field/amount", text));
         let _save = tap(&handle, cleared.instance, "form/save");
         let rows = reader(&handle)
@@ -123,6 +123,11 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
         let saved = rows.iter().find(|row| row.category_id == id).unwrap();
         assert_eq!(saved.amount_minor, 0, "cleared with {text:?}");
     }
+}
+
+fn pick_category(handle: &centraid_core::Handle, form: u64, row: &str, category: &str) {
+    let list = first(tap(handle, form, row));
+    tap(handle, list.instance, &format!("pick/{category}"));
 }
 
 #[test]
@@ -139,20 +144,20 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
     let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
     let category = category["id"].as_str().unwrap();
     for (route, field) in [
-        (format!("money/target/{category}/2026-01/USD"), "amount"),
+        (format!("money/budget/{category}/2026-01/USD"), "amount"),
         (format!("money/account/{account}/checkpoint"), "balance"),
-        ("money/budgets".to_owned(), "amount"),
+        ("money/budget/new".to_owned(), "amount"),
         ("money/new".to_owned(), "split_amt_0"),
     ] {
         let id = open(&handle, &route, false).instance;
-        if route == "money/budgets" {
-            change_option(&handle, id, "field/category/choice", category);
+        if route == "money/budget/new" {
+            pick_category(&handle, id, "field/category", category);
         }
         if route == "money/new" {
             change_option(&handle, id, "field/account/choice", account);
             change_flag(&handle, id, "field/more", true);
             tap(&handle, id, "repeat/splits/add");
-            change_option(&handle, id, "field/split_cat_0/choice", category);
+            pick_category(&handle, id, "field/split_cat_0", category);
             change_text(&handle, id, "field/amount", "10");
         }
         let selector = format!("field/{field}");
@@ -264,7 +269,7 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
             change_option(&handle, form, "field/direction/choice", direction);
         }
         if let Some(category) = category {
-            change_option(&handle, form, "field/split_cat_0/choice", category);
+            pick_category(&handle, form, "field/category", category);
         }
         tap(&handle, form, "form/save");
         assert_eq!(parts(&txn), [(expected.0.clone(), expected.1)], "{case}");

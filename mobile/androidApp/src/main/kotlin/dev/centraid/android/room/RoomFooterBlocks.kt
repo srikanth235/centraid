@@ -23,7 +23,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAttachments
 import centraid.core.v1.RoomEarlierVersions
+import centraid.core.v1.RoomGlyph
+import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomOrigin
+import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSays
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitGeometry
@@ -36,7 +39,6 @@ import dev.centraid.android.kit.kitCard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import dev.centraid.android.kit.IconKey
 
 @Composable
 internal fun RoomAttachmentsBlock(
@@ -46,32 +48,28 @@ internal fun RoomAttachmentsBlock(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("block-attachments")) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoomGroupHeading(block.heading, Modifier.weight(1f).semantics { heading() })
-            block.add?.let { addMenu ->
-                Box {
-                    IconKey("Plus", KitWords.ADD_ATTACHMENT, addMenu.selector_id.ifEmpty { "attachments-add" }, bordered = false) {
-                        menuOpen = true
-                    }
-                    RoomDropdownMenu(
-                        menu = addMenu,
-                        expanded = menuOpen,
-                        onDismiss = { menuOpen = false },
-                        onTap = { selectorId ->
-                            menuOpen = false
-                            onTap(selectorId)
-                        },
-                    )
-                }
+        RoomGroupHeading(block.heading, Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
+        val add = block.add ?: return@Column RoomGroupedItems(block.items, onTap)
+        Box {
+            RoomGroupedItems(
+                block.items + RoomRow(
+                    title = KitWords.ADD_ATTACHMENT,
+                    mark = RoomMark(glyph = RoomGlyph(icon = "Plus")),
+                    selector_id = add.selector_id,
+                ),
+                onTap = { if (it == add.selector_id) menuOpen = true else onTap(it) },
+            )
+            Box(Modifier.align(Alignment.BottomEnd)) {
+                RoomDropdownMenu(
+                    menu = add,
+                    expanded = menuOpen,
+                    onDismiss = { menuOpen = false },
+                    onTap = { selectorId ->
+                        menuOpen = false
+                        onTap(selectorId)
+                    },
+                )
             }
-        }
-        if (block.items.isEmpty()) {
-            KitText(block.empty, KitType.Row, Surface.meta, Modifier.padding(vertical = 8.dp))
-        } else {
-            RoomGroupedItems(block.items, onTap)
         }
     }
 }

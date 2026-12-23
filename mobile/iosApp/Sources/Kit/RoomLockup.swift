@@ -116,7 +116,7 @@ struct RoomLockupBar: View {
                     ) { onTap(key.selectorID) }
                     .disabled(!key.enabled)
                 } else {
-                    RoomHeaderKeyView(key: key, onTap: onTap)
+                    RoomHeaderKeyView(key: key, grows: true, onTap: onTap)
                 }
             }
         }

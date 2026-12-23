@@ -91,18 +91,20 @@ fn a_new_transaction_opens_on_the_amount_and_an_edit_does_not() {
 }
 
 #[test]
-fn the_funnel_offers_select_first_and_selecting_offers_the_bulk_verbs() {
+fn the_filter_key_opens_the_filters_and_the_more_key_holds_select() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-select");
     seeded_transaction(&handle);
     let rendered = text(&open(&handle, "money", true));
 
-    let funnel = lines_under(&rendered, "menu #money/filter");
-    let section = funnel
-        .iter()
-        .find(|line| line.contains("item "))
-        .unwrap_or_else(|| panic!("no funnel item:\n{rendered}"));
-    assert!(section.contains("#filter/select"), "{rendered}");
+    for old in ["#filter/select", "#filter/open"] {
+        assert!(!rendered.contains(old), "{rendered}");
+    }
+    assert!(rendered.contains("show=\"Show 1\""), "{rendered}");
+    assert!(rendered.contains("#menu/select"), "{rendered}");
+    for one_name in ["Uncategorized", "Need a category"] {
+        assert!(!rendered.contains(one_name), "{rendered}");
+    }
 }
 
 #[test]
@@ -244,7 +246,7 @@ fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
     };
 
     let list = open(&handle, "money", true).instance;
-    let selecting = text(&first(tap(&handle, list, "filter/select")));
+    let selecting = text(&first(tap(&handle, list, "menu/select")));
     let key = selecting
         .lines()
         .find(|line| line.contains("#selection/categorize"))

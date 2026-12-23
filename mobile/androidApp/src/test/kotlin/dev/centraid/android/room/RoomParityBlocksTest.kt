@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +13,8 @@ import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomChip
+import centraid.core.v1.RoomChoice
+import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
 import centraid.core.v1.RoomField
@@ -19,14 +22,18 @@ import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomNotice
+import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomPhotoCrop
 import centraid.core.v1.RoomReady
+import centraid.core.v1.RoomSection
+import centraid.core.v1.RoomSectionStyle
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomTags
 import centraid.core.v1.RoomThumb
 import dev.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -159,5 +166,32 @@ class RoomParityBlocksTest {
 
         rule.onNodeWithTag("crop").assertIsDisplayed()
         rule.onNodeWithTag("crop-straighten").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMenuInACardStartsWhereItsRowsDoWithALineBetweenTwo() {
+        fun menu(id: String, label: String) = RoomBlock(
+            choice = RoomChoice(
+                selector_id = id,
+                label = label,
+                style = RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU,
+                options = listOf(RoomOption(id = "a", label = "Travel", selected = true)),
+            ),
+        )
+        show(
+            RoomBlock(
+                section = RoomSection(
+                    heading = "File",
+                    style = RoomSectionStyle.ROOM_SECTION_STYLE_CARD,
+                    blocks = listOf(menu("csv/account", "Into"), menu("csv/date", "Date")),
+                ),
+            ),
+        )
+        val heading = rule.onNodeWithText("File", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val into = rule.onNodeWithText("Into", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(heading.left.value, into.left.value, 0.5f)
+        val first = rule.onNodeWithTag("csv/account", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val second = rule.onNodeWithTag("csv/date", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(second.top > first.bottom)
     }
 }

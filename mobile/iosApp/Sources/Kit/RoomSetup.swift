@@ -35,10 +35,7 @@ struct RoomSetupBlock: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Surface.meta)
-                    .accessibilityHidden(true)
+                CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)

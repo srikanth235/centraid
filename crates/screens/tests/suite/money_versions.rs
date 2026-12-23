@@ -200,7 +200,7 @@ fn a_budget_row_and_a_transaction_category_row_open_their_pages() {
     ));
     assert_eq!(
         target.room.as_ref().expect("room").key,
-        format!("money/target/{category}/2026-11/USD")
+        format!("money/budget/{category}/2026-11/USD")
     );
 }
 
@@ -233,12 +233,12 @@ fn the_totals_note_sits_above_the_review_banner_on_iphone_and_below_it_on_androi
     command(
         &handle,
         "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso", "status": "pending" }),
         "txn",
     );
     let order = |text: &str| {
         let note = text.find("Monthly totals count").expect("the note shows");
-        let banner = text.find("to review").expect("the banner shows");
+        let banner = text.find("To review").expect("the banner shows");
         note < banner
     };
     assert!(order(&root_text(&handle, "ios")));

@@ -17,19 +17,22 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 pub use centraid_vault::lookups::DeviceStore as Store;
-use centraid_vault::lookups::HEALTH_METRICS;
 use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
 
-pub const HEALTH_TYPES: [&str; HEALTH_METRICS.len() + 1] = {
-    let mut types = ["workouts"; HEALTH_METRICS.len() + 1];
-    types
-        .split_at_mut(HEALTH_METRICS.len())
-        .0
-        .copy_from_slice(&HEALTH_METRICS);
-    types
-};
+pub const HEALTH_TYPES: [&str; 10] = [
+    "steps",
+    "sleep_min",
+    "active_energy_kcal",
+    "exercise_min",
+    "resting_hr_bpm",
+    "weight_kg",
+    "blood_pressure",
+    "glucose_mmol",
+    "body_temp_c",
+    "workouts",
+];
 
 /// The calendar window an ask places around the shell's clock.
 pub const CALENDAR_DAYS_BACK: u32 = 7;

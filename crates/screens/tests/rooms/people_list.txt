@@ -1,7 +1,7 @@
 room app_place key="people"
   header title="People" subtitle="3 people · 1 to reconnect · 1 starred"
     key add sym="Plus" "Add person" #key/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Done"
       menu #filter
         section
           item "Select" #filter/select

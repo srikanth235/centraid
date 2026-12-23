@@ -315,6 +315,7 @@ struct ChatEditField: View {
     @State private var text = ""
     @State private var sync = RoomTextSync()
     @FocusState private var focused: Bool
+    @Environment(\.roomTyping) private var typing
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -338,19 +339,24 @@ struct ChatEditField: View {
         .background(Surface.plainPage, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Surface.ink, lineWidth: 1.5))
         .onAppear {
-            text = sync.appear(remoteValue: edit.draft.value, acceptedSeq: edit.draft.acceptedSeq) ?? text
+            if let held = typing?.fields[edit.textSelectorID] { sync = held }
+            let shown = sync.appear(remoteValue: edit.draft.value, acceptedSeq: edit.draft.acceptedSeq)
+            text = shown.text
+            typing?.fields[edit.textSelectorID] = sync
+            if let again = shown.again { callbacks.change(edit.textSelectorID, again, .text(shown.text)) }
             focused = true
         }
-        .onChange(of: edit.draft.value) { _, remote in
-            guard sync.shouldAdopt(remoteValue: remote, acceptedSeq: edit.draft.acceptedSeq, localText: text) else { return }
-            sync.adopted(remote)
-            text = remote
+        .onChange(of: edit.draft) { _, remote in
+            if let taken = sync.take(remote.value, acceptedSeq: remote.acceptedSeq, shown: text) { text = taken }
+            typing?.fields[edit.textSelectorID] = sync
         }
     }
 
     private func edited(_ next: String) {
         guard next != sync.sent else { return }
-        callbacks.change(edit.textSelectorID, sync.send(next), .text(next))
+        let seq = sync.send(next)
+        typing?.fields[edit.textSelectorID] = sync
+        callbacks.change(edit.textSelectorID, seq, .text(next))
     }
 
     private func key(_ action: Centraid_Core_V1_RoomAction, primary: Bool) -> some View {

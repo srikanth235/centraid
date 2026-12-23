@@ -27,9 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -56,7 +53,7 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.room.roomGround
 import dev.centraid.android.kit.TransferScreen
-import dev.centraid.design.KitWords
+import dev.centraid.android.room.LocalNotice
 import dev.centraid.android.room.LocalRoomTyping
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.room.RoomTyping
@@ -352,13 +349,16 @@ internal class RustRoot(private val lastAppearance: String) {
             LocalRoomPhotoContentResolver provides photoResolver,
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
-            if (under != null && top?.room?.kind == RoomKind.ROOM_KIND_DRAWER) {
-                Box(Modifier.clearAndSetSemantics {}) { RoomPresentation(roomClient, shown) }
-            } else {
-                RoomPresentation(roomClient, shown)
+            val notice by roomClient.notice.collectAsStateWithLifecycle()
+            CompositionLocalProvider(LocalNotice provides notice.takeIf { under == null }) {
+                if (under != null && top?.room?.kind == RoomKind.ROOM_KIND_DRAWER) {
+                    Box(Modifier.clearAndSetSemantics {}) { RoomPresentation(roomClient, shown) }
+                } else {
+                    RoomPresentation(roomClient, shown)
+                }
             }
             if (under != null && top != null) {
-                CompositionLocalProvider(LocalRoomPhotoGridStateHolder provides null) {
+                CompositionLocalProvider(LocalRoomPhotoGridStateHolder provides null, LocalNotice provides notice) {
                     RoomPresentation(roomClient, top)
                 }
             }
@@ -385,7 +385,9 @@ internal class RustRoot(private val lastAppearance: String) {
                     }
                 }
             }
-            val typing = remember { RoomTyping() }
+            val typing = remember {
+                RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(shown.instance, selector, field, seq) } }
+            }
             CompositionLocalProvider(LocalRoomTyping provides typing) {
               Box {
                 RoomView(
@@ -421,16 +423,6 @@ internal class RustRoot(private val lastAppearance: String) {
     private fun Globals() {
         val open = session ?: return
         HostScreenEffects(open, ::push)
-        val notices by open.rooms.notices.collectAsStateWithLifecycle()
-        if (notices.isNotEmpty()) {
-            AlertDialog(
-                onDismissRequest = open.rooms::dismissNotice,
-                text = { Text(notices.joinToString("\n\n")) },
-                confirmButton = {
-                    TextButton(onClick = open.rooms::dismissNotice) { Text(KitWords.DONE) }
-                },
-            )
-        }
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner, open) {
             val observer = LifecycleEventObserver { _, event ->

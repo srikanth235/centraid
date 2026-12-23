@@ -159,6 +159,7 @@ impl<'a> Shell<'a> {
                 event: Some(wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: id,
+                        ..Default::default()
                     })),
                 }),
             }),
@@ -177,6 +178,7 @@ impl<'a> Shell<'a> {
                 event: Some(wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: id.to_owned(),
+                        ..Default::default()
                     })),
                 }),
             }),
@@ -487,6 +489,7 @@ fn a_refused_card_on_home_opens_its_app_and_only_its_own_key_opens_settings() {
                     event: Some(wire::RoomEvent {
                         kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                             selector_id: id,
+                            ..Default::default()
                         })),
                     }),
                 }),
@@ -641,7 +644,7 @@ fn every_page_with_the_invitation_says_why_it_has_no_key() {
         let page = open_text(&handle, page);
         assert!(page.contains("Centraid can’t see your"), "{page}");
         assert_eq!(page.matches("#access/settings").count(), 1, "{page}");
-        assert!(!page.contains("#first/"), "{page}");
+        assert!(!page.contains("/action"), "{page}");
     }
 }
 
@@ -786,6 +789,7 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     };
     let answer = send(wire::room_event::Kind::Tap(wire::RoomTap {
         selector_id: id,
+        ..Default::default()
     }));
     assert_eq!(
         answer.effects.len(),
@@ -1501,6 +1505,7 @@ fn a_followed_contact_offers_add_back_for_a_number_the_phone_still_has_and_only_
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                     selector_id: selector,
+                    ..Default::default()
                 })),
             }),
         }),

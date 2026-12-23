@@ -192,6 +192,7 @@ fn meta(b: &mut Build<'_>, id: &str) -> Result<entity::EntityMeta, String> {
 
 fn rename_title(kind: &str) -> String {
     match kind {
+        "category" => words::rename(EN),
         "tag" => words::rename_tag(EN),
         "notebook" => words::rename_notebook(EN),
         "place" => words::rename_place(EN),

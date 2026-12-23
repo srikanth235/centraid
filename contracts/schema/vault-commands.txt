@@ -9,6 +9,7 @@ blob.stage
 budget.set
 budget.set_carry
 category.add
+category.delete
 checkpoint.record
 concept.merge
 container.create
@@ -161,3 +162,4 @@ vault.export_all
 vault.rename
 workout.edit
 workout.log
+workout_kind.add

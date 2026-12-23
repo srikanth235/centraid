@@ -720,24 +720,11 @@ pub(super) fn decorate(
             row
         })
         .collect();
-    if !ui.search_corrected().is_empty() {
-        search.corrected = fill(
-            &shared::search_corrected(EN),
-            &[("corrected", ui.search_corrected())],
-        );
-    }
     let private = ui.search_private || room_key == super::locker::LOCKER;
     search.ask = if private {
         None
     } else {
         ask_row(sel, ui.search_term())
-    };
-    search.feedback = if ui.search_pending && ui.search_after().is_none() {
-        shared::search_searching(EN)
-    } else if ui.search_indexing {
-        shared::search_indexing(EN)
-    } else {
-        String::new()
     };
     search.scope_label = app_label(&ui.search_scope);
     if ui.search_scope.is_empty() {
@@ -770,6 +757,27 @@ pub(super) fn decorate(
             );
         }
     }
+}
+
+/// What the open search is doing, as the line under the page's title.
+pub(super) fn say_state(header: &mut wire::RoomHeader, ui: &Ui) {
+    let state = if ui.search_pending && ui.search_hits().is_empty() {
+        shared::search_searching(EN)
+    } else if ui.search_indexing {
+        shared::search_indexing(EN)
+    } else if !ui.search_corrected().is_empty() {
+        fill(
+            &shared::search_corrected(EN),
+            &[("corrected", ui.search_corrected())],
+        )
+    } else {
+        return;
+    };
+    header.subtitle = state;
+    header.subtitle_clear_selector_id.clear();
+    header.crumbs.clear();
+    header.crumbs_caption.clear();
+    header.lead = None;
 }
 
 pub(super) fn is_container(kind: &str) -> bool {

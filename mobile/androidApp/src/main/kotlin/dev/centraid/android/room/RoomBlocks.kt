@@ -132,6 +132,7 @@ import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitRowAction
 import dev.centraid.android.kit.KitSegment
 import dev.centraid.android.kit.KitSegmented
+import dev.centraid.android.kit.grown
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.KitSwipeRow
 import dev.centraid.android.kit.KitText
@@ -179,17 +180,21 @@ internal fun RoomBlockView(
         block.row != null -> RoomRowBlock(block.row!!, onTap, modifier = modifier)
         block.facts != null -> RoomFactsBlock(block.facts!!, onTap, modifier)
         block.form != null -> RoomFormBlock(block.form!!, onTap, onChange, modifier, bringIntoViewBottomInset)
-        block.choice != null -> RoomChoiceBlock(
-            block.choice!!,
-            onChange,
-            modifier.padding(
-                horizontal = when {
-                    LocalBlockInCard.current -> 14.dp
-                    LocalBlockInSection.current -> 0.dp
-                    else -> KitGeometry.GUTTER
-                },
-            ),
-        )
+        block.choice != null -> CompositionLocalProvider(
+            LocalFlatFields provides (LocalFlatFields.current || LocalBlockInCard.current),
+        ) {
+            RoomChoiceBlock(
+                block.choice!!,
+                onChange,
+                modifier.padding(
+                    horizontal = when {
+                        LocalBlockInCard.current -> 14.dp
+                        LocalBlockInSection.current -> 0.dp
+                        else -> KitGeometry.GUTTER
+                    },
+                ),
+            )
+        }
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
         block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
         block.media != null -> RoomMediaBlock(block.media!!, onTap, modifier)
@@ -255,19 +260,20 @@ internal fun RoomMarkView(
     modifier: Modifier = Modifier,
     description: String = "",
 ) {
+    val side = size.grown()
     when {
         mark.glyph?.mark != null -> {
-            CourtyardMarkView(mark.glyph!!.mark, modifier, size = size, description = "")
+            CourtyardMarkView(mark.glyph!!.mark, modifier, size = side, description = "")
         }
         mark.glyph != null -> {
             val glyph = mark.glyph!!
             val accent = appAccent()
             val hue = glyph.hue_key.takeIf { it.isNotEmpty() }?.let { hueColor(it) }
-            val solid = glyph.filled || !glyph.tinted
+            val solid = !glyph.tinted
             Box(
                 modifier
-                    .size(size)
-                    .clip(if (glyph.tinted) CircleShape else RoundedCornerShape((size.value * 0.28f).dp))
+                    .size(side)
+                    .clip(RoundedCornerShape((side.value * 0.28f).dp))
                     .background(
                         if (solid) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
                     )
@@ -277,7 +283,7 @@ internal fun RoomMarkView(
                 CentraidIcon(
                     iconKey = glyph.icon.ifEmpty { "CheckCircle" },
                     tint = if (solid) Color.White else hue ?: accent.text,
-                    size = (size.value * 0.52f).dp,
+                    size = (side.value * 0.52f).dp,
                 )
             }
         }
@@ -285,19 +291,19 @@ internal fun RoomMarkView(
             val thumb = mark.thumb!!
             Box(
                 modifier
-                    .size(size)
+                    .size(side)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Surface.fill)
                     .semantics { if (thumb.alt.isNotEmpty()) contentDescription = thumb.alt },
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon(iconKey = if (thumb.content_hash.isNotEmpty()) "FileText" else "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                CentraidIcon(iconKey = if (thumb.content_hash.isNotEmpty()) "FileText" else "Image", tint = Surface.meta, size = (side.value * 0.5f).dp)
                 val docPreview = rememberDocPreview(thumb)
                 if (docPreview is DocPreview.Picture) {
-                    ContentImage(docPreview.path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                    ContentImage(docPreview.path, maxDimension = with(LocalDensity.current) { side.roundToPx() })
                 }
                 LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
-                    ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                    ContentImage(path, maxDimension = with(LocalDensity.current) { side.roundToPx() })
                 }
             }
         }
@@ -306,13 +312,13 @@ internal fun RoomMarkView(
             val state = StateColor.entries.firstOrNull { initials.hue_key == "state.${it.name.lowercase()}" }
             val solid = state != null
             val hue = if (initials.hue_key.isEmpty() || solid) null else hueColor(initials.hue_key, initials = true)
-            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
+            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: Surface.fill
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
-            val letter = if (solid) Color.White else appInk ?: hue ?: if (initials.round) Surface.body else Color.White
-            val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
+            val letter = if (solid) Color.White else appInk ?: hue ?: Surface.body
+            val shape = if (initials.round) CircleShape else RoundedCornerShape((side.value * 0.28f).dp)
             Box(
                 modifier
-                    .size(size)
+                    .size(side)
                     .clip(shape)
                     .background(ground)
                     .clearAndSetSemantics { },
@@ -321,15 +327,14 @@ internal fun RoomMarkView(
                 Text(
                     initials.text,
                     color = letter,
-                    // The tile is fixed, so its letter does not follow the font scale.
-                    fontSize = with(LocalDensity.current) { (size * 0.42f).toSp() },
-                    lineHeight = with(LocalDensity.current) { (size * 0.5f).toSp() },
+                    fontSize = with(LocalDensity.current) { (side * 0.42f).toSp() },
+                    lineHeight = with(LocalDensity.current) { (side * 0.5f).toSp() },
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
             }
         }
-        mark.dot != null -> Box(modifier.size(size).testTag("room-dot"), contentAlignment = Alignment.Center) {
+        mark.dot != null -> Box(modifier.size(side).testTag("room-dot"), contentAlignment = Alignment.Center) {
             Box(Modifier.size(12.dp).background(hueColor(mark.dot!!.hue_key), CircleShape))
         }
         mark.check != null -> RoomCheckView(mark.check!!, onTap, modifier, description)
@@ -345,10 +350,10 @@ private fun RoomCheckView(
 ) {
     val ink = appAccent()
     val accent = if (check.hue_key.isEmpty()) ink.fill else hueColor(check.hue_key)
-    val shape = if (check.square) RoundedCornerShape(6.dp) else CircleShape
+    val shape = if (check.square) RoundedCornerShape(6.dp.grown()) else CircleShape
     Box(
         modifier
-            .size(KitGeometry.ROW_MIN)
+            .size(maxOf(KitGeometry.ROW_MIN, 22.dp.grown()))
             .clip(shape)
             .clickable(enabled = check.selector_id.isNotEmpty()) { onTap(check.selector_id) }
             .testTag(check.selector_id.ifEmpty { "room-check" })
@@ -373,24 +378,24 @@ private fun RoomCheckView(
     ) {
         when (check.state) {
             RoomCheckState.ROOM_CHECK_STATE_ON -> Box(
-                Modifier.size(22.dp).clip(shape).background(accent),
+                Modifier.size(22.dp.grown()).clip(shape).background(accent),
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Check", tint = ink.onFill, size = 14.dp)
+                CentraidIcon("Check", tint = ink.onFill, size = 14.dp.grown())
             }
             RoomCheckState.ROOM_CHECK_STATE_MIXED -> Box(
-                Modifier.size(22.dp).clip(shape).background(Surface.fill).border(1.5.dp, Surface.border, shape),
+                Modifier.size(22.dp.grown()).clip(shape).background(Surface.fill).border(1.5.dp, Surface.border, shape),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.width(10.dp).height(2.dp).background(Surface.meta))
+                Box(Modifier.width(10.dp.grown()).height(2.dp.grown()).background(Surface.meta))
             }
             RoomCheckState.ROOM_CHECK_STATE_PARTIAL -> Box(
-                Modifier.size(22.dp).clip(shape).border(1.5.dp, accent, shape),
+                Modifier.size(22.dp.grown()).clip(shape).border(1.5.dp, accent, shape),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(10.dp).clip(shape).background(accent))
+                Box(Modifier.size(10.dp.grown()).clip(shape).background(accent))
             }
-            else -> Box(Modifier.size(22.dp).clip(shape).border(1.5.dp, if (check.hue_key.isEmpty()) Surface.meta else accent, shape))
+            else -> Box(Modifier.size(22.dp.grown()).clip(shape).border(1.5.dp, if (check.hue_key.isEmpty()) Surface.meta else accent, shape))
         }
     }
 }
@@ -541,7 +546,8 @@ private fun RoomCardSectionBlock(
                         bringIntoViewBottomInset = bringIntoViewBottomInset,
                     )
                 }
-                if (child.figure != null && !last) RoomHairline(startIndent = 14.dp)
+                val menu = child.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU
+                if ((child.figure != null || menu) && !last) RoomHairline(startIndent = 14.dp)
             }
         }
     }
@@ -1021,22 +1027,22 @@ private fun QuietRowKey(icon: String, size: Dp, label: String, selector: String,
 }
 
 @Composable
-private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
+internal fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .size(28.dp)
+            .size(28.dp.grown())
             .clip(CircleShape)
             .then(
                 if (on) {
                     Modifier.background(appAccent().fill)
                 } else {
-                    Modifier.border(1.5.dp, Surface.border, CircleShape)
+                    Modifier.border(1.6.dp, Surface.stroke, CircleShape)
                 },
             )
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        if (on) CentraidIcon("Check", tint = appAccent().onFill, size = 14.dp)
+        if (on) CentraidIcon("Check", tint = appAccent().onFill, size = 14.dp.grown())
     }
 }
 
@@ -2196,6 +2202,13 @@ internal fun RoomEmptyBlock(
                     onPress = { onTap(action.selector_id) },
                 )
             }
+        }
+        empty.also?.let { also ->
+            KitLink(
+                also.label,
+                onClick = { onTap(also.selector_id) },
+                modifier = Modifier.padding(top = 4.dp).testTag(also.selector_id),
+            )
         }
     }
 }

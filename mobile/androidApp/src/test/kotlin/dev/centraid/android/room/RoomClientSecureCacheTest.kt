@@ -107,6 +107,7 @@ class RoomClientSecureCacheTest {
         client.open("form", tab = "locker")
         runCurrent()
         assertEquals("typed", secretValue(client.tabs.value["locker"]?.room))
+        assertEquals("a sheet leaves the page under it as it was", "revealed", secretValue(client.underSheets.value["locker"]?.room))
         assertTrue(asks.isEmpty())
 
         advanceUntilIdle()

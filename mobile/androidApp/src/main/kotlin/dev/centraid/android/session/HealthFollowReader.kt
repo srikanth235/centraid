@@ -8,26 +8,17 @@ import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
-import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
-import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.BodyTemperatureRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
-import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
-import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
-import androidx.health.connect.client.records.HeightRecord
-import androidx.health.connect.client.records.LeanBodyMassRecord
-import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
-import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
@@ -57,34 +48,13 @@ internal object HealthFollowReader {
         "workouts" to ExerciseSessionRecord::class,
         "steps" to StepsRecord::class,
         "active_energy_kcal" to ActiveCaloriesBurnedRecord::class,
-        "basal_energy_kcal" to BasalMetabolicRateRecord::class,
         "exercise_min" to ExerciseSessionRecord::class,
         "sleep_min" to SleepSessionRecord::class,
-        "sleep_core_min" to SleepSessionRecord::class,
-        "sleep_deep_min" to SleepSessionRecord::class,
-        "sleep_rem_min" to SleepSessionRecord::class,
-        "sleep_awake_min" to SleepSessionRecord::class,
-        "sleep_in_bed_min" to SleepSessionRecord::class,
-        "flights_climbed" to FloorsClimbedRecord::class,
-        "distance_walk_run_m" to DistanceRecord::class,
         "resting_hr_bpm" to RestingHeartRateRecord::class,
-        "lowest_hr_bpm" to HeartRateRecord::class,
-        "highest_hr_bpm" to HeartRateRecord::class,
-        "hrv_sdnn_ms" to HeartRateVariabilityRmssdRecord::class,
-        "spo2_pct" to OxygenSaturationRecord::class,
-        "respiratory_rate_bpm" to RespiratoryRateRecord::class,
-        "vo2_max" to Vo2MaxRecord::class,
         "weight_kg" to WeightRecord::class,
-        "height_cm" to HeightRecord::class,
-        "body_fat_pct" to BodyFatRecord::class,
-        "lean_body_mass_kg" to LeanBodyMassRecord::class,
         "blood_pressure" to BloodPressureRecord::class,
         "glucose_mmol" to BloodGlucoseRecord::class,
         "body_temp_c" to BodyTemperatureRecord::class,
-    )
-
-    private val sleepStageMetrics = setOf(
-        "sleep_core_min", "sleep_deep_min", "sleep_rem_min", "sleep_awake_min", "sleep_in_bed_min",
     )
 
     data class Result(val grant: FollowGrant, val inputJson: String)
@@ -211,12 +181,7 @@ internal object HealthFollowReader {
                 }
         }
 
-        val daily = linkedMapOf<Pair<String, String>, Double>()
-        daily += dailyTotals(client, chosen, granted, from, now, zone)
-        if (chosen.any { it in sleepStageMetrics } && hasPerm(granted, SleepSessionRecord::class)) {
-            val sessions = readAll<SleepSessionRecord>(client, from, now)
-            daily += sleepStageTotals(sessions, chosen, zone)
-        }
+        val daily = dailyTotals(client, chosen, granted, from, now, zone)
 
         collectReadings(client, chosen, granted, from, now, zone, readings)
 
@@ -258,21 +223,6 @@ internal object HealthFollowReader {
                 readings.put(readingJson(r.metadata.id, "weight_kg", r.time, r.zoneOffset, zone, r.weight.inKilograms))
             }
         }
-        if ("height_cm" in chosen && hasPerm(granted, HeightRecord::class)) {
-            readAll<HeightRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "height_cm", r.time, r.zoneOffset, zone, r.height.inMeters * 100.0))
-            }
-        }
-        if ("body_fat_pct" in chosen && hasPerm(granted, BodyFatRecord::class)) {
-            readAll<BodyFatRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "body_fat_pct", r.time, r.zoneOffset, zone, r.percentage.value))
-            }
-        }
-        if ("lean_body_mass_kg" in chosen && hasPerm(granted, LeanBodyMassRecord::class)) {
-            readAll<LeanBodyMassRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "lean_body_mass_kg", r.time, r.zoneOffset, zone, r.mass.inKilograms))
-            }
-        }
         if ("blood_pressure" in chosen && hasPerm(granted, BloodPressureRecord::class)) {
             readAll<BloodPressureRecord>(client, from, now).forEach { r ->
                 readings.put(bloodPressureReadingJson(r, zone))
@@ -286,26 +236,6 @@ internal object HealthFollowReader {
         if ("body_temp_c" in chosen && hasPerm(granted, BodyTemperatureRecord::class)) {
             readAll<BodyTemperatureRecord>(client, from, now).forEach { r ->
                 readings.put(readingJson(r.metadata.id, "body_temp_c", r.time, r.zoneOffset, zone, r.temperature.inCelsius))
-            }
-        }
-        if ("hrv_sdnn_ms" in chosen && hasPerm(granted, HeartRateVariabilityRmssdRecord::class)) {
-            readAll<HeartRateVariabilityRmssdRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "hrv_sdnn_ms", r.time, r.zoneOffset, zone, r.heartRateVariabilityMillis))
-            }
-        }
-        if ("spo2_pct" in chosen && hasPerm(granted, OxygenSaturationRecord::class)) {
-            readAll<OxygenSaturationRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "spo2_pct", r.time, r.zoneOffset, zone, r.percentage.value))
-            }
-        }
-        if ("respiratory_rate_bpm" in chosen && hasPerm(granted, RespiratoryRateRecord::class)) {
-            readAll<RespiratoryRateRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "respiratory_rate_bpm", r.time, r.zoneOffset, zone, r.rate))
-            }
-        }
-        if ("vo2_max" in chosen && hasPerm(granted, Vo2MaxRecord::class)) {
-            readAll<Vo2MaxRecord>(client, from, now).forEach { r ->
-                readings.put(readingJson(r.metadata.id, "vo2_max", r.time, r.zoneOffset, zone, r.vo2MillilitersPerMinuteKilogram))
             }
         }
     }
@@ -383,47 +313,6 @@ internal object HealthFollowReader {
         return JSONObject().put("external_id", id).put("fields", fields)
     }
 
-    internal fun sleepStageTotals(
-        records: List<SleepSessionRecord>,
-        chosen: Set<String>,
-        zone: ZoneId,
-    ): Map<Pair<String, String>, Double> {
-        val totals = linkedMapOf<Pair<String, String>, Double>()
-        for (record in records) {
-            val day = sessionDay(record.endTime, record.endZoneOffset, zone)
-            val totalSpanMs = Duration.between(record.startTime, record.endTime).toMillis().coerceAtLeast(0L)
-            var outOfBedMs = 0L
-            var coreMs = 0L
-            var deepMs = 0L
-            var remMs = 0L
-            var awakeMs = 0L
-            for (stage in record.stages) {
-                val ms = Duration.between(stage.startTime, stage.endTime).toMillis().coerceAtLeast(0L)
-                when (stage.stage) {
-                    SleepSessionRecord.STAGE_TYPE_LIGHT -> coreMs += ms
-                    SleepSessionRecord.STAGE_TYPE_DEEP -> deepMs += ms
-                    SleepSessionRecord.STAGE_TYPE_REM -> remMs += ms
-                    SleepSessionRecord.STAGE_TYPE_AWAKE,
-                    SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> awakeMs += ms
-                    SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> outOfBedMs += ms
-                }
-            }
-            val inBedMs = (totalSpanMs - outOfBedMs).coerceAtLeast(0L)
-            fun add(metric: String, ms: Long) {
-                if (metric in chosen && ms > 0L) {
-                    val key = metric to day
-                    totals[key] = (totals[key] ?: 0.0) + ms / 60_000.0
-                }
-            }
-            add("sleep_core_min", coreMs)
-            add("sleep_deep_min", deepMs)
-            add("sleep_rem_min", remMs)
-            add("sleep_awake_min", awakeMs)
-            add("sleep_in_bed_min", inBedMs)
-        }
-        return totals
-    }
-
     private fun workoutAggregateMetrics(granted: Set<String>): Set<AggregateMetric<*>> = buildSet {
         if (hasPerm(granted, DistanceRecord::class)) add(DistanceRecord.DISTANCE_TOTAL)
         if (hasPerm(granted, ActiveCaloriesBurnedRecord::class)) add(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
@@ -464,14 +353,9 @@ internal object HealthFollowReader {
         val metrics = linkedSetOf<AggregateMetric<*>>()
         if ("steps" in chosen && hasPerm(granted, StepsRecord::class)) metrics += StepsRecord.COUNT_TOTAL
         if ("active_energy_kcal" in chosen && hasPerm(granted, ActiveCaloriesBurnedRecord::class)) metrics += ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL
-        if ("basal_energy_kcal" in chosen && hasPerm(granted, BasalMetabolicRateRecord::class)) metrics += BasalMetabolicRateRecord.BASAL_CALORIES_TOTAL
         if ("exercise_min" in chosen && hasPerm(granted, ExerciseSessionRecord::class)) metrics += ExerciseSessionRecord.EXERCISE_DURATION_TOTAL
         if ("sleep_min" in chosen && hasPerm(granted, SleepSessionRecord::class)) metrics += SleepSessionRecord.SLEEP_DURATION_TOTAL
-        if ("flights_climbed" in chosen && hasPerm(granted, FloorsClimbedRecord::class)) metrics += FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL
-        if ("distance_walk_run_m" in chosen && hasPerm(granted, DistanceRecord::class)) metrics += DistanceRecord.DISTANCE_TOTAL
         if ("resting_hr_bpm" in chosen && hasPerm(granted, RestingHeartRateRecord::class)) metrics += RestingHeartRateRecord.BPM_AVG
-        if ("lowest_hr_bpm" in chosen && hasPerm(granted, HeartRateRecord::class)) metrics += HeartRateRecord.BPM_MIN
-        if ("highest_hr_bpm" in chosen && hasPerm(granted, HeartRateRecord::class)) metrics += HeartRateRecord.BPM_MAX
         if (metrics.isEmpty()) return emptyMap()
         val localStart = start.atZone(zone).toLocalDate().atStartOfDay()
         val localEnd = end.atZone(zone).toLocalDateTime()
@@ -525,29 +409,14 @@ internal object HealthFollowReader {
             group.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.let {
                 totals["active_energy_kcal" to day] = it.inKilocalories
             }
-            group.result[BasalMetabolicRateRecord.BASAL_CALORIES_TOTAL]?.let {
-                totals["basal_energy_kcal" to day] = it.inKilocalories
-            }
             group.result[ExerciseSessionRecord.EXERCISE_DURATION_TOTAL]?.let {
                 totals["exercise_min" to day] = it.toMillis() / 60_000.0
             }
             group.result[SleepSessionRecord.SLEEP_DURATION_TOTAL]?.let {
                 totals["sleep_min" to day] = it.toMillis() / 60_000.0
             }
-            group.result[FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL]?.let {
-                totals["flights_climbed" to day] = it
-            }
-            group.result[DistanceRecord.DISTANCE_TOTAL]?.let {
-                totals["distance_walk_run_m" to day] = it.inMeters
-            }
             group.result[RestingHeartRateRecord.BPM_AVG]?.let {
                 totals["resting_hr_bpm" to day] = it.toDouble()
-            }
-            group.result[HeartRateRecord.BPM_MIN]?.let {
-                totals["lowest_hr_bpm" to day] = it.toDouble()
-            }
-            group.result[HeartRateRecord.BPM_MAX]?.let {
-                totals["highest_hr_bpm" to day] = it.toDouble()
             }
         }
         return totals
@@ -559,10 +428,5 @@ internal object HealthFollowReader {
     internal fun offsetMinutes(zoneOffset: ZoneOffset?, at: Instant, fallbackZone: ZoneId): Int? {
         val minutes = (zoneOffset ?: fallbackZone.rules.getOffset(at)).totalSeconds / 60
         return minutes.takeIf { it in -1080..1080 }
-    }
-
-    private fun sessionDay(at: Instant, zoneOffset: ZoneOffset?, fallbackZone: ZoneId): String {
-        val zone: ZoneId = zoneOffset ?: fallbackZone
-        return at.atZone(zone).toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE)
     }
 }

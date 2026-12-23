@@ -84,7 +84,8 @@ struct StatusLineView: View {
             // AT ACCESSIBILITY SIZES THE VERB DROPS UNDER THE SENTENCE (#1202), and a line taller
             // than a third of the screen scrolls inside its pill, so it never covers the page:
             // it had grown to three lines over a card, with the page unreachable behind it.
-            let layout = dynamicTypeSize.isAccessibilitySize
+            let stacked = StatusLineVerb.standsBelow(status.actionLabel, largest: dynamicTypeSize.isAccessibilitySize)
+            let layout = stacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(spacing: 8))
             let line = layout {
@@ -92,18 +93,21 @@ struct StatusLineView: View {
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
+                    .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : 10)
                     .accessibilityFocused($sentenceFocused)
                 if !status.actionLabel.isEmpty, let onAct {
                     Button(action: onAct) {
                         Text(status.actionLabel)
                             .kitType(.action)
-                            .lineLimit(1)
-                            .fixedSize()
+                            .lineLimit(stacked ? nil : 1)
+                            .fixedSize(horizontal: !stacked, vertical: true)
+                            .multilineTextAlignment(.leading)
                             .foregroundStyle(Theme.adaptive("onAccent"))
                             .padding(.horizontal, 12)
+                            .padding(.vertical, stacked ? 4 : 0)
                             .frame(minHeight: 28)
                             .background(Surface.ink, in: KitPillShape())
+                            .padding(.vertical, stacked ? 8 : 0)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
@@ -123,7 +127,7 @@ struct StatusLineView: View {
                     line
                 }
             }
-            .modifier(KitStatusPill(acts: !status.actionLabel.isEmpty && onAct != nil, refused: status.refused))
+            .modifier(KitStatusPill(acts: !stacked && !status.actionLabel.isEmpty && onAct != nil, refused: status.refused))
             .offset(drag)
             .opacity(1 - min(0.6, StatusLineDismiss.distance(drag) / 120))
             .frame(maxWidth: .infinity)
@@ -135,34 +139,29 @@ struct StatusLineView: View {
     }
 }
 
-/// THE ONE STATUS LINE'S SHAPE (#1284): a capsule sized to its words, centred above the band, on
-/// the band's own glass plate. State is a sentence in the capsule, never a toast that overlays and goes.
+enum StatusLineVerb {
+    /// A key of a few words has no room beside the sentence.
+    static func standsBelow(_ label: String, largest: Bool) -> Bool { largest || label.count > 14 }
+}
+
+/// A solid capsule sized to its words, or a card for a refusal, over the page and above its bar.
 struct KitStatusPill: ViewModifier {
     var acts = true
     var refused = false
 
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
-        // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round, so a
-        // second line of words rounds with it.
-        // A SECOND LINE ROUNDS WITH IT, BUT A THIRD DOES NOT BECOME A CAPSULE (#1202): the radius
-        // is bounded, so the words of a tall line keep their room.
-        if refused {
-            let card = RoundedRectangle(cornerRadius: 12, style: .continuous)
-            content
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                .background(Surface.fill, in: card)
-                .overlay(card.strokeBorder(Surface.border, lineWidth: 1))
-                .padding(.vertical, 4)
-        } else {
-            let shape = KitPillShape()
-            content
-                .padding(.leading, 16)
-                .padding(.trailing, acts ? 6 : 16)
-                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                .bandGround(shape)
-                .padding(.vertical, 4)
-        }
+        content
+            .padding(.leading, 16)
+            .padding(.trailing, acts ? 6 : 16)
+            .padding(.vertical, refused && acts ? 6 : 0)
+            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+            .background(Surface.card, in: shape)
+            .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+            .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.12), radius: 12, y: 6)
+            .padding(.bottom, 8)
     }
+
+    private var shape: KitPillShape { KitPillShape(limit: refused ? 12 : KitPillShape.standard) }
 }

@@ -576,6 +576,9 @@ private fun DrawScope.drawReferenceRules(
     }
 }
 
+/** A small amount still shows as a line; nothing shows as nothing. */
+internal fun drawsBar(value: Double): Boolean = value != 0.0
+
 private fun DrawScope.drawBarSeries(
     seriesList: List<RoomChartSeries>,
     seriesColors: List<Color>,
@@ -628,11 +631,13 @@ private fun DrawScope.drawBarSeries(
         series.points.forEach { pt ->
             val key = slot to pt.x
             val startVal = stacks.add(series, pt)
+            if (!drawsBar(pt.y)) return@forEach
             val endVal = startVal + pt.y
             val topY = min(yOf(startVal), yOf(endVal))
             val bottomY = max(yOf(startVal), yOf(endVal))
             val left = xOf(pt.x) + offsetFromCenter
             val height = (bottomY - topY).coerceAtLeast(2.dp.toPx())
+            val shownTop = if (pt.y > 0) bottomY - height else topY
 
             val isSelected = activePointId.isNotEmpty() && pt.id == activePointId
             val barColor = if (singleUnstackedSeries && activePointId.isNotEmpty() && !isSelected) {
@@ -643,7 +648,7 @@ private fun DrawScope.drawBarSeries(
 
             drawRoundRect(
                 color = barColor,
-                topLeft = Offset(left, topY),
+                topLeft = Offset(left, shownTop),
                 size = Size(barWidth, height),
                 cornerRadius = corner,
             )

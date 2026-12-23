@@ -6,6 +6,7 @@ account.set_opening,account,set_opening,,account.set_opening,one,,restore,none,d
 budget.set,budget,set,,budget.set,one,,pair:budget.set,none,direct:edit
 budget.set_carry,budget,set_carry,,budget.set_carry,one,,pair:budget.set_carry,none,direct:edit:carry
 category.add,category,add,,category.add,one,,pair:entity.purge,none,direct:create
+category.delete,category,delete,,category.delete,one,,none,outlined,handoff:destructive
 checkpoint.record,checkpoint,record,,checkpoint.record,one,account,pair:checkpoint.record,none,direct:log
 rule.add,rule,add,,rule.add,one,account,pair:rule.delete,none,direct:create
 rule.edit,rule,edit,,rule.edit,one,,pair:rule.edit,none,direct:edit
@@ -128,6 +129,7 @@ touch.log,touch,log,,touch.log,one,person day,pair:entity.trash,none,direct:log
 touch.edit,touch,edit,,touch.edit,one,,restore,none,handoff:open
 workout.log,workout,log,,workout.log,one,person day,pair:entity.trash,none,direct:create
 workout.edit,workout,edit,,workout.edit,one,,restore,none,direct:edit
+workout_kind.add,workout_kind,add,,workout_kind.add,one,,pair:entity.purge,none,handoff:open
 reading.add,reading,add,,reading.add,one,day,pair:entity.trash,none,handoff:open
 reading.edit,reading,edit,,reading.edit,one,,restore,none,handoff:open
 measurement.log,measurement,log,,measurement.log,one,day,pair:measurement.clear,none,direct:create

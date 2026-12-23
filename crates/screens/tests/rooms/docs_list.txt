@@ -1,7 +1,7 @@
 room app_place key="docs"
   header title="Docs" subtitle="5 documents"
     key add sym="Plus" "Add" #header/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Done"
       menu #docs-filter-menu
         section
           item "Select" #filter/select

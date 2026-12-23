@@ -3,6 +3,7 @@ package dev.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -71,5 +72,23 @@ class RoomFilterSlotTest {
 
         rule.onNodeWithTag("photos-filter-menu").performClick()
         rule.onNodeWithTag("filter/starred").assertExists()
+    }
+
+    @Test
+    fun theSheetsShowKeySaysTheCountAndClosesIt() {
+        val tapped = mutableListOf<String>()
+        val filter = RoomFilterMenu(
+            menu = RoomMenu(selector_id = "money/filter"),
+            filters = sheet,
+            show_label = "Show 12",
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = { tapped += it }) } }
+
+        rule.onNodeWithTag("money/filter").performClick()
+        rule.onNodeWithContentDescription("Show 12").assertExists()
+        rule.onNodeWithTag("filter-show").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("filter/starred").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(emptyList<String>(), tapped) }
     }
 }

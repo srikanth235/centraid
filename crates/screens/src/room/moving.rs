@@ -61,10 +61,7 @@ fn home(kind: &str) -> Option<Home> {
             kind: "task_list",
             hue: "app.reminders",
             add: words::new_list(EN),
-            none: Some((
-                words::inbox(EN),
-                blocks::round_glyph_mark("Inbox", "graphite"),
-            )),
+            none: Some((words::inbox(EN), blocks::glyph_mark("Inbox", "graphite"))),
             held: None,
         },
         "calendar" => Home {
@@ -80,7 +77,7 @@ fn home(kind: &str) -> Option<Home> {
 
 fn mark(home: &Home, place: &ContainerRow) -> wire::RoomMark {
     match home.kind {
-        "task_list" => blocks::round_glyph_mark(
+        "task_list" => blocks::glyph_mark(
             place.icon.as_deref().unwrap_or("List"),
             centraid_design::list_color_key(&place.id, place.color.as_deref()),
         ),

@@ -53,7 +53,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Centraid uses Face ID to unlock Locker.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Centraid reads the daily totals and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.</string>
+	<string>Centraid reads the daily totals, readings and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Centraid finds your backup device on this network, to back up your vault and to restore it.</string>
 	<key>NSMicrophoneUsageDescription</key>

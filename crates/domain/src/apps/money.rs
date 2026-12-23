@@ -2,8 +2,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int,
-    param, read,
+    DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc, desc_id,
+    desc_int, param, read,
 };
 
 use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
@@ -41,6 +41,27 @@ impl AccountImportRef {
             account_id,
             currency: row.get("currency")?,
             external_ref,
+        })
+    }
+}
+
+/// What an account's statements say about a file: the layout it keeps and how many of the file's
+/// sampled lines it already holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementHome {
+    pub account_id: String,
+    pub title: String,
+    pub layout: Option<String>,
+    pub held: i64,
+}
+
+impl StatementHome {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            account_id: id(row, "account_id")?,
+            title: row.get("title")?,
+            layout: row.get("layout")?,
+            held: row.get("held")?,
         })
     }
 }
@@ -706,6 +727,40 @@ impl ReviewLine {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayeeLine {
+    pub id: String,
+    pub at: i64,
+}
+
+impl PayeeLine {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            at: row.get("at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CategoryUse {
+    pub transactions: i64,
+    pub split: i64,
+    pub budgets: i64,
+    pub rules: i64,
+}
+
+impl CategoryUse {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            transactions: row.get("transactions")?,
+            split: row.get("split")?,
+            budgets: row.get("budgets")?,
+            rules: row.get("rules")?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count(pub i64);
 
@@ -849,6 +904,54 @@ pub const MATCH_CANDIDATES: Read<MatchCandidate> = read(
         ],
     },
     MatchCandidate::of,
+);
+
+/// The payee's transactions without a category, by the title's own index: what "all of them" files.
+pub const PAYEE_UNFILED: Read<PayeeLine> = read(
+    ReadDecl {
+        name: "money.payee_unfiled",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS id, e.created_at AS at \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              CROSS JOIN txn t ON t.id = e.id \
+              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id) \
+                AND (e.created_at, e.id) > (:after_at, :after_id) \
+              ORDER BY e.created_at ASC, e.id ASC LIMIT :n",
+        params: &[param("payee", ParamTy::Text)],
+        reads: &["txn", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_int("at", "after_at"), asc_id("id", "after_id")],
+    },
+    PayeeLine::of,
+);
+
+/// What deleting a category would change: its live transactions, those of them that are split,
+/// its budgets and its rules.
+pub const CATEGORY_USE: Read<CategoryUse> = read(
+    ReadDecl {
+        name: "money.category_use",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS transactions, \
+                     coalesce(sum(EXISTS (SELECT 1 FROM txn_split o \
+                       WHERE o.txn_id = s.txn_id AND o.category_id <> :category)), 0) AS split, \
+                     (SELECT count(*) FROM budget b WHERE b.category_id = :category) AS budgets, \
+                     (SELECT count(*) FROM rule r WHERE r.category_id = :category) AS rules \
+              FROM txn_split s INDEXED BY txn_split_by_category \
+              CROSS JOIN entity e ON e.id = s.txn_id \
+              WHERE s.category_id = :category AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split p WHERE p.txn_id = s.txn_id \
+                      AND p.category_id = :category AND p.position < s.position)",
+        params: CATEGORY_PARAM,
+        reads: &["txn_split", "budget", "rule"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    CategoryUse::of,
 );
 
 /// The category of the payee's latest categorised transaction.
@@ -1381,6 +1484,46 @@ pub const STATEMENT_KNOWN: Read<String> = read(
     },
     |row| row.get("external_id"),
 );
+
+/// Every account in use beside [`STATEMENT_SAMPLE`] lines of a statement file, so a file finds the
+/// account it belongs to.
+pub const STATEMENT_HOMES: Read<StatementHome> = read(
+    ReadDecl {
+        name: "money.statement_homes",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS account_id, e.title AS title, o.config AS layout, \
+                     (SELECT COUNT(*) FROM source s INDEXED BY source_key \
+                      WHERE s.origin_id = o.id \
+                        AND s.external_id IN (:id0, :id1, :id2, :id3, :id4, :id5, :id6, :id7)) AS held \
+              FROM entity e INDEXED BY entity_by_title \
+              CROSS JOIN origin o INDEXED BY origin_one_per_home \
+                ON o.fills = e.id AND o.system = 'statement' \
+              WHERE e.kind = 'account' AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                AND (e.title, e.id) > (:after_title, :after_id) \
+              ORDER BY e.title ASC, e.id ASC LIMIT :n",
+        params: &[
+            param("id0", ParamTy::Text),
+            param("id1", ParamTy::Text),
+            param("id2", ParamTy::Text),
+            param("id3", ParamTy::Text),
+            param("id4", ParamTy::Text),
+            param("id5", ParamTy::Text),
+            param("id6", ParamTy::Text),
+            param("id7", ParamTy::Text),
+        ],
+        reads: &["source"],
+        across: &["entity", "origin"],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc("title", "after_title"),
+            asc_id("account_id", "after_id"),
+        ],
+    },
+    StatementHome::of,
+);
+
+/// How many lines of a file [`STATEMENT_HOMES`] looks for.
+pub const STATEMENT_SAMPLE: usize = 8;
 
 pub const TXN_SPLITS: Read<TxnSplit> = read(
     ReadDecl {
@@ -1932,6 +2075,8 @@ pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
 pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
     PAYEE_CATEGORY.decl,
+    PAYEE_UNFILED.decl,
+    CATEGORY_USE.decl,
     REVIEW_UNCATEGORISED_COUNT.decl,
     REVIEW_UNCATEGORISED.decl,
     VAULT_CURRENCY.decl,
@@ -1941,6 +2086,7 @@ pub const READS: &[ReadDecl] = &[
     ACCOUNTS.decl,
     ACCOUNT_IMPORT_REFS.decl,
     STATEMENT_KNOWN.decl,
+    STATEMENT_HOMES.decl,
     ACCOUNTS_ARCHIVED.decl,
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,

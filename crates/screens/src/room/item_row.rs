@@ -142,8 +142,7 @@ impl Cards {
                 super::health::member_units(door),
                 card,
                 tap,
-            )
-            .chevron(),
+            ),
             Card::Person(card) => {
                 let role = [card.role.as_deref(), card.org.as_deref()]
                     .into_iter()

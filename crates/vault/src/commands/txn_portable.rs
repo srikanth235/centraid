@@ -182,8 +182,8 @@ pub fn transactions_csv(connection: &Connection) -> Result<(String, usize)> {
 }
 
 /// `txn.export_csv`: every account's transactions, one account's (`account_id`), or one
-/// transaction (`transaction_id`, what a transaction page shares) as a spreadsheet file. Writes
-/// nothing.
+/// transaction (`transaction_id`, what a transaction page shares) as a spreadsheet file. `day` is
+/// the phone's day, for the name of the whole file. Writes nothing.
 fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let account = ctx.optional_str("account_id");
     let one = ctx.optional_str("transaction_id");
@@ -205,7 +205,10 @@ fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             |t| format!("{} transactions", file_stem(&t)),
         )
     } else {
-        "Transactions".to_owned()
+        ctx.optional_str("day").map_or_else(
+            || "Money".to_owned(),
+            |day| format!("Money {}", file_stem(day)),
+        )
     };
     Ok(serde_json::json!({
         "name": format!("{name}.csv"),
@@ -788,7 +791,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "account_id": { "type": ["string", "null"] },
-                "transaction_id": { "type": ["string", "null"] }
+                "transaction_id": { "type": ["string", "null"] },
+                "day": { "type": ["string", "null"], "maxLength": 10 }
               }
             }"#,
             Idempotency::Idempotent,

@@ -24,10 +24,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.CourtyardMark
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomExplicitSave
-import centraid.core.v1.RoomKey
-import dev.centraid.android.kit.rememberLargestText
+import dev.centraid.android.kit.CourtyardMarkView
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
@@ -35,6 +35,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.rememberLargestText
 
 /** The room draws its explicit save in [RoomSheetHeader], so the form leaves its own bar out. */
 internal val LocalSaveInHeader = compositionLocalOf { false }
@@ -49,8 +50,8 @@ internal fun explicitSaveOf(blocks: List<RoomBlock>): RoomExplicitSave? {
 }
 
 /**
- * An explicit-save form's header (`PartHeader` `sheet`): X to cancel, the title, Save. It sits above the
- * form, outside its scroll, so the keyboard never covers the way out.
+ * The header of a sheet that holds a form or a list (`PartHeader` `sheet`): X, the title, and Save where
+ * there is one. It sits outside the scroll, so the keyboard never covers the way out.
  */
 @Composable
 internal fun RoomSheetHeader(
@@ -58,13 +59,14 @@ internal fun RoomSheetHeader(
     save: RoomExplicitSave,
     cancelFallback: String,
     onTap: (String) -> Unit,
+    mark: CourtyardMark? = null,
 ) {
     val cancel = if (save.saved_label.isNotEmpty()) "" else save.cancel_selector_id.ifEmpty { cancelFallback }
     val ink = appAccent("")
     // At the largest text sizes the title takes its own line above the keys.
     val largest = rememberLargestText()
     if (largest) {
-        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
+        Headline(title, mark, Modifier.padding(horizontal = KitGeometry.GUTTER))
     }
     Row(
         Modifier
@@ -90,7 +92,7 @@ internal fun RoomSheetHeader(
             Spacer(Modifier.weight(1f))
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
+                Headline(title, mark, maxLines = 1)
             }
         }
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {
@@ -124,68 +126,10 @@ internal fun RoomSheetHeader(
     }
 }
 
-/** A sheet whose title sits left of a small mark, with the dismiss key at the right (Your courtyard). */
 @Composable
-internal fun RoomSheetMarkHeader(
-    title: String,
-    mark: centraid.core.v1.CourtyardMark,
-    dismiss: String,
-    dismissLabel: String,
-    onTap: (String) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("room-sheet-header"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        dev.centraid.android.kit.CourtyardMarkView(mark, size = 40.dp)
-        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.weight(1f).semantics { heading() })
-        IconKey(
-            iconKey = "X",
-            label = dismissLabel.ifEmpty { KitWords.DISMISS },
-            testTag = dismiss,
-            onPress = { onTap(dismiss) },
-        )
-    }
-}
-
-/** A sheet whose keys are its own (Details): back, the title, then the keys, as `AndroidDetails` draws them. */
-@Composable
-internal fun RoomKeyedSheetHeader(
-    title: String,
-    backLabel: String,
-    backSelector: String,
-    keys: List<RoomKey>,
-    onTap: (String) -> Unit,
-) {
-    val largest = rememberLargestText()
-    if (largest) {
-        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("room-sheet-header"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        IconKey(
-            iconKey = "ChevronLeft",
-            label = backLabel.ifEmpty { KitWords.DISMISS },
-            testTag = backSelector,
-            onPress = { onTap(backSelector) },
-        )
-        if (largest) {
-            Spacer(Modifier.weight(1f))
-        } else {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
-            }
-        }
-        keys.forEach { RoomKeyButton(it, onTap) }
+private fun Headline(title: String, mark: CourtyardMark?, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (mark != null) CourtyardMarkView(mark, size = 32.dp)
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = maxLines)
     }
 }

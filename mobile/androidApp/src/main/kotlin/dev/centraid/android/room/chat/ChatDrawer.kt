@@ -1,6 +1,8 @@
 package dev.centraid.android.room.chat
 
 import dev.centraid.android.kit.navigationFootPadding
+import dev.centraid.android.kit.KitText
+import dev.centraid.android.kit.KitType
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +52,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -69,7 +71,6 @@ import dev.centraid.android.room.RoomBlockView
 import dev.centraid.android.room.RoomRowBlock
 import dev.centraid.android.room.RoomDropdownMenu
 import dev.centraid.android.room.RoomPlaceholder
-import dev.centraid.android.room.RoomSearchHints
 import dev.centraid.android.room.RoomStatusLineSlot
 import dev.centraid.android.room.searchHighlighted
 import centraid.core.v1.RoomAction
@@ -83,7 +84,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import dev.centraid.android.room.RoomTextState
+import dev.centraid.android.room.rememberRoomText
 
 private val DRAWER_WIDTH = 320.dp
 
@@ -134,7 +135,10 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
             Box(Modifier.padding(top = 12.dp))
             room.search?.let { search ->
                 DrawerSearch(search, onTap, onChange)
-                if (search.open_) RoomSearchHints(search)
+                val state = room.header_?.subtitle.orEmpty()
+                if (search.open_ && state.isNotEmpty()) {
+                    KitText(state, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-state"))
+                }
             }
             room.status_line?.let { line ->
                 if (line.refused && line.action_label.isEmpty()) DrawerRefusal(line.sentence) else RoomStatusLineSlot(line, onTap, Modifier.padding(top = 8.dp))
@@ -275,8 +279,8 @@ private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
 
 @Composable
 private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
-    val state = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
-    var term by remember { mutableStateOf(search.term) }
+    val state = rememberRoomText(search.selector_id, search.term, search.accepted_seq, onChange)
+    var term by remember { mutableStateOf(state.value) }
     fun edit(next: String) {
         state.onEdit(next)?.let { (text, seq) ->
             onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
@@ -285,9 +289,7 @@ private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: 
     LaunchedEffect(search.open_) {
         if (search.open_) edit(term) else term = search.term
     }
-    LaunchedEffect(search.term, search.accepted_seq) {
-        if (state.onRustUpdate(search.term, search.accepted_seq)) term = state.value
-    }
+    LaunchedEffect(state.value) { term = state.value }
     val focus = LocalFocusManager.current
     Row(
         Modifier
@@ -311,7 +313,7 @@ private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: 
                 },
                 singleLine = true,
                 keyboardOptions = if (search.verbatim) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default,
-                textStyle = TextStyle(color = Surface.ink, fontSize = 16.sp),
+                textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp),
                 cursorBrush = SolidColor(Surface.ink),
                 modifier = Modifier
                     .fillMaxWidth()

@@ -7,10 +7,10 @@ struct RoomFormBlock: View {
     @Environment(\.saveInHeader) private var saveInHeader
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var iconRowLayout: AnyLayout {
+    private func iconRowLayout(_ field: Centraid_Core_V1_RoomField) -> AnyLayout {
         dynamicTypeSize >= Theme.reflowSize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: field.text.kind == .paragraph ? .top : .center, spacing: 12))
     }
 
     /// THE INLINE ADD ROW: a row of the list, its note line under the title, no form around it.
@@ -34,7 +34,8 @@ struct RoomFormBlock: View {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
                     VStack(spacing: 0) {
                         ForEach(Array(card.enumerated()), id: \.offset) { at, index in
-                            iconRowLayout {
+                            let layout = iconRowLayout(form.fields[index])
+                            layout {
                                 if form.fields[index].hasIcon {
                                     RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
                                 }
@@ -380,7 +381,8 @@ struct RoomFieldView: View {
                     prominent: field.title,
                     bare: captureRow || captureNote,
                     quiet: captureNote,
-                    onTap: callbacks.tap
+                    onTap: callbacks.tap,
+                    onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
                 )
                 .padding(.leading, captureNote ? 14 + 44 + 12 : margin)
                 .padding(.trailing, margin)
@@ -813,7 +815,10 @@ private struct RoomSecretField: View {
             }
         }
         .onAppear {
-            if sync.appear(remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) != nil {
+            let shown = sync.appear(remoteValue: secret.value, acceptedSeq: secret.acceptedSeq)
+            if let again = shown.again {
+                onEdit(again, shown.text)
+            } else {
                 typed = secret.masked ? "" : secret.value
             }
             if focusedOnAppear { isFocused = true }

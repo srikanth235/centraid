@@ -347,7 +347,7 @@ targets:
         # Connect, never at launch, for the types they chose there, READ ONLY
         # (R-1129-7). The sentence says both halves: what is read, and that
         # nothing goes back.
-        NSHealthShareUsageDescription: Centraid reads the daily totals and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.
+        NSHealthShareUsageDescription: Centraid reads the daily totals, readings and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.
         # WHY CENTRAID ASKS FOR THE LOCAL NETWORK (#1047 E5; #1080). A gateway
         # is dialled at the addresses its pairing record keeps, which are
         # usually on the member's own Wi-Fi; iOS asks before an app reaches a

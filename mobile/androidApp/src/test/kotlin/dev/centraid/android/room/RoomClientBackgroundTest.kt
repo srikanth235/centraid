@@ -93,7 +93,7 @@ class RoomClientBackgroundTest {
         val attached = client.attach()
         client.loadAppearance()
         assertEquals(RoomClient.APPEARANCE_DARK, client.appearance.value)
-        assertTrue(client.notices.value.isEmpty())
+        assertNull(client.notice.value)
 
         kept = DeviceResponse(found = true, value_ = "{\"v\":1,\"value\":\"light\"}")
         events.emit(Event(change = ChangeEvent(table = "shelf")))

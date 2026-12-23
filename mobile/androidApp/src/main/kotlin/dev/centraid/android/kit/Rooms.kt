@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.verticalScroll
@@ -707,28 +708,21 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * THE ONE STATUS LINE'S SHAPE (#1284): a capsule on the band's own glass plate, sized to its
- * words by the caller and centred above the band; state is a sentence in it, never a toast.
- */
+/** A solid capsule sized to its words, or a card for a refusal, over the page and above its bar. */
 @Composable
-public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false): Modifier {
-    // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round.
-    // AT THE LARGEST TEXT IT IS A BANNER (#1202): a sentence of four lines in a fully round pill was an oval that
-    // clipped its first and last letters; a rounded rectangle wraps it cleanly.
+public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false, card: Boolean = false): Modifier {
+    // At the largest text a fully round shape would clip the first and last letters of a wrapped sentence.
     val largest = rememberLargestText()
-    val shape = if (largest) RoundedCornerShape(CentraidScale.cardRadius.dp) else RoundedCornerShape(50)
-    if (refused) {
-        val card = RoundedCornerShape(12.dp)
-        return padding(vertical = 4.dp)
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .background(Surface.fill, card)
-            .border(1.dp, Surface.border, card)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+    val shape = when {
+        refused -> RoundedCornerShape(12.dp)
+        largest || card -> RoundedCornerShape(CentraidScale.cardRadius.dp)
+        else -> RoundedCornerShape(50)
     }
-    return padding(vertical = 4.dp)
+    return padding(vertical = 8.dp)
         .heightIn(min = KitGeometry.ROW_MIN)
-        .bandGround(shape)
+        .shadow(6.dp, shape)
+        .background(Surface.card, shape)
+        .border(CentraidGeometry.HAIRLINE.dp, Surface.border, shape)
         .padding(start = 16.dp, end = if (largest || !acts) 16.dp else 6.dp, top = 10.dp, bottom = 10.dp)
 }
 
@@ -790,15 +784,21 @@ public fun StatusLine(
     if (line == null || line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     var dismissed by remember(line.sentence, line.action_label, line.kind, line.seq) { mutableStateOf(false) }
-    AnimatedVisibility(visible = shown && !dismissed, exit = fadeOut()) {
-    Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
-    Row(
-        Modifier
-            .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null, refused = line.refused)
-            .testTag("room-status-line")
-            .statusDismissible(line.seq) { dismissed = true },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    AnimatedVisibility(visible = shown && !dismissed, modifier = modifier, exit = fadeOut()) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
+    val below = statusVerbStandsBelow(line.action_label) && onAct != null
+    val pill = Modifier
+        .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null && !below, refused = line.refused, card = below)
+        .testTag("room-status-line")
+        .statusDismissible(line.seq) { dismissed = true }
+    if (below && onAct != null) {
+        Column(pill) {
+            KitText(line.sentence, KitType.Row, Surface.ink)
+            UndoPill(line.action_label, onAct, actTag, below = true)
+        }
+        return@Box
+    }
+    Row(pill, verticalAlignment = Alignment.CenterVertically) {
         KitText(
             line.sentence,
             KitType.Row,
@@ -813,14 +813,17 @@ public fun StatusLine(
     }
 }
 
+/** A key of a few words has no room beside the sentence. */
+internal fun statusVerbStandsBelow(label: String): Boolean = label.length > 14
+
 /** UNDO, a small filled ink pill at the capsule's trailing end. */
 @Composable
-internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
+internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Boolean = false) {
     Box(
         Modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clickable(onClick = onClick)
-            .padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = if (below) 0.dp else 8.dp, top = 6.dp, bottom = 6.dp)
             .testTag(tag)
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
@@ -829,10 +832,10 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
             label,
             style = kitTextStyle(KitType.Action),
             color = centraidColor("onAccent"),
-            maxLines = 1,
-            softWrap = false,
+            maxLines = if (below) Int.MAX_VALUE else 1,
+            softWrap = below,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(if (below) CornerSize(14.dp) else CornerSize(50)))
                 .background(Surface.ink)
                 .padding(horizontal = 12.dp, vertical = 4.dp),
         )
@@ -981,7 +984,11 @@ public fun HeaderKey(
     onPress: () -> Unit,
 ) {
     val dark = centraidDark()
-    val plate = if (active) Surface.ink else Surface.card.copy(alpha = KEY_GLASS_ALPHA)
+    val plate = when {
+        active -> Surface.ink
+        LocalBandOpaqueFallback.current -> Surface.card
+        else -> Surface.card.copy(alpha = KEY_GLASS_ALPHA)
+    }
     val ink = when {
         !enabled -> Surface.meta
         active -> Surface.page
@@ -1156,7 +1163,7 @@ internal const val TITLE_MAX_LINES = 3
 private const val KEY_GLASS_ALPHA = 0.8f
 
 /** A disabled create key fades as iOS's does (`KitAccentKey`). */
-private const val DISABLED_KEY_ALPHA = 0.4f
+internal const val DISABLED_KEY_ALPHA = 0.4f
 
 /** How much a glyph grows beside its text: with the font scale, to at most 1.75 times. */
 @Composable

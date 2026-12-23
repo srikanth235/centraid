@@ -138,6 +138,8 @@ pub enum Handler {
     Field(String),
     /// Answer the status line's Undo.
     Undo,
+    /// Take up what the status line offers (`screen::Offer`).
+    Offer,
     /// The next page of the section or canvas that carries this selector.
     NextPage(String),
 }
@@ -212,6 +214,15 @@ impl Sel {
             ) || matches!(handler, Handler::Tag(tag) if tag.starts_with("tab:") || tag.starts_with("nav:"))
                 || matches!(handler, Handler::Open(route) if route == super::shell::SETTINGS || route == super::setup::COURTYARD)
         });
+    }
+
+    /// What a tap on `id` picks, while the room is selecting.
+    #[must_use]
+    pub fn picks(&self, id: &str) -> Option<&str> {
+        match self.handlers.get(id) {
+            Some(Handler::Pick(target)) => Some(target),
+            _ => None,
+        }
     }
 
     #[must_use]

@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import SwiftUI
 import LocalAuthentication
+import os
 #if os(iOS)
 import AVFoundation
 import Contacts
@@ -128,37 +129,26 @@ final class RoomStore: ObservableObject {
     /// CHAT'S LIST OF CHATS, drawn over the Chat room from the leading edge; the room under it stays.
     @Published private(set) var drawer: Centraid_Core_V1_RoomShown?
     @Published private(set) var lastTransition: Centraid_Core_V1_RoomTransition = .unspecified
-    @Published private(set) var errorSentence: String? {
-        didSet {
-            if errorSentence != nil {
-                followSentence = nil
-                shareInNotice = nil
-            }
-        }
-    }
-    @Published private(set) var followSentence: String? {
-        didSet {
-            if followSentence != nil {
-                errorSentence = nil
-                shareInNotice = nil
-            }
-        }
-    }
-    @Published private(set) var shareInNotice: String? {
-        didSet {
-            if shareInNotice != nil {
-                errorSentence = nil
-                followSentence = nil
-            }
+    /// What the member's own act came to when no room could say it. Work the phone does by itself never
+    /// lands here: it is logged, and the app that owns it says how it stands.
+    @Published private(set) var notice: Centraid_Core_V1_RoomStatusLine?
+    private var noticeSeq: UInt64 = 0
+    private static let logger = Logger(subsystem: "dev.centraid.Centraid", category: "Rooms")
+
+    private var presentedRoom: Centraid_Core_V1_RoomShown? { sheet ?? stage ?? drawer ?? topRoom }
+    var frontInstance: UInt64? { presentedRoom?.instance }
+
+    private func tell(_ sentence: String?) {
+        guard let sentence, !sentence.isEmpty else { return }
+        noticeSeq += 1
+        notice = .with {
+            $0.sentence = sentence
+            $0.seq = noticeSeq
         }
     }
 
-    var hostStatusSentence: String? {
-        Self.hostStatusSentence(error: errorSentence, shareIn: shareInNotice, follow: followSentence)
-    }
-
-    static func hostStatusSentence(error: String?, shareIn: String?, follow: String?) -> String? {
-        [error, shareIn, follow].compactMap { $0 }.first { !$0.isEmpty }
+    private static func log(_ work: String, _ error: Error) {
+        logger.error("\(work, privacy: .public): \(coreFailureSentence(error), privacy: .public)")
     }
 
     var onAppearanceChanged: ((ColorScheme?) -> Void)?
@@ -285,9 +275,6 @@ final class RoomStore: ObservableObject {
         waiting.forEach { $0.resume() }
     }
 
-    private var presentedRoom: Centraid_Core_V1_RoomShown? {
-        sheet ?? stage ?? drawer ?? topRoom
-    }
 
     private func settled() async {
         while true {
@@ -433,7 +420,7 @@ final class RoomStore: ObservableObject {
             }
             cancelOwnerCheck()
             roomFilesWalks.removeAll()
-            errorSentence = nil
+            notice = nil
             for tab in Array(stacks.keys) {
                 stacks[tab] = stacks[tab]?.map { $0.room.secure ? Self.maskSecureRoom($0) : $0 }
             }
@@ -452,7 +439,7 @@ final class RoomStore: ObservableObject {
         let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)
         Task { [weak self] in
             if foreground { await self?.observeStoreAccess() }
-            await self?.sendRoomRequest(roomReq)
+            await self?.sendRoomRequest(roomReq, quiet: true)
         }
     }
 
@@ -612,10 +599,12 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    func tap(instance: UInt64, selectorID: String) {
+    func tap(instance: UInt64, selectorID: String, field: String = "", seq: UInt64 = 0) {
         guard !selectorID.isEmpty else { return }
         var tap = Centraid_Core_V1_RoomTap()
         tap.selectorID = selectorID
+        tap.fieldSelectorID = field
+        tap.seq = seq
         send(instance: instance, event: .tap(tap))
     }
 
@@ -876,7 +865,7 @@ final class RoomStore: ObservableObject {
               ShareInboxWriter.hasPendingItems(in: inboxURL) else { return [] }
         shareInDrainInFlight = true
         defer { shareInDrainInFlight = false }
-        errorSentence = nil
+        notice = nil
         var shareIn = Centraid_Core_V1_ShareInRequest()
         shareIn.inboxDir = inboxURL.path
         var request = Centraid_Core_V1_Request()
@@ -884,13 +873,13 @@ final class RoomStore: ObservableObject {
         do {
             let response = try await core.call(request)
             guard case .shareIn(let answer)? = response.kind else {
-                errorSentence = KitWords.CORE_REQUEST_FAILED
+                tell(KitWords.CORE_REQUEST_FAILED)
                 return []
             }
-            shareInNotice = Self.shareInNotice(answer.items)
+            tell(Self.shareInNotice(answer.items))
             return answer.items
         } catch {
-            errorSentence = Self.coreFailureSentence(error)
+            tell(Self.coreFailureSentence(error))
         }
         return []
     }
@@ -925,18 +914,18 @@ final class RoomStore: ObservableObject {
     /// member did nothing, so a refusal is no sentence of theirs to read.
     @discardableResult
     private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) async -> Bool {
-        if !quiet { errorSentence = nil }
+        if !quiet { notice = nil }
         var request = Centraid_Core_V1_Request()
         request.kind = .room(roomReq)
         let response: Centraid_Core_V1_Response
         do {
             response = try await core.call(request)
         } catch {
-            if !quiet { errorSentence = Self.coreFailureSentence(error) }
+            if quiet { Self.log("room", error) } else { tell(Self.coreFailureSentence(error)) }
             return false
         }
         guard case .room(let answer)? = response.kind else {
-            if !quiet { errorSentence = KitWords.CORE_REQUEST_FAILED }
+            if !quiet { tell(KitWords.CORE_REQUEST_FAILED) }
             return false
         }
         let responseEpoch = answer.secureEpoch
@@ -1028,7 +1017,9 @@ final class RoomStore: ObservableObject {
             do {
                 let response = try await core.call(request)
                 if case .follow(let answer)? = response.kind {
-                    if !answer.sentence.isEmpty { followSentence = answer.sentence }
+                    if !answer.sentence.isEmpty {
+                        Self.logger.notice("follow \(read.system, privacy: .public): \(answer.sentence, privacy: .public)")
+                    }
                     if read.system == "camera_roll", !answer.stale, !answer.declined,
                        let data = inputJSON.data(using: .utf8),
                        let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1036,12 +1027,8 @@ final class RoomStore: ObservableObject {
                         cameraRollRemoved.subtract(removed)
                     }
                 }
-            } catch let Core.Failure.refused(error) {
-                errorSentence = error.sentence
-            } catch let Core.Failure.poisoned(_, sentence) {
-                errorSentence = sentence
             } catch {
-                errorSentence = Self.coreFailureSentence(error)
+                Self.log("follow \(read.system)", error)
             }
         case .phoneWatch(let watch)?:
             _ = await setPhoneWatch(watch.system, on: watch.on, folderRefs: watch.folderRefs)
@@ -1195,16 +1182,12 @@ final class RoomStore: ObservableObject {
 
     private static func healthWatchTypes() -> [HKSampleType] {
         let quantityIDs: [HKQuantityTypeIdentifier] = [
-            .stepCount, .activeEnergyBurned, .basalEnergyBurned, .appleExerciseTime,
-            .flightsClimbed, .distanceWalkingRunning, .restingHeartRate, .heartRate,
-            .bodyMass, .height, .bodyMassIndex, .bodyFatPercentage, .leanBodyMass,
-            .heartRateVariabilitySDNN, .oxygenSaturation, .respiratoryRate, .vo2Max,
+            .stepCount, .activeEnergyBurned, .appleExerciseTime, .restingHeartRate, .bodyMass,
             .bloodGlucose, .bodyTemperature, .bloodPressureSystolic, .bloodPressureDiastolic,
         ]
-        let categoryIDs: [HKCategoryTypeIdentifier] = [.sleepAnalysis, .appleStandHour]
         let quantities: [HKSampleType] = quantityIDs.compactMap { HKObjectType.quantityType(forIdentifier: $0) }
-        let categories: [HKSampleType] = categoryIDs.compactMap { HKObjectType.categoryType(forIdentifier: $0) }
-        return quantities + categories + [HKObjectType.workoutType()]
+        let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis).map { [$0 as HKSampleType] } ?? []
+        return quantities + sleep + [HKObjectType.workoutType()]
     }
 
     @discardableResult
@@ -1217,17 +1200,13 @@ final class RoomStore: ObservableObject {
         do {
             let response = try await core.call(request)
             if case .follow(let answer)? = response.kind, !answer.sentence.isEmpty {
-                followSentence = answer.sentence
+                Self.logger.notice("follow \(system, privacy: .public): \(answer.sentence, privacy: .public)")
             }
             return true
-        } catch let Core.Failure.refused(error) {
-            errorSentence = error.sentence
-        } catch let Core.Failure.poisoned(_, sentence) {
-            errorSentence = sentence
         } catch {
+            Self.log("follow \(system)", error)
             return false
         }
-        return false
     }
 
     @discardableResult
@@ -3280,43 +3259,23 @@ final class RoomStore: ObservableObject {
         let code: String
         let identifier: HKQuantityTypeIdentifier
         let unit: HKUnit
-        let scale: Double
     }
 
     private static let healthTotalSpecs: [HealthTotalSpec] = [
         HealthTotalSpec(code: "steps", identifier: .stepCount, unit: .count(), option: .cumulativeSum),
         HealthTotalSpec(code: "active_energy_kcal", identifier: .activeEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
-        HealthTotalSpec(code: "basal_energy_kcal", identifier: .basalEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
         HealthTotalSpec(code: "exercise_min", identifier: .appleExerciseTime, unit: .minute(), option: .cumulativeSum),
-        HealthTotalSpec(code: "flights_climbed", identifier: .flightsClimbed, unit: .count(), option: .cumulativeSum),
-        HealthTotalSpec(code: "distance_walk_run_m", identifier: .distanceWalkingRunning, unit: .meter(), option: .cumulativeSum),
         HealthTotalSpec(code: "resting_hr_bpm", identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteAverage),
-        HealthTotalSpec(code: "lowest_hr_bpm", identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteMin),
-        HealthTotalSpec(code: "highest_hr_bpm", identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteMax),
     ]
 
     private static var healthReadingSpecs: [HealthReadingSpec] {
-        let bpm = HKUnit.count().unitDivided(by: .minute())
-        let vo2 = HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
         let glucose = HKUnit.moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose).unitDivided(by: .liter())
         return [
-            HealthReadingSpec(code: "weight_kg", identifier: .bodyMass, unit: .gramUnit(with: .kilo), scale: 1.0),
-            HealthReadingSpec(code: "height_cm", identifier: .height, unit: .meterUnit(with: .centi), scale: 1.0),
-            HealthReadingSpec(code: "bmi", identifier: .bodyMassIndex, unit: .count(), scale: 1.0),
-            HealthReadingSpec(code: "body_fat_pct", identifier: .bodyFatPercentage, unit: .percent(), scale: 100.0),
-            HealthReadingSpec(code: "lean_body_mass_kg", identifier: .leanBodyMass, unit: .gramUnit(with: .kilo), scale: 1.0),
-            HealthReadingSpec(code: "hrv_sdnn_ms", identifier: .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), scale: 1.0),
-            HealthReadingSpec(code: "spo2_pct", identifier: .oxygenSaturation, unit: .percent(), scale: 100.0),
-            HealthReadingSpec(code: "respiratory_rate_bpm", identifier: .respiratoryRate, unit: bpm, scale: 1.0),
-            HealthReadingSpec(code: "vo2_max", identifier: .vo2Max, unit: vo2, scale: 1.0),
-            HealthReadingSpec(code: "glucose_mmol", identifier: .bloodGlucose, unit: glucose, scale: 1.0),
-            HealthReadingSpec(code: "body_temp_c", identifier: .bodyTemperature, unit: .degreeCelsius(), scale: 1.0),
+            HealthReadingSpec(code: "weight_kg", identifier: .bodyMass, unit: .gramUnit(with: .kilo)),
+            HealthReadingSpec(code: "glucose_mmol", identifier: .bloodGlucose, unit: glucose),
+            HealthReadingSpec(code: "body_temp_c", identifier: .bodyTemperature, unit: .degreeCelsius()),
         ]
     }
-
-    private static let sleepMetricCodes: Set<String> = [
-        "sleep_min", "sleep_core_min", "sleep_deep_min", "sleep_rem_min", "sleep_awake_min", "sleep_in_bed_min",
-    ]
 
     private static func healthSnapshot(
         askPermission: Bool,
@@ -3332,8 +3291,7 @@ final class RoomStore: ObservableObject {
 
         let selectedTotals = healthTotalSpecs.filter { allowed.contains($0.code) }
         let selectedReadings = healthReadingSpecs.filter { allowed.contains($0.code) }
-        let includeSleep = !allowed.isDisjoint(with: sleepMetricCodes)
-        let includeStand = allowed.contains("stand_hours")
+        let includeSleep = allowed.contains("sleep_min")
         let includeBP = allowed.contains("blood_pressure")
 
         var readTypes = Set<HKObjectType>([workoutType])
@@ -3345,9 +3303,6 @@ final class RoomStore: ObservableObject {
         }
         if includeSleep, let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             readTypes.insert(sleep)
-        }
-        if includeStand, let stand = HKObjectType.categoryType(forIdentifier: .appleStandHour) {
-            readTypes.insert(stand)
         }
         if includeBP {
             if let sys = HKObjectType.quantityType(forIdentifier: .bloodPressureSystolic) { readTypes.insert(sys) }
@@ -3439,8 +3394,7 @@ final class RoomStore: ObservableObject {
             health,
             totals: selectedTotals,
             readings: selectedReadings,
-            allowedSleep: allowed.intersection(sleepMetricCodes),
-            includeStand: includeStand,
+            includeSleep: includeSleep,
             includeBloodPressure: includeBP,
             daysBack: max(daysBack, 1)
         ) else {
@@ -3482,8 +3436,7 @@ final class RoomStore: ObservableObject {
         _ health: HKHealthStore,
         totals: [HealthTotalSpec],
         readings: [HealthReadingSpec],
-        allowedSleep: Set<String>,
-        includeStand: Bool,
+        includeSleep: Bool,
         includeBloodPressure: Bool,
         daysBack: Int
     ) async -> (days: [[String: Any]], readings: [[String: Any]])? {
@@ -3524,8 +3477,6 @@ final class RoomStore: ObservableObject {
                 let quantity: HKQuantity?
                 switch spec.option {
                 case .cumulativeSum: quantity = statistic.sumQuantity()
-                case .discreteMin: quantity = statistic.minimumQuantity()
-                case .discreteMax: quantity = statistic.maximumQuantity()
                 default: quantity = statistic.averageQuantity()
                 }
                 guard let quantity else { continue }
@@ -3535,7 +3486,7 @@ final class RoomStore: ObservableObject {
             }
         }
 
-        if !allowedSleep.isEmpty, let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
+        if includeSleep, let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             let samples: [HKCategorySample]? = await withCheckedContinuation { continuation in
                 let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
                     continuation.resume(returning: error == nil ? samples as? [HKCategorySample] : nil)
@@ -3543,56 +3494,20 @@ final class RoomStore: ObservableObject {
                 health.execute(query)
             }
             guard let samples else { return nil }
-            var sleepBuckets: [String: [String: TimeInterval]] = [:]
-            for sample in samples {
+            var asleep: [String: TimeInterval] = [:]
+            let asleepValues: Set<Int> = [
+                HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+                HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+                HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+                HKCategoryValueSleepAnalysis.asleepREM.rawValue,
+            ]
+            for sample in samples where asleepValues.contains(sample.value) {
                 let seconds = sample.endDate.timeIntervalSince(sample.startDate)
                 guard seconds > 0 else { continue }
-                let day = dateFormatter.string(from: sample.endDate)
-                let asleepValues: Set<Int> = [
-                    HKCategoryValueSleepAnalysis.asleep.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-                ]
-                if asleepValues.contains(sample.value), allowedSleep.contains("sleep_min") {
-                    sleepBuckets["sleep_min", default: [:]][day, default: 0] += seconds
-                }
-                let stageMetric: String?
-                switch sample.value {
-                case HKCategoryValueSleepAnalysis.asleepCore.rawValue: stageMetric = "sleep_core_min"
-                case HKCategoryValueSleepAnalysis.asleepDeep.rawValue: stageMetric = "sleep_deep_min"
-                case HKCategoryValueSleepAnalysis.asleepREM.rawValue: stageMetric = "sleep_rem_min"
-                case HKCategoryValueSleepAnalysis.awake.rawValue: stageMetric = "sleep_awake_min"
-                case HKCategoryValueSleepAnalysis.inBed.rawValue: stageMetric = "sleep_in_bed_min"
-                default: stageMetric = nil
-                }
-                if let stageMetric, allowedSleep.contains(stageMetric) {
-                    sleepBuckets[stageMetric, default: [:]][day, default: 0] += seconds
-                }
+                asleep[dateFormatter.string(from: sample.endDate), default: 0] += seconds
             }
-            for (metric, byDay) in sleepBuckets {
-                for (day, seconds) in byDay {
-                    days.append(["day": day, "metric": metric, "value": seconds / 60])
-                }
-            }
-        }
-
-        if includeStand, let standType = HKObjectType.categoryType(forIdentifier: .appleStandHour) {
-            let samples: [HKCategorySample]? = await withCheckedContinuation { continuation in
-                let query = HKSampleQuery(sampleType: standType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
-                    continuation.resume(returning: error == nil ? samples as? [HKCategorySample] : nil)
-                }
-                health.execute(query)
-            }
-            guard let samples else { return nil }
-            var standCounts: [String: Int] = [:]
-            for sample in samples where sample.value == HKCategoryValueAppleStandHour.stood.rawValue {
-                let day = dateFormatter.string(from: sample.startDate)
-                standCounts[day, default: 0] += 1
-            }
-            for (day, count) in standCounts {
-                days.append(["day": day, "metric": "stand_hours", "value": Double(count)])
+            for (day, seconds) in asleep {
+                days.append(["day": day, "metric": "sleep_min", "value": seconds / 60])
             }
         }
 
@@ -3606,7 +3521,7 @@ final class RoomStore: ObservableObject {
             }
             guard let samples else { return nil }
             for sample in samples {
-                let val = sample.quantity.doubleValue(for: spec.unit) * spec.scale
+                let val = sample.quantity.doubleValue(for: spec.unit)
                 guard val.isFinite else { continue }
                 var fields: [String: Any] = [
                     "metric": spec.code,
@@ -4017,6 +3932,7 @@ final class RoomStore: ObservableObject {
         let maskInactiveReload = shown.room.secure
             && shown.transition == .reload
             && !isVisiblePresentation(shown, tab: tab)
+            && !(sheet != nil && isUnderSheet(shown.instance, tab: tab))
         lastTransition = shown.transition
 
         if shown.transition == .reload {
@@ -4035,11 +3951,11 @@ final class RoomStore: ObservableObject {
             if tab != activeTab { maskSecureRooms(in: activeTab) }
             switch shown.transition {
             case .push:
-                maskCoveredSecureRooms(in: tab, keeping: shown.instance)
+                maskCoveredSecureRooms(in: tab, by: shown)
                 if sheet?.room.secure == true, sheet?.instance != shown.instance { maskSecurePresentation(&sheet) }
                 if stage?.room.secure == true, stage?.instance != shown.instance { maskSecurePresentation(&stage) }
             case .pop:
-                maskCoveredSecureRooms(in: tab, keeping: shown.instance)
+                maskCoveredSecureRooms(in: tab, by: shown)
                 if sheet?.room.secure == true, sheet?.instance != shown.instance { maskSecurePresentation(&sheet) }
                 if stage?.room.secure == true, stage?.instance != shown.instance { maskSecurePresentation(&stage) }
             case .replace, .unspecified, .UNRECOGNIZED:
@@ -4157,9 +4073,11 @@ final class RoomStore: ObservableObject {
         presentation = Self.maskSecureRoom(shown)
     }
 
-    private func maskCoveredSecureRooms(in tab: String, keeping instance: UInt64) {
+    /// A sheet leaves the page under it in view, so that page stays as it was.
+    private func maskCoveredSecureRooms(in tab: String, by shown: Centraid_Core_V1_RoomShown) {
         guard var stack = stacks[tab] else { return }
-        for index in stack.indices where stack[index].room.secure && stack[index].instance != instance {
+        for index in stack.indices where stack[index].room.secure && stack[index].instance != shown.instance
+            && !(shown.room.kind == .sheet && isUnderSheet(stack[index].instance, tab: tab)) {
             recordSecureRevisionFloor(for: stack[index])
             stack[index] = Self.maskSecureRoom(stack[index])
         }
@@ -4188,6 +4106,10 @@ final class RoomStore: ObservableObject {
         guard tab == activeTab else { return false }
         let open = stage ?? sheet ?? stacks[tab]?.last
         return open?.instance == shown.instance || Self.isLocked(open, by: shown)
+    }
+
+    private func isUnderSheet(_ instance: UInt64, tab: String) -> Bool {
+        tab == activeTab && stage == nil && stacks[tab]?.last?.instance == instance
     }
 
     private func isVisiblePresentation(instance: UInt64) -> Bool {

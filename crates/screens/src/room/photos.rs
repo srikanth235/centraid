@@ -1211,46 +1211,46 @@ fn handle_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     vec![
         blocks::menu_item(
             sel,
-            "selection/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
-        ),
-        blocks::menu_item(
-            sel,
             "selection/album",
             &words::menu_add_to_album(EN),
-            Handler::Open(format!("{ALBUMS_FOR}{}", ids.join(","))),
+            super::selecting::page(ids, |ids| format!("{ALBUMS_FOR}{}", ids.join(","))),
         ),
         blocks::menu_item(
             sel,
             "selection/star",
             &words::menu_star(EN),
-            Handler::Act(Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new("flag.set/starred", json!({ "flag": "starred", "ids": ids })),
+            ),
+        ),
+        blocks::menu_item(
+            sel,
+            "selection/organize",
+            &shared::organize(EN),
+            super::selecting::page(ids, super::organize::route),
         ),
         blocks::menu_item(
             sel,
             "selection/unstar",
             &words::menu_unstar(EN),
-            Handler::Act(Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new(
+                    "flag.clear/starred",
+                    json!({ "flag": "starred", "ids": ids }),
+                ),
+            ),
         ),
         trash,
     ]
@@ -1404,6 +1404,7 @@ impl RoomScreen for LibraryPage {
                             home_words::first_open_import_photos(EN),
                             "Download",
                         ),
+                        also: None,
                     },
                 ));
             }
@@ -1495,8 +1496,15 @@ impl RoomScreen for LibraryPage {
             String::new()
         };
         let mut sel_actions = selection_actions(&mut b.sel, &picked);
-        let trash_item = sel_actions.pop().unwrap_or_default();
-        let more_items = sel_actions;
+        sel_actions.insert(
+            0,
+            blocks::menu_item(
+                &mut b.sel,
+                "selection/send",
+                &words::selection_send_copies(EN),
+                Handler::Tag("selection/send".to_owned()),
+            ),
+        );
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = photos_band(b, PHOTOS);
 
@@ -1517,41 +1525,12 @@ impl RoomScreen for LibraryPage {
         } else {
             frame.title(&words::search_title(EN))
         };
-        let mut built = frame
+        frame
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .selection(&mut b.sel, b.ui, &sel_label, Vec::new())
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
-            .build();
-        if let Some(selection) = built.selection.as_mut()
-            && selection.on
-        {
-            let picked_any = !picked.is_empty();
-            let mut send = blocks::menu_item(
-                &mut b.sel,
-                "selection/send",
-                &words::selection_send_copies(EN),
-                Handler::Tag("selection/send".to_owned()),
-            );
-            send.icon = "Share".to_owned();
-            send.enabled = picked_any;
-            let mut trash = trash_item;
-            trash.icon = "Trash".to_owned();
-            trash.enabled = picked_any;
-            if let Some(section) = selection
-                .more
-                .as_mut()
-                .and_then(|more| more.sections.first_mut())
-            {
-                section.items.extend(more_items);
-            }
-            if !picked_any {
-                selection.label = words::selection_none(EN);
-            }
-            selection.actions = vec![send, trash];
-            selection.icon_bar = true;
-        }
-        built
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

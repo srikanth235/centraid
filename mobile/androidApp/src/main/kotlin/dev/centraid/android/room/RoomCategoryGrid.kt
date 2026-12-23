@@ -2,7 +2,6 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.background
 import dev.centraid.android.kit.Surface
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
@@ -14,7 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomCategoryTile
@@ -35,37 +35,59 @@ import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.kitCard
+import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.rememberLargestText
 
-/** A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row. */
+/**
+ * A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row, or for choices
+ * an app's mark over one word, four to a row.
+ */
 @Composable
 internal fun RoomCategoryGridBlock(
     smart: RoomCategoryGrid,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val perRow = if (rememberLargestText()) 1 else 2
+    val largest = rememberLargestText()
+    if (smart.choices && largest) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = KitGeometry.GUTTER)
+                .kitCard()
+                .testTag("category-grid"),
+        ) {
+            smart.tiles.forEachIndexed { index, list ->
+                RowTile(list, Modifier.smartTarget(list, onTap).padding(horizontal = 14.dp, vertical = 10.dp))
+                if (index < smart.tiles.lastIndex) RoomHairline(startIndent = 14.dp)
+            }
+        }
+        return
+    }
+    val perRow = if (smart.choices) 4 else if (largest) 1 else 2
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = KitGeometry.GUTTER, vertical = if (smart.choices) 0.dp else 4.dp)
             .testTag("category-grid"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         smart.tiles.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { list ->
-                    CardTile(list, onTap, Modifier.weight(1f))
+                    val tile = Modifier.weight(1f).kitCard().smartTarget(list, onTap)
+                    when {
+                        smart.choices -> ChoiceTile(list, tile)
+                        largest -> RowTile(list, tile.padding(12.dp))
+                        else -> CardTile(list, tile)
+                    }
                 }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
-
-@Composable
-private fun smartFill(list: RoomCategoryTile): Color =
-    resolveCanvasHueColor(list.glyph?.hue_key.orEmpty(), appAccent("reminders").fill)
 
 private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit): Modifier =
     this
@@ -77,45 +99,63 @@ private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit
         }
 
 @Composable
-private fun CardTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: Modifier) {
-    if (rememberLargestText()) {
-        Row(
-            modifier
-                .heightIn(min = 52.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Surface.card)
-                .smartTarget(list, onTap)
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(30.dp).clip(CircleShape).background(smartFill(list)), contentAlignment = Alignment.Center) {
-                CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 15.dp)
-            }
-            KitText(list.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-            KitText(list.count_label, KitType.Row, Surface.ink, maxLines = 1)
-        }
-        return
+private fun TileMark(list: RoomCategoryTile, side: Dp = 30.dp) {
+    Box(
+        Modifier.size(side).clip(RoundedCornerShape(side * 0.28f))
+            .background(resolveCanvasHueColor(list.glyph?.hue_key.orEmpty(), appAccent("reminders").fill)),
+        contentAlignment = Alignment.Center,
+    ) {
+        CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = side / 2)
     }
+}
+
+@Composable
+private fun ChoiceTile(list: RoomCategoryTile, modifier: Modifier) {
     Column(
-        modifier
-            .heightIn(min = 76.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Surface.card)
-            .smartTarget(list, onTap)
-            .padding(12.dp),
+        modifier.heightIn(min = 72.dp).padding(horizontal = 2.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    ) {
+        TileMark(list)
+        BasicText(
+            list.label,
+            style = kitTextStyle(KitType.Meta).copy(color = Surface.ink),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = kitTextStyle(KitType.Meta).fontSize),
+        )
+    }
+}
+
+@Composable
+private fun RowTile(list: RoomCategoryTile, modifier: Modifier) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TileMark(list, 40.dp)
+        BasicText(
+            list.label,
+            Modifier.weight(1f),
+            style = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = kitTextStyle(KitType.Row).fontSize),
+        )
+        if (list.count_label.isNotEmpty()) KitText(list.count_label, KitType.Row, Surface.ink, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CardTile(list: RoomCategoryTile, modifier: Modifier) {
+    Column(
+        modifier.heightIn(min = 76.dp).padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(30.dp).clip(CircleShape).background(smartFill(list)),
-                contentAlignment = Alignment.Center,
-            ) {
-                CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 15.dp)
-            }
+            TileMark(list)
             Spacer(Modifier.weight(1f))
-            Text(list.count_label, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            KitText(list.count_label, KitType.Hero, Surface.ink, maxLines = 1)
         }
-        Text(list.label, color = Surface.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        KitText(list.label, KitType.Action, Surface.ink, maxLines = 1)
     }
 }

@@ -83,6 +83,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             submit_selector_id: String::new(),
             row: false,
             compact: false,
+            lines: 0,
         }),
     );
     text.error(&error)
@@ -416,6 +417,14 @@ impl Field {
     }
 
     /// A paragraph that starts as one line and grows.
+    #[must_use]
+    pub fn lines(mut self, lines: u32) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.lines = lines;
+        }
+        self
+    }
+
     #[must_use]
     pub fn compact(mut self) -> Self {
         if let Some(I::Text(text)) = &mut self.0.input {

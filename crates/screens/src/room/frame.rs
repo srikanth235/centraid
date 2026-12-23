@@ -8,6 +8,29 @@ use super::ui::Ui;
 pub struct Frame(wire::Room);
 
 #[must_use]
+pub fn search_slot(sel: &mut Sel, ui: &Ui, placeholder: &str) -> wire::RoomSearch {
+    let open = ui.search_open();
+    wire::RoomSearch {
+        open,
+        selector_id: if open {
+            sel.on(ui.search_selector_id(), Handler::SearchTerm)
+        } else {
+            sel.on("search", Handler::SearchOpen)
+        },
+        close_selector_id: if open {
+            sel.on("search/close", Handler::SearchClose)
+        } else {
+            String::new()
+        },
+        term: ui.search_term().to_owned(),
+        accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
+        placeholder: placeholder.to_owned(),
+        verbatim: true,
+        ..wire::RoomSearch::default()
+    }
+}
+
+#[must_use]
 pub fn room(kind: wire::RoomKind, key: &str) -> Frame {
     Frame(wire::Room {
         kind: kind as i32,
@@ -295,8 +318,27 @@ impl Frame {
             filtering,
             clear_selector_id,
             chip,
+            show_label: if sheet.is_some() {
+                crate::strings::shared::kit_done(crate::strings::Locale::En)
+            } else {
+                String::new()
+            },
             filters: sheet,
         });
+        self
+    }
+
+    /// The filter sheet's action says how many items the page shows: "Show 12", "Show 50+" while
+    /// there are more to load.
+    #[must_use]
+    pub fn filter_count(mut self, count: usize, more: bool) -> Self {
+        if let Some(filter) = self.header().filter.as_mut() {
+            let plus = if more { "+" } else { "" };
+            filter.show_label = crate::strings::fill(
+                &crate::strings::shared::kit_show_count(crate::strings::Locale::En),
+                &[("n", &format!("{count}{plus}"))],
+            );
+        }
         self
     }
 
@@ -387,31 +429,7 @@ impl Frame {
 
     #[must_use]
     pub fn search(mut self, sel: &mut Sel, ui: &Ui, placeholder: &str) -> Self {
-        let selector_id = sel.on(
-            if ui.search_open() {
-                ui.search_selector_id()
-            } else {
-                "search".to_owned()
-            },
-            if ui.search_open() {
-                Handler::SearchTerm
-            } else {
-                Handler::SearchOpen
-            },
-        );
-        let mut search = wire::RoomSearch {
-            open: ui.search_open(),
-            selector_id,
-            term: ui.search_term().to_owned(),
-            accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
-            placeholder: placeholder.to_owned(),
-            verbatim: true,
-            ..wire::RoomSearch::default()
-        };
-        if ui.search_open() {
-            search.close_selector_id = sel.on("search/close", Handler::SearchClose);
-        }
-        self.0.search = Some(search);
+        self.0.search = Some(search_slot(sel, ui, placeholder));
         self
     }
 
@@ -424,33 +442,10 @@ impl Frame {
         label: &str,
         actions: Vec<wire::RoomMenuItem>,
     ) -> Self {
-        let on = ui.selecting();
-        self.0.selection = Some(wire::RoomSelection {
-            on,
-            label: if on { label.to_owned() } else { String::new() },
-            count: u32::try_from(ui.picked_count()).unwrap_or(u32::MAX),
-            done_selector_id: if on {
-                sel.on("selection/done", Handler::SelectMode(false))
-            } else {
-                String::new()
-            },
-            actions: if on { actions } else { Vec::new() },
-            more: on.then(|| {
-                let all = super::blocks::menu_item(
-                    sel,
-                    "selection/all",
-                    &super::super::strings::shared::selection_select_all(
-                        super::super::strings::Locale::En,
-                    ),
-                    Handler::SelectAll,
-                );
-                super::blocks::menu(
-                    "selection/more",
-                    vec![super::blocks::menu_section("", vec![all])],
-                    sel,
-                )
-            }),
-            icon_bar: false,
+        self.0.selection = Some(if ui.selecting() {
+            super::selecting::header(self.header(), sel, ui, label, actions)
+        } else {
+            wire::RoomSelection::default()
         });
         self
     }
@@ -490,7 +485,12 @@ impl Frame {
     }
 
     #[must_use]
-    pub fn build(self) -> wire::Room {
+    pub fn build(mut self) -> wire::Room {
+        if self.0.selection.as_ref().is_some_and(|bar| bar.on) {
+            let header = self.header();
+            header.subtitle.clear();
+            header.subtitle_clear_selector_id.clear();
+        }
         self.0
     }
 }

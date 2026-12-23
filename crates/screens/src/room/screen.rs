@@ -5,7 +5,7 @@ use centraid_domain::read::{Answer, Args, RELOAD_CAP, Read, ReadContext, ReadDec
 use std::collections::BTreeSet;
 
 use super::door::Door;
-use super::selector::Sel;
+use super::selector::{Act, Sel};
 use super::ui::Ui;
 use crate::strings::{Locale, shared};
 
@@ -42,6 +42,12 @@ pub enum Nav {
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
     Swap(String),
+    /// Swap for a room opened from Home's plus: what it saves closes it onto Home, and `words` go
+    /// into its main field ([`RoomScreen::take_words`]).
+    Add {
+        route: String,
+        words: Option<String>,
+    },
 }
 
 /// The question asked of an odd value, and the tag "Save anyway" sends.
@@ -69,6 +75,16 @@ pub struct Outcome {
     pub status: Option<Status>,
     /// A job for the shell and the tag its answer comes back under (`RoomScreen::on`, `Input::Effect`).
     pub effect: Option<(String, wire::shell_effect::Kind)>,
+    pub offer: Option<Offer>,
+}
+
+/// What a message offers in the place of its Undo. Taking it up first takes back what the message
+/// tells of, so `acts` say the whole and one Undo covers all of it.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub label: String,
+    pub acts: Vec<Act>,
+    pub done: String,
 }
 
 impl Outcome {
@@ -91,8 +107,7 @@ impl Outcome {
     pub fn push(key: &str) -> Self {
         Self {
             nav: Nav::Push(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -100,8 +115,7 @@ impl Outcome {
     pub fn replace(key: &str) -> Self {
         Self {
             nav: Nav::Replace(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -109,8 +123,7 @@ impl Outcome {
     pub fn swap(key: &str) -> Self {
         Self {
             nav: Nav::Swap(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -118,8 +131,7 @@ impl Outcome {
     pub fn pop() -> Self {
         Self {
             nav: Nav::Pop,
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -141,7 +153,7 @@ impl Outcome {
                 refused: false,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -155,7 +167,7 @@ impl Outcome {
                 refused: false,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -169,7 +181,7 @@ impl Outcome {
                 refused: true,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 }
@@ -418,6 +430,11 @@ pub trait RoomScreen: Send {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         let _ = (e, tag, input);
         Outcome::default()
+    }
+
+    /// The words Home's plus hands a new form, for its main field exactly as they were typed.
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        let _ = (e, words);
     }
 
     /// A room opened from this one closed with an answer ([`Nav::Answer`]); it is drawn again next.

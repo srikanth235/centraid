@@ -77,6 +77,7 @@ catalog! {
     plain menu_more = ("More", "More");
     plain kit_dismiss = ("Dismiss", "Dismiss");
     plain kit_done = ("Done", "Done");
+    plain kit_show_count = ("Show {n}", "Show {n}");
     plain kit_filter = ("Filter", "Filter");
     plain kit_filter_on = ("{label}, on", "{label}, on");
     plain kit_filter_sort = ("Filter and sort", "Filter and sort");
@@ -110,6 +111,7 @@ catalog! {
     plain kit_search = ("Search", "Search");
     plain kit_unflag = ("Unflag", "Unflag");
     plain kit_select = ("Select", "Select");
+    plain selection_none = ("Select items", "Select items");
     plain selection_select_all = ("Select all", "Select all");
     plain month_01 = ("January", "January");
     plain month_02 = ("February", "February");
@@ -328,7 +330,6 @@ catalog! {
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Couldn’t export", "Couldn’t export");
     plain footer_attachments = ("Attachments", "Attachments");
-    plain attachments_none = ("No attachments", "No attachments");
     plain people_about = ("About", "About");
     plain people_in_photo = ("People in this photo", "People in this photo");
     plain people_add = ("Add person", "Add person");
@@ -360,7 +361,7 @@ catalog! {
     plain footer_linked_to = ("Linked", "Linked");
     plain footer_add_photo = ("Photos", "Photos");
     plain footer_add_file = ("Files", "Files");
-    plain footer_camera = ("Camera", "Camera");
+    plain footer_scan = ("Scan", "Scan");
     plain footer_photo = ("Photo", "Photo");
     plain footer_date_size = ("{date} · {size}", "{date} · {size}");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
@@ -519,6 +520,7 @@ catalog! {
     plain odd_titles = ("Are these right?", "Are these right?");
     plain odd_unusual = ("That’s unusual for {name}.", "That’s unusual for {name}.");
     plain odd_last = ("Your last {name} was {value}.", "Your last {name} was {value}.");
+    plain odd_ahead = ("It hasn’t come yet.", "It hasn’t come yet.");
     plain odd_change = ("Change it", "Change it");
     plain odd_anyway = ("Save anyway", "Save anyway");
     plain value_not_a_number = ("Enter a number.", "Enter a number.");

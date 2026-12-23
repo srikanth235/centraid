@@ -51,11 +51,20 @@ pub fn odd(metric: &str, value: f64, last: Option<f64>) -> bool {
     }
 }
 
-/// One odd figure: what it is called, how it reads, and the last one if there was one.
+/// Why the member is asked about a value.
+pub enum Why {
+    Unusual,
+    /// Far from the last one, which reads like this.
+    Last(String),
+    /// A day or a time that is still ahead.
+    Ahead,
+}
+
+/// One odd value: what it is called, how it reads, and why it is asked about.
 pub struct Odd {
     pub name: String,
     pub value: String,
-    pub last: Option<String>,
+    pub why: Why,
 }
 
 fn as_typed(value: &str) -> String {
@@ -70,9 +79,12 @@ pub fn ask(odd: &[Odd], anyway: &str) -> Option<Outcome> {
             let name = one.name.to_lowercase();
             (
                 fill(&shared::odd_title(EN), &[("value", &as_typed(&one.value))]),
-                match &one.last {
-                    Some(last) => fill(&shared::odd_last(EN), &[("name", &name), ("value", last)]),
-                    None => fill(&shared::odd_unusual(EN), &[("name", &name)]),
+                match &one.why {
+                    Why::Last(last) => {
+                        fill(&shared::odd_last(EN), &[("name", &name), ("value", last)])
+                    }
+                    Why::Unusual => fill(&shared::odd_unusual(EN), &[("name", &name)]),
+                    Why::Ahead => shared::odd_ahead(EN),
                 },
             )
         }

@@ -3,8 +3,10 @@ package dev.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
@@ -47,7 +50,6 @@ import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
-import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomStatusLine
 import dev.centraid.android.R
 import dev.centraid.android.kit.KitWords
@@ -263,24 +265,18 @@ class RoomInteractionParityTest {
     }
 
     @Test
-    fun aCorrectionFollowsHomeSearchAndPrecedesInAppSearch() {
-        val home = mutableStateOf(true)
-        val search = RoomSearch(
-            selector_id = "query",
-            corrected = "Including results for sunscreen",
-            term = "suncreen",
-            close_selector_id = "close",
-        )
+    fun aMarkGrowsWithTheTextUpToTwiceItsSize() {
+        val scale = mutableStateOf(1f)
         rule.setContent {
-            CentraidTheme(dark = false) { RoomSearchSlot(search, {}, {}, hintsBelow = home.value) }
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                    RoomMarkView(RoomMark(dot = RoomDot(hue_key = "blue")), {}, size = 32.dp)
+                }
+            }
         }
-        rule.onNodeWithTag("search-clear").assertExists()
-        rule.onNodeWithTag("close").assertIsDisplayed()
-        for (below in listOf(true, false)) {
-            rule.runOnIdle { home.value = below }
-            val query = rule.onNodeWithTag("query").fetchSemanticsNode().boundsInRoot
-            val hint = rule.onNodeWithTag("search-corrected").fetchSemanticsNode().boundsInRoot
-            assertTrue(if (below) hint.top >= query.bottom else hint.bottom <= query.top)
+        for ((text, side) in listOf(1f to 32, 1.5f to 48, 3f to 64)) {
+            rule.runOnIdle { scale.value = text }
+            assertEquals(side, rule.onNodeWithTag("room-dot").fetchSemanticsNode().size.width)
         }
     }
 
@@ -291,13 +287,16 @@ class RoomInteractionParityTest {
             title = "Calendar access is off.",
             body = "Turn it on in Settings.",
             action = RoomAction(selector_id = "settings", label = "Open Settings", enabled = true),
+            also = RoomAction(selector_id = "by-hand", label = "New event", enabled = true),
         )
         rule.setContent { CentraidTheme(dark = false) { RoomEmptyBlock(empty, taps::add) } }
         val top = { text: String -> rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top }
         assertTrue(top("Calendar access is off.") < top("Turn it on in Settings."))
         assertTrue(top("Turn it on in Settings.") < top("Open Settings"))
+        assertTrue(top("Open Settings") < top("New event"))
         rule.onNodeWithTag("settings").performClick()
-        assertEquals(listOf("settings"), taps)
+        rule.onNodeWithTag("by-hand").performClick()
+        assertEquals(listOf("settings", "by-hand"), taps)
     }
 
     @Test

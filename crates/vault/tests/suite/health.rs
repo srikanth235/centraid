@@ -111,6 +111,38 @@ fn assert_walks(plan: &str, index: &str) {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
+fn a_member_names_a_new_kind_and_deletes_it_while_no_workout_uses_it() {
+    let w = World::new("health_kind_add");
+    let kind = id_of(
+        &w.ok("workout_kind.add", json!({ "title": "  Aqua   fit " })),
+        "id",
+    );
+    assert_eq!(
+        w.strings("SELECT key FROM grouping WHERE id = ?1", &[&kind]),
+        vec!["aqua fit".to_owned()]
+    );
+    assert!(
+        w.refused("workout_kind.add", json!({ "title": "AQUA FIT" }))
+            .contains("There’s already a workout kind with that name.")
+    );
+    assert!(
+        w.refused("workout_kind.add", json!({ "title": "  " }))
+            .contains("A workout kind needs a name.")
+    );
+    let id = id_of(
+        &w.ok(
+            "workout.log",
+            json!({ "type": "aqua fit", "starts": "2026-03-04" }),
+        ),
+        "id",
+    );
+    w.ok("entity.trash", json!({ "id": id }));
+    w.refused("entity.purge", json!({ "id": kind }));
+    w.ok("entity.purge", json!({ "id": id }));
+    w.ok("entity.purge", json!({ "id": kind }));
+}
+
+#[test]
 fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it() {
     let w = World::new("health_workout");
     let ada = person(&w, "Ada");

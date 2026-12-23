@@ -183,11 +183,7 @@ fn every_kind_picked_by_name_is_merged_from_its_rename_sheet() {
         ("touch_kind", "rename/{id}", "field/name"),
         ("task_list", "reminders/list/{id}/style", "field/title"),
         ("list", "people/list/{id}/rename", "field/title"),
-        (
-            "category",
-            "money/category/{id}/edit",
-            "field/category-name",
-        ),
+        ("category", "rename/{id}", "field/name"),
     ] {
         let (alpha, beta) = (one(kind, "Alpha"), one(kind, "Beta"));
         let form = open(&handle, &route.replace("{id}", &alpha));

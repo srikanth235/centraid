@@ -247,16 +247,18 @@ private struct SheetRowText: UIViewRepresentable {
 struct OptionSheet<Rows: View>: View {
     let title: String
     var status: String = ""
+    var head: AnyView?
     let rows: () -> Rows
 
-    init(title: String, status: String = "", @ViewBuilder rows: @escaping () -> Rows) {
+    init(title: String, status: String = "", head: AnyView? = nil, @ViewBuilder rows: @escaping () -> Rows) {
         self.title = title
         self.status = status
+        self.head = head
         self.rows = rows
     }
 
     var body: some View {
-        SheetRoom(title: title, status: status, fit: true, opaqueBackground: true) {
+        SheetRoom(title: title, status: status, fit: true, opaqueBackground: true, head: head) {
             // THE LAST ROW'S HAIRLINE FALLS OUTSIDE THE CLIP, so the group never ends on a rule;
             // the row's own inset is taken back so its words stand under the title's.
             VStack(spacing: 0) { rows() }.sheetRowGroup()

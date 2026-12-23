@@ -535,7 +535,6 @@ internal fun PhotoGridCanvas(
                                 thumbnails = resolver.thumbnails.takeIf { grid.library && !tile.original_coming },
                                 onTap = onTap,
                                 selecting = grid.selecting,
-                                picker = grid.selecting && !grid.library,
                                 modifier = Modifier.size(item.row.sideDp.dp),
                             )
                         }
@@ -660,13 +659,13 @@ internal fun PhotoZoomBar(
     }
 }
 
-internal enum class PickerMark { None, Open, Chosen, Existing }
+internal enum class PickMark { None, Open, Chosen, Existing }
 
-internal fun pickerMark(picker: Boolean, selected: Boolean, existing: Boolean): PickerMark = when {
-    existing -> PickerMark.Existing
-    !picker -> PickerMark.None
-    selected -> PickerMark.Chosen
-    else -> PickerMark.Open
+internal fun pickMark(selecting: Boolean, selected: Boolean, existing: Boolean): PickMark = when {
+    existing -> PickMark.Existing
+    !selecting -> PickMark.None
+    selected -> PickMark.Chosen
+    else -> PickMark.Open
 }
 
 @Composable
@@ -677,7 +676,6 @@ private fun PhotoTileCell(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
-    picker: Boolean = false,
 ) {
     val accent = appAccent("photos")
     val ref = tile.thumb?.ref.orEmpty()
@@ -686,7 +684,7 @@ private fun PhotoTileCell(
     }
     val scrim = centraidColor("stage").copy(alpha = 0.72f)
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }
-    val mark = pickerMark(picker, tile.selected, tile.existing)
+    val mark = pickMark(selecting, tile.selected, tile.existing)
 
     Box(
         modifier
@@ -723,7 +721,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.original_coming) 36.dp else 6.dp),
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.original_coming) 36.dp else 6.dp),
             ) {
                 Text(
                     tile.duration_label,
@@ -770,7 +768,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected) 36.dp else 6.dp)
+                    .padding(6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(Surface.card.copy(alpha = 0.8f))
@@ -781,7 +779,7 @@ private fun PhotoTileCell(
             }
         }
 
-        if (mark == PickerMark.Existing) {
+        if (mark == PickMark.Existing) {
             Box(Modifier.matchParentSize().background(Surface.page.copy(alpha = 0.55f)).testTag("${tile.selector_id}-existing"))
             Box(
                 Modifier
@@ -795,10 +793,10 @@ private fun PhotoTileCell(
                 CentraidIcon("Check", tint = Surface.meta, size = 13.dp)
             }
         }
-        if (mark == PickerMark.Chosen) {
+        if (mark == PickMark.Chosen) {
             Box(Modifier.matchParentSize().border(4.dp, accent.fill).testTag("${tile.selector_id}-frame"))
         }
-        if (mark == PickerMark.Open) {
+        if (mark == PickMark.Open) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -810,7 +808,7 @@ private fun PhotoTileCell(
         if (tile.selected) {
             Box(
                 Modifier
-                    .align(if (picker) Alignment.TopEnd else Alignment.BottomEnd)
+                    .align(Alignment.TopEnd)
                     .padding(6.dp)
                     .size(22.dp)
                     .clip(CircleShape)

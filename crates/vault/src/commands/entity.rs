@@ -1840,7 +1840,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
 /// parked for the owner's confirmation on every non-owner-device invocation
 /// (#306 d2). It is what Locker's own purge carried; it is now the one level
 /// for `entity.purge` and `entity.empty_trash` whatever they remove.
-fn permanent(mut definition: CommandDefinition) -> CommandDefinition {
+pub(crate) fn permanent(mut definition: CommandDefinition) -> CommandDefinition {
     definition.risk = Risk::Medium;
     definition.confirm = true;
     definition

@@ -10,6 +10,13 @@ final class StatusLineDismissTests: XCTestCase {
         XCTAssertTrue(StatusLineDismiss.dismisses(CGSize(width: 60, height: 0)))
     }
 
+    func testAKeyOfAFewWordsStandsUnderTheSentence() {
+        XCTAssertFalse(StatusLineVerb.standsBelow("Undo", largest: false))
+        XCTAssertFalse(StatusLineVerb.standsBelow("Try again", largest: false))
+        XCTAssertTrue(StatusLineVerb.standsBelow("Do the same for all Corner Grocer", largest: false))
+        XCTAssertTrue(StatusLineVerb.standsBelow("Undo", largest: true))
+    }
+
     func testANudgeOrAnUpwardDragDoesNot() {
         XCTAssertFalse(StatusLineDismiss.dismisses(CGSize(width: 10, height: 12)))
         XCTAssertFalse(StatusLineDismiss.dismisses(CGSize(width: 0, height: -60)))
@@ -20,11 +27,7 @@ final class StatusLineDismissTests: XCTestCase {
 final class StatusLineDismissActionTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        typealias SetAutomation = @convention(c) (Bool) -> Void
-        if let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-           let symbol = dlsym(library, "_AXSSetAutomationEnabled") {
-            unsafeBitCast(symbol, to: SetAutomation.self)(true)
-        }
+        AccessibilityTree.turnOn()
     }
 
     private func customActionNames(of status: Centraid_Core_V1_StatusLine) -> [String] {
@@ -69,11 +72,7 @@ final class StatusLineDismissActionTests: XCTestCase {
 final class StatusLineVerbTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        typealias SetAutomation = @convention(c) (Bool) -> Void
-        if let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-           let symbol = dlsym(library, "_AXSSetAutomationEnabled") {
-            unsafeBitCast(symbol, to: SetAutomation.self)(true)
-        }
+        AccessibilityTree.turnOn()
     }
 
     private func verbWidth(beside sentence: String, width: CGFloat) -> CGFloat {

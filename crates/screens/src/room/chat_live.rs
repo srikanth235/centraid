@@ -2718,6 +2718,7 @@ fn draft_field(
         submit_selector_id: String::new(),
         row: false,
         compact: false,
+        lines: 0,
     };
     (sel.on(selector, Handler::Field(name.to_owned())), text)
 }

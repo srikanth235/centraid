@@ -441,6 +441,7 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
         "{text}"
     );
     assert!(!explicit_save(&unknown).save_enabled, "{text}");
+    assert!(text.contains("\"Choose\""), "{text}");
 }
 
 fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wire::RoomShown {
@@ -595,4 +596,111 @@ fn a_greyed_import_always_says_what_it_waits_for() {
         assert!(!explicit_save(&shown).save_enabled, "{}", rendered(&shown));
         assert_eq!(foot_note(&shown), reason, "{}", rendered(&shown));
     }
+}
+
+#[test]
+fn a_file_with_other_headings_is_read_as_it_is() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-import-headings");
+    account(&handle, None);
+    let preview = csv_preview(
+        &handle,
+        "Posted On,Details,Debit,Credit\n2026-10-08,Train fare,12.34,\n2026-10-09,Refund,,5.00\n",
+    );
+    let text = rendered(&preview);
+    assert!(
+        text.contains("-$12.34") && text.contains("+$5.00"),
+        "{text}"
+    );
+    assert!(explicit_save(&preview).save_enabled, "{text}");
+}
+
+const UNTOLD: &str = "Tag;Text;Wert\n28.10.2026;Bahn;-12,34\nSumme;Zwischen;-12,34\n29.10.2026;Laden;-5,00\nSumme;Zwischen;-5,00\n";
+
+#[test]
+fn a_file_whose_columns_cannot_be_told_apart_asks_and_remembers_the_answer() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-import-columns");
+    account(&handle, None);
+    let asked = csv_preview(&handle, UNTOLD);
+    let text = rendered(&asked);
+    assert!(text.contains("Which column holds what?"), "{text}");
+    assert!(text.contains("\"Wert\""), "{text}");
+    assert!(!explicit_save(&asked).save_enabled, "{text}");
+    assert_eq!(foot_note(&asked), "Choose the columns first.");
+    assert_eq!(text.matches("\"Choose\"").count(), 3, "{text}");
+    let mut shown = asked;
+    for (at, (label, column)) in [("Date", "0"), ("Payee", "1"), ("Amount", "2")]
+        .into_iter()
+        .enumerate()
+    {
+        shown = choose(&handle, &shown, label, column, at as u64 + 1);
+    }
+    let text = rendered(&shown);
+    assert!(
+        text.contains("\"Bahn\"") && text.contains("-$12.34"),
+        "{text}"
+    );
+    assert_eq!(text.matches("Couldn’t read the date").count(), 2, "{text}");
+    let shown = set_layout_remembered(&handle, &shown);
+    import(&handle, &shown);
+
+    let next = csv_preview(
+        &handle,
+        "Tag;Text;Wert\n28.11.2026;Miete;-90,00\nSumme;Zwischen;-90,00\n",
+    );
+    let text = rendered(&next);
+    assert!(!text.contains("Which column holds what?"), "{text}");
+    assert!(
+        text.contains("\"Miete\"") && text.contains("-$90.00"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_empty_file_says_it_is_empty() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-import-empty");
+    account(&handle, None);
+    let text = rendered(&csv_preview(&handle, ""));
+    assert!(
+        text.contains("This file is empty. Choose another."),
+        "{text}"
+    );
+    assert!(!text.contains("attachment"), "{text}");
+}
+
+#[test]
+fn a_file_opens_on_the_account_that_holds_it_and_says_so_in_any_other() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-import-home");
+    account(&handle, None);
+    let file = csv("101", "2026-10-09,Hotel,-80.00,102\n");
+    import(&handle, &csv_preview(&handle, &file));
+    let other = command(
+        &handle,
+        "account.add",
+        json!({ "title": "Aaa newest", "type": "checking", "currency": "USD" }),
+        "newest",
+    )["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned();
+    command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": other, "posted_on": "2026-11-01", "amount_minor": -100, "title": "Tea" }),
+        "tea",
+    );
+    let again = csv_preview(&handle, &file);
+    let text = rendered(&again);
+    let into = text
+        .lines()
+        .find(|line| line.contains("option \"Travel\""))
+        .expect("the account choice");
+    assert!(into.contains("selected"), "{text}");
+    assert!(!text.contains("This file is already in"), "{text}");
+    let moved = choose(&handle, &again, "Into", &other, 1);
+    let text = rendered(&moved);
+    assert!(text.contains("This file is already in Travel."), "{text}");
 }

@@ -188,6 +188,7 @@ final class LargestTextFitTests: XCTestCase {
         choice.options = [option]
         let callbacks = RoomCallbacks(
             tap: { _ in },
+            send: { _, _, _ in },
             change: { _, _, _ in },
             canvas: { _ in },
             photoPaths: nil,

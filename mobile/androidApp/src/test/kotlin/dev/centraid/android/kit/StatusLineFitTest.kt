@@ -44,4 +44,23 @@ class StatusLineFitTest {
         assertTrue(sentence.height > verb.height * 2)
         assertTrue(rule.onNodeWithTag("room-status-act", useUnmergedTree = true).getUnclippedBoundsInRoot().left >= sentence.right)
     }
+
+    @Test
+    fun aKeyOfAFewWordsStandsUnderTheSentenceAndInsideTheMessage() {
+        val offer = "Do the same for all Corner Grocer and Sons of Bengaluru"
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                StatusLine(
+                    StatusLine(sentence = "Filed under Groceries", action_label = offer, kind = StatusKind.STATUS_KIND_DONE),
+                    Modifier.width(320.dp),
+                    onAct = {},
+                )
+            }
+        }
+        val key = rule.onNodeWithText(offer, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val sentence = rule.onNodeWithText("Filed under Groceries", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val message = rule.onNodeWithTag("room-status-line", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(key.top >= sentence.bottom)
+        assertTrue(key.right <= message.right && key.bottom <= message.bottom)
+    }
 }

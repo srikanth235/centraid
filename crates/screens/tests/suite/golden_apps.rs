@@ -285,6 +285,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                     selector_id: picker_selector,
+                    ..Default::default()
                 })),
             }),
         }),
@@ -321,6 +322,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                     selector_id: message_selector,
+                    ..Default::default()
                 })),
             }),
         }),
@@ -476,7 +478,10 @@ fn an_undo_line_names_the_item_from_a_list_and_from_its_page() {
             wire::room_request::Kind::Send(wire::RoomSend {
                 instance,
                 event: Some(wire::RoomEvent {
-                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap { selector_id })),
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id,
+                        ..Default::default()
+                    })),
                 }),
             }),
         )

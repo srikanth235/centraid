@@ -1,15 +1,15 @@
 room app_place key="money"
   header title="Money"
+    key menu sym="MoreHoriz" "More" #key/menu
+      menu #menu
+        section
+          item "Select" #menu/select
     key add sym="Plus" "New transaction" #key/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Show 5"
       menu #money/filter
-        section
-          item "Select" #filter/select
-        section
-          item "Filter" chevron opens_filters #filter/open
       menu title="Filter" sheet #filter/sheet
         section "Show"
-          item "Uncategorized" #filter/uncategorized
+          item "No category" #filter/uncategorized
           item "Pending" #filter/pending
           item "Transfers" #filter/transfers
         section "Account"
@@ -18,30 +18,31 @@ room app_place key="money"
           item "Savings" #filter/account/01900000-0000-7000-8000-000000000102
         section "Category"
           item "All categories" checked #filter/category/all
-          item "Clothes and household" #filter/category/category:shopping.general
+        section "Food"
           item "Dining out" #filter/category/category:food.dining
-          item "Entertainment and travel" #filter/category/category:fun.entertainment
-          item "Fees and taxes" #filter/category/category:fees
-          item "Food" #filter/category/category:food
-          item "Fuel" #filter/category/category:transport.fuel
-          item "Fun and travel" #filter/category/category:fun
-          item "Groceries" #filter/category/01900000-0000-7000-8000-000000000201
           item "Groceries" #filter/category/category:food.groceries
-          item "Health" #filter/category/category:health
+        section "Fun and travel"
+          item "Entertainment and travel" #filter/category/category:fun.entertainment
+          item "Subscriptions" #filter/category/category:fun.subscriptions
+        section "Health"
           item "Health care" #filter/category/category:health.care
+        section "Housing"
           item "Home and repairs" #filter/category/category:housing.home
-          item "Housing" #filter/category/category:housing
-          item "Income" #filter/category/category:income
+          item "Rent or mortgage" #filter/category/category:housing.rent
+        section "Income"
           item "Other income" #filter/category/category:income.other
           item "Pay" #filter/category/category:income.pay
+        section "Shopping"
+          item "Clothes and household" #filter/category/category:shopping.general
+        section "Transport"
+          item "Fuel" #filter/category/category:transport.fuel
+          item "Transit and rideshare" #filter/category/category:transport.transit
+        section "Utilities"
           item "Phone and internet" #filter/category/category:utilities.phone
           item "Power, gas and water" #filter/category/category:utilities.bills
-          item "Rent or mortgage" #filter/category/category:housing.rent
-          item "Shopping" #filter/category/category:shopping
-          item "Subscriptions" #filter/category/category:fun.subscriptions
-          item "Transit and rideshare" #filter/category/category:transport.transit
-          item "Transport" #filter/category/category:transport
-          item "Utilities" #filter/category/category:utilities
+        section "No group"
+          item "Fees and taxes" #filter/category/category:fees
+          item "Groceries" #filter/category/01900000-0000-7000-8000-000000000201
   band home=#band/home search=#band/search more=#band/more
     tab "Activity" sym="ListDots" selected #tab/activity
     tab "Spending" sym="Pie" #tab/spending
@@ -67,11 +68,11 @@ room app_place key="money"
       option "February 2026" id="2026-02"
       option "January 2026" id="2026-01"
       option "December 2025" id="2025-12"
-    figure "Spent in November" "$84.50" trailing="4 days left"
+    figure "Spent in November" "$84.50"
       column "In" "$4,200.00"
       column "Out" "$84.50"
       column "Net" "+$4,115.50" tone=net
-    row #review-banner "2 to review" trailing="Review":warning mark=initials:2/state.amber/round
+    row #review-banner "To review" mark=initials:2/state.amber a11y="2 to review"
     figure caption="Monthly totals count posted entries. Daily totals include pending entries." bare
     section #section/activity/2026-11-24 "Tuesday 24 November" count="-$84.50" style=day
       row #row/01900000-0000-7000-8000-000000000301 "Market Fresh" meta="Groceries · Checking" trailing="-$84.50" mark=glyph:Tag/tinted chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000301/trash
@@ -87,7 +88,7 @@ room app_place key="money"
           section
             item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000301/menu/trash
     section #section/activity/2026-11-20 "Friday 20 November" count="-$24.00" style=day
-      row #row/01900000-0000-7000-8000-000000000303 "Corner Cafe" meta="Checking" trailing="-$24.00" chips="No category":warning,"Pending":warning mark=initials:C/round chips_inline pending swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
+      row #row/01900000-0000-7000-8000-000000000303 "Corner Cafe" meta="Checking" trailing="-$24.00" chips="No category":warning,"Pending":warning mark=initials:C chips_inline pending swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
         menu #row/01900000-0000-7000-8000-000000000303/menu
           section
             item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000303/menu/share
@@ -100,7 +101,7 @@ room app_place key="money"
           section
             item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000303/menu/trash
     section #section/activity/2026-11-15 "Sunday 15 November" count="+$4,200.00" style=day
-      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P/round chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
+      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
         menu #row/01900000-0000-7000-8000-000000000302/menu
           section
             item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000302/menu/share

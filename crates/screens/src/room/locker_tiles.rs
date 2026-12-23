@@ -29,7 +29,6 @@ fn tile(
             icon: icon.to_owned(),
             hue_key: hue.to_owned(),
             tinted: false,
-            filled: false,
             mark: None,
         }),
     }
@@ -85,6 +84,9 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
         ),
     ];
     super::blocks::block(wire::room_block::Kind::CategoryGrid(
-        wire::RoomCategoryGrid { tiles },
+        wire::RoomCategoryGrid {
+            tiles,
+            choices: false,
+        },
     ))
 }

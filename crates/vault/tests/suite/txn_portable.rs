@@ -178,9 +178,9 @@ fn a_header_then_one_row_per_transaction_with_plain_decimal_amounts() {
     w.line(&usd, "b", "2026-03-01", 250_000, "PAYROLL");
     w.line(&usd, "c", "2026-03-03", -5, "FEE");
     w.line(&yen, "d", "2026-03-04", -1200, "RAMEN");
-    let (out, text) = w.file(json!({}));
+    let (out, text) = w.file(json!({ "day": "2026-12-23" }));
     assert_eq!(out["media_type"], "text/csv");
-    assert_eq!(out["name"], "Transactions.csv");
+    assert_eq!(out["name"], "Money 2026-12-23.csv");
     assert_eq!(out["count"], 4);
     let rows = records(&text);
     assert_eq!(

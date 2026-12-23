@@ -48,6 +48,11 @@ class ChartCanvasAccessibilityTest {
     }
 
     @Test
+    fun aSmallAmountDrawsABarAndNothingDrawsNone() {
+        assertEquals(listOf(true, true, false), listOf(0.01, -0.01, 0.0).map(::drawsBar))
+    }
+
+    @Test
     fun chartActionsMoveBetweenPointsAndAnnounceMonthSeriesAndAmount() {
         val chart = RoomChart(
             selector_id = "cashflow-chart",
