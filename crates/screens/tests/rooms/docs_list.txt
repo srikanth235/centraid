@@ -54,7 +54,6 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002043/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002043/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002043/menu/about
-              item "Download original" sym="Download" #doc/01900000-0000-7000-8000-000000002043/menu/download
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002043/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002043/menu/select
             section
@@ -68,7 +67,6 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002042/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002042/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002042/menu/about
-              item "Download original" sym="Download" #doc/01900000-0000-7000-8000-000000002042/menu/download
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002042/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002042/menu/select
             section
@@ -82,7 +80,6 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002041/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002041/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002041/menu/about
-              item "Download original" sym="Download" #doc/01900000-0000-7000-8000-000000002041/menu/download
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002041/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002041/menu/select
             section
@@ -96,7 +93,6 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002040/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002040/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002040/menu/about
-              item "Download original" sym="Download" #doc/01900000-0000-7000-8000-000000002040/menu/download
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002040/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002040/menu/select
             section
@@ -111,7 +107,6 @@ room app_place key="docs"
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002030/menu/move
               item "Edit" sym="Pencil" #doc/01900000-0000-7000-8000-000000002030/menu/edit
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002030/menu/about
-              item "Download original" sym="Download" #doc/01900000-0000-7000-8000-000000002030/menu/download
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002030/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002030/menu/select
             section

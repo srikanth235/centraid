@@ -882,9 +882,26 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
         .unwrap_or_else(|| panic!("{page}"));
     assert!(prose.len() < 700, "{} {prose}", prose.len());
     assert!(
-        prose.contains('…') && prose.contains("#body/open"),
+        prose.contains("word…") && prose.contains("#body/open"),
         "{prose}"
     );
+    assert!(page.contains("row #doc/open \"Open\""), "{page}");
+    assert!(!page.contains("Download original"), "{page}");
+
+    let listed = "01900000-0000-7000-8000-000000000405";
+    let items = format!("- {}\n- Milk and eggs\n- Bread", "word ".repeat(95).trim());
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": listed, "title": "Shopping", "body_text": items, "media_type": "text/plain" }),
+        "doc-listed",
+    );
+    let page = rendered(&open(&handle, &format!("docs/doc/{listed}")));
+    let words = page
+        .lines()
+        .find(|line| line.trim_start().starts_with("prose "))
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(words.contains("word\\n…"), "{words}");
 
     let short = "01900000-0000-7000-8000-000000000404";
     command(

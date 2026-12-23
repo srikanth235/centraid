@@ -385,11 +385,18 @@ fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
     let id = &doc.id;
     let edit = is_text(&doc.media_type).then(|| Handler::Open(format!("docs/doc/{id}/edit")));
-    doc_menu(sel, &format!("{prefix}/{id}/menu"), id, doc.starred, edit)
-        .share()
-        .select(id)
-        .trash(item_menu::to_trash(id, false))
-        .build()
+    doc_menu(
+        sel,
+        &format!("{prefix}/{id}/menu"),
+        id,
+        doc.starred,
+        false,
+        edit,
+    )
+    .share()
+    .select(id)
+    .trash(item_menu::to_trash(id, false))
+    .build()
 }
 
 fn name_of(title: &str) -> &str {
@@ -529,13 +536,26 @@ fn text_card(whole: &str) -> Option<String> {
     for line in whole.lines().take(TEXT_CARD_LINES) {
         let width = line.chars().count();
         if width >= room {
-            shown.push(line.chars().take(room).collect::<String>());
+            let cut: String = line.chars().take(room).collect();
+            let words = cut
+                .rsplit_once(char::is_whitespace)
+                .map_or("", |(kept, _)| kept);
+            let kept = if shown.is_empty() && words.is_empty() {
+                cut.as_str()
+            } else {
+                words
+            };
+            if kept.chars().any(char::is_alphanumeric) {
+                shown.push(format!("{}…", kept.trim_end()));
+                return Some(shown.join("\n"));
+            }
             break;
         }
         room -= width;
         shown.push(line.to_owned());
     }
-    Some(format!("{}\n…", shown.join("\n")))
+    shown.push("…".to_owned());
+    Some(shown.join("\n"))
 }
 
 pub(super) const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
@@ -2131,34 +2151,47 @@ impl DocDetail {
     }
 }
 
+fn open_row(sel: &mut Sel, kind: super::doc_kind::Kind) -> wire::RoomBlock {
+    blocks::row(
+        sel,
+        "doc/open",
+        &shared::kit_open(EN),
+        Handler::Tag("preview".to_owned()),
+    )
+    .mark(blocks::glyph_mark(kind_icon(kind), DOCS))
+    .into_block()
+}
+
 fn doc_menu<'a>(
     sel: &'a mut Sel,
     at: &str,
     id: &str,
     starred: bool,
+    missing: bool,
     edit: Option<Handler>,
 ) -> ItemMenu<'a> {
     let mut menu = ItemMenu::new(sel, at, id).star(starred).tag().link();
     if let Some(edit) = edit {
         menu = menu.own("edit", &words::menu_edit(EN), "Pencil", edit);
     }
-    menu.moves()
-        .own(
-            "about",
-            &shared::people_about_menu(EN),
-            "User",
-            Handler::Open(super::person_links::picker_route(
-                super::person_links::Tie::About,
-                id,
-            )),
-        )
-        .own(
+    menu = menu.moves().own(
+        "about",
+        &shared::people_about_menu(EN),
+        "User",
+        Handler::Open(super::person_links::picker_route(
+            super::person_links::Tie::About,
+            id,
+        )),
+    );
+    if missing {
+        menu = menu.own(
             "download",
             &words::menu_download(EN),
             "Download",
             item_menu::download(id),
-        )
-        .history(&format!("docs/doc/{id}"))
+        );
+    }
+    menu.history(&format!("docs/doc/{id}"))
 }
 
 impl RoomScreen for DocDetail {
@@ -2198,10 +2231,17 @@ impl RoomScreen for DocDetail {
             self.start_editing(b.door, None);
         }
         if self.editing.is_some() {
-            let menu = doc_menu(&mut b.sel, "header/menu", &self.id, doc.starred, None)
-                .share()
-                .trash(Handler::Tag("trash".to_owned()))
-                .build();
+            let menu = doc_menu(
+                &mut b.sel,
+                "header/menu",
+                &self.id,
+                doc.starred,
+                false,
+                None,
+            )
+            .share()
+            .trash(Handler::Tag("trash".to_owned()))
+            .build();
             if let Some(editing) = self.editing_room(b, name_of(&doc.title), menu) {
                 return editing;
             }
@@ -2225,16 +2265,7 @@ impl RoomScreen for DocDetail {
             let preview = whole_page(&mut b.sel, thumb, kind);
             content.push(blocks::media_block(preview));
         } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
-            content.push(
-                blocks::row(
-                    &mut b.sel,
-                    "doc/open",
-                    &shared::kit_open(EN),
-                    Handler::Tag("preview".to_owned()),
-                )
-                .mark(blocks::glyph_mark(kind_icon(kind), DOCS))
-                .into_block(),
-            );
+            content.push(open_row(&mut b.sel, kind));
         }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
@@ -2272,6 +2303,9 @@ impl RoomScreen for DocDetail {
                 words.edit_selector_id = blocks::canvas(&mut b.sel, "body/open", "edit");
             }
             content.push(prose);
+            if !capped.is_empty() {
+                content.push(open_row(&mut b.sel, kind));
+            }
         }
 
         let day = super::said::day_in_line(EN, b.door, &doc.updated_at);
@@ -2370,7 +2404,14 @@ impl RoomScreen for DocDetail {
         }
 
         let edit = (!missing && text_doc).then(|| Handler::Tag("edit".to_owned()));
-        let mut menu = doc_menu(&mut b.sel, "header/menu", &self.id, doc.starred, edit);
+        let mut menu = doc_menu(
+            &mut b.sel,
+            "header/menu",
+            &self.id,
+            doc.starred,
+            missing,
+            edit,
+        );
         if !missing {
             menu = menu.share();
         }
