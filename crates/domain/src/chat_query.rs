@@ -163,7 +163,7 @@ struct Source {
     readings: bool,
 }
 
-const READING_METRICS: &[&str] = &["weight_kg"];
+pub const READING_METRICS: &[&str] = &["weight_kg"];
 
 impl Source {
     fn of(kind: &ChatKind) -> Self {
@@ -1176,11 +1176,15 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
             || named("date_before")
             || named("date_after")
             || named("upcoming"));
+    let by_photo = kind.id == "photo";
     if by_due {
         source.stamp = "t.due";
         source.tie = "t.id";
     } else if by_start {
         source.stamp = "t.starts";
+        source.tie = "t.id";
+    } else if by_photo {
+        source.stamp = "t.effective_at";
         source.tie = "t.id";
     }
     let by_parent = kind.id == "task" && named("parent");
@@ -1196,6 +1200,8 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         "task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if by_start {
         "event t INDEXED BY event_by_start CROSS JOIN entity e ON e.id=t.id".to_owned()
+    } else if by_photo {
+        "photo t INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if source.entity {
         source.from.replacen(
             "entity e JOIN",

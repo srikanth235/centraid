@@ -2092,6 +2092,27 @@ fn resolve_slots(
                 out.insert("posted_on".to_owned(), Value::String(today));
             }
         }
+        if matches!(command, "measurement.log" | "measurement.clear") {
+            if let Some(day) = out
+                .get("day")
+                .and_then(Value::as_str)
+                .and_then(|s| s.get(..10))
+                .map(str::to_owned)
+            {
+                out.insert("day".to_owned(), Value::String(day));
+            } else if !out.contains_key("id") {
+                let zone = centraid_vault::time::zone::FireZone::named(if tz.is_empty() {
+                    "UTC"
+                } else {
+                    tz
+                })
+                .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+                .map_err(|e| CheckError::Other(e.to_string()))?;
+                let iso = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
+                let today = iso.get(..10).unwrap_or(&iso).to_owned();
+                out.insert("day".to_owned(), Value::String(today));
+            }
+        }
         for field in action.input {
             let Some(text) = out.get(field.name).and_then(Value::as_str) else {
                 continue;

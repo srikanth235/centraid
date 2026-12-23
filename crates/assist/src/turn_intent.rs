@@ -657,6 +657,19 @@ pub(crate) fn asks_for_a_change(steps: &[DoStep], user_text: &str) -> bool {
             && said_direction(&spaced).is_some())
         || (every(&["event.propose"]) && states_a_plan(user_text, &spaced))
         || (every(&["workout.log"]) && says_it_was_done(user_text))
+        || (every(&["transaction.add"])
+            && !user_text.contains('?')
+            && user_text.chars().any(|c| c.is_ascii_digit())
+            && [
+                " went on ",
+                " went to ",
+                " went towards ",
+                " cost me ",
+                " spent ",
+                " paid ",
+            ]
+            .iter()
+            .any(|cue| spaced.contains(cue)))
         || spaced.starts_with(" ping me ")
 }
 
@@ -1926,6 +1939,14 @@ pub(crate) fn asks_what_is_held(user_text: &str) -> bool {
     let Some((_, asked)) = spaced.split_once(" how much ") else {
         return false;
     };
+    if (asked.contains(" altogether ") || asked.contains(" across "))
+        && (asked.contains(" money ")
+            || asked.contains(" account ")
+            || asked.contains(" accounts "))
+        && !asked.split_whitespace().any(|w| MOVES_MONEY.contains(&w))
+    {
+        return true;
+    }
     let Some((held, _)) = asked.split_once(" in ") else {
         return false;
     };
@@ -2054,9 +2075,16 @@ const MOVES_MONEY: [&str; 18] = [
 
 pub(crate) fn balance_of_everything(user_text: &str) -> bool {
     let words = normalized_words(user_text);
-    words
+    let has_balance_term = words
         .iter()
-        .any(|w| matches!(w.as_str(), "balance" | "balances"))
+        .any(|w| matches!(w.as_str(), "balance" | "balances"));
+    let has_money_across = words
+        .iter()
+        .any(|w| matches!(w.as_str(), "money" | "account" | "accounts"))
+        && words
+            .iter()
+            .any(|w| matches!(w.as_str(), "altogether" | "across" | "total"));
+    (has_balance_term || has_money_across)
         && words.iter().all(|w| {
             matches!(
                 w.as_str(),
@@ -2068,6 +2096,8 @@ pub(crate) fn balance_of_everything(user_text: &str) -> bool {
                     | "money"
                     | "cash"
                     | "total"
+                    | "altogether"
+                    | "across"
                     | "current"
                     | "overall"
                     | "available"
@@ -2080,6 +2110,10 @@ pub(crate) fn balance_of_everything(user_text: &str) -> bool {
                     | "s"
                     | "is"
                     | "are"
+                    | "do"
+                    | "i"
+                    | "have"
+                    | "got"
                     | "how"
                     | "much"
                     | "show"

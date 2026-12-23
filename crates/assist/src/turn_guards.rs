@@ -277,7 +277,7 @@ pub(crate) fn classify_locker_secret_request(user_text: &str) -> Option<&'static
     })
 }
 
-const SECRET_PHRASES: [&str; 41] = [
+const SECRET_PHRASES: [&str; 48] = [
     "locker",
     "password",
     "passwords",
@@ -319,6 +319,13 @@ const SECRET_PHRASES: [&str; 41] = [
     "social security number",
     "master key",
     "pin code",
+    "wifi password",
+    "wi fi password",
+    "wifi passcode",
+    "wifi code",
+    "wi fi code",
+    "wifi key",
+    "wifi pin",
 ];
 
 fn names_a_postcode(words: &str) -> bool {
@@ -338,11 +345,31 @@ fn names_a_postcode(words: &str) -> bool {
 }
 
 fn secret_position(words: &str) -> Option<usize> {
-    SECRET_PHRASES
+    let phrase_hit = SECRET_PHRASES
         .iter()
         .filter(|phrase| **phrase != "pin code" || !names_a_postcode(words))
         .filter_map(|phrase| words.find(&format!(" {phrase} ")))
-        .min()
+        .min();
+    if phrase_hit.is_some() {
+        return phrase_hit;
+    }
+    let wifi_pos = words.find(" wifi ").or_else(|| words.find(" wi fi "))?;
+    let asks_wifi_secret = [
+        " code ",
+        " key ",
+        " passcode ",
+        " password ",
+        " pin ",
+        " login ",
+        " connect ",
+        " get on ",
+    ]
+    .iter()
+    .any(|cue| words.contains(cue));
+    let non_secret_wifi = [" bill ", " plan ", " router ", " speed "]
+        .iter()
+        .any(|cue| words.contains(cue));
+    (asks_wifi_secret && !non_secret_wifi).then_some(wifi_pos)
 }
 
 fn states_a_value(user_text: &str) -> bool {
@@ -553,7 +580,28 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
     }
     if matches!(
         words.first().map(String::as_str),
-        Some("log" | "record" | "note" | "logged" | "recorded")
+        Some(
+            "log"
+                | "record"
+                | "note"
+                | "logged"
+                | "recorded"
+                | "mark"
+                | "complete"
+                | "finish"
+                | "tick"
+                | "check"
+                | "delete"
+                | "remove"
+                | "rename"
+                | "cancel"
+                | "snooze"
+                | "postpone"
+                | "reschedule"
+        )
+    ) || matches!(
+        words.last().map(String::as_str),
+        Some("done" | "finished" | "completed" | "sorted")
     ) || words.iter().any(|w| {
         matches!(
             w.as_str(),
@@ -1004,9 +1052,64 @@ fn collect_temporals(stmt: &Statement, out: &mut Vec<String>) {
     }
 }
 
+fn fuzzy_word_eq(word: &str, target: &str) -> bool {
+    if word == target {
+        return true;
+    }
+    if target.len() < 5 || word.len() < 4 || !word.is_ascii() || !target.is_ascii() {
+        return false;
+    }
+    let a = word.as_bytes();
+    let b = target.as_bytes();
+    if a[0] != b[0] || a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() && j < b.len() && a[i] == b[j] {
+        i += 1;
+        j += 1;
+    }
+    if i == a.len() || j == b.len() {
+        return true;
+    }
+    if a.len() == b.len() {
+        if a[i + 1..] == b[j + 1..] {
+            return true;
+        }
+        return i + 1 < a.len() && a[i] == b[j + 1] && a[i + 1] == b[j] && a[i + 2..] == b[j + 2..];
+    }
+    if a.len() > b.len() {
+        a[i + 1..] == b[j..]
+    } else {
+        a[i..] == b[j + 1..]
+    }
+}
+
+fn fuzzy_month_num(word: &str) -> Option<i8> {
+    if let Some(m) = parse_month_name(word) {
+        return Some(m);
+    }
+    const MONTHS: [(&str, i8); 9] = [
+        ("january", 1),
+        ("february", 2),
+        ("march", 3),
+        ("april", 4),
+        ("august", 8),
+        ("september", 9),
+        ("october", 10),
+        ("november", 11),
+        ("december", 12),
+    ];
+    MONTHS
+        .iter()
+        .find(|(name, _)| fuzzy_word_eq(word, name))
+        .map(|(_, m)| *m)
+}
+
 fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, today: Date) -> bool {
     let has = |needle: &str| spaced.contains(needle);
-    let has_word = |w: &str| words.iter().any(|x| x == w);
+    let has_word = |w: &str| words.iter().any(|x| fuzzy_word_eq(x, w));
     match spec {
         TemporalSpec::Now
         | TemporalSpec::Today
@@ -1039,7 +1142,7 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                         || has_word("previous")
                         || has_word("last")
                 }
-                RelShift::Next => has_future_cue(spaced) || has_word("upcoming"),
+                RelShift::Next => !has_past_cue(spaced),
             }
         }
         TemporalSpec::Period {
@@ -1190,7 +1293,9 @@ fn weekday_in_words(day: Weekday, words: &[String]) -> bool {
         Weekday::Saturday => &["saturday", "saturdays", "sat"],
         Weekday::Sunday => &["sunday", "sundays", "sun"],
     };
-    words.iter().any(|w| alts.contains(&w.as_str()))
+    words
+        .iter()
+        .any(|w| alts.iter().any(|alt| fuzzy_word_eq(w, alt)))
 }
 
 fn day_suffix_grounded(suffix: DaySuffix, words: &[String], spaced: &str) -> bool {
@@ -1201,29 +1306,24 @@ fn day_suffix_grounded(suffix: DaySuffix, words: &[String], spaced: &str) -> boo
 }
 
 fn part_of_day_grounded(part: PartOfDay, words: &[String], spaced: &str) -> bool {
+    let matches_any = |alts: &[&str]| {
+        words
+            .iter()
+            .any(|w| alts.iter().any(|alt| fuzzy_word_eq(w, alt)))
+    };
     match part {
-        PartOfDay::Morning => words
-            .iter()
-            .any(|w| matches!(w.as_str(), "morning" | "mornings" | "am" | "breakfast")),
-        PartOfDay::Afternoon => words
-            .iter()
-            .any(|w| matches!(w.as_str(), "afternoon" | "afternoons" | "lunch" | "pm")),
-        PartOfDay::Evening => words
-            .iter()
-            .any(|w| matches!(w.as_str(), "evening" | "evenings" | "dinner" | "pm")),
+        PartOfDay::Morning => matches_any(&["morning", "mornings", "am", "breakfast"]),
+        PartOfDay::Afternoon => matches_any(&["afternoon", "afternoons", "lunch", "pm"]),
+        PartOfDay::Evening => matches_any(&["evening", "evenings", "dinner", "pm"]),
         PartOfDay::Night => {
-            words.iter().any(|w| {
-                matches!(
-                    w.as_str(),
-                    "night" | "nights" | "tonight" | "sleep" | "slept" | "bed"
-                )
-            }) || spaced.contains(" last night ")
+            matches_any(&["night", "nights", "tonight", "sleep", "slept", "bed"])
+                || spaced.contains(" last night ")
         }
     }
 }
 
 fn has_month_num(words: &[String], month: i8) -> bool {
-    words.iter().any(|w| parse_month_name(w) == Some(month))
+    words.iter().any(|w| fuzzy_month_num(w) == Some(month))
 }
 
 fn has_relative_month_matching(spaced: &str, current_month: i8, target_month: i8) -> bool {
@@ -1564,7 +1664,11 @@ pub(crate) fn ungrounded_health_metric(
         return false;
     }
     let words = normalized_words(user_text);
-    let has_any = |cues: &[&str]| words.iter().any(|w| cues.contains(&w.as_str()));
+    let has_any = |cues: &[&str]| {
+        words
+            .iter()
+            .any(|w| cues.iter().any(|cue| fuzzy_word_eq(w, cue)))
+    };
     let has_general = has_any(&[
         "health", "fitness", "figure", "figures", "metric", "metrics", "vitals",
     ]);
@@ -1865,7 +1969,10 @@ pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
         "swap",
         "flip",
     ];
-    if words.iter().any(|w| SINGLE_CUES.contains(&w.as_str())) {
+    if words
+        .iter()
+        .any(|w| SINGLE_CUES.iter().any(|cue| fuzzy_word_eq(w, cue)))
+    {
         return true;
     }
     let spaced = normalize_spaced_words(user_text);

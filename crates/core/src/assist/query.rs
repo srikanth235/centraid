@@ -4355,4 +4355,110 @@ mod tests {
         assert_eq!(shown.cards.len(), 2);
         assert!(shown.cards[0].meta.contains("72.4 kg"), "{:?}", shown.cards);
     }
+
+    #[test]
+    fn oldest_photo_uses_effective_at_and_health_writes_apply() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+        let h_new = "1".repeat(64);
+        let h_old = "2".repeat(64);
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({"hash": h_new, "size": 4}),
+                "b1",
+            )
+            .unwrap();
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({"hash": h_old, "size": 4}),
+                "b2",
+            )
+            .unwrap();
+        handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Newer capture inserted first",
+                    "blob": h_new,
+                    "media_type": "image/jpeg",
+                    "taken_at": "2026-07-10T10:00:00Z"
+                }),
+                "p1",
+            )
+            .unwrap();
+        handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Oldest capture inserted second",
+                    "blob": h_old,
+                    "media_type": "image/jpeg",
+                    "taken_at": "2025-01-05T10:00:00Z"
+                }),
+                "p2",
+            )
+            .unwrap();
+        let oldest = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "photo".to_owned(),
+                    sort: Some("oldest".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+                &state,
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(oldest.cards.len(), 1);
+        assert_eq!(oldest.cards[0].title, "Oldest capture inserted second");
+
+        let wt_preview = door
+            .dry_run_savepoint(
+                &[ActCall {
+                    op: "reading.add".to_owned(),
+                    slots: BTreeMap::from([
+                        ("metric".to_owned(), SlotValue::Text("weight_kg".to_owned())),
+                        ("value".to_owned(), SlotValue::Text("71.8".to_owned())),
+                        (
+                            "at".to_owned(),
+                            SlotValue::Text("2026-12-23T06:00:00Z".to_owned()),
+                        ),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(wt_preview.proposal.ready, "{:?}", wt_preview.proposal);
+        let wt_commit = door.commit_pending(&wt_preview.proposal, "UTC").unwrap();
+        assert!(matches!(wt_commit, CommitOutcome::Applied { .. }));
+
+        let steps_preview = door
+            .dry_run_savepoint(
+                &[ActCall {
+                    op: "measurement.log".to_owned(),
+                    slots: BTreeMap::from([
+                        ("metric".to_owned(), SlotValue::Text("steps".to_owned())),
+                        ("value".to_owned(), SlotValue::Text("8100".to_owned())),
+                        (
+                            "day".to_owned(),
+                            SlotValue::Text("2026-12-23T06:00".to_owned()),
+                        ),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(steps_preview.proposal.ready, "{:?}", steps_preview.proposal);
+        let steps_commit = door.commit_pending(&steps_preview.proposal, "UTC").unwrap();
+        assert!(matches!(steps_commit, CommitOutcome::Applied { .. }));
+    }
 }

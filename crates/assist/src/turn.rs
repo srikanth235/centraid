@@ -69,7 +69,7 @@ const NAMED_KIND_PROB: f32 = 0.6;
 const NO_OPEN_TASK: &str = "I couldn't find an open reminder for that, so nothing changed.";
 const UNASKED_RESTORE: &str =
     "I only take something out of Trash when you ask me to restore it, so nothing changed.";
-const LOW_MARGIN_WRITE_PROB: f32 = 0.80;
+const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
 const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_PROB: f32 = 0.80;
 const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
@@ -83,6 +83,68 @@ const WHICH_RECORD: &str = "Which record do you mean? Tell me its name and I'll 
 const VAULT_FILTERS_UNSUPPORTED: &str = "I can't combine those conditions in a search across everything. Could you name one kind of record, like notes or events?";
 const BULK_ALTERNATIVES: &str =
     "I can't change alternatives in one go. Could you ask for one part at a time?";
+
+enum EitherChat {
+    Read(Box<TableSelect>),
+    Do(Vec<DoStep>),
+}
+
+fn clarify_is_truly_vague(words: &str) -> bool {
+    words.split_whitespace().all(|w| {
+        matches!(
+            w,
+            "something"
+                | "anything"
+                | "stuff"
+                | "thing"
+                | "things"
+                | "it"
+                | "that"
+                | "this"
+                | "one"
+                | "tomorrow"
+                | "today"
+                | "yesterday"
+                | "bit"
+                | "back"
+                | "later"
+                | "earlier"
+                | "soon"
+                | "move"
+                | "push"
+                | "change"
+                | "add"
+                | "delete"
+                | "remove"
+                | "update"
+                | "edit"
+                | "check"
+        )
+    })
+}
+
+fn has_past_tense_event_cue(user_text: &str) -> bool {
+    let lower = format!(" {} ", user_text.to_ascii_lowercase());
+    !lower.contains(" next ")
+        && [
+            " did i ",
+            " what did ",
+            " had on ",
+            " was on ",
+            " were on ",
+            " last ",
+            " ago ",
+        ]
+        .iter()
+        .any(|cue| lower.contains(cue))
+}
+
+fn has_past_tense_weekday_cue(user_text: &str) -> bool {
+    let lower = format!(" {} ", user_text.to_ascii_lowercase());
+    [" was ", " were ", " last ", " ago ", " earlier "]
+        .iter()
+        .any(|cue| lower.contains(cue))
+}
 const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
 
 pub use crate::state::TurnTrace as AssistTurnTrace;
@@ -890,52 +952,81 @@ impl TurnEngine {
                 }
             }
             Statement::Chat => {
-                let read = if prob.is_some_and(|p| p < LOW_MARGIN_WRITE_PROB)
+                let promoted = if prob.is_some_and(|p| p < LOW_MARGIN_WRITE_PROB)
                     && let Some(other) = alternate()?
                     && validate_statement(&other, &self.schema).is_ok()
-                    && let Statement::Select(SelectStmt::Table(sel)) = other
                 {
-                    Some(sel)
+                    match other {
+                        Statement::Select(SelectStmt::Table(sel)) => Some(EitherChat::Read(sel)),
+                        Statement::Do(steps)
+                            if asks_for_a_change(&steps, user_text)
+                                && !steps.iter().any(|s| is_destructive_op(&s.op)) =>
+                        {
+                            Some(EitherChat::Do(steps))
+                        }
+                        _ => None,
+                    }
                 } else {
                     None
                 };
-                if let Some(sel) = read {
-                    guard_status = Some("low_margin_chat_to_read".to_owned());
-                    self.run_table_select(
-                        &sel,
-                        user_text,
-                        ocr_lines,
-                        prev_stmt_before.as_deref(),
-                        &now,
-                        door,
-                        state,
-                        tz,
-                        &mut guard_status,
-                        &mut executed_query,
-                        on_event,
-                    )?
-                } else if vision.is_none()
-                    && !is_compose_request(user_text)
-                    && asks_for_own_item(user_text)
-                    && !content_words(user_text).is_empty()
-                {
-                    guard_status = Some("chat_to_search".to_owned());
-                    let search = about_select("vault", content_words(user_text));
-                    self.run_vault_select(
-                        &search,
-                        user_text,
-                        ocr_lines,
-                        prev_stmt_before.as_deref(),
-                        &now,
-                        door,
-                        state,
-                        tz,
-                        &mut guard_status,
-                        &mut executed_query,
-                        on_event,
-                    )
-                } else {
-                    self.run_chat(
+                match promoted {
+                    Some(EitherChat::Read(sel)) => {
+                        guard_status = Some("low_margin_chat_to_read".to_owned());
+                        self.run_table_select(
+                            &sel,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            &now,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            &mut executed_query,
+                            on_event,
+                        )?
+                    }
+                    Some(EitherChat::Do(steps)) => {
+                        guard_status = Some("low_margin_chat_to_do".to_owned());
+                        self.run_do(
+                            steps,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            has_vision,
+                            &lexed,
+                            &now,
+                            prob,
+                            &mut alternate,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            on_event,
+                        )?
+                    }
+                    None if vision.is_none()
+                        && !is_compose_request(user_text)
+                        && asks_for_own_item(user_text)
+                        && !content_words(user_text).is_empty() =>
+                    {
+                        guard_status = Some("chat_to_search".to_owned());
+                        let search = about_select("vault", content_words(user_text));
+                        self.run_vault_select(
+                            &search,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            &now,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            &mut executed_query,
+                            on_event,
+                        )
+                    }
+                    None => self.run_chat(
                         model,
                         door,
                         state,
@@ -945,17 +1036,27 @@ impl TurnEngine {
                         cancel,
                         &mut guard_status,
                         on_event,
-                    )?
+                    )?,
                 }
             }
             Statement::Clarify => {
-                guard_status = Some("model_clarify".to_owned());
-                TurnOutcome::Answered {
-                    text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
+                let words = content_words(user_text);
+                if !clarify_is_truly_vague(&words)
+                    && is_done_report(user_text)
+                    && let Some(outcome) =
+                        self.run_done_report(user_text, 2, door, state, tz, on_event)
+                {
+                    guard_status = Some("clarify_to_done_report".to_owned());
+                    outcome
+                } else {
+                    guard_status = Some("model_clarify".to_owned());
+                    TurnOutcome::Answered {
+                        text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
                 }
             }
             Statement::Select(SelectStmt::FreeAt(t)) => Self::run_free_at(
@@ -1800,7 +1901,9 @@ impl TurnEngine {
             }
         }
 
-        match eval_eval_expr(&prog.expr, &regs, now, false) {
+        let roll_future =
+            matches!(prog.expr, EvalExpr::Weekday(_)) && !has_past_tense_weekday_cue(user_text);
+        match eval_eval_expr(&prog.expr, &regs, now, roll_future) {
             Ok(mut result) => {
                 if is_between_date_question(user_text)
                     && let Quantity::Physical {
@@ -1949,16 +2052,21 @@ impl TurnEngine {
                         ref cards,
                         ..
                     } = outcome
-                    && cards.len() == 1
-                    && cards[0].entity == "person"
-                    && let Some(detail) =
-                        requested_person_details(&cards[0], user_text, &sel.columns)
+                    && (1..=3).contains(&cards.len())
+                    && cards.iter().all(|c| c.entity == "person")
                 {
-                    *text = if detail.starts_with(&header) {
-                        detail
-                    } else {
-                        with_header(&header, &detail)
-                    };
+                    let details: Vec<String> = cards
+                        .iter()
+                        .filter_map(|c| requested_person_details(c, user_text, &sel.columns))
+                        .collect();
+                    if !details.is_empty() {
+                        let joined = details.join("\n");
+                        *text = if details.len() == 1 && joined.starts_with(&header) {
+                            joined
+                        } else {
+                            with_header(&header, &joined)
+                        };
+                    }
                 }
                 outcome
             }
@@ -3460,6 +3568,28 @@ impl FilterContext<'_> {
                 return format!("{} {}", month_name_for_num(month), now.date().year() - 1);
             }
         }
+        if matches!(table.kind_id.as_str(), "event" | "task")
+            && !has_past_tense_event_cue(self.user_text)
+            && matches!(
+                TemporalSpec::parse(raw),
+                Ok(TemporalSpec::Holiday { year: None, .. }
+                    | TemporalSpec::MonthDay { year: None, .. })
+            )
+            && let Ok(EvaluatedTemporal::Date(iso)) = eval_temporal_zoned(raw, now)
+            && let Ok(parsed) = iso.parse::<jiff::civil::Date>()
+            && parsed < now.date()
+        {
+            return format!("{raw} {}", now.date().year() + 1);
+        }
+        if table.kind_id == "event"
+            && has_past_tense_event_cue(self.user_text)
+            && matches!(
+                TemporalSpec::parse(raw),
+                Ok(TemporalSpec::Weekday { shift: None, .. })
+            )
+        {
+            return format!("last {}", raw.trim().to_ascii_lowercase());
+        }
         if matches!(
             table.kind_id.as_str(),
             "photo" | "transaction" | "daily_figure" | "workout"
@@ -4353,7 +4483,25 @@ fn lower_do_step(
                 }
             }
             DoValue::At(t) => {
-                let eval = eval_temporal_zoned(t, now)?;
+                let mut eval = eval_temporal_zoned(t, now)?;
+                let is_forward_field = (step.op.starts_with("task.")
+                    || step.op.starts_with("event."))
+                    && matches!(k.as_str(), "due" | "starts" | "ends");
+                if is_forward_field
+                    && matches!(
+                        TemporalSpec::parse(t),
+                        Ok(TemporalSpec::Holiday { year: None, .. }
+                            | TemporalSpec::MonthDay { year: None, .. })
+                    )
+                    && let Some(parsed) = temporal_start_str(&eval)
+                        .get(..10)
+                        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+                    && parsed < now.date()
+                    && let Ok(rolled) =
+                        eval_temporal_zoned(&format!("{t} {}", now.date().year() + 1), now)
+                {
+                    eval = rolled;
+                }
                 let lower_t = t.trim().to_ascii_lowercase();
                 if matches!(step.op.as_str(), "event.edit" | "task.edit")
                     && (k == "starts" || k == "due")
@@ -4468,10 +4616,45 @@ fn lower_do_step(
         }
     }
 
-    Ok(vec![ActCall {
-        op: step.op.clone(),
-        slots,
-    }])
+    let mut op = step.op.clone();
+    if op == "measurement.log" {
+        let is_reading = matches!(
+            slots.get("metric"),
+            Some(SlotValue::Text(m)) if centraid_domain::chat_query::READING_METRICS.contains(&m.as_str())
+        );
+        if is_reading {
+            op = "reading.add".to_owned();
+            let raw_day = match slots.remove("day") {
+                Some(SlotValue::Text(d)) => Some(d),
+                _ => None,
+            };
+            let instant = match raw_day {
+                Some(ref raw) => {
+                    if let Ok(dt) = raw.parse::<jiff::civil::DateTime>()
+                        && let Ok(z) = dt.to_zoned(now.time_zone().clone())
+                    {
+                        z.timestamp().to_string()
+                    } else if let Some(d) = raw
+                        .get(..10)
+                        .and_then(|s| s.parse::<jiff::civil::Date>().ok())
+                        && let Ok(z) = d.at(12, 0, 0, 0).to_zoned(now.time_zone().clone())
+                    {
+                        z.timestamp().to_string()
+                    } else {
+                        raw.clone()
+                    }
+                }
+                None => now.timestamp().to_string(),
+            };
+            slots.insert("at".to_owned(), SlotValue::Text(instant));
+        } else if let Some(SlotValue::Text(raw_day)) = slots.get_mut("day")
+            && let Some(short) = raw_day.get(..10)
+        {
+            *raw_day = short.to_owned();
+        }
+    }
+
+    Ok(vec![ActCall { op, slots }])
 }
 
 fn points_at_the_list(surface: &str, user_text: &str) -> bool {
