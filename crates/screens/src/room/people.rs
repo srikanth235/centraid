@@ -1563,14 +1563,14 @@ impl RoomScreen for PeopleList {
             let filtered = starred_only || overdue_only || sort_recent;
             let mut out = Vec::new();
             if !filtered {
-                if !selecting {
-                    out.extend(people_doubles::card(b, SORT_RECENT));
-                }
                 if let Some(me) = visible
                     .iter()
                     .find(|p| self_id.as_deref() == Some(p.person.id.as_str()))
                 {
                     out.push(roster_row(b, me, true, selecting));
+                }
+                if !selecting {
+                    out.extend(people_doubles::card(b, SORT_RECENT));
                 }
                 if let Some(line) = circle.reconnect_line(&mut b.sel) {
                     out.push(line);
