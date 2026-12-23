@@ -172,6 +172,7 @@ struct Page {
     timers: Vec<(String, bool)>,
     /// What the page said to other screens.
     posts: Vec<(String, wire::ScreenEvent)>,
+    others_redrawn: usize,
     /// What the phone said about alerts, shared by every turn as the runtime shares it.
     alerts: crate::kit::permission::AlertBoard,
 }
@@ -204,6 +205,7 @@ impl Page {
             background: true,
             timers: Vec::new(),
             posts: Vec::new(),
+            others_redrawn: 0,
             alerts: crate::kit::permission::AlertBoard::default(),
         }
     }
@@ -238,6 +240,7 @@ impl Page {
         }
         self.jobs.extend(done.jobs.into_iter().map(|(tag, _)| tag));
         self.posts.extend(done.posts);
+        self.others_redrawn += usize::from(done.redraw_all);
         self.effects.extend(effects);
     }
 
@@ -1554,6 +1557,7 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     // Off the keychain: the seed leaves the synchronised store and stays here.
     moved(&mut page, false);
     page.serve();
+    assert_eq!(page.others_redrawn, 1, "Backup says where the key is too");
     assert!(!page.shell.synced.contains_key(secrets::SEED_KEY));
     assert_eq!(
         page.shell

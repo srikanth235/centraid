@@ -340,7 +340,7 @@ impl Backup {
                 self.secrets.absorb(&ops, answers);
                 let second = write.second(answers);
                 if second.is_empty() {
-                    self.key_moved(on);
+                    self.key_moved(on, ctx);
                 } else {
                     let effect = secrets::effect(second.clone());
                     self.in_flight = Some((
@@ -360,7 +360,7 @@ impl Backup {
                 ..
             } => {
                 self.secrets.absorb(&ops, answers);
-                self.key_moved(on);
+                self.key_moved(on, ctx);
             }
         }
         self.next_job()
@@ -368,8 +368,9 @@ impl Backup {
 
     /// The key was asked to move: say so only when it did not end up where it was
     /// asked to.
-    fn key_moved(&mut self, on: bool) {
+    fn key_moved(&mut self, on: bool, ctx: &Ctx) {
         self.notice = if self.secrets.seed_synced() == on {
+            ctx.redraw_all();
             Notice::None
         } else {
             Notice::KeyNotMoved
