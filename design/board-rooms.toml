@@ -319,6 +319,12 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[CatchUp]
+room = "reminders/catch-up"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [List]
 room = "reminders/list/{task_list:Work}"
 world = "demo"
@@ -410,6 +416,12 @@ reach = "launch"
 
 [ListMenu]
 reach = "manual: needs an item id, typed text or a staged state"
+
+[ListSectionMenu]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[ListCompletedMenu]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
 [EventInvite]
 reach = "manual: needs an item id, typed text or a staged state"
@@ -1302,6 +1314,20 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 
 [RemindersInboxQuickAdd]
 reach = "manual: needs an item id, typed text or a staged state"
+
+[RemindersQuickDate]
+room = "reminders/inbox"
+events = ["#key/add", "#capture/key/date"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[RemindersQuickTime]
+room = "reminders/inbox"
+events = ["#key/add", "#capture/key/remind"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [BackupStorageRestore]
 reach = "manual: needs a phone whose secret store cannot be read, not a launch"
