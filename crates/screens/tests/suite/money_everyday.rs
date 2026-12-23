@@ -10,6 +10,7 @@ use serde_json::json;
 use super::room_support::{
     change_option, change_text, command, first, open, phone, reader, shown_at, status_of, tap, text,
 };
+use super::search_rows::searched_from;
 
 fn id(handle: &Handle, name: &str, input: serde_json::Value, key: &str) -> String {
     command(handle, name, input, key)["id"]
@@ -451,6 +452,36 @@ fn cash_flow_starts_with_the_first_month_that_has_money_in_it() {
         panic!("not ready");
     };
     assert_eq!(chart_ticks(&ready.blocks), Some(2));
+}
+
+#[test]
+fn a_search_says_that_it_leaves_the_filter_out_and_finds_what_the_filter_hides() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-search-filter");
+    let account = cash(&handle);
+    let groceries = category(&handle, "Market food", None);
+    command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-20", "amount_minor": -500, "title": "Market", "category_id": groceries }),
+        "market",
+    );
+    paid(&handle, &account, "Kiosk", "2026-11-21", -300);
+    let said = "Searching all transactions, without the filter";
+
+    let plain = open(&handle, "money", true);
+    let found = searched_from(&handle, &plain, "market");
+    assert!(found.contains("Market") && !found.contains(said), "{found}");
+
+    let page = open(&handle, "money", true);
+    let filtered = first(tap(&handle, page.instance, "filter/uncategorized"));
+    let list = text(&filtered);
+    assert!(
+        list.contains("Kiosk") && !list.contains("\"Market\""),
+        "{list}"
+    );
+    let found = searched_from(&handle, &filtered, "market");
+    assert!(found.contains(said) && found.contains("Market"), "{found}");
 }
 
 fn chart_ticks(blocks: &[wire::RoomBlock]) -> Option<usize> {

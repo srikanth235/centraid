@@ -43,7 +43,10 @@ fn made(handle: &Handle, name: &str, input: serde_json::Value) -> String {
 }
 
 pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
-    let root = open(handle, key);
+    searched_from(handle, &open(handle, key), term)
+}
+
+pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> String {
     let field = |shown: &wire::RoomShown| {
         shown
             .room
@@ -53,7 +56,7 @@ pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
             .selector_id
             .clone()
     };
-    let opened = last(send(handle, &root, tap(&field(&root))));
+    let opened = last(send(handle, root, tap(&field(root))));
     let input = field(&opened);
     let mut shown = last(send(handle, &opened, text_change(&input, 1, term)));
     for _ in 0..200 {
