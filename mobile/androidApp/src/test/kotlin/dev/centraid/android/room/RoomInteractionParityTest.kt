@@ -3,8 +3,10 @@ package dev.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
@@ -47,7 +50,6 @@ import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
-import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomStatusLine
 import dev.centraid.android.R
 import dev.centraid.android.kit.KitWords
@@ -261,6 +263,22 @@ class RoomInteractionParityTest {
         val image = rule.onNodeWithTag("image").fetchSemanticsNode().boundsInRoot
         assertEquals(0.843f, paper.width / paper.height, 0.01f)
         assertEquals(16f / 9f, image.width / image.height, 0.01f)
+    }
+
+    @Test
+    fun aMarkGrowsWithTheTextUpToTwiceItsSize() {
+        val scale = mutableStateOf(1f)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                    RoomMarkView(RoomMark(dot = RoomDot(hue_key = "blue")), {}, size = 32.dp)
+                }
+            }
+        }
+        for ((text, side) in listOf(1f to 32, 1.5f to 48, 3f to 64)) {
+            rule.runOnIdle { scale.value = text }
+            assertEquals(side, rule.onNodeWithTag("room-dot").fetchSemanticsNode().size.width)
+        }
     }
 
     @Test
