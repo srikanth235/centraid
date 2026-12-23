@@ -752,15 +752,28 @@ internal fun RoomSectionBlock(
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompositionLocalProvider(LocalBlockInSection provides true) {
-                    section.blocks.forEach { child ->
-                        RoomBlockView(
-                            child,
-                            onTap = onTap,
-                            onChange = onChange,
-                            onCanvas = onCanvas,
-                            bringIntoViewBottomInset = bringIntoViewBottomInset,
-                        )
+                sectionCards(section).forEach { blocks ->
+                    if (blocks.first().standsInCard()) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
+                            blocks.forEachIndexed { index, child ->
+                                GroupedRow(first = index == 0, last = index == blocks.lastIndex) {
+                                    CompositionLocalProvider(LocalBlockInCard provides true) {
+                                        child.row?.let { RoomRowBlock(it, onTap, hairline = false) }
+                                        child.figure?.let { RoomFigureBlock(it, onTap) }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        CompositionLocalProvider(LocalBlockInSection provides true) {
+                            RoomBlockView(
+                                blocks.single(),
+                                onTap = onTap,
+                                onChange = onChange,
+                                onCanvas = onCanvas,
+                                bringIntoViewBottomInset = bringIntoViewBottomInset,
+                            )
+                        }
                     }
                 }
             }
@@ -770,6 +783,16 @@ internal fun RoomSectionBlock(
 }
 
 internal val GROUP_GAP = 2.dp
+
+private fun RoomBlock.standsInCard(): Boolean =
+    row?.box_hue?.isEmpty() == true || figure?.bare == false
+
+internal fun sectionCards(section: RoomSection): List<List<RoomBlock>> =
+    section.blocks.fold(mutableListOf<MutableList<RoomBlock>>()) { cards, block ->
+        val open = cards.lastOrNull()?.takeIf { section.hue_key.isEmpty() && block.standsInCard() && it.last().standsInCard() }
+        open?.add(block) ?: cards.add(mutableListOf(block))
+        cards
+    }
 
 /** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
 private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
