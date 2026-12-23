@@ -50,6 +50,14 @@ impl Gateway {
         let _ = &self.runtime;
         self.spawned.payload().to_json()
     }
+
+    pub(crate) fn cut(&self) {
+        self.spawned.cable().cut();
+    }
+
+    pub(crate) fn mend(&self) {
+        self.spawned.cable().mend();
+    }
 }
 
 /// How long one look at the event door waits before the state is asked again: a poll interval,

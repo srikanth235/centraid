@@ -70,7 +70,7 @@ fn restore(
 }
 
 /// Another phone restores the vault, adds a note and backs it up.
-fn taken_by_another_phone(dir: &Path, payload: &str) {
+pub(crate) fn taken_by_another_phone(dir: &Path, payload: &str) {
     let door = Core::open(
         CoreConfig::new(dir.join("custody.db"))
             .opening_existing()

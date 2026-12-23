@@ -325,6 +325,7 @@ impl Driver {
     ) -> Self {
         let mut config = centraid_core::ShelfConfig::new(dir);
         config.dev_seed = dev_seed.map(str::to_owned);
+        config.pkarr_relays = Some(Vec::new());
         Self::fronting(runtime, shelf, CoreConfig::fronting(config), prepare)
     }
 
@@ -338,7 +339,9 @@ impl Driver {
         shelf: &std::sync::Arc<crate::vault::Shelf>,
         dir: &std::path::Path,
     ) -> Self {
-        let config = CoreConfig::fronting(centraid_core::ShelfConfig::new(dir)).without_vault();
+        let mut config = centraid_core::ShelfConfig::new(dir);
+        config.pkarr_relays = Some(Vec::new());
+        let config = CoreConfig::fronting(config).without_vault();
         Self::fronting(
             runtime,
             shelf,

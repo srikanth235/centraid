@@ -803,10 +803,11 @@ fn a_restored_vault_this_phone_already_holds_is_not_added_twice() {
 }
 
 #[test]
-fn a_restored_vault_comes_to_the_front_of_one_the_member_never_used() {
-    for (used, setting_up, restored_in_front) in [
+fn a_restored_vault_takes_the_place_of_one_the_member_never_used_and_of_no_other() {
+    for (used, setting_up, replaced) in [
         (false, false, true),
-        (true, true, true),
+        (false, true, true),
+        (true, true, false),
         (true, false, false),
     ] {
         let dir = scratch();
@@ -838,12 +839,14 @@ fn a_restored_vault_comes_to_the_front_of_one_the_member_never_used() {
         let pending = phone.adopt_restored(std::slice::from_ref(&record));
         phone.apply(&pending.writes);
         phone.adopt_restored(&[record]);
+        let front = if replaced { &restored } else { &here };
         assert_eq!(
             phone.holdings().foreground,
-            if restored_in_front { &restored } else { &here }.as_str(),
+            front.as_str(),
             "used {used}, setting up {setting_up}"
         );
-        assert_eq!(phone.ids().len(), 2, "nothing is deleted");
+        assert_eq!(phone.ids(), std::slice::from_ref(front), "one vault");
+        assert_eq!(dir.join("here").exists(), !replaced);
     }
 }
 

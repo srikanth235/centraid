@@ -111,6 +111,13 @@ enum Notice {
     Owner,
 }
 
+/// The kinds that say what a vault holds. A Locker item is not one, and neither is what every new
+/// vault starts with.
+const SAID_KINDS: [&str; 10] = [
+    "photo", "note", "document", "person", "event", "task", "txn", "workout", "reading", "touch",
+];
+const SAID_AT_MOST: usize = 3;
+
 /// Why a restore stopped with nothing to take (`Phase::Stopped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stopped {
@@ -120,6 +127,8 @@ enum Stopped {
     Newer,
     /// A claim landed and the vault could not be kept here: restore again.
     Unfinished,
+    /// The backup is of another vault, and the one here may not go yet (`Enter::vault_here`).
+    First,
 }
 
 /// Which backup the member said yes to, and the consents that name it.
@@ -172,6 +181,13 @@ pub struct Enter {
     /// The vaults whose copy here holds changes no backup has, while the member decides
     /// (drawn as `Phase::Offer`, with "Replace anyway"); empty otherwise (#1301).
     unsent: Vec<door::UnsentAt>,
+    /// The vault here, when the backup is of another one: asked about (drawn as `Phase::Offer`), or
+    /// the reason the restore stopped (#1301).
+    vault_here: Option<Box<wire::VaultHere>>,
+    /// The vault here the member agreed to have removed, for this restore only.
+    replacing: Option<String>,
+    /// When the older backup the member said yes to was taken, to date the question after it.
+    older_ms: Option<i64>,
     /// The yes this restore already has to an older or unproven backup. Replace anyway goes ahead
     /// with it: without it the core asks that question again, and the two stops never end.
     agreed: Option<Agreed>,
@@ -248,6 +264,9 @@ impl Enter {
             offers: Vec::new(),
             unproven: Vec::new(),
             unsent: Vec::new(),
+            vault_here: None,
+            replacing: None,
+            older_ms: None,
             agreed: None,
             zone: String::new(),
             cycle: crate::kit::civil::HourCycle::default(),
@@ -461,9 +480,12 @@ impl Enter {
         self.phase == Phase::Entering && !self.loading
     }
 
-    /// The restore that answers the stop shown: yes to its older or unproven backup, or Replace
-    /// anyway on top of that yes.
+    /// The restore that answers the stop shown: yes to its older or unproven backup, to removing the
+    /// vault here, or Replace anyway on top of those.
     fn go_ahead(&mut self) -> Job {
+        if let Some(here) = self.vault_here.take() {
+            self.replacing = Some(here.vault_id);
+        }
         // REPLACE ANYWAY is the permission for what the stop showed, for this one job. The
         // list is taken, so nothing here can offer it to a second attempt.
         let replacing = !self.unsent.is_empty();
@@ -471,14 +493,17 @@ impl Enter {
             .into_iter()
             .filter_map(|local| local.consent)
             .collect();
-        if !replacing {
-            self.agreed = Some(if self.unproven.is_empty() {
-                let offers = self.offers.iter();
-                Agreed::Older(offers.filter_map(|offer| offer.consent.clone()).collect())
-            } else {
-                let newest = self.unproven.iter();
-                Agreed::Unproven(newest.filter_map(|offer| offer.consent.clone()).collect())
-            });
+        if !replacing && !self.unproven.is_empty() {
+            let newest = self.unproven.iter();
+            self.agreed = Some(Agreed::Unproven(
+                newest.filter_map(|offer| offer.consent.clone()).collect(),
+            ));
+        } else if !replacing && !self.offers.is_empty() {
+            self.older_ms = self.offers.first().map(|offer| offer.offered_taken_at_ms);
+            let offers = self.offers.iter();
+            self.agreed = Some(Agreed::Older(
+                offers.filter_map(|offer| offer.consent.clone()).collect(),
+            ));
         }
         let typed = self.cells.clone();
         self.work();
@@ -498,6 +523,34 @@ impl Enter {
             }
         };
         job.with_unsent_permission(permission)
+            .replacing(self.replacing.as_deref().unwrap_or_default())
+    }
+
+    /// Where the way on from a stop is: back up, set a backup up, or save the key. The restore is
+    /// started again afterwards, from nothing.
+    fn go_first(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        use wire::vault_here::Stop;
+        let Some(here) = self.vault_here.take() else {
+            return Vec::new();
+        };
+        let route = match here.stop() {
+            Stop::NoBackup => crate::backup::routes::add_destination(false),
+            Stop::KeyNotSaved => super::routes::show(),
+            Stop::Unsent | Stop::Unspecified => {
+                if !here.left_out && !here.read_only {
+                    self.secrets
+                        .conductor()
+                        .ask(ctx, wire::pass_asked::Ask::BackUpNow);
+                }
+                crate::backup::routes::home()
+            }
+        };
+        self.close();
+        vec![wire::Effect {
+            kind: Some(wire::effect::Kind::OpenRoute(wire::OpenRoute {
+                route: Some(route),
+            })),
+        }]
     }
 
     fn primary(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -510,10 +563,15 @@ impl Enter {
             let job = self.go_ahead();
             return self.begin(job, ctx);
         }
+        if self.phase == Phase::Stopped && self.stopped == Some(Stopped::First) {
+            return self.go_first(ctx);
+        }
         if !self.entering() {
             return Vec::new();
         }
         self.agreed = None;
+        self.replacing = None;
+        self.older_ms = None;
         // A RESTORE NAMES ITS GATEWAY (#1080 A23): the core refuses one with no
         // pairing code, and that refusal would read as "could not reach your
         // backup device". The control is disabled; a stray tap does nothing.
@@ -615,22 +673,37 @@ impl Enter {
                 self.offers = offers;
                 self.unproven.clear();
                 self.unsent.clear();
+                self.vault_here = None;
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
             }
             Restored::Unproven(newest) => {
                 self.device = newest.first().map(|offer| offer.label.clone());
+                let here = newest.first().and_then(|offer| offer.here.clone());
                 self.unproven = newest;
                 self.offers.clear();
                 self.unsent.clear();
+                self.vault_here = None;
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
+                if let Some(here) = here {
+                    self.met(here);
+                }
+            }
+            Restored::Here(here) => {
+                self.offers.clear();
+                self.unproven.clear();
+                self.unsent.clear();
+                self.phase = Phase::Offer;
+                self.notice = Notice::None;
+                self.met(here);
             }
             Restored::Unsent(local) => {
                 self.device = local.first().map(|ask| ask.device.clone());
                 self.unsent = local;
                 self.offers.clear();
                 self.unproven.clear();
+                self.vault_here = None;
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
             }
@@ -653,6 +726,19 @@ impl Enter {
             Restored::NewerBuild => self.stop(Stopped::Newer),
             Restored::Refused(why) => self.back(Notice::Refusal(why)),
         }
+    }
+
+    /// The backup is of another vault than the one here. A stop has no way on from this page, so
+    /// what was typed goes with it.
+    fn met(&mut self, here: Box<wire::VaultHere>) {
+        if here.stop() != wire::vault_here::Stop::Unspecified {
+            self.unproven.clear();
+            self.cells = blank_cells();
+            self.verdict = None;
+            self.replacing = None;
+            self.stop(Stopped::First);
+        }
+        self.vault_here = Some(here);
     }
 
     fn rekeyed(&mut self, outcome: Rekeyed) {
@@ -757,11 +843,13 @@ impl Enter {
             // A DIFFERENT BACKUP DEVICE: back to the scan step, the code field empty.
             Some(K::Another(_))
                 if self.phase == Phase::Offer
-                    || (self.phase == Phase::Stopped && self.stopped != Some(Stopped::Newer)) =>
+                    || (self.phase == Phase::Stopped
+                        && !matches!(self.stopped, Some(Stopped::Newer | Stopped::First))) =>
             {
                 self.offers.clear();
                 self.unproven.clear();
                 self.unsent.clear();
+                self.vault_here = None;
                 self.endpoint.clear();
                 self.device = None;
                 self.code_wanted = true;
@@ -850,7 +938,16 @@ impl Enter {
         let Some(newest) = self.unproven.first() else {
             return String::new();
         };
-        let elsewhere: Vec<_> = newest
+        states::restore_ask(
+            self.locale,
+            &newest.label,
+            newest.replaces,
+            &self.elsewhere(newest),
+        )
+    }
+
+    fn elsewhere(&self, newest: &door::UnprovenAt) -> Vec<(String, String)> {
+        newest
             .elsewhere
             .iter()
             .map(|(name, newer_ms)| {
@@ -861,17 +958,74 @@ impl Enter {
                 };
                 (name.clone(), when)
             })
-            .collect();
-        states::restore_ask(self.locale, &newest.label, newest.replaces, &elsewhere)
+            .collect()
+    }
+
+    fn replace_body(&self, here: &wire::VaultHere) -> String {
+        let mut said = vec![fill(
+            &words::other_body(self.locale),
+            &[("device", &here.device)],
+        )];
+        if let Some(newest) = self.unproven.first() {
+            said.extend(states::elsewhere_said(self.locale, &self.elsewhere(newest)));
+        }
+        said.join(" ")
+    }
+
+    /// The vault here in the app's words: its name, or what it holds. A Locker item is not spoken of.
+    fn replaced(&self, here: &wire::VaultHere) -> String {
+        let what = if here.name.is_empty() {
+            let mut said: Vec<_> = (here.held.iter())
+                .filter(|held| SAID_KINDS.contains(&held.kind.as_str()) && held.count > 0)
+                .collect();
+            said.sort_by_key(|held| std::cmp::Reverse(held.count));
+            let counted = said.into_iter().take(SAID_AT_MOST);
+            counted
+                .map(|held| crate::room::trash::count_of(&held.kind, held.count))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            here.name.clone()
+        };
+        if what.is_empty() {
+            return what;
+        }
+        fill(&words::other_here(self.locale), &[("what", &what)])
+    }
+
+    fn first_body(&self, here: &wire::VaultHere) -> String {
+        use wire::vault_here::Stop;
+        match (here.stop(), here.items) {
+            (Stop::NoBackup, _) => words::first_body_none(self.locale),
+            (Stop::KeyNotSaved, _) => words::first_key_body(self.locale),
+            _ if here.read_only => words::first_body_moved(self.locale),
+            (_, Some(items)) if here.left_out => words::first_body_videos(self.locale, items),
+            (_, Some(items)) => words::first_body(self.locale, items),
+            (_, None) => words::first_body_some(self.locale),
+        }
+    }
+
+    fn first_action(&self, here: &wire::VaultHere) -> String {
+        use wire::vault_here::Stop;
+        match here.stop() {
+            Stop::NoBackup => words::first_action_none(self.locale),
+            Stop::KeyNotSaved => words::show_again_primary(self.locale),
+            _ if here.left_out || here.read_only => words::first_action_open(self.locale),
+            _ => words::first_action(self.locale),
+        }
     }
 
     fn unproven_rows(&self) -> Vec<wire::WordsOfferRow> {
-        self.unproven
+        let found = self
+            .unproven
             .first()
-            .map(|newest| wire::WordsOfferRow {
-                title: self.when(newest.taken_at_ms),
-                detail: if newest.bytes > 0 {
-                    claim::bytes(newest.bytes)
+            .map(|newest| (newest.taken_at_ms, newest.bytes))
+            .or_else(|| self.older_ms.map(|at| (at, 0)));
+        found
+            .map(|(taken_at_ms, bytes)| wire::WordsOfferRow {
+                title: self.when(taken_at_ms),
+                detail: if bytes > 0 {
+                    claim::bytes(bytes)
                 } else {
                     String::new()
                 },
@@ -1047,6 +1201,7 @@ impl Enter {
                 Stopped::None => words::stopped_none_detail(locale),
                 Stopped::Newer => words::stopped_newer_detail(locale),
                 Stopped::Unfinished => words::stopped_unfinished_detail(locale),
+                Stopped::First => return Vec::new(),
             },
             opens: false,
             ..wire::WordsOfferRow::default()
@@ -1163,10 +1318,25 @@ impl Enter {
         let asking = !self.unproven.is_empty();
         let unsent = offering && !self.unsent.is_empty();
         let stopped = self.stopped.filter(|_| phase == Phase::Stopped);
-        let title = if let Some(why) = stopped {
+        let replace = self.vault_here.as_deref().filter(|_| offering);
+        let first = self
+            .vault_here
+            .as_deref()
+            .filter(|_| stopped == Some(Stopped::First));
+        let title = if replace.is_some() {
+            words::other_title(locale)
+        } else if let Some(here) = first {
+            if here.stop() == wire::vault_here::Stop::KeyNotSaved {
+                words::first_key_title(locale)
+            } else {
+                words::first_title(locale)
+            }
+        } else if let Some(why) = stopped {
             match why {
                 Stopped::Newer => words::stopped_newer_title(locale),
-                Stopped::None | Stopped::Unfinished => words::stopped_none_title(locale),
+                Stopped::None | Stopped::Unfinished | Stopped::First => {
+                    words::stopped_none_title(locale)
+                }
             }
         } else if unsent {
             words::unsent_title(locale)
@@ -1185,11 +1355,15 @@ impl Enter {
         } else {
             words::restore_title(locale)
         };
-        let body = if let Some(why) = stopped {
+        let body = if let Some(here) = replace {
+            self.replace_body(here)
+        } else if let Some(here) = first {
+            self.first_body(here)
+        } else if let Some(why) = stopped {
             match why {
                 Stopped::None => words::stopped_none_body(locale),
                 Stopped::Newer => words::stopped_newer_body(locale),
-                Stopped::Unfinished => words::restore_unfinished(locale),
+                Stopped::Unfinished | Stopped::First => words::restore_unfinished(locale),
             }
         } else if offering {
             self.offer_body()
@@ -1216,6 +1390,8 @@ impl Enter {
             Phase::Entering if rekey => words::rekey_primary(locale),
             Phase::Entering => words::restore_primary(locale),
             Phase::Done => words::done(locale),
+            Phase::Offer if replace.is_some() => words::other_action(locale),
+            Phase::Stopped => first.map_or_else(String::new, |here| self.first_action(here)),
             Phase::Offer if unsent => words::unsent_action(locale),
             Phase::Offer if asking => crate::strings::custody::ask_restore_action(locale),
             Phase::Offer => self.offer_action(),
@@ -1237,7 +1413,7 @@ impl Enter {
             footer: if coming_back {
                 words::restoring_records_footer(locale)
             } else {
-                String::new()
+                replace.map_or_else(String::new, |here| self.replaced(here))
             },
             phase: phase as i32,
             origin: if rekey {
@@ -1297,6 +1473,7 @@ impl Enter {
                 Phase::Entering if self.restores() && !self.device_ready() => false,
                 Phase::Entering => held || self.offer_restore || self.valid(),
                 Phase::Done | Phase::Offer => true,
+                Phase::Stopped => first.is_some(),
                 _ => false,
             },
             primary_label: primary,
@@ -1304,7 +1481,7 @@ impl Enter {
             offer_rows: match stopped {
                 Some(why) => self.stopped_rows(why),
                 None if unsent => self.unsent_rows(),
-                None if offering && asking => self.unproven_rows(),
+                None if replace.is_some() || offering && asking => self.unproven_rows(),
                 None if offering => self.offer_rows(),
                 None => Vec::new(),
             },
@@ -1313,8 +1490,8 @@ impl Enter {
             } else {
                 Vec::new()
             },
-            another_label: if (offering && !unsent)
-                || stopped.is_some_and(|why| why != Stopped::Newer)
+            another_label: if (offering && !unsent && replace.is_none())
+                || stopped.is_some_and(|why| !matches!(why, Stopped::Newer | Stopped::First))
             {
                 words::offer_another(locale)
             } else if entering && self.restores() && self.known().is_some() {
@@ -1322,9 +1499,9 @@ impl Enter {
             } else {
                 String::new()
             },
-            secondary_label: if stopped.is_some() {
+            secondary_label: if stopped.is_some() && first.is_none() {
                 words::stopped_close(locale)
-            } else if entering || offering || restoring_now {
+            } else if entering || offering || restoring_now || first.is_some() {
                 words::cancel(locale)
             } else {
                 String::new()
@@ -1478,7 +1655,13 @@ mod tests {
                     }])
                 });
                 let first = enter.go_ahead().answers();
-                assert_eq!(first, (older, !older, vec![yes()], Vec::new()));
+                let agreed = wire::RestoreRequest {
+                    use_older: older,
+                    confirm_unproven: !older,
+                    consents: vec![yes()],
+                    ..Default::default()
+                };
+                assert_eq!(first, agreed);
 
                 let replace = wire::UnsentConsent {
                     index: 0,
@@ -1494,7 +1677,13 @@ mod tests {
                     device: String::new(),
                 }]));
                 let second = enter.go_ahead().answers();
-                assert_eq!(second, (older, !older, vec![yes()], vec![replace]));
+                assert_eq!(
+                    second,
+                    wire::RestoreRequest {
+                        replace_unsent: vec![replace],
+                        ..agreed
+                    }
+                );
                 assert!(enter.unsent.is_empty(), "nothing is left to permit a retry");
             }
         }

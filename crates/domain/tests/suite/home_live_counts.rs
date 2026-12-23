@@ -110,3 +110,61 @@ fn a_timed_reminder_counts_on_the_members_day_and_not_on_the_utc_one() {
     let after = counts("2026-12-25");
     assert_eq!((after.today, after.overdue), (1, 1));
 }
+
+#[test]
+fn a_vault_holds_something_of_the_members_own_once_they_wrote_kept_or_changed_it_here() {
+    let own = |world: &World| {
+        let answer = world.reader().run(&entity::HAS_OWN_ITEM, &Args::new());
+        answer.expect("registered read").rows == [true]
+    };
+    let contacts = |world: &World| {
+        world.ok(
+            "follow.contacts",
+            json!({
+                "origin": { "ref": "contacts", "label": "Contacts", "device_id": "phone" },
+                "records": [{
+                    "external_id": "ada",
+                    "device_id": "phone",
+                    "fields": { "title": "Ada Example" }
+                }],
+                "complete": true,
+            }),
+        );
+    };
+
+    let new = World::new("own-nothing");
+    new.notebook("A notebook alone is a place to put things");
+    let starter = new
+        .vault
+        .execute(
+            &new.registry,
+            &Principal::owner("founding"),
+            &Command::teaching_starter_note(json!({ "title": "Start here", "body": "Yours" })),
+        )
+        .expect("trusted starter note executes");
+    assert_eq!(starter.status, CommandStatus::Executed);
+    contacts(&new);
+    assert!(
+        !own(&new),
+        "a new vault, its starter and the phone's contacts"
+    );
+
+    let person: String = new
+        .vault
+        .read(|db| {
+            Ok::<_, centraid_vault::VaultError>(db.query_row(
+                "SELECT entity_id FROM source WHERE entity_kind = 'person'",
+                [],
+                |row| centraid_vault::id::get_id(row, 0),
+            )?)
+        })
+        .expect("the contact");
+    new.ok("entity.retitle", json!({ "id": person, "title": "Ada E." }));
+    assert!(own(&new), "a contact the member changed here");
+
+    let written = World::new("own-note");
+    let note = written.made("note.create", json!({ "title": "Mine" }));
+    assert!(own(&written));
+    written.ok("entity.trash", json!({ "id": note }));
+    assert!(own(&written), "Trash still holds it");
+}
