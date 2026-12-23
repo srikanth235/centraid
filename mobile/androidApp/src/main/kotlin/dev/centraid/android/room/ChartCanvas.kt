@@ -174,8 +174,8 @@ internal fun ChartCanvas(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .then(if (chart.bare) Modifier.padding(horizontal = 4.dp) else Modifier.kitCard().padding(16.dp))
+            .padding(horizontal = blockMargin())
+            .then(if (chart.bare) Modifier.padding(horizontal = 4.dp) else Modifier.kitCard().padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp))
             .testTag(chart.selector_id.ifEmpty { "block-chart" })
             .semantics(mergeDescendants = true) {
                 if (spokenSummary.isNotEmpty()) contentDescription = spokenSummary

@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.layout.layout
+import dev.centraid.android.room.appRoomBackSelector
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -97,13 +101,14 @@ private val DRAWER_WIDTH = 320.dp
 internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit, onDismissed: () -> Unit) {
     val closeSelector = room.header_?.back?.selector_id.orEmpty()
     val close: () -> Unit = { if (closeSelector.isNotEmpty()) onTap(closeSelector) else onDismissed() }
-    BackHandler(onBack = close)
+    BackHandler { appRoomBackSelector(room)?.let(onTap) ?: onDismissed() }
     val reduced = rememberReducedMotion()
     val slide = remember { Animatable(if (reduced) 1f else 0f) }
     LaunchedEffect(Unit) { if (!reduced) slide.animateTo(1f, tween(200)) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    BoxWithConstraints(Modifier.fillMaxSize().navigationFootPadding().testTag("room-drawer")) {
+    val top = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+    BoxWithConstraints(Modifier.fillMaxSize().fromScreenTop(top).testTag("room-drawer")) {
         val width = min(DRAWER_WIDTH, maxWidth * 0.85f)
         val widthPx = with(LocalDensity.current) { width.roundToPx() }
         Box(
@@ -121,6 +126,8 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
                 .offset { IntOffset((-(1f - slide.value) * widthPx).toInt(), 0) }
                 .shadow(16.dp)
                 .background(Surface.page)
+                .padding(top = with(LocalDensity.current) { top.toDp() })
+                .navigationFootPadding()
                 .semantics { paneTitle = room.header_?.title.orEmpty() },
         ) {
             Box(
@@ -146,6 +153,13 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
             DrawerList(room, onTap, onChange)
         }
     }
+}
+
+/** The page stands below the status bar; the drawer and its shade cover the screen from its top. */
+private fun Modifier.fromScreenTop(inset: Int): Modifier = layout { measurable, constraints ->
+    val height = constraints.maxHeight + inset
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(placeable.width, constraints.maxHeight) { placeable.place(0, -inset) }
 }
 
 @Composable

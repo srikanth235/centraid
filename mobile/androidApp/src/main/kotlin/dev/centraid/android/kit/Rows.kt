@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -107,6 +108,7 @@ public fun CentraidRow(
     onTrailing: (() -> Unit)? = null,
     /** A glyph beside the meta line (a repeat). */
     metaGlyph: String = "",
+    picked: Boolean? = null,
     accessory: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val titleInk = when {
@@ -183,9 +185,11 @@ public fun CentraidRow(
                         a11y.isNotEmpty() -> Modifier.clearAndSetSemantics {
                             contentDescription = a11y
                             if (onTap != null) role = Role.Button
+                            picked?.let { selected = it }
                         }
                         else -> Modifier.semantics(mergeDescendants = true) {
                             if (onTap != null) role = Role.Button
+                            picked?.let { selected = it }
                         }
                     },
                 ),

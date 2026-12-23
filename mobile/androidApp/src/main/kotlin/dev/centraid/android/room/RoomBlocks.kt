@@ -202,7 +202,7 @@ internal fun RoomBlockView(
                 onChange,
                 modifier.padding(
                     horizontal = when {
-                        LocalBlockInCard.current -> 14.dp
+                        LocalBlockInCard.current -> KitGeometry.CARD_INSET
                         LocalBlockInSection.current -> 0.dp
                         else -> KitGeometry.GUTTER
                     },
@@ -435,7 +435,12 @@ internal fun RoomHeroBlock(
             .testTag("block-hero"),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (checkMarked) 28.dp else 48.dp, description = hero.title) }
+        if (checkMarked) {
+            val firstLine = with(LocalDensity.current) { kitTextStyle(KitType.Hero).lineHeight.toDp() }
+            RoomMarkView(hero.mark!!, onTap, size = 28.dp, modifier = Modifier.offset(y = (firstLine - maxOf(KitGeometry.ROW_MIN, 22.dp.grown())) / 2), description = hero.title)
+        } else if (beside) {
+            RoomMarkView(hero.mark!!, onTap, size = 48.dp, description = hero.title)
+        }
         Column(
             Modifier.weight(1f),
             horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
@@ -512,6 +517,9 @@ internal val LocalBlockInCard = compositionLocalOf { false }
 internal val LocalBlockInSection = compositionLocalOf { false }
 
 @Composable
+internal fun blockMargin(): Dp = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
+
+@Composable
 private fun RoomCardSectionBlock(
     section: RoomSection,
     onTap: (String) -> Unit,
@@ -526,11 +534,11 @@ private fun RoomCardSectionBlock(
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
             .kitCard()
-            .padding(vertical = if (headed) 0.dp else 8.dp)
+            .padding(top = if (headed) 0.dp else 8.dp, bottom = if (headed && section.blocks.lastOrNull()?.prose == null) 0.dp else 8.dp)
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
         if (headed) Row(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
+            Modifier.fillMaxWidth().padding(start = KitGeometry.CARD_INSET, end = KitGeometry.CARD_INSET, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -546,7 +554,7 @@ private fun RoomCardSectionBlock(
                     onClick = { onTap(trailing.selector_id) },
                     dense = true,
                     enabled = trailing.enabled,
-                    modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                    modifier = Modifier.offset(x = 8.dp).testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
                 )
             }
         }
@@ -565,7 +573,7 @@ private fun RoomCardSectionBlock(
                     )
                 }
                 val menu = child.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU
-                if ((child.figure != null || menu) && !last) RoomHairline(startIndent = 14.dp)
+                if ((child.figure != null || menu) && !last) RoomHairline(startIndent = KitGeometry.CARD_INSET)
             }
         }
     }
@@ -656,7 +664,7 @@ internal fun RoomSectionBlock(
                             onClick = { onTap(trailing.selector_id) },
                             dense = true,
                             enabled = trailing.enabled,
-                            modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                            modifier = Modifier.offset(x = 8.dp).testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
                         )
                     }
                 }
@@ -699,8 +707,7 @@ internal fun RoomSectionBlock(
         val allRows = section.blocks.isNotEmpty() && rowBlocks.all { it.row != null }
         if (allRows) {
             val rows = rowBlocks.mapNotNull { it.row }
-            val inboxRows = section.selector_id == "section/inbox"
-            val flatRows = inboxRows || (section.hue_key.isNotEmpty() && !section.grouped)
+            val flatRows = section.hue_key.isNotEmpty() && !section.grouped
             val closed = addRow == null && tailTags == null
             CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
             Column(Modifier.fillMaxWidth()) {
@@ -708,11 +715,11 @@ internal fun RoomSectionBlock(
                     if (rows[index].box_hue.isNotEmpty()) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
                     } else if (flatRows) {
-                        CompositionLocalProvider(LocalMarkInset provides if (inboxRows) 12.dp else KitGeometry.GUTTER) {
+                        CompositionLocalProvider(LocalMarkInset provides KitGeometry.GUTTER) {
                             RoomRowBlock(
                                 row = rows[index],
                                 onTap = onTap,
-                                modifier = if (inboxRows) Modifier else Modifier.bleedPageMargin(),
+                                modifier = Modifier.bleedPageMargin(),
                                 hairline = index < rows.lastIndex || addRow != null,
                                 lift = lift,
                             )
@@ -724,19 +731,15 @@ internal fun RoomSectionBlock(
                 if (tailTags != null) {
                     Spacer(Modifier.height(GROUP_GAP))
                     GroupedRow(first = false, last = addRow == null) {
-                        RoomTagsBlock(tailTags, onTap, onChange, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), inset = false)
+                        RoomTagsBlock(tailTags, onTap, onChange, Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp), inset = false)
                     }
                 }
                 if (addRow != null) {
                     val form = @Composable {
                         RoomFormBlock(form = addRow, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset)
                     }
-                    if (inboxRows || rows.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().background(Surface.card)) { form() }
-                    } else {
-                        Spacer(Modifier.height(GROUP_GAP))
-                        GroupedRow(first = false, last = true) { form() }
-                    }
+                    if (rows.isNotEmpty()) Spacer(Modifier.height(GROUP_GAP))
+                    GroupedRow(first = rows.isEmpty(), last = true) { form() }
                 }
             }
             }
@@ -757,15 +760,28 @@ internal fun RoomSectionBlock(
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompositionLocalProvider(LocalBlockInSection provides true) {
-                    section.blocks.forEach { child ->
-                        RoomBlockView(
-                            child,
-                            onTap = onTap,
-                            onChange = onChange,
-                            onCanvas = onCanvas,
-                            bringIntoViewBottomInset = bringIntoViewBottomInset,
-                        )
+                sectionCards(section).forEach { blocks ->
+                    if (blocks.first().standsInCard()) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
+                            blocks.forEachIndexed { index, child ->
+                                GroupedRow(first = index == 0, last = index == blocks.lastIndex) {
+                                    CompositionLocalProvider(LocalBlockInCard provides true) {
+                                        child.row?.let { RoomRowBlock(it, onTap, hairline = false) }
+                                        child.figure?.let { RoomFigureBlock(it, onTap) }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        CompositionLocalProvider(LocalBlockInSection provides true) {
+                            RoomBlockView(
+                                blocks.single(),
+                                onTap = onTap,
+                                onChange = onChange,
+                                onCanvas = onCanvas,
+                                bringIntoViewBottomInset = bringIntoViewBottomInset,
+                            )
+                        }
                     }
                 }
             }
@@ -775,6 +791,16 @@ internal fun RoomSectionBlock(
 }
 
 internal val GROUP_GAP = 2.dp
+
+private fun RoomBlock.standsInCard(): Boolean =
+    row?.box_hue?.isEmpty() == true || figure?.bare == false
+
+internal fun sectionCards(section: RoomSection): List<List<RoomBlock>> =
+    section.blocks.fold(mutableListOf<MutableList<RoomBlock>>()) { cards, block ->
+        val open = cards.lastOrNull()?.takeIf { section.hue_key.isEmpty() && block.standsInCard() && it.last().standsInCard() }
+        open?.add(block) ?: cards.add(mutableListOf(block))
+        cards
+    }
 
 /** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
 private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
@@ -948,6 +974,7 @@ internal fun RoomRowBlock(
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
                 hairline = hairline && row.box_hue.isEmpty(),
+                picked = if (row.picking) row.selected else null,
                 modifier = Modifier.weight(1f),
                 accessory = row.toggle?.let { toggle ->
                     {
@@ -1083,9 +1110,10 @@ internal fun RoomActionsBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val gutter = blockMargin()
     val pillModifier = modifier
         .fillMaxWidth()
-        .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+        .padding(horizontal = gutter, vertical = 8.dp)
         .testTag("block-actions")
     if (pills.round && pills.actions.isNotEmpty()) {
         // ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
@@ -1170,7 +1198,7 @@ internal fun RoomActionsBlock(
     if (pills.wrap) {
         val accent = appAccent("")
         FlowRow(
-            modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).testTag("block-actions"),
+            modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag("block-actions"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             pills.actions.forEach { action ->
@@ -1262,7 +1290,7 @@ internal fun RoomFactsBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val inset = KitGeometry.GUTTER
+    val inset = KitGeometry.CARD_INSET
     Column(
         modifier
             .fillMaxWidth()
@@ -1282,8 +1310,8 @@ internal fun RoomFactsBlock(
                     label = fact.label,
                     onClick = { onTap(fact.open_selector_id) },
                     modifier = Modifier
-                        .padding(start = 6.dp)
-                        .offset(y = (-6).dp)
+                        .padding(start = inset - 8.dp)
+                        .offset(y = if (index == 0) 0.dp else (-6).dp)
                         .testTag(fact.open_selector_id),
                 )
                 if (index < facts.facts.lastIndex) RoomHairline(startIndent = inset)
@@ -1447,7 +1475,7 @@ internal fun RoomChoiceBlock(
             .fillMaxWidth()
             .then(
                 if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS || choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_DAYS) {
-                    Modifier.kitCard().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp)
+                    Modifier.kitCard().padding(start = KitGeometry.CARD_INSET, end = KitGeometry.CARD_INSET, top = 10.dp, bottom = 14.dp)
                 } else Modifier,
             )
             .testTag(choice.selector_id.ifEmpty { "block-choice" }),
@@ -1620,10 +1648,11 @@ internal fun RoomChoiceBlock(
                             Modifier
                                 .fillMaxWidth()
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
+                                .heightIn(min = LABELLED_FIELD_MIN)
                                 .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (LocalFlatFields.current) 0.dp else 10.dp)
                                 .semantics { role = Role.Button },
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                         ) {
                             KitText(choice.label, KitType.Meta, Surface.meta)
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1643,12 +1672,12 @@ internal fun RoomChoiceBlock(
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .heightIn(min = KitGeometry.ROW_MIN)
                                 .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (choice.mark == null) 10.dp else 6.dp)
                                 .semantics { role = Role.Button },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (choice.mark != null) {
-                                RoomMarkView(choice.mark!!, onTap = {}, size = 40.dp)
+                            choice.mark?.let {
+                                RoomMarkView(it, onTap = {}, size = 32.dp, modifier = Modifier.offset(x = 12.dp - KitGeometry.CARD_INSET))
                                 Spacer(Modifier.width(12.dp))
                             }
                             KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
@@ -1695,7 +1724,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .heightIn(min = KitGeometry.ROW_MIN)
                                 .clickable { pick(option.id) }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp)
                                 .semantics {
                                     role = Role.RadioButton
                                     selected = option.selected
@@ -1756,12 +1785,12 @@ internal fun RoomFigureBlock(
     val clickable = figure.selector_id.isNotEmpty()
     val inCard = LocalBlockInCard.current
     val placed = when {
-        inCard -> Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
+        inCard -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp)
         figure.bare -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
         else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)
             .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
             .background(Surface.card)
-            .padding(16.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp)
     }
     Column(
         modifier
@@ -1790,15 +1819,15 @@ internal fun RoomFigureBlock(
         if (figure.value_parts.isNotEmpty()) {
             FlowRow(
                 Modifier.clearAndSetSemantics { contentDescription = figure.value_ },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 figure.value_parts.forEach { part ->
                     if (part.unit) {
-                        KitText(part.text, KitType.Meta, Surface.meta)
+                        KitText(part.text, KitType.Meta, Surface.meta, Modifier.alignByBaseline())
                     } else {
                         Text(
                             part.text,
+                            modifier = Modifier.alignByBaseline(),
                             style = kitTextStyle(KitType.Title).let {
                                 if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it
                             },
@@ -1840,7 +1869,7 @@ internal fun RoomFigureBlock(
             if (headed && !labelledColumns) Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
             val oneColumn = rememberLargestText()
             figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
-                Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp), verticalAlignment = Alignment.Bottom) {
                     line.forEach { column ->
                         Column(Modifier.weight(1f)) {
                             KitText(column.label, KitType.Meta, Surface.meta)
@@ -1959,7 +1988,7 @@ internal fun RoomProseBlock(
         }
     }
     val tag = "block-prose"
-    val gutter = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
+    val gutter = blockMargin()
     if (prose.lead.isNotEmpty()) {
         Row(
             modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag),
@@ -2002,7 +2031,7 @@ internal fun RoomProseBlock(
             style = kitTextStyle(KitType.Meta),
             color = Surface.meta,
             textAlign = TextAlign.Center,
-            modifier = modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).testTag(tag),
+            modifier = modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag),
         )
         return
     }
@@ -2047,10 +2076,9 @@ internal fun RoomProseBlock(
             color = Surface.ink,
             modifier = modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Surface.card)
-                .padding(16.dp)
+                .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, bottom = 4.dp)
+                .kitCard()
+                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp)
                 .testTag(tag),
         )
         return
@@ -2074,9 +2102,8 @@ private fun EditableWords(prose: RoomProse, onTap: (String) -> Unit, onCanvas: (
     Box(
         modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Surface.card)
+            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, bottom = 4.dp)
+            .kitCard()
             .heightIn(min = 120.dp)
             .onGloballyPositioned { places.prose = it }
             .pointerInput(selector, prose) {
@@ -2097,7 +2124,7 @@ private fun EditableWords(prose: RoomProse, onTap: (String) -> Unit, onCanvas: (
                     true
                 }
             }
-            .padding(16.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp)
             .testTag(selector),
     ) {
         if (prose.rich.isNotEmpty()) {
@@ -2183,7 +2210,7 @@ internal fun RoomMediaBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = blockMargin())
             .testTag(media.selector_id.ifEmpty { "block-media" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -2246,9 +2273,9 @@ internal fun RoomProgressBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = blockMargin())
             .kitCard()
-            .padding(14.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
             .testTag("block-progress"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -2287,7 +2314,7 @@ internal fun RoomEmptyBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .padding(horizontal = blockMargin(), vertical = 8.dp)
             .kitCard()
             .padding(horizontal = 20.dp, vertical = 24.dp)
             .testTag("block-empty"),
@@ -2438,7 +2465,7 @@ internal fun RoomTilesBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = blockMargin())
             .testTag("block-tiles"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -2532,15 +2559,15 @@ internal fun RoomTrashBlock(
                             .fillMaxWidth()
                             .clickable(enabled = row.selector_id.isNotEmpty(), role = Role.Button) { onTap(row.selector_id) }
                             .heightIn(min = KitGeometry.ROW_MIN)
-                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+                            .padding(start = if (row.mark == null) KitGeometry.CARD_INSET else 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
                             .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),
                     ) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(KitGeometry.CARD_INSET),
                         ) {
-                            row.mark?.let { RoomMarkView(it, onTap, size = 30.dp) }
+                            row.mark?.let { RoomMarkView(it, onTap, size = 32.dp) }
                             Column(Modifier.weight(1f), content = words)
                             if (!largest) actions()
                         }

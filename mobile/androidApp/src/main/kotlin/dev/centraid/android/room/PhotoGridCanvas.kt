@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -1188,11 +1190,18 @@ private fun PhotoViewerCanvas(
         }
 
         if (!viewer.slideshow && detailsOpen) {
-            FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
-        }
-
-        // Docked at the foot, over the scrolling details.
-        if (!viewer.slideshow && (!chromeHidden || detailsOpen)) {
+            Box(Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_FADE) {
+                    Column(Modifier.fillMaxSize()) {
+                        FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
+                    }
+                }
+                Column(Modifier.align(Alignment.BottomCenter)) {
+                    Box(Modifier.fillMaxWidth().height(TOOLBAR_FADE).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
+                    Box(Modifier.background(ground)) { PhotoViewerToolbar(viewer.toolbar, onTap) }
+                }
+            }
+        } else if (!viewer.slideshow && !chromeHidden) {
             PhotoViewerToolbar(viewer.toolbar, onTap)
         }
     }
@@ -1225,6 +1234,9 @@ private fun PhotoViewerToolbar(verbs: List<RoomPhotoVerb>, onTap: (String) -> Un
     }
 }
 
+private val TOOLBAR_KEY = 52.dp
+private val TOOLBAR_FADE = 24.dp
+
 @Composable
 private fun ToolbarKey(verb: RoomPhotoVerb, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
     val action = verb.action ?: return
@@ -1236,7 +1248,7 @@ private fun ToolbarKey(verb: RoomPhotoVerb, onTap: (String) -> Unit, modifier: M
     }
     Box(
         modifier
-            .size(52.dp)
+            .size(TOOLBAR_KEY)
             .clip(CircleShape)
             .clickable(enabled = action.enabled) { onTap(action.selector_id) }
             .semantics {

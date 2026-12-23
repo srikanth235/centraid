@@ -11,6 +11,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -242,7 +247,7 @@ internal fun RoomView(
     DisposableEffect(cacheScope) {
         onDispose { clearContentImageCacheScope(cacheScope) }
     }
-    val solidPlates = room.secure || room.ready?.blocks.orEmpty().any { it.photo_grid != null }
+    val solidPlates = room.secure || room.kind == RoomKind.ROOM_KIND_CHAT || room.ready?.blocks.orEmpty().any { it.photo_grid != null }
     val canCaptureBackdrop = !solidPlates && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rememberHighTextContrast()
     val hazeState = remember(room.key, canCaptureBackdrop) {
         if (canCaptureBackdrop) HazeState(initialBlurEnabled = true) else null
@@ -281,9 +286,15 @@ internal fun RoomView(
 
 internal fun appRoomBackSelector(room: Room): String? =
     room.selection?.takeIf { it.on }?.done_selector_id?.takeIf { it.isNotEmpty() }
+        ?: room.search?.takeIf { it.open_ }?.close_selector_id?.takeIf { it.isNotEmpty() }
+        ?: openPhotoDetails(room)
         ?: visibleWayOut(room)
         ?: room.band?.home_selector_id?.takeIf { it.isNotEmpty() }
         ?: room.band?.tabs?.firstOrNull()?.takeIf { room.kind == RoomKind.ROOM_KIND_CHAT && !it.selected }?.selector_id
+
+private fun openPhotoDetails(room: Room): String? =
+    room.ready?.blocks?.firstNotNullOfOrNull { it.photo_grid?.viewer }
+        ?.takeIf { it.details_open && it.info != null }?.current?.selector_id?.takeIf { it.isNotEmpty() }
 
 private fun visibleWayOut(room: Room): String? {
     val back = room.header_?.back?.selector_id?.takeIf { it.isNotEmpty() }
@@ -304,7 +315,8 @@ private fun RoomStandardLayout(
 ) {
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
-    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null
+    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
+        room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled != true }
     val listState = rememberRoomListState()
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }
@@ -333,8 +345,14 @@ private fun RoomStandardLayout(
     }
     var footerHeightPx by remember(room.key) { mutableIntStateOf(0) }
     var captureHeightPx by remember(room.key) { mutableIntStateOf(0) }
+    var messageHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val canvasFoot = if (hasBar && readyBlocks.any { it.calendar_grid != null && fillsPage(it) }) {
+        with(density) { footerHeightPx.toDp() } + FOOT_REST
+    } else {
+        0.dp
+    }
     // Keep space for the title, its due preview and Notes above the keyboard and Undo.
     val compactCapture = capturing && captureHeightPx > 0 && with(density) {
         (captureHeightPx - footerHeightPx).toDp() < 188.dp + 48.dp * fontScale
@@ -428,8 +446,9 @@ private fun RoomStandardLayout(
                 if (headerSave != null) {
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {
-                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only && !it.body_only }
-                    val shown = writing?.let { header.copy(subtitle = it.autosave?.label.orEmpty()) }
+                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only }
+                    val save = writing?.autosave
+                    val shown = writing?.let { header.copy(subtitle = save?.takeIf { it.reload_label.isEmpty() }?.label.orEmpty()) }
                         ?: header
                     RoomHeaderSlot(
                         kind = room.kind,
@@ -442,6 +461,7 @@ private fun RoomStandardLayout(
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
                         writing = writing != null,
+                        notSaved = save?.notSaved() == true,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && room.selection?.on != true }.orEmpty(),
                     )
@@ -466,15 +486,14 @@ private fun RoomStandardLayout(
                         contentPadding = PaddingValues(
                             top = if (photoLibrary) 0.dp else 6.dp,
                             bottom = when {
-                                photoLibrary -> 0.dp
-                                capturing -> 12.dp
+                                photoLibrary || canvasFoot > 0.dp -> 0.dp
+                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + FOOT_FADE
                                 hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
                                 else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
                             },
                         ),
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = if (capturing) with(density) { footerHeightPx.toDp() } else 0.dp)
                             .testTag("room-scroll-content")
                             .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
                     ) {
@@ -533,7 +552,12 @@ private fun RoomStandardLayout(
                             } else if (prose != null && hasWidgets) {
                                 RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
                             } else if (fillsPage(block)) {
-                                CompositionLocalProvider(LocalCanvasFills provides true, LocalPageToolbarHeight provides toolbarHeight) {
+                                CompositionLocalProvider(
+                                    LocalCanvasFills provides true,
+                                    LocalCanvasFoot provides canvasFoot,
+                                    LocalPageToolbarHeight provides toolbarHeight,
+                                    LocalBandHazeState provides null,
+                                ) {
                                     RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
                                 }
                             } else {
@@ -549,7 +573,7 @@ private fun RoomStandardLayout(
                                         Modifier.padding(bottom = 8.dp)
                                     },
                                     onCanvas = onCanvas,
-                                    bringIntoViewBottomInset = if (capturing) 0.dp else with(density) { footerHeightPx.toDp() },
+                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() } + if (capturing) FOOT_FADE else 0.dp,
                                 )
                             }
                         }
@@ -594,7 +618,7 @@ private fun RoomStandardLayout(
                         .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it, zIndex = 1f) } ?: Modifier)
                         .testTag("room-foot-fade"),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(32.dp).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
+                    Box(Modifier.fillMaxWidth().height(FOOT_FADE).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
                     Box(Modifier.fillMaxWidth().height(with(density) { footerHeightPx.toDp() }).background(ground))
                 }
             }
@@ -628,7 +652,12 @@ private fun RoomStandardLayout(
                 }
             }
             val overToolbar = if (toolbarHeight.intValue > 0) PAGE_REST else 0.dp
-            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar))
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar)
+                    .onSizeChanged { messageHeightPx = it.height },
+            ) { RoomMessage(room, onTap) }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -764,6 +793,7 @@ internal fun RoomSheetModal(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
         scrimColor = sheetScrim,
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top).union(WindowInsets.ime) },
         properties = ModalBottomSheetProperties(
             securePolicy = sheetPolicy(room.secure),
             shouldDismissOnBackPress = false,
@@ -777,7 +807,7 @@ internal fun RoomSheetModal(
 @Composable
 internal fun RoomFoot(room: Room, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
     val foot = room.foot ?: return
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)) {
         if (room.foot_caption.isNotEmpty()) {
             KitText(
                 room.foot_caption,
@@ -823,8 +853,6 @@ internal fun RoomSheetBody(
         modifier
             .fillMaxWidth()
             .background(Surface.sheet)
-            .navigationBarsPadding()
-            .padding(bottom = 16.dp)
             .semantics { testTagsAsResourceId = true }
             .testTag("room-sheet"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -848,11 +876,12 @@ internal fun RoomSheetBody(
                 Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).semantics { heading() },
             )
         }
-        val scroll = if (blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
+        val filled = blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }
         val short = blocks.size in 1..3 && blocks.all { it.prose != null || it.row != null || it.facts != null || it.empty != null || it.confirm != null }
+        val rowsRest = !short && room.foot == null
         Box(Modifier.weight(1f, fill = false)) {
         Column(
-            scroll,
+            (if (filled) Modifier else Modifier.verticalScroll(rememberScrollState())).then(if (rowsRest) Modifier.sheetRest() else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
@@ -889,12 +918,16 @@ internal fun RoomSheetBody(
                 }
             }
         }
-        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter))
+        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).then(if (rowsRest) Modifier.navigationBarsPadding() else Modifier))
         }
         if (short) RoomMessage(room, onTap)
         RoomFoot(room, onTap)
+        if (!rowsRest) Spacer(Modifier.navigationBarsPadding().padding(bottom = 8.dp))
     }
 }
+
+@Composable
+private fun Modifier.sheetRest(): Modifier = navigationBarsPadding().padding(bottom = 16.dp)
 
 /** A row outside any section: with its neighbours it reads as one grouped card, on a page and in a sheet. */
 private val RoomBlock.looseRow: RoomRow?
@@ -902,6 +935,7 @@ private val RoomBlock.looseRow: RoomRow?
 
 /** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp
+private val FOOT_FADE = 32.dp
 
 private val PAGE_REST = 24.dp
 
@@ -935,11 +969,13 @@ internal fun RoomHeaderSlot(
     appMark: String = "",
     compactTitle: Boolean = false,
     writing: Boolean = false,
+    notSaved: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
         kind == RoomKind.ROOM_KIND_EDITOR ||
         (kind == RoomKind.ROOM_KIND_SYSTEM_PLACE && header.back != null)
     val editor = kind == RoomKind.ROOM_KIND_EDITOR
+    val closes = editor && !writing
     val small = header.small && kind == RoomKind.ROOM_KIND_PUSHED_PAGE
     // A pushed page's title shares the back key's row (behaviour.md); a hero leads with the title itself.
     val titleBeside = !compactTitle && inline && !editor && header.back != null &&
@@ -947,9 +983,9 @@ internal fun RoomHeaderSlot(
     val overPhotos = LocalHeaderGround.current == HeaderGround.Photos
     val inLibrary = LocalHeaderGround.current != HeaderGround.Page
     val titleRung = when {
-        writing -> KitType.SheetTitle
-        editor || compactTitle || small -> KitType.Section
-        inline || kind == RoomKind.ROOM_KIND_APP_PLACE -> KitType.AppTitle
+        editor -> KitType.SheetTitle
+        compactTitle || small -> KitType.Section
+        inline || kind == RoomKind.ROOM_KIND_APP_PLACE || kind == RoomKind.ROOM_KIND_HOME -> KitType.AppTitle
         else -> KitType.Title
     }
     val pageLine = titleRung == KitType.AppTitle && !inLibrary
@@ -957,34 +993,28 @@ internal fun RoomHeaderSlot(
     var lineWraps by remember(header.subtitle, header.crumbs_caption) { mutableStateOf(false) }
     val titleLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else TITLE_MAX_LINES
     // AT THE LARGEST TEXT a worded key stands under the title's lines, so the title keeps its width.
-    val wordsBelow = kind == RoomKind.ROOM_KIND_APP_PLACE && rememberLargestText()
+    val largest = rememberLargestText()
+    val standsBelow: (RoomKey) -> Boolean = {
+        largest && kind == RoomKind.ROOM_KIND_APP_PLACE &&
+            (it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || it.role == RoomKeyRole.ROOM_KEY_ROLE_VERB)
+    }
     Row(
         modifier
             .fillMaxWidth()
             .readableColumn()
             .padding(
-                start = if (inline && header.back != null) 4.dp else KitGeometry.GUTTER,
+                start = if (inline && header.back != null && !closes) 4.dp else KitGeometry.GUTTER,
                 end = KitGeometry.GUTTER,
             )
-            .heightIn(
-                min = if (header.subtitle.isEmpty() && header.lead == null && !titleBeside && header.lockup == null) HEADER_ROW_COMPACT else KitGeometry.HEADER_ROW_MIN,
-            )
+            .heightIn(min = KitGeometry.HEADER_ROW_MIN)
             .testTag("room-header"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         header.back?.let { back ->
-            if (editor && !writing) {
+            if (closes) {
                 IconKey(
                     iconKey = "X",
-                    label = KitWords.backTo(back.label),
-                    testTag = back.selector_id.ifEmpty { "room-back" },
-                    bordered = false,
-                    onPress = { onTap(back.selector_id) },
-                )
-            } else if (writing || small) {
-                IconKey(
-                    iconKey = "ChevronLeft",
                     label = KitWords.backTo(back.label),
                     testTag = back.selector_id.ifEmpty { "room-back" },
                     onPress = { onTap(back.selector_id) },
@@ -1052,7 +1082,7 @@ internal fun RoomHeaderSlot(
                     KitText(
                         line,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
-                        if (overPhotos) Color.White else if (pageLine) Surface.body else Surface.meta,
+                        if (overPhotos) Color.White else if (notSaved) StateColor.Red.text else if (pageLine) Surface.body else Surface.meta,
                         maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else 2,
                         onTextLayout = { lineWraps = it.lineCount > 1 },
                     )
@@ -1068,9 +1098,7 @@ internal fun RoomHeaderSlot(
                     }
                 }
             }
-            if (wordsBelow) {
-                header.keys.filter { it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD }.forEach { RoomKeyButton(it, onTap) }
-            }
+            header.keys.filter(standsBelow).forEach { RoomKeyButton(it, onTap) }
         }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1080,14 +1108,13 @@ internal fun RoomHeaderSlot(
             header.filter?.let { filter ->
                 RoomFilterSlot(filter, onTap)
             }
-            header.keys.filterNot { wordsBelow && it.role == RoomKeyRole.ROOM_KEY_ROLE_WORD }.forEach { key ->
+            header.keys.filterNot(standsBelow).forEach { key ->
                 RoomKeyButton(key, onTap)
             }
         }
     }
 }
 
-private val HEADER_ROW_COMPACT = 64.dp
 
 private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "people", "photos", "reminders", "locker")
 
@@ -1123,7 +1150,7 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         RoomHairline()
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("room-action-bar"),
+            Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).testTag("room-action-bar"),
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
             bar.keys.forEach { key ->

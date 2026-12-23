@@ -30,6 +30,14 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
+import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomActions
+import centraid.core.v1.RoomEmpty
+import dev.centraid.android.kit.KitGeometry
+import centraid.core.v1.RoomAutosavePhase
+import centraid.core.v1.RoomAutosave
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBack
@@ -57,6 +65,7 @@ import centraid.core.v1.RoomNoteEditor
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoInfo
 import centraid.core.v1.RoomPhotoViewer
+import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomPlace
 import centraid.core.v1.RoomSection
@@ -156,6 +165,38 @@ class QaRegressionTest {
         rule.onNodeWithTag("editor-rendered").performClick()
         rule.onNodeWithTag("editor-body").performTextInput(" more")
         assertEquals("Pack more", edits.last())
+    }
+
+    @Test
+    fun aKeyAndAnEmptyCardInASectionStandOnThePagesEdge() {
+        val gutter = with(rule.density) { KitGeometry.GUTTER.toPx() }
+        val section = RoomSection(
+            heading = "Albums",
+            blocks = listOf(
+                RoomBlock(empty = RoomEmpty(title = "Group photos into albums", action = RoomAction(selector_id = "new", label = "New album", enabled = true))),
+                RoomBlock(actions = RoomActions(actions = listOf(RoomAction(selector_id = "connect", label = "Connect", enabled = true, primary = true)))),
+            ),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomSectionBlock(section, onTap = {}, onChange = {}) } }
+        val empty = rule.onNodeWithTag("block-empty").fetchSemanticsNode().boundsInRoot
+        val key = rule.onNodeWithTag("connect").fetchSemanticsNode().boundsInRoot
+        assertEquals(gutter, key.left, 1f)
+        assertEquals(gutter + with(rule.density) { 20.dp.toPx() }, empty.left, 1f)
+    }
+
+    @Test
+    fun aNoteThatWasNotSavedSaysSoOnce() {
+        val editor = RoomNoteEditor(
+            selector_id = "editor", title = "Trip", body = "Pack",
+            autosave = RoomAutosave(phase = RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED, label = "Not saved", refused = true),
+        )
+        val room = Room(
+            key = "note", kind = RoomKind.ROOM_KIND_EDITOR, header_ = RoomHeader(),
+            ready = RoomReady(blocks = listOf(RoomBlock(note_editor = editor))),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room, onTap = {}, onChange = {}) } }
+        rule.onAllNodesWithText("Not saved").assertCountEquals(1)
+        rule.onNodeWithTag("note-autosave-strip").assertDoesNotExist()
     }
 
     @Test
@@ -448,5 +489,19 @@ class QaRegressionTest {
             "selection/done",
             appRoomBackSelector(root.copy(selection = RoomSelection(on = true, done_selector_id = "selection/done"))),
         )
+    }
+
+    @Test
+    fun backClosesWhatIsOpenOnThePageBeforeItLeavesThePage() {
+        val page = Room(header_ = RoomHeader(back = RoomBack(selector_id = "back")))
+        val searching = page.copy(search = RoomSearch(open_ = true, close_selector_id = "search/close"))
+        assertEquals("search/close", appRoomBackSelector(searching))
+        assertEquals("back", appRoomBackSelector(page.copy(search = RoomSearch(close_selector_id = "search/close"))))
+
+        val viewer = RoomPhotoViewer(details_open = true, info = RoomPhotoInfo(), current = RoomMedia(selector_id = "photo/one"))
+        fun photo(viewer: RoomPhotoViewer) =
+            page.copy(ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = RoomPhotoGrid(viewer = viewer)))))
+        assertEquals("photo/one", appRoomBackSelector(photo(viewer)))
+        assertEquals("back", appRoomBackSelector(photo(viewer.copy(details_open = false))))
     }
 }

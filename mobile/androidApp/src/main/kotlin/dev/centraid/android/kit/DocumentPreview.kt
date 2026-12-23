@@ -18,7 +18,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,8 +38,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
@@ -177,14 +182,14 @@ internal class DocumentPreviewDoor {
                 Modifier
                     .fillMaxSize()
                     .background(Surface.page)
-                    .safeDrawingPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .semantics { paneTitle = current.file.name }
                     .testTag("doc-preview"),
             ) {
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = 0)
                 val pages = (current.view as? PreviewView.Pages)?.count
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -216,9 +221,9 @@ internal class DocumentPreviewDoor {
                 val body = Modifier.weight(1f).fillMaxWidth()
                 when (val view = current.view) {
                     is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
-                    is PreviewView.Picture -> DocumentPicture(file, view, body)
+                    is PreviewView.Picture -> DocumentPicture(file, view, body.navigationBarsPadding())
                     is PreviewView.Written -> DocumentWritten(view.text, view.cut, body)
-                    is PreviewView.Message -> DocumentMessage(view.words, body)
+                    is PreviewView.Message -> DocumentMessage(view.words, body.navigationBarsPadding())
                 }
             }
         }
@@ -228,13 +233,14 @@ internal class DocumentPreviewDoor {
 @Composable
 private fun DocumentPages(file: File, count: Int, listState: LazyListState, modifier: Modifier) {
     BoxWithConstraints(modifier) {
-        val gutter = 16.dp
+        val gutter = KitGeometry.GUTTER
+        val foot = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val width = with(LocalDensity.current) { (maxWidth - gutter * 2).roundToPx() }.coerceAtLeast(1)
         LazyColumn(
             Modifier.fillMaxSize(),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(gutter),
+            contentPadding = PaddingValues(start = gutter, top = gutter, end = gutter, bottom = gutter + foot),
         ) {
             items(count, key = { it }) { index -> DocumentPage(file, index, width) }
         }
@@ -263,7 +269,7 @@ private fun DocumentPage(file: File, index: Int, width: Int) {
 
 @Composable
 private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: Modifier) {
-    BoxWithConstraints(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.padding(KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         val boxWidth = with(density) { maxWidth.roundToPx() }
         val boxHeight = with(density) { maxHeight.roundToPx() }
@@ -298,10 +304,10 @@ private fun DocumentWritten(text: String, cut: Boolean, modifier: Modifier) {
     Column(
         modifier
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Surface.card)
-            .padding(20.dp)
+            .navigationBarsPadding()
+            .padding(KitGeometry.GUTTER)
+            .kitCard()
+            .padding(KitGeometry.CARD_INSET)
             .testTag("doc-preview-text"),
     ) {
         KitText(text, KitType.Row, Surface.ink)

@@ -84,6 +84,7 @@ import dev.centraid.android.kit.ReadStateView
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitSpinner
+import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -173,17 +174,15 @@ private fun BackupPage(
             .imePadding()
             .verticalScroll(rememberScrollState())
             .readableColumn()
-            .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 16.dp)
+            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(top = if (model.back_label.isEmpty()) 0.dp else 16.dp, bottom = 16.dp)
             .testTag("backup-screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (model.back_label.isEmpty()) {
-            Text(
-                model.title,
-                style = centraidType("title"),
-                color = Surface.ink,
-                modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
-            )
+            Box(Modifier.heightIn(min = KitGeometry.HEADER_ROW_MIN), contentAlignment = Alignment.CenterStart) {
+                KitText(model.title, KitType.AppTitle, Surface.ink, Modifier.testTag("backup-title").semantics { heading() })
+            }
         }
         // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
         val covered = LocalUnderSheet.current
@@ -269,11 +268,11 @@ private fun BackupPage(
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .clickable(enabled = open, onClick = onShowWords)
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("backup-show-key")
                             .semantics(mergeDescendants = true) { contentDescription = model.key_show_label + ". " + model.key_summary },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(TileGap),
                     ) {
                         KitTile(iconKey = "Key", size = 32.dp, fill = StateColor.Amber.fill)
                         Column(Modifier.weight(1f)) {
@@ -294,10 +293,10 @@ private fun BackupPage(
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .clickable { model.check?.let(onOpen) }
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("backup-check"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(TileGap),
                     ) {
                         KitTile(iconKey = "Check", size = 32.dp)
                         Column(Modifier.weight(1f)) {
@@ -321,10 +320,10 @@ private fun BackupPage(
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .clickable { onEvent(BackupHomeEvent(restore_pressed = BackupHomeEvent.RestorePressed())) }
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("backup-restore"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(TileGap),
                     ) {
                         KitTile(iconKey = "History", size = 32.dp)
                         Text(model.restore_label, style = centraidType("body"), color = Surface.ink, modifier = Modifier.weight(1f))
@@ -342,8 +341,9 @@ private fun BackupPage(
 internal val CardRadius = 16.dp
 
 /** Where words start in a Backup card: at [TextEdge], or [TileEdge] in a card whose rows lead with a tile. */
-private val TextEdge = 16.dp
-private val TileEdge = 56.dp
+private val TextEdge = KitGeometry.CARD_INSET
+private val TileGap = 18.dp
+private val TileEdge = 12.dp + 32.dp + TileGap
 
 internal val LocalUnderSheet = androidx.compose.runtime.compositionLocalOf { false }
 
@@ -398,9 +398,9 @@ private fun StatusCard(card: BackupCard, model: BackupHomeData, onEvent: (Backup
 @Composable
 private fun LinkRow(icon: String, title: String, detail: String, testTag: String, onPress: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onPress).padding(horizontal = 12.dp).testTag(testTag),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onPress).padding(horizontal = 12.dp, vertical = 8.dp).testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(TileGap),
     ) {
         KitTile(iconKey = icon, size = 32.dp)
         Column(Modifier.weight(1f)) {
@@ -727,7 +727,7 @@ private fun DeviceKey(row: BackupDestinationRow, last: Boolean, onOpen: (Route) 
             .semantics { contentDescription = row.accessibility_label.ifEmpty { row.label } }
             .testTag("backup-device-" + row.gateway_id),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(TileGap),
     ) {
         KitTile(iconKey = "Monitor", size = 32.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -795,7 +795,7 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = if (stacked) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(TileGap),
         ) {
             KitTile(iconKey = "Monitor", size = 32.dp)
             if (stacked) {
@@ -825,7 +825,7 @@ private fun Apps(rows: List<BackupAppRow>) {
                 .testTag("backup-class-" + row.app_id)
                 .clearAndSetSemantics { contentDescription = row.accessibility_label.ifEmpty { row.name } },
             verticalAlignment = if (stacked) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(TileGap),
         ) {
             // ONE ROW PER CLASS (#1209): its own mark, not an app's.
             KitTile(iconKey = row.icon_key, size = 32.dp)
