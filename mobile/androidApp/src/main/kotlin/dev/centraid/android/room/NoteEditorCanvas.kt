@@ -1,6 +1,7 @@
 package dev.centraid.android.room
 
 import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.KitMenuCheck
 import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.bandGround
