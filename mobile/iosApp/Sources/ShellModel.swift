@@ -362,14 +362,21 @@ final class ShellModel: ObservableObject {
         }
     }
 
-    /// Chat is a room, not a stack of the screen runtime, which refuses to select it.
+    /// Chat is a room, not a stack of the screen runtime, which refuses to select it. The rooms wait under
+    /// Backup with whatever was in front, so Home also opens Home.
     func selectBandPlace(_ id: String) {
-        guard id == RustScreens.chatTab else {
+        switch id {
+        case RustScreens.chatTab:
+            leaveBackup()
+            Task { await rooms?.open(key: RustScreens.chatTab) }
+        case RustScreens.homeTab:
+            Task {
+                await rooms?.open(key: RustScreens.homeTab, root: true)
+                screens?.selectTab(id)
+            }
+        default:
             screens?.selectTab(id)
-            return
         }
-        leaveBackup()
-        Task { await rooms?.open(key: RustScreens.chatTab) }
     }
 
     /// Rooms draw under the Backup place, so one opened from there needs Home in front.
