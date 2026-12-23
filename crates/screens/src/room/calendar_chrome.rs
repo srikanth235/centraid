@@ -1,5 +1,5 @@
 //! Calendar's chrome around its grid (`Calendar.dc.html`, `CalendarMonth.dc.html`): the finished day
-//! labels, the six-week month, the week strip, the view menu and the period words.
+//! labels, the month in whole weeks, the week strip, the view menu and the period words.
 
 use centraid_api_proto::core_v1 as wire;
 
@@ -8,7 +8,7 @@ use super::selector::{Handler, Sel};
 use crate::kit::civil;
 use crate::strings::{Locale, calendar as words, fill};
 
-pub const VIEWS: [&str; 5] = ["day", "week", "month", "list", "year"];
+pub const VIEWS: [&str; 5] = ["day", "week", "month", "year", "list"];
 
 #[must_use]
 pub fn weekday_initial(locale: Locale, day: &str) -> String {
@@ -58,13 +58,20 @@ pub fn week_start_of(day: &str, first_weekday: u32) -> String {
     civil::plus_days(day, -back).unwrap_or_else(|| day.to_owned())
 }
 
-/// Six whole weeks from the week holding the 1st, as the board draws every month.
+/// The whole weeks that hold the month's days, and no week of the next month alone.
 #[must_use]
 pub fn month_grid_days(anchor: &str, first_weekday: u32) -> Vec<String> {
     let first = format!("{}-01", anchor.get(..7).unwrap_or(anchor));
     let start = week_start_of(&first, first_weekday);
-    (0..42)
-        .filter_map(|offset| civil::plus_days(&start, offset))
+    let month = first.get(..7).unwrap_or_default();
+    (0..6)
+        .map(|week| {
+            (0..7)
+                .filter_map(|day| civil::plus_days(&start, week * 7 + day))
+                .collect::<Vec<_>>()
+        })
+        .take_while(|week| week.iter().any(|day| day.starts_with(month)))
+        .flatten()
         .collect()
 }
 
@@ -125,7 +132,7 @@ fn view_label(locale: Locale, lens: &str) -> String {
     }
 }
 
-/// Day, Week, Month, List and Year.
+/// Day, Week, Month and Year by their length, then List.
 pub fn view_menu(sel: &mut Sel, locale: Locale, id: &str, lens: &str) -> wire::RoomMenu {
     let views = VIEWS
         .iter()
@@ -152,14 +159,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_month_is_six_weeks_from_the_week_before_the_first() {
+    fn a_month_shows_only_the_weeks_that_hold_its_days() {
         let days = month_grid_days("2026-11-29", 1);
         assert_eq!(days.len(), 42);
+        assert_eq!(month_grid_days("2026-10-05", 1).len(), 35);
+        assert_eq!(month_grid_days("2027-02-05", 1).len(), 28);
         assert_eq!(days.first().map(String::as_str), Some("2026-10-26"));
         assert_eq!(days.last().map(String::as_str), Some("2026-12-06"));
         let sunday_first = month_grid_days("2026-11-29", 7);
         assert_eq!(sunday_first.first().map(String::as_str), Some("2026-11-01"));
-        assert_eq!(sunday_first.last().map(String::as_str), Some("2026-12-12"));
+        assert_eq!(sunday_first.last().map(String::as_str), Some("2026-12-05"));
     }
 
     #[test]

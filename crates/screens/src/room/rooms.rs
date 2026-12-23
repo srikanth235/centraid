@@ -277,6 +277,8 @@ pub struct Rooms {
     revisions: AtomicU64,
     transitions: Vec<Shown>,
     cold_home_draft_checked: bool,
+    /// What each page said to keep when its stack was replaced, by its key.
+    kept: BTreeMap<String, String>,
     active_tab: Option<String>,
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
@@ -312,6 +314,7 @@ impl Rooms {
             revisions: AtomicU64::new(0),
             transitions: Vec::new(),
             cold_home_draft_checked: false,
+            kept: BTreeMap::new(),
             active_tab: None,
             locker_left_ms: None,
         }
@@ -377,12 +380,24 @@ impl Rooms {
         } else {
             key
         };
-        let screen = self
+        let mut screen = self
             .registry
             .make(key)
             .ok_or_else(|| Refusal::NoRoom(key.to_owned()))?;
         let held = self.stacks.get(tab).map_or(0, Vec::len);
         let replace = root || held == 0;
+        if replace {
+            for entry in self.stacks.get(tab).into_iter().flatten() {
+                let key = entry.screen.key();
+                match entry.screen.kept() {
+                    Some(kept) => self.kept.insert(key, kept),
+                    None => self.kept.remove(&key),
+                };
+            }
+        }
+        if let Some(kept) = self.kept.get(key) {
+            screen.take_up(kept);
+        }
         let inherited_hue = (!replace)
             .then(|| self.stacks.get(tab).and_then(|stack| stack.last()))
             .flatten()
@@ -2126,7 +2141,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         }
         Handler::Tag(tag) if tag == "system:discard" => match entry.asking.take() {
             Some(Asking::Discard(Handler::Tag(cancel))) => own(entry, &cancel, input, door),
-            _ => Then::Go(Nav::Pop),
+            _ => {
+                entry.screen.discarded(door);
+                Then::Go(Nav::Pop)
+            }
         },
         Handler::Tag(tag) if tag == "system:anyway" => match entry.asking.take() {
             Some(Asking::Sure(sure)) => own(entry, &sure.anyway, input, door),

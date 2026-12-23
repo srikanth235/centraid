@@ -30,7 +30,6 @@ catalog! {
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("History", "History");
     plain search_placeholder = ("Search reminders", "Search reminders");
-    plain calendar_today_note = ("Tick a reminder here. A row opens in Reminders.", "Tick a reminder here. A row opens in Reminders.");
     plain add_task = ("New reminder", "New reminder");
     plain add_subtask = ("Add subtask", "Add subtask");
     plain capture_details = ("Details", "Details");
@@ -41,7 +40,7 @@ catalog! {
     plain more_export_meta = ("Reminders as a calendar file", "Reminders as a calendar file");
     plain empty_body = ("Nothing here yet.", "Nothing here yet.");
     plain empty_list = ("This list is empty.", "This list is empty.");
-    plain empty_overdue = ("Nothing is overdue.", "Nothing is overdue.");
+    plain empty_catch_up = ("You’re all caught up.", "You’re all caught up.");
     plain empty_completed_body = ("Finished reminders appear here.", "Finished reminders appear here.");
     plain empty_starred_body = ("Starred reminders appear here.", "Starred reminders appear here.");
     plain field_title = ("Title", "Title");
@@ -57,6 +56,7 @@ catalog! {
     plain capture_notes = ("Add note", "Add note");
     plain capture_remind = ("Remind", "Remind");
     plain capture_list = ("List", "List");
+    plain capture_remind_on = ("Remind me {day}", "Remind me {day}");
     plain capture_remind_at = ("Remind at {time}", "Remind at {time}");
     plain capture_in_list = ("In {list}", "In {list}");
     plain capture_starred = ("Starred", "Starred");
@@ -69,7 +69,6 @@ catalog! {
     plain capture_photo_remove = ("Remove photo", "Remove photo");
     plain capture_link_kicker = ("Link · {kind}", "Link · {kind}");
     plain capture_next_week = ("Next week", "Next week");
-    plain completed_clear_short = ("Clear", "Clear");
     plain field_scheduled = ("Scheduled", "Scheduled");
     plain field_list = ("List", "List");
     plain field_list_none = ("No list", "No list");
@@ -112,13 +111,17 @@ catalog! {
     plain origin_labeled = ("From {label}", "From {label}");
     plain status_open = ("Open", "Open");
     plain status_cancelled = ("Canceled", "Canceled");
+    plain completed_on = ("Completed {day}", "Completed {day}");
     counted completed_count = ("1 completed", "{n} completed");
     counted done_count = ("1 done", "{n} done");
     counted subtask_count = ("1 subtask", "{n} subtasks");
-    plain completed_show = ("Show", "Show");
-    plain completed_hide = ("Hide", "Hide");
     plain completed_clear = ("Clear completed", "Clear completed");
     plain menu_new_section = ("New section", "New section");
+    plain section_rename = ("Rename section", "Rename section");
+    plain section_remove = ("Remove section", "Remove section");
+    plain section_added = ("Section added", "Section added");
+    plain section_renamed = ("Section renamed", "Section renamed");
+    plain section_removed = ("Section removed. Its reminders stay in the list.", "Section removed. Its reminders stay in the list.");
     plain menu_show_completed = ("Show completed", "Show completed");
     plain menu_hide_completed = ("Hide completed", "Hide completed");
     plain filter_label = ("Filter and sort", "Filter and sort");
@@ -134,6 +137,8 @@ catalog! {
     plain sort_title = ("Title", "Title");
     plain catch_up = ("Catch up", "Catch up");
     plain complete_all = ("Complete all", "Complete all");
+    plain move_all_today = ("Move all to today", "Move all to today");
+    counted status_moved_today = ("1 reminder moved to today", "{n} reminders moved to today");
     counted status_caught_up = ("1 reminder completed", "{n} reminders completed");
     plain quick_add_done = ("Done", "Done");
     plain priority_mark_high = ("!!!", "!!!");

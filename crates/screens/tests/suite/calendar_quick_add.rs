@@ -82,7 +82,7 @@ fn more_options_carries_what_was_read_into_the_full_editor() {
 }
 
 #[test]
-fn a_title_typed_into_quick_add_outlives_back_and_is_cleared_once_saved() {
+fn a_title_typed_into_quick_add_outlives_a_kill_and_goes_once_saved_or_discarded() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "calendar-quick-draft");
     let quick = open(&handle, "calendar/quick/2026-11-27", false);
@@ -114,6 +114,17 @@ fn a_title_typed_into_quick_add_outlives_back_and_is_cleared_once_saved() {
     change_text_seq(&handle, fresh.instance, "field/quick", 2, "");
     let emptied = open(&handle, "calendar/quick/2026-11-27", false);
     assert!(!text(&emptied).contains("Call"), "{}", text(&emptied));
+
+    change_text_seq(&handle, emptied.instance, "field/quick", 1, "Dentist");
+    let asked = tap(&handle, emptied.instance, "back");
+    let asked = text(asked.shown.last().expect("the question"));
+    assert!(asked.contains("Discard"), "{asked}");
+    let kept = tap(&handle, emptied.instance, "confirm/no");
+    assert!(text(kept.shown.last().expect("the sheet")).contains("Dentist"));
+    tap(&handle, emptied.instance, "back");
+    tap(&handle, emptied.instance, "confirm/yes");
+    let gone = open(&handle, "calendar/quick/2026-11-27", false);
+    assert!(!text(&gone).contains("Dentist"), "{}", text(&gone));
 }
 
 #[test]

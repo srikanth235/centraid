@@ -93,17 +93,19 @@ pub fn money(
     )
 }
 
-/// What a date row holds: a day, or a day and a time on the phone's own clock.
+/// What a date row holds: a day, a day and a time on the phone's own clock, or a time alone.
 #[derive(Debug, Clone, Copy)]
 pub enum When<'a> {
     Day(&'a str),
     DayTime(&'a str),
+    Time(&'a str),
 }
 
 pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: When<'_>) -> Field {
     let (kind, value) = match when {
         When::Day(value) => (wire::RoomMomentKind::Day, value.get(..10).unwrap_or(value)),
         When::DayTime(value) => (wire::RoomMomentKind::DayTime, value),
+        When::Time(value) => (wire::RoomMomentKind::Time, value),
     };
     let mut moment = wire::RoomMoment {
         kind: kind as i32,
@@ -114,6 +116,9 @@ pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: Whe
         moment.day_label = civil::short(EN, day, &door.today());
         moment.time_label = door.clock_at(value);
         moment.display = super::said::wall(EN, door, value);
+    } else if matches!(when, When::Time(_)) {
+        moment.time_label = door.time_at(value);
+        moment.display.clone_from(&moment.time_label);
     }
     field(sel, name, label, I::Moment(moment))
 }

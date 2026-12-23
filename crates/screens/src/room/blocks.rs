@@ -459,8 +459,8 @@ impl Section {
     }
 
     #[must_use]
-    pub fn trailing_after(mut self, action: wire::RoomAction) -> Self {
-        self.0.trailing_after = Some(action);
+    pub fn menu(mut self, menu: wire::RoomMenu) -> Self {
+        self.0.menu = Some(menu);
         self
     }
 
@@ -1231,10 +1231,8 @@ pub fn compact_tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
 pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
-        round: false,
         toolbar: true,
-        keys: false,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1243,10 +1241,8 @@ pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
 pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
-        round: false,
-        toolbar: false,
         keys: true,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1255,10 +1251,8 @@ pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
 pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
         round: true,
-        toolbar: false,
-        keys: false,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1329,10 +1323,16 @@ pub fn tags_open(
 pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
-        round: false,
-        toolbar: false,
-        keys: false,
+        ..wire::RoomActions::default()
+    }))
+}
+
+/// Things to pick from, as round chips that wrap; the chosen one is `primary`.
+pub fn pick_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        wrap: true,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1342,9 +1342,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
         stacked: true,
-        round: false,
-        toolbar: false,
-        keys: false,
+        ..wire::RoomActions::default()
     }))
 }
 

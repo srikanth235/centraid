@@ -316,10 +316,12 @@ mod tests {
     fn the_meta_line_skips_what_is_missing() {
         let marks = [
             reads::TaskMark {
+                task: String::new(),
                 kind: "person".to_owned(),
                 title: "Ana".to_owned(),
             },
             reads::TaskMark {
+                task: String::new(),
                 kind: "tag".to_owned(),
                 title: "errand".to_owned(),
             },

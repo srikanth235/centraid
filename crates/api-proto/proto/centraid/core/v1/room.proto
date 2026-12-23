@@ -679,6 +679,8 @@ message RoomActions {
   bool toolbar = 4;
   // White keys of equal width in one row, each with its glyph in the app's tint, stacked at the largest text (the editor's Rotate, Flip, Reset).
   bool keys = 5;
+  // Things to pick from: round chips as wide as their words, wrapping onto further lines, the chosen one (`primary`) filled.
+  bool wrap = 6;
 }
 
 message RoomAction {
@@ -967,8 +969,10 @@ message RoomSection {
   RoomTone tone = 61;
   // Held at the foot of the page, above the keyboard and the system bar.
   bool pinned = 62;
-  // A second heading key after `trailing`: "2 completed  Show · Clear".
-  RoomAction trailing_after = 63;
+  reserved 63;
+  reserved "trailing_after";
+  // Three dots at the heading's end: what can be done with the section itself (Rename, Remove section).
+  RoomMenu menu = 69;
   // A glyph before the heading.
   string icon = 64;
   // The app whose colour draws the glyph before the heading; empty draws it in the heading's ink.
@@ -1069,6 +1073,8 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_LINK = 62;
   // Rows with a radio circle leading each option, the chosen one filled (the custom repeat's end).
   ROOM_CHOICE_STYLE_RADIO = 63;
+  // Weekdays: equal round keys across the whole width, each drawn as its label's first letter.
+  ROOM_CHOICE_STYLE_DAYS = 64;
 }
 
 message RoomChoice {
@@ -1783,7 +1789,7 @@ message RoomCalendarDay {
 }
 
 message RoomCalendarGrid {
-  reserved 7, 11, 12, 15, 16, 18;
+  reserved 7, 11, 12, 15, 16, 18, 20;
   RoomCalendarView view = 1;
   string anchor_day = 2;
   repeated RoomCalendarDay days = 3;
@@ -1799,12 +1805,10 @@ message RoomCalendarGrid {
   string prev_label = 13;
   string next_label = 14;
   string all_day_label = 17;
-  // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
+  // Day on today: how many reminders are already due, as one line that opens Today's page.
   string overdue_label = 19;
-  repeated RoomCalendarItem overdue = 20;
   // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
   uint32 first_weekday = 21;
-  // The Overdue heading opens Today's page.
   string overdue_selector_id = 22;
 }
 

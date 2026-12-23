@@ -199,6 +199,50 @@ fn a_day_a_time_and_a_star_are_shown_in_the_preview_and_put_on_the_reminder() {
 }
 
 #[test]
+fn a_day_and_a_time_are_picked_with_the_phones_own_pickers_and_the_times_name_their_day() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-picked");
+    let picked = |shown: &wire::RoomShown, field: &str, value: &str| {
+        last(send(
+            &handle,
+            shown,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: field.to_owned(),
+                seq: 1,
+                value: Some(wire::room_change::Value::Moment(value.to_owned())),
+            }),
+        ))
+    };
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Call the plumber");
+    let shown = tapped(&handle, &shown, "capture/key/remind");
+    assert!(
+        rendered(&shown).contains("Remind me today"),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = tapped(&handle, &shown, "capture/key/date");
+    assert!(
+        rendered(&shown).contains("Pick a date"),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = picked(&shown, "field/capture_day", "2026-12-03");
+    let shown = tapped(&handle, &shown, "capture/key/remind");
+    let page = rendered(&shown);
+    assert!(page.contains("Remind me Thu 3 Dec"), "{page}");
+    assert!(page.contains("Pick a time"), "{page}");
+    let shown = picked(&shown, "field/capture_time", "07:45");
+    let page = rendered(&shown);
+    assert!(page.contains("Remind at 07:45"), "{page}");
+    let _ = added(&handle, &shown);
+    assert_eq!(
+        task(&handle, "Call the plumber").due.as_deref(),
+        Some("2026-12-03T07:45")
+    );
+}
+
+#[test]
 fn a_set_key_is_tapped_again_to_clear_it() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-clear");

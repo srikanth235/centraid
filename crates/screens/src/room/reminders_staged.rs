@@ -10,6 +10,7 @@ use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
 use super::blocks;
+use super::door::Door;
 use super::form;
 use super::reminders::QUICK;
 use super::screen::{Build, Event, Input, Outcome};
@@ -25,6 +26,8 @@ const NOTES: &str = "capture_notes";
 const TIMES: [&str; 3] = ["09:00", "13:00", "18:00"];
 const LIST_ROWS: usize = 4;
 const LIST_MENU: &str = "capture_list";
+const DAY: &str = "capture_day";
+const TIME: &str = "capture_time";
 const INBOX: &str = "inbox";
 const DRAFT: &str = "quick_task";
 
@@ -198,8 +201,8 @@ pub(super) fn preview(b: &mut Build<'_>, typed: Option<String>) -> Option<String
     let typed_date = typed.is_some();
     if let Some(line) = typed {
         parts.push(line);
-    } else if let Some(day) = day_of(b, &staged.due) {
-        parts.push(civil::short(EN, &day, &today));
+    } else if !staged.due.is_empty() {
+        parts.push(civil::short(EN, &staged.due, &today));
     }
     if !staged.remind.is_empty() && !typed_date {
         parts.push(fill(
@@ -219,20 +222,19 @@ pub(super) fn preview(b: &mut Build<'_>, typed: Option<String>) -> Option<String
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn day_of(b: &Build<'_>, due: &str) -> Option<String> {
-    let today = b.door.today();
-    match due {
-        "today" => Some(today),
-        "tomorrow" => Some(b.door.shift_day(&today, 1)),
-        "week" => Some(b.door.shift_day(&today, 7)),
-        _ => None,
+fn day_named(door: &dyn Door, name: &str) -> String {
+    let today = door.today();
+    match name {
+        "tomorrow" => door.shift_day(&today, 1),
+        "week" => door.shift_day(&today, 7),
+        _ => today,
     }
 }
 
 /// The toolbar docked on the keyboard, and the panel of the key that is open above it, as the
 /// page's own pinned section so both shells float it above the keyboard. `home` is the list the
-/// row files into; `understood` lights Date for a date read from the typed title.
-pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::RoomBlock {
+/// row files into; `understood` is the date read from the typed title, which lights Date.
+pub(super) fn keys(b: &mut Build<'_>, understood: Option<&str>, home: &str) -> wire::RoomBlock {
     let mut staged = load(&mut b.ui.fields);
     if staged.linking && b.ui.fields.mention_sheet(QUICK).is_none() {
         staged.linking = false;
@@ -273,17 +275,62 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
                 ("week", words::capture_next_week(EN)),
             ]
             .map(|(name, label)| {
-                let on = staged.due == name;
+                let on = staged.due == day_named(b.door, name);
                 key(b, &format!("due:{name}"), label, "", on)
             });
-            out.push(blocks::action_pills(days.to_vec()));
+            out.push(blocks::pick_pills(days.to_vec()));
+            let today = b.door.today();
+            let day = if staged.due.is_empty() {
+                &today
+            } else {
+                &staged.due
+            };
+            let other = form::moment(
+                &mut b.sel,
+                b.door,
+                DAY,
+                &shared::pick_date(EN),
+                form::When::Day(day),
+            );
+            out.push(form::form(
+                vec![other.build()],
+                Vec::new(),
+                form::Save::None,
+            ));
         }
         "remind" => {
+            let today = b.door.today();
+            let day = match understood {
+                Some(typed) => typed.get(..10).unwrap_or(&today),
+                None if staged.due.is_empty() => &today,
+                None => &staged.due,
+            };
+            out.push(blocks::footnote(&fill(
+                &words::capture_remind_on(EN),
+                &[("day", &civil::short_in_line(EN, day, &today))],
+            )));
             let times = TIMES.map(|time| {
                 let on = staged.remind == time;
                 key(b, &format!("remind:{time}"), b.door.time_at(time), "", on)
             });
-            out.push(blocks::action_pills(times.to_vec()));
+            out.push(blocks::pick_pills(times.to_vec()));
+            let time = if staged.remind.is_empty() {
+                TIMES[0]
+            } else {
+                &staged.remind
+            };
+            let other = form::moment(
+                &mut b.sel,
+                b.door,
+                TIME,
+                &shared::pick_time(EN),
+                form::When::Time(time),
+            );
+            out.push(form::form(
+                vec![other.build()],
+                Vec::new(),
+                form::Save::None,
+            ));
         }
         "list" => {
             let chosen = if staged.list.is_empty() {
@@ -298,19 +345,22 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
                     .take(LIST_ROWS)
                     .map(|list| (list.id.clone(), list.title.clone())),
             );
-            for (id, title) in choices {
-                let selected = chosen == id || (chosen.is_empty() && id == INBOX);
-                out.push(
-                    blocks::row(
+            let pills = choices
+                .into_iter()
+                .map(|(id, title)| {
+                    let selected = chosen == id || (chosen.is_empty() && id == INBOX);
+                    let mut pill = blocks::action(
                         &mut b.sel,
                         &format!("capture/list/{id}"),
                         &title,
+                        "",
                         Handler::Tag(format!("{PREFIX}list:{id}:{title}")),
-                    )
-                    .picking(selected)
-                    .into_block(),
-                );
-            }
+                    );
+                    pill.primary = selected;
+                    pill
+                })
+                .collect();
+            out.push(blocks::pick_pills(pills));
             if lists.len() > LIST_ROWS {
                 let options = lists
                     .iter()
@@ -338,7 +388,7 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
             "date",
             words::capture_date(EN),
             "Calendar",
-            understood || !staged.due.is_empty(),
+            understood.is_some() || !staged.due.is_empty(),
         ),
         key(
             b,
@@ -366,7 +416,7 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
             b,
             "link",
             words::capture_link(EN),
-            "Link",
+            "AtSign",
             !staged.links.is_empty() || staged.linking,
         ),
         key(
@@ -444,7 +494,19 @@ fn cards(b: &mut Build<'_>, staged: &Staged) -> Vec<wire::RoomBlock> {
 }
 
 /// Answers the bar's own tags; `None` for any other tag.
-pub(super) fn on(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
+pub(super) fn on(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+    if [DAY, TIME].contains(&tag) {
+        let mut staged = load(&mut e.ui.fields);
+        if let Input::Moment(picked) = input {
+            picked.clone_into(if tag == DAY {
+                &mut staged.due
+            } else {
+                &mut staged.remind
+            });
+            save(&mut e.ui.fields, &staged);
+        }
+        return Some(Outcome::default());
+    }
     let name = tag.strip_prefix(PREFIX)?;
     if name == "photo" {
         let mut staged = load(&mut e.ui.fields);
@@ -501,11 +563,12 @@ pub(super) fn on(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
         _ => {
             if let Some(id) = name.strip_prefix("unlink:") {
                 staged.links.retain(|link| link.id != id);
-            } else if let Some(due) = name.strip_prefix("due:") {
+            } else if let Some(name) = name.strip_prefix("due:") {
+                let due = day_named(e.door, name);
                 staged.due = if staged.due == due {
                     String::new()
                 } else {
-                    due.to_owned()
+                    due
                 };
                 staged.panel.clear();
             } else if let Some(time) = name.strip_prefix("remind:") {
@@ -646,12 +709,7 @@ pub(super) fn pick_hash(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
 pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value) {
     let staged = load(&mut e.ui.fields);
     let today = e.door.today();
-    let day = match staged.due.as_str() {
-        "today" => Some(today.clone()),
-        "tomorrow" => Some(e.door.shift_day(&today, 1)),
-        "week" => Some(e.door.shift_day(&today, 7)),
-        _ => None,
-    };
+    let day = (!staged.due.is_empty()).then(|| staged.due.clone());
     let held = add["due"].as_str().map(str::to_owned);
     match held {
         None => {

@@ -45,6 +45,13 @@ pub fn due_label(
     }
 }
 
+/// When a finished reminder was finished: "Completed today", "Completed Tue 3 March".
+#[must_use]
+pub fn done_label(locale: Locale, day: &str, today: &str) -> String {
+    let day = civil::short_in_line(locale, day, today);
+    crate::strings::fill(&words::completed_on(locale), &[("day", &day)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
