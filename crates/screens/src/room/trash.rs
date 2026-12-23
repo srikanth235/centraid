@@ -194,8 +194,12 @@ pub(super) fn noun(kind: &str) -> String {
 }
 
 pub(super) fn counted(held: &Held) -> String {
-    let n = u64::try_from(held.count).unwrap_or_default();
-    match held.kind.as_str() {
+    count_of(&held.kind, u64::try_from(held.count).unwrap_or_default())
+}
+
+/// How many items of `kind`, in the app's words.
+pub(crate) fn count_of(kind: &str, n: u64) -> String {
+    match kind {
         "account" => words::held_accounts(EN, n),
         "album" => words::held_albums(EN, n),
         "calendar" => words::held_calendars(EN, n),

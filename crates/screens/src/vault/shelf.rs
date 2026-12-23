@@ -73,6 +73,8 @@ use crate::custody::secrets::{VaultKey, VaultSecrets};
 use crate::passes::{Held, Holdings};
 use crate::strings::{self, Locale};
 
+mod replace;
+
 /// What the demo seed's vaults are indexed at: `demo-vault.sh` seals under the
 /// public 24 demo words at index 0.
 pub const DEV_INDEX: u32 = 0;
@@ -156,6 +158,10 @@ struct Inner {
     /// A restore laid a vault down, and nobody has asked for its first snapshot
     /// yet: taken by [`Shelf::take_restored`].
     restored: bool,
+    /// A restore the vault in front makes room for, until it is kept or given up.
+    room: Option<replace::Room>,
+    /// The vaults that gave way to a restored one, while anything of theirs is still on the phone.
+    leaving: Vec<replace::Leaving>,
 }
 
 /// What the shelf needs from the core that fronts it.
@@ -174,6 +180,7 @@ pub struct Shelf {
     front: OnceLock<Front>,
     inner: Mutex<Inner>,
     restoring: OnceLock<bool>,
+    pkarr_relays: OnceLock<Option<Vec<String>>>,
 }
 
 impl Front {
@@ -237,6 +244,7 @@ impl Shelf {
             front: OnceLock::new(),
             inner: Mutex::new(Inner::default()),
             restoring: OnceLock::new(),
+            pkarr_relays: OnceLock::new(),
         })
     }
 
@@ -256,6 +264,7 @@ impl Shelf {
         );
         if bound {
             let _ = self.restoring.set(config.restoring);
+            let _ = self.pkarr_relays.set(config.pkarr_relays.clone());
             handle.attach_vaults(Arc::clone(self) as Arc<dyn Vaults>);
         }
         bound
@@ -336,8 +345,15 @@ impl Shelf {
         inner.surveyed.clear();
         inner.damaged = false;
         inner.unavailable = false;
+        let going = self.settle_journal(&mut inner);
         let mut writes = Vec::new();
         for home in files::homes(front.dir()) {
+            if going
+                .iter()
+                .any(|gone| home.file_name() == Some(gone.as_ref()))
+            {
+                continue;
+            }
             let file = home.join(files::VAULT_FILE);
             if let Err(error) = Core::recover_replacement(&file) {
                 inner.unavailable = true;
@@ -487,6 +503,7 @@ impl Shelf {
             .find(|holding| Some(&holding.vault_id) == inner.foreground.as_ref())
             .and_then(|holding| holding.core.clone());
         inner.loaded = true;
+        self.secrets.note_front(inner.foreground.as_deref());
         drop(inner);
         if let Some(core) = resume {
             core.resume_follow();
@@ -930,11 +947,13 @@ impl Shelf {
     /// The seed and prepared index metadata must already be acknowledged and
     /// read back; unconfirmed writes return without mounting or switching. A vault restored from its own words
     /// opens with them (R-1047-E18), and its entry takes the vault's name for a
-    /// later restore's list. Answers how many vaults were added.
+    /// later restore's list. It takes the place of the vault in front, which is removed (see
+    /// `replace`); one that may not go leaves everything as it was. Answers how many vaults were added.
     pub fn adopt_restored(&self, restored: &[Restored]) -> Effected<usize> {
         if self.front.get().is_none() {
             return Effected::new(0);
         }
+        let aside = self.aside();
         let mut inner = self.lock();
         let Some(files) = restored
             .iter()
@@ -959,9 +978,22 @@ impl Shelf {
         if !writes.is_empty() {
             return Effected { value: 0, writes };
         }
-        let mut added = 0;
+        let Some(incoming) = files.first().map(|file| file.vault_id.clone()) else {
+            return Effected::new(0);
+        };
+        let aside = aside.filter(|_| {
+            !files
+                .iter()
+                .any(|file| Some(&file.vault_id) == inner.foreground.as_ref())
+        });
+        if aside
+            .as_ref()
+            .is_some_and(|aside| !Self::may_go(&inner, aside))
+        {
+            return Effected::new(0);
+        }
+        let mut added = Vec::new();
         let mut rekey = false;
-        let mut resume = None;
         for file in files {
             let RestoredFile {
                 path,
@@ -1006,24 +1038,40 @@ impl Shelf {
                 keyed,
                 marker: None,
             });
-            if added == 0 && front_is_unused(&inner) {
-                resume = self.set_foreground(&mut inner, Some(vault_id));
-            }
-            added += 1;
+            added.push(vault_id);
         }
-        inner.restored |= added > 0;
+        let opened = self.wake_locked(&mut inner, &incoming).is_some();
+        let stepped = match &aside {
+            Some(_) if !opened => Err(None),
+            Some(aside) => self.step_aside(&mut inner, aside, &incoming),
+            None if inner.foreground.is_none() && opened => {
+                Ok(self.set_foreground(&mut inner, Some(incoming)))
+            }
+            None => Ok(None),
+        };
+        let kept = stepped.is_ok();
+        if !kept {
+            for vault_id in added.drain(..) {
+                if let Some(at) = inner.holdings.iter().position(|h| h.vault_id == vault_id)
+                    && let Some(core) = inner.holdings.remove(at).core
+                {
+                    shut(&core);
+                }
+            }
+        }
+        inner.restored |= !added.is_empty();
         drop(inner);
-        if let Some(core) = resume {
+        if let Some(core) = stepped.unwrap_or_else(|core| core) {
             core.resume_follow();
         }
         if rekey {
             self.rekey();
         }
-        if added > 0 {
+        if !added.is_empty() || (kept && aside.is_some()) {
             self.announce();
         }
         Effected {
-            value: added,
+            value: added.len(),
             writes,
         }
     }
@@ -1171,6 +1219,7 @@ impl Shelf {
         if let Some(front) = self.front.get() {
             files::write_foreground(front.dir(), vault_id.as_deref());
         }
+        self.secrets.note_front(vault_id.as_deref());
         inner.foreground = vault_id;
         target
     }
@@ -1257,6 +1306,7 @@ impl Shelf {
         if !create {
             config = config.opening_existing();
         }
+        config.pkarr_relays = self.pkarr_relays.get().cloned().flatten();
         let keyed = seed.is_some();
         if let Some((seed, index)) = seed {
             config = config.with_seed(seed, index);
@@ -1354,6 +1404,10 @@ impl Keeper for Shelf {
 
     fn adopt_restored(&self, restored: &[Restored]) -> Effected<usize> {
         Self::adopt_restored(self, restored)
+    }
+
+    fn take_back(&self) -> bool {
+        self.take_back_room(None)
     }
 
     fn rekey(&self) -> usize {
@@ -1489,6 +1543,22 @@ impl Vaults for Shelf {
         self.announce();
     }
 
+    fn vault_here(&self, homes: &[PathBuf]) -> Option<wire::VaultHere> {
+        self.here(homes)
+    }
+
+    fn make_room(
+        &self,
+        home: &Path,
+        agreed: &str,
+    ) -> centraid_core::Result<Option<wire::VaultHere>> {
+        self.room_for(home, agreed)
+    }
+
+    fn keep_here(&self, home: &Path) {
+        self.take_back_room(Some(home));
+    }
+
     fn close_all(&self) {
         let mut inner = self.lock();
         for holding in &mut inner.holdings {
@@ -1524,29 +1594,6 @@ fn ordered(inner: &Inner) -> Vec<&Holding> {
 /// Ask an open core which vault it holds: its id and its name. An unnamed,
 /// unidentified file is not a vault, and a roster row for it would be a blank
 /// the member could tap.
-/// Whether the vault in front may step back for a restored one: none is in front, its setup is not
-/// finished, or the member never put anything in it. One vault is on screen, and nothing switches it,
-/// so a vault the member uses stays there.
-fn front_is_unused(inner: &Inner) -> bool {
-    let Some(core) = inner
-        .foreground
-        .as_ref()
-        .and_then(|front| inner.holdings.iter().find(|h| &h.vault_id == front))
-        .and_then(|holding| holding.core.as_ref())
-    else {
-        return inner.foreground.is_none();
-    };
-    let setting_up = core.device().is_ok_and(|store| {
-        store
-            .get(crate::room::setup::ASKED)
-            .is_ok_and(|asked| asked.as_deref() == Some(crate::room::setup::UNDER_WAY))
-    });
-    setting_up
-        || core
-            .with_vault(|vault| Ok(centraid_vault::first_item::first_item_at(vault).is_none()))
-            .unwrap_or(false)
-}
-
 fn identify(core: &Handle) -> Option<(String, String)> {
     let (id, name) = core
         .with_vault(|vault| Ok((vault.self_id()?, vault.display_name()?)))

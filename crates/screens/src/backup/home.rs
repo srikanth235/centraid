@@ -34,7 +34,7 @@ use super::key::KeyCustody;
 use super::reading::{self, Destination, Footing, Standing};
 use super::rule::{self, TransferRule};
 use super::{card, classes, line, routes, states};
-use crate::custody::secrets::{self, SeedWrite, VaultSecrets};
+use crate::custody::secrets::{self, KeyMove, VaultSecrets};
 use crate::kit::read::{Note, Page, Reading};
 use crate::pairing::discovery::Rediscovery;
 use crate::screen::{Ctx, Screen};
@@ -75,7 +75,7 @@ enum Job {
     /// Moving the recovery key into the keychain, or out of it: the first batch,
     /// then (once it said whether the platform took it) the second.
     Seed {
-        write: SeedWrite,
+        write: KeyMove,
         on: bool,
         stage: Stage,
     },
@@ -410,7 +410,7 @@ impl Backup {
     /// The key was asked to move: say so only when it did not end up where it was
     /// asked to.
     fn key_moved(&mut self, on: bool, ctx: &Ctx) {
-        if self.secrets.seed_synced() == on {
+        if self.secrets.key_synced() == on {
             ctx.redraw_all();
             self.notice = Notice::None;
         } else {
@@ -534,12 +534,12 @@ impl Backup {
         if !key.held || key.place.is_empty() || on == key.synced {
             return Vec::new();
         }
-        let Some(seed) = self.secrets.seed() else {
+        let Some(write) = self.secrets.move_key(on) else {
             return Vec::new();
         };
         self.notice = Notice::None;
         self.run(Job::Seed {
-            write: VaultSecrets::remember_seed(&seed, on),
+            write,
             on,
             stage: Stage::First,
         })

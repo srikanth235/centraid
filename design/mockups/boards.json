@@ -122,7 +122,10 @@
             {"name": "BackupRolledBack", "title": "4 · A backup device holds an older backup (#1188)"},
             {"name": "TrashPhotosEmpty", "title": "Photos trash, empty trash with photos not backed up (#1209)"},
             {"name": "BackupUsePhone", "title": "Backup, use this phone instead: confirm (#1301)"},
-            {"name": "RestoreUnsent", "title": "Restore, changes on this phone are not backed up (#1301)"}
+            {"name": "RestoreUnsent", "title": "Restore, changes on this phone are not backed up (#1301)"},
+            {"name": "RestoreDifferent", "title": "Restore, the backup is a different vault (#1301)"},
+            {"name": "RestoreDifferentUnsent", "title": "Restore a different vault, this phone is not backed up (#1301)"},
+            {"name": "RestoreDifferentKey", "title": "Restore a different vault, the key here was never saved (#1301)"}
           ]
         },
         {
