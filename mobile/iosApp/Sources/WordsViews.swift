@@ -1193,6 +1193,7 @@ struct WordsShield<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.roomsCovered) private var roomsCovered
     @State private var captured = WordsShieldCapture.now
     @State private var foot: CGFloat = 0
 
@@ -1201,8 +1202,10 @@ struct WordsShield<Content: View>: View {
             if secure, bleedsBottom {
                 CaptureProof(content: content().environment(\.shieldBottomInset, foot))
                     .ignoresSafeArea(.container, edges: .bottom)
+                    .toolbar(barHidden, for: .navigationBar)
             } else if secure {
                 CaptureProof(content: content())
+                    .toolbar(barHidden, for: .navigationBar)
             } else {
                 content()
             }
@@ -1222,7 +1225,6 @@ struct WordsShield<Content: View>: View {
                 .accessibilityIdentifier("words-cover")
             }
         }
-        .toolbar(covered ? .hidden : .automatic, for: .navigationBar)
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { note in
             captured = (note.object as? UIScreen)?.isCaptured ?? WordsShieldCapture.now
         }
@@ -1230,6 +1232,10 @@ struct WordsShield<Content: View>: View {
         // that was missed while the owner check was up must not keep the cover there.
         .onChange(of: scenePhase) { _, _ in captured = WordsShieldCapture.now }
     }
+
+    /// Set on a secure page alone: it wins over what the page inside asks for, and a page with its own
+    /// header would get the system's bar back.
+    private var barHidden: Visibility { covered || roomsCovered ? .hidden : .automatic }
 
     private var covered: Bool {
         Self.covers(secure: secure, captured: captured, active: scenePhase == .active)
