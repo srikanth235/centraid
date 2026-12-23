@@ -313,3 +313,65 @@ fn two_photos_with_the_same_bytes_land_in_one_group() {
     assert_eq!(refs(&drain(&phone, at_home())), ["photo-00000"]);
     assert_eq!(photos(&phone), 3);
 }
+
+#[test]
+fn photos_come_in_while_the_backup_device_is_off_and_it_is_tried_once() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    drain(&phone, at_home());
+    discover(&phone, 40);
+    home.cable().cut();
+    let after = phone.gateway_tries();
+    let unasked = wire::DrainRequest {
+        reach_now: false,
+        ..at_home()
+    };
+    let mut rounds = 0;
+    loop {
+        let answer = drain(&phone, unasked);
+        assert_eq!(answer.stopped, wire::DrainStop::Unreachable as i32);
+        assert!(
+            answer.retry_after_ms > 0,
+            "the next try is timed: {answer:?}"
+        );
+        if answer.need_bytes.is_empty() {
+            break;
+        }
+        rounds += 1;
+        for need in &answer.need_bytes {
+            import(&phone, need, 512);
+        }
+    }
+    assert_eq!(photos(&phone), 40);
+    assert!(rounds >= 5, "{rounds}");
+    assert_eq!(phone.gateway_tries() - after, 1);
+
+    home.cable().mend();
+    assert_eq!(
+        drain(&phone, unasked).stopped,
+        wire::DrainStop::Unreachable as i32
+    );
+    assert_eq!(phone.gateway_tries() - after, 1, "it waits its turn");
+    let asked = drain(&phone, at_home());
+    assert_ne!(asked.stopped, wire::DrainStop::Unreachable as i32);
+    assert_eq!(asked.retry_after_ms, 0);
+    assert_eq!(phone.gateway_tries() - after, 2);
+}
+
+#[test]
+fn a_phone_that_does_not_know_whether_its_backup_device_answers_brings_photos_in_first() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let first = phone(dir.path());
+    pair(&first, &home);
+    drain(&first, at_home());
+    discover(&first, 10);
+    let file = first.path().to_owned();
+    first.close();
+    let phone = reopen(&file);
+    let answer = drain(&phone, at_home());
+    assert_eq!(answer.need_bytes.len(), 8);
+    assert_eq!(phone.gateway_tries(), 0);
+}

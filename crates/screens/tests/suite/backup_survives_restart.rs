@@ -139,6 +139,7 @@ pub(crate) fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainRe
         records_only: false,
         exclude_videos: false,
         asked: false,
+        reach_now: true,
     });
     until(phone, |_| {
         match core.call(&wire::Request {

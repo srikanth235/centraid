@@ -153,6 +153,9 @@ message DrainRequest {
   reserved 8;
   reserved "os_uploads";
   bool records_only = 9;
+  // TRY THE GATEWAY NOW even if it did not answer a moment ago: the member tapped, or the
+  // network changed. Without it a gateway that did not answer is left alone for a while.
+  bool reach_now = 10;
 }
 
 // Why the pass stopped. Every arm is a fact about the spool or the gateway, and
@@ -219,6 +222,8 @@ message DrainResponse {
   // Photos are still coming back and this pass did not go on with them (the backup device
   // did not answer, or stopped answering): the shell tries again soon.
   bool restore_waiting = 11;
+  // How long until a gateway that did not answer is tried again; 0 when none is waited for.
+  uint64 retry_after_ms = 12;
 }
 
 // The three classes of what a gateway is owed (#1209, `contracts/backup/spec.md` §2): the

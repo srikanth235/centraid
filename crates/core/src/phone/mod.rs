@@ -134,6 +134,7 @@ pub struct Plane {
     /// A snapshot something asked for that no pass has taken yet: the shell, or a library item
     /// whose chunks were just sealed (the tree lists them only in the next snapshot).
     snapshot_owed: std::sync::atomic::AtomicBool,
+    contact: std::sync::Arc<std::sync::Mutex<link::Contact>>,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
@@ -156,6 +157,7 @@ impl Plane {
             tokens: std::sync::Mutex::new(link::Tokens::new()),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
+            contact: std::sync::Arc::default(),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
             snapshot_wait: std::sync::Mutex::new(()),
             snapshot_ready: std::sync::Condvar::new(),
@@ -174,6 +176,23 @@ impl Plane {
     #[must_use]
     pub fn pkarr_relays(&self) -> Option<&[String]> {
         self.pkarr_relays.as_deref()
+    }
+
+    pub(crate) const fn contact(&self) -> &std::sync::Arc<std::sync::Mutex<link::Contact>> {
+        &self.contact
+    }
+
+    pub(crate) fn with_contact<T>(&self, read: impl FnOnce(&mut link::Contact) -> T) -> T {
+        read(
+            &mut self
+                .contact
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    pub(crate) fn gateway_tries(&self) -> usize {
+        self.with_contact(|contact| contact.tries())
     }
 
     /// Remember what a drain request said (the rule and the link).

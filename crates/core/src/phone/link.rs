@@ -422,7 +422,10 @@ impl Store for GatewayStore {
 
     fn incarnation(&self) -> std::result::Result<[u8; 16], StoreError> {
         self.check_transfer()?;
-        let info = self.runtime.block_on(self.probe())?;
+        let info = self
+            .runtime
+            .block_on(async { tokio::time::timeout(REACH_CAP, self.probe()).await })
+            .map_err(|_| StoreError::Unreachable("no answer in time".to_owned()))??;
         self.check_transfer()?;
         Ok(*info.incarnation.as_bytes())
     }
@@ -844,6 +847,67 @@ pub type ConnectionOutcome = std::result::Result<Reached, ConnectionFailure>;
 
 pub const REACH_CAP: std::time::Duration = std::time::Duration::from_secs(12);
 
+const FIRST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+const LAST_RETRY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether the paired gateway answers, and when one that did not is tried again. A gateway that is
+/// switched off costs one wait and is then left alone, for longer each time.
+#[derive(Debug, Default)]
+pub struct Contact {
+    tries: usize,
+    misses: u32,
+    next: Option<std::time::Instant>,
+    /// The connection the last pass opened. A photograph on its way in is sent over it, and
+    /// never opens one of its own.
+    line: Option<(String, Client)>,
+}
+
+impl Contact {
+    pub fn may_try(&self) -> bool {
+        self.next
+            .is_none_or(|next| std::time::Instant::now() >= next)
+    }
+
+    pub fn try_now(&mut self) {
+        self.misses = 0;
+        self.next = None;
+    }
+
+    pub const fn answers(&self) -> bool {
+        self.line.is_some()
+    }
+
+    pub const fn tries(&self) -> usize {
+        self.tries
+    }
+
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        self.next
+            .map(|next| next.saturating_duration_since(std::time::Instant::now()))
+    }
+
+    fn answered(&mut self, gateway_id: &str, client: &Client) {
+        self.try_now();
+        self.line = Some((gateway_id.to_owned(), client.sibling()));
+    }
+
+    pub fn missed(&mut self) {
+        self.line = None;
+        let wait = FIRST_RETRY
+            .saturating_mul(1 << self.misses.min(8))
+            .min(LAST_RETRY);
+        self.misses = self.misses.saturating_add(1);
+        self.next = Some(std::time::Instant::now() + wait);
+    }
+
+    pub fn line(&self, gateway_id: &str) -> Option<Client> {
+        self.line
+            .as_ref()
+            .filter(|(id, _)| id == gateway_id)
+            .map(|(_, client)| client.sibling())
+    }
+}
+
 enum Probe {
     Answered { time_ms: i64, incarnation: [u8; 16] },
     Untrusted,
@@ -854,9 +918,18 @@ enum Probe {
 pub fn reach(
     state: &DeviceState,
     tokens: &Tokens,
+    contact: &std::sync::Mutex<Contact>,
     identity: &ed25519_dalek::SigningKey,
     runtime: &tokio::runtime::Handle,
 ) -> Result<ConnectionOutcome> {
+    let contact = || {
+        contact
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if !contact().may_try() {
+        return Ok(Err(ConnectionFailure::Silent));
+    }
     let Some(gateway) = state
         .paired_gateway()
         .map_err(super::plane_error)?
@@ -872,7 +945,13 @@ pub fn reach(
             .map_err(super::plane_error)?;
         return Ok(Err(ConnectionFailure::PairAgain));
     };
+    contact().tries += 1;
     let answer = runtime.block_on(probe(store.probe(), REACH_CAP));
+    if matches!(answer, Probe::Silent) {
+        contact().missed();
+    } else {
+        contact().try_now();
+    }
     match answer {
         Probe::Answered {
             time_ms,
@@ -907,6 +986,7 @@ pub fn reach(
             state
                 .set_reach(&gateway.gateway_id, Reach::Ok, None, super::now_ms())
                 .map_err(super::plane_error)?;
+            contact().answered(&gateway.gateway_id, store.client());
             Ok(Ok(Reached {
                 gateway,
                 store,

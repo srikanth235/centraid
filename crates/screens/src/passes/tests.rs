@@ -1044,6 +1044,7 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
             Reason::Connectivity,
             Box::new(|c| c.link_changed(&link(true, Some(false), Some(false)))),
         ),
+        (Reason::Retry, Box::new(|c| c.timer(REACH_TIMER))),
         (
             Reason::Scheduled,
             Box::new(|c| c.window_granted("centraid-sync-pass", 1_000)),
@@ -1141,4 +1142,40 @@ fn photos_that_stopped_coming_back_are_tried_again_when_the_timer_runs_out() {
         (3, 2),
         "nothing waiting: no more timers"
     );
+}
+
+#[test]
+fn a_backup_device_that_did_not_answer_is_tried_again_on_its_turn_or_when_the_network_changes() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.answer = Box::new(|_| {
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Unreachable as i32,
+            retry_after_ms: 30_000,
+            ..Default::default()
+        })
+    });
+    let home_wifi = link(true, Some(false), Some(false));
+    let changed = sim.conductor.link_changed(&home_wifi);
+    sim.run(changed);
+    assert!(
+        sim.timers
+            .contains(&(REACH_TIMER.to_owned(), Duration::from_secs(30)))
+    );
+    sim.set_clock(5_000);
+    let charger = sim
+        .conductor
+        .link_changed(&link(true, Some(false), Some(true)));
+    sim.run(charger);
+    sim.set_clock(35_000);
+    let turn = sim.conductor.timer(REACH_TIMER);
+    sim.run(turn);
+    let cellular = sim
+        .conductor
+        .link_changed(&link(true, Some(true), Some(true)));
+    sim.set_clock(40_000);
+    sim.run(cellular);
+    let tapped = sim.conductor.trigger(Reason::BackUpNow, 0);
+    sim.run(tapped);
+    let at_once: Vec<bool> = sim.seen.iter().map(|(_, asked)| asked.reach_now).collect();
+    assert_eq!(at_once, [true, false, false, true, true]);
 }

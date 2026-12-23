@@ -629,7 +629,13 @@ fn connect(
     now_ms: u64,
 ) -> Result<ConnectionOutcome> {
     let tokens = plane.tokens();
-    let outcome = link::reach(state, &tokens, keyring.vault.identity.signing(), runtime)?;
+    let outcome = link::reach(
+        state,
+        &tokens,
+        plane.contact(),
+        keyring.vault.identity.signing(),
+        runtime,
+    )?;
     if let Some(epoch) = super::moved_epoch(state)? {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
@@ -671,6 +677,9 @@ pub(crate) fn flush_now(
     }
     let conditions = Conditions::of(request);
     handle.plane().remember(conditions);
+    if request.reach_now {
+        handle.plane().with_contact(link::Contact::try_now);
+    }
     let state = handle.plane().state()?;
     if let Some(cancellation) = &cancellation {
         cancellation.check()?;
@@ -721,16 +730,61 @@ pub(crate) fn flush_now(
         stopped: stop_of(&stops).unwrap_or_else(|| connection_stop(&outcome)) as i32,
         acked_at_ms: status.acked_at_ms,
         classes: status.classes,
+        retry_after_ms: retry_after_ms(handle.plane()),
         ..Default::default()
     })
 }
 
+fn retry_after_ms(plane: &Plane) -> u64 {
+    plane
+        .with_contact(|contact| contact.retry_after())
+        .map_or(0, |wait| {
+            u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1)
+        })
+}
+
+/// One pass. Photographs waiting to come in are asked for at once while the gateway is not known to
+/// answer: the records flush beside this pass finds that out, and no photograph waits for it.
 pub(crate) fn run_cancellable(
     handle: &Handle,
     keyring: &Keyring,
     request: &wire::DrainRequest,
     runtime: &tokio::runtime::Handle,
     cancellation: Option<Cancellation>,
+) -> Result<wire::DrainResponse> {
+    let plane = handle.plane();
+    if request.reach_now {
+        plane.with_contact(link::Contact::try_now);
+    }
+    let photos_first = !plane.with_contact(|contact| contact.answers())
+        && !plane
+            .state()?
+            .discovery_candidates_ordered(false, 1)
+            .map_err(plane_error)?
+            .is_empty();
+    if photos_first {
+        let answer = pass(
+            handle,
+            keyring,
+            request,
+            runtime,
+            cancellation.clone(),
+            false,
+        )?;
+        if !answer.need_bytes.is_empty() {
+            return Ok(answer);
+        }
+    }
+    pass(handle, keyring, request, runtime, cancellation, true)
+}
+
+fn pass(
+    handle: &Handle,
+    keyring: &Keyring,
+    request: &wire::DrainRequest,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<Cancellation>,
+    reach: bool,
 ) -> Result<wire::DrainResponse> {
     let plane = handle.plane();
     let conditions = Conditions::of(request);
@@ -757,14 +811,18 @@ pub(crate) fn run_cancellable(
     check()?;
     let now_ms =
         handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
-    let outcome = connect(
-        plane,
-        &state,
-        keyring,
-        runtime,
-        cancellation.as_ref(),
-        now_ms,
-    )?;
+    let outcome = if reach {
+        connect(
+            plane,
+            &state,
+            keyring,
+            runtime,
+            cancellation.as_ref(),
+            now_ms,
+        )?
+    } else {
+        Err(ConnectionFailure::Silent)
+    };
     let path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
     let bytes = handle.bytes();
     let blobs = bytes
@@ -950,7 +1008,7 @@ pub(crate) fn run_cancellable(
                 .map_err(plane_error)
         })?;
     }
-    if !deadline_hit {
+    if !deadline_hit && reach {
         super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
     }
     let restore_more = if !deadline_hit && outcome.is_ok() {
@@ -1000,6 +1058,7 @@ pub(crate) fn run_cancellable(
         classes: status.classes,
         restore_more,
         restore_waiting,
+        retry_after_ms: retry_after_ms(plane),
     })
 }
 
