@@ -5,19 +5,16 @@ import SwiftUI
 struct ChatHeaderItems: ToolbarContent {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
-    var hidden = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             if let leading = header.keys.first(where: { $0.role == .leading }) {
                 RoomHeaderKeyView(key: leading, onTap: onTap)
-                    .accessibilityHidden(hidden)
             }
         }
         .withoutSharedGlass()
         ToolbarItem(placement: .principal) {
             ChatTitle(title: header.title, menu: header.hasTitleMenu ? header.titleMenu : nil, onTap: onTap)
-                .accessibilityHidden(hidden)
         }
     }
 }

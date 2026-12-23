@@ -433,6 +433,7 @@ struct RoomView: View {
                 .accessibilitySortPriority(-1)
         }
         .accessibilityHidden(moreMenuPresented)
+        .background { NavigationBarReading(hidden: moreMenuPresented) }
         #if DEBUG
         .onChange(of: devShell.pending) { _, _ in takeDevShell() }
         .onAppear { takeDevShell() }
@@ -641,14 +642,14 @@ struct RoomView: View {
     private func roomLeadingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
         let header = room.header
         if room.kind == .chat {
-            ChatHeaderItems(header: header, onTap: callbacks.tap, hidden: moreMenuPresented)
+            ChatHeaderItems(header: header, onTap: callbacks.tap)
         }
         if header.hasBack {
             RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, roomScheme: scheme, onTap: callbacks.tap)
         }
         if largeLeadingTitle && !header.hasBack && !header.title.isEmpty
             && !largeRootTitleInContent {
-            RootBarTitle(title: header.title, accessibilityHidden: moreMenuPresented, steady: room.selection.on)
+            RootBarTitle(title: header.title, steady: room.selection.on)
         }
     }
 
@@ -663,7 +664,6 @@ struct RoomView: View {
         RoomTrailingKeys(
             keys: trailingKeys,
             onTap: callbacks.tap,
-            accessibilityHidden: moreMenuPresented,
             roomScheme: scheme
         )
     }
@@ -1177,7 +1177,6 @@ enum RoomTrailingKey {
 struct RoomTrailingKeys: ToolbarContent {
     let keys: [RoomTrailingKey]
     let onTap: (String) -> Void
-    var accessibilityHidden = false
     var roomScheme: ColorScheme = .light
 
     var body: some ToolbarContent {
@@ -1201,7 +1200,6 @@ struct RoomTrailingKeys: ToolbarContent {
             }
         }
         .environment(\.colorScheme, roomScheme)
-        .accessibilityHidden(accessibilityHidden)
     }
 }
 

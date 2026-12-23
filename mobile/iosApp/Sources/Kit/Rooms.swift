@@ -57,7 +57,6 @@ extension EnvironmentValues {
 /// glass plate behind it.
 struct RootBarTitle: ToolbarContent {
     let title: String
-    var accessibilityHidden = false
     /// A selection's count shares its row with a menu and Done; the bar folds those away once the title grows.
     var steady = false
     @Environment(\.overMedia) private var overMedia
@@ -65,10 +64,10 @@ struct RootBarTitle: ToolbarContent {
 
     var body: some ToolbarContent {
         if #available(iOS 26, *) {
-            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
+            ToolbarItem(placement: .topBarLeading) { label }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
+            ToolbarItem(placement: .topBarLeading) { label }
         }
     }
 
