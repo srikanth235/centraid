@@ -222,3 +222,29 @@ fn the_version_page_marks_what_is_different_now() {
         "{page}"
     );
 }
+
+#[test]
+fn a_notes_first_version_says_nothing_about_a_version_before_it() {
+    let phone = Phone::new("first-version");
+    let note = phone.made(
+        "note.create",
+        json!({ "title": "Trip", "body": "Out on the 11th", "format": "plain" }),
+    );
+    let key = format!("notes/note/{note}");
+    phone.clock.advance_ms(A_SITTING);
+    phone.save(
+        "note.edit",
+        json!({ "id": note, "title": "Trip", "body": "Out on the 12th" }),
+    );
+    let first = read(
+        &phone.handle,
+        &EARLIER_VERSIONS,
+        &Args::new().text("id", &note),
+    )[0]
+    .seq;
+    let page = |which: &str| rendered(&push(&phone.handle, &format!("{key}/versions/{which}")));
+    let marks = "Changes since the version before";
+    assert!(page("current").contains(marks), "{}", page("current"));
+    let first = page(&first.to_string());
+    assert!(first.contains("11th") && !first.contains(marks), "{first}");
+}

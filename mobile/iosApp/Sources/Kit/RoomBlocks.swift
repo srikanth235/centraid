@@ -2632,7 +2632,7 @@ struct RoomProseBlock: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !prose.rich.isEmpty {
-                KitRichText(lines: prose.rich, onTap: onTap)
+                KitRichText(lines: prose.rich, small: prose.small, onTap: onTap)
             } else if card || prose.hasMark {
                 Text(prose.text)
                     .centraidType("body")

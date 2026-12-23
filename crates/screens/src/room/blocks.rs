@@ -1011,6 +1011,16 @@ pub fn rich_prose(text: &str, rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock 
     }))
 }
 
+/// Formatted lines in a note's small size and ink (what the marks in a version mean).
+#[must_use]
+pub fn small_rich_prose(rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        rich,
+        small: true,
+        ..Default::default()
+    }))
+}
+
 /// A card of prose led by a mark, with the first run of `bold` in the text drawn bold (Health's Highlights).
 #[must_use]
 pub fn marked_prose(text: &str, bold: &str, mark: wire::RoomMark) -> wire::RoomBlock {
