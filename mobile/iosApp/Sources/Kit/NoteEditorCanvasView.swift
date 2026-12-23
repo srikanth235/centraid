@@ -554,7 +554,6 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
         let view = UITextView(frame: .zero, textContainer: container)
-        view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.isScrollEnabled = false
         view.textContainerInset = .zero
@@ -565,6 +564,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         applyStyle(to: view)
         view.text = text
         view.selectedRange = selection
+        view.delegate = context.coordinator
         return view
     }
 
