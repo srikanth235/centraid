@@ -199,10 +199,7 @@ fn every_small_edit_form_asks_once_before_it_throws_words_away() {
     for (page, field) in [
         (format!("reminders/task/{task}/edit"), "field/title"),
         (format!("reminders/list/{list}/sections/new"), "field/title"),
-        (
-            format!("money/category/{category}/edit"),
-            "field/category-name",
-        ),
+        (format!("rename/{category}"), "field/name"),
         (format!("money/rule/{rule}/edit"), "field/rule-text"),
         ("health/day/2026-01-05/edit".to_owned(), "field/steps"),
         (format!("chat/{thread}/rename"), "field/title"),

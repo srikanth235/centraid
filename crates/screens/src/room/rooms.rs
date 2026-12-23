@@ -12,7 +12,7 @@ use wire::room_event::Kind as E;
 use zeroize::Zeroize;
 
 use super::door::Door;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen, Status};
+use super::screen::{Build, Event, Input, Nav, Offer, Outcome, Registry, RoomScreen, Status};
 use super::selector::{Handler, HandlerMap, RoomError};
 use super::ui::{Place, Scroll, Ui};
 
@@ -247,6 +247,8 @@ struct Entry {
     restore: Option<Place>,
     status: Option<Status>,
     status_undo_generation: Option<u64>,
+    /// Shown for as long as the undo it was made at is the current one.
+    offer: Option<(u64, Offer)>,
     preserve_status_on_read_failure: bool,
     last: Option<wire::Room>,
     pending: BTreeMap<u64, String>,
@@ -428,6 +430,7 @@ impl Rooms {
             restore: None,
             status: None,
             status_undo_generation: None,
+            offer: None,
             preserve_status_on_read_failure: false,
             last: None,
             pending: BTreeMap::new(),
@@ -973,10 +976,12 @@ impl Rooms {
             let popped_undo_generation = popped
                 .as_ref()
                 .and_then(|entry| entry.status_undo_generation);
+            let popped_offer = popped.as_ref().and_then(|entry| entry.offer.clone());
             if let Some(entry) = stack.last_mut() {
                 if popped_status.is_some() {
                     entry.status = popped_status;
                     entry.status_undo_generation = popped_undo_generation;
+                    entry.offer = popped_offer;
                     entry.preserve_status_on_read_failure = true;
                 }
                 entry.restore = entry.covered.take();
@@ -1156,7 +1161,7 @@ impl Rooms {
                     tell(entry.screen.as_mut(), &mut e)
                 };
                 if let Some(outcome) = outcome {
-                    take_outcome(entry, outcome);
+                    take_outcome(entry, outcome, door);
                     top_changed |= index == last;
                 }
             }
@@ -1813,6 +1818,22 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 Then::Rebuild
             }
         },
+        Handler::Offer => {
+            let offer = entry.offer.take().filter(|_| undo_allowed);
+            let outcome = match offer {
+                Some((_, offer)) => {
+                    match door.undo().and_then(|_| door.act_together(&offer.acts)) {
+                        Ok(undo) => Outcome::done(&offer.done, undo),
+                        Err(refused) => Outcome::refuse(&refused.0),
+                    }
+                }
+                None => Outcome::refuse(&crate::strings::room::act_refused(
+                    crate::strings::Locale::En,
+                )),
+            };
+            entry.status = outcome.status;
+            Then::RebuildAfterCommit
+        }
         Handler::Undo => {
             entry.status = None;
             entry.status_undo_generation = None;
@@ -2038,7 +2059,7 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
-    match take_outcome(entry, outcome) {
+    match take_outcome(entry, outcome, door) {
         Nav::Stay => Then::Rebuild,
         Nav::Sure(sure) => {
             entry.asking = Some(Asking::Sure(sure));
@@ -2048,9 +2069,12 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
     }
 }
 
-fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
+fn take_outcome(entry: &mut Entry, outcome: Outcome, door: &dyn Door) -> Nav {
     if let Some(status) = outcome.status {
         entry.status = Some(status);
+    }
+    if let Some(offer) = outcome.offer {
+        entry.offer = Some((door.undo_generation(), offer));
     }
     if let Some((tag, kind)) = outcome.effect {
         entry.asked += 1;
@@ -2187,9 +2211,19 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             },
         });
         if status.undo {
-            let id = sel.on("status/undo", Handler::Undo);
+            let offer = entry
+                .offer
+                .as_ref()
+                .filter(|(at, _)| Some(*at) == entry.status_undo_generation);
+            let (id, label) = match offer {
+                Some((_, offer)) => (sel.on("status/offer", Handler::Offer), offer.label.clone()),
+                None => (
+                    sel.on("status/undo", Handler::Undo),
+                    crate::strings::shared::undo_label(crate::strings::Locale::En),
+                ),
+            };
             if let Some(line) = room.status_line.as_mut() {
-                line.action_label = crate::strings::shared::undo_label(crate::strings::Locale::En);
+                line.action_label = label;
                 line.action_selector_id = id;
             }
         }

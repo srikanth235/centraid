@@ -138,7 +138,7 @@ fn the_banner_counts_the_queue_and_each_answer_is_reversible() {
 
 #[test]
 fn a_new_transaction_takes_the_payees_category_and_keeps_a_chosen_one() {
-    use super::room_support::{change_option, change_text_seq};
+    use super::room_support::change_text_seq;
 
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-payee-category");
@@ -167,18 +167,19 @@ fn a_new_transaction_takes_the_payees_category_and_keeps_a_chosen_one() {
     );
     let typed = change_text_seq(&handle, form.instance, "field/title", 1, "third wave");
     let rendered = text(&typed.shown[0]);
-    let _ = rendered
-        .lines()
-        .find(|line| line.contains("Eating out") && line.contains("selected"))
-        .unwrap_or_else(|| panic!("not preselected:\n{rendered}"));
+    let chosen = |page: &str| {
+        page.lines()
+            .find(|line| line.contains("#field/category"))
+            .unwrap_or_else(|| panic!("no category row:\n{page}"))
+            .to_owned()
+    };
+    assert!(chosen(&rendered).contains("\"Eating out\""), "{rendered}");
 
-    change_option(&handle, form.instance, "field/category/choice", "");
+    let list = tap(&handle, form.instance, "field/category")
+        .shown
+        .remove(0);
+    tap(&handle, list.instance, "pick/none");
     let typed = change_text_seq(&handle, form.instance, "field/title", 2, "Third Wave");
     let rendered = text(&typed.shown[0]);
-    assert!(
-        !rendered
-            .lines()
-            .any(|line| line.contains("Eating out") && line.contains("selected")),
-        "{rendered}"
-    );
+    assert!(chosen(&rendered).contains("\"No category\""), "{rendered}");
 }

@@ -5,7 +5,7 @@ use centraid_domain::read::{Answer, Args, RELOAD_CAP, Read, ReadContext, ReadDec
 use std::collections::BTreeSet;
 
 use super::door::Door;
-use super::selector::Sel;
+use super::selector::{Act, Sel};
 use super::ui::Ui;
 use crate::strings::{Locale, shared};
 
@@ -69,6 +69,16 @@ pub struct Outcome {
     pub status: Option<Status>,
     /// A job for the shell and the tag its answer comes back under (`RoomScreen::on`, `Input::Effect`).
     pub effect: Option<(String, wire::shell_effect::Kind)>,
+    pub offer: Option<Offer>,
+}
+
+/// What a message offers in the place of its Undo. Taking it up first takes back what the message
+/// tells of, so `acts` say the whole and one Undo covers all of it.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub label: String,
+    pub acts: Vec<Act>,
+    pub done: String,
 }
 
 impl Outcome {
@@ -91,8 +101,7 @@ impl Outcome {
     pub fn push(key: &str) -> Self {
         Self {
             nav: Nav::Push(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -100,8 +109,7 @@ impl Outcome {
     pub fn replace(key: &str) -> Self {
         Self {
             nav: Nav::Replace(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -109,8 +117,7 @@ impl Outcome {
     pub fn swap(key: &str) -> Self {
         Self {
             nav: Nav::Swap(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -118,8 +125,7 @@ impl Outcome {
     pub fn pop() -> Self {
         Self {
             nav: Nav::Pop,
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -141,7 +147,7 @@ impl Outcome {
                 refused: false,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -155,7 +161,7 @@ impl Outcome {
                 refused: false,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -169,7 +175,7 @@ impl Outcome {
                 refused: true,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 }

@@ -334,6 +334,10 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
                 ("filtering", flag(filter.filtering)),
                 ("clear", sel(&filter.clear_selector_id)),
                 ("chip", q(chip)),
+                (
+                    "show",
+                    q(filter.show.as_ref().map_or("", |show| &show.save_label)),
+                ),
             ],
         );
         if let Some(menu) = &filter.menu {
@@ -920,6 +924,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             );
             if let Some(action) = &empty.action {
                 action_of(out, depth + 1, "action", action);
+            }
+            if let Some(also) = &empty.also {
+                action_of(out, depth + 1, "also", also);
             }
         }
         B::Wall(wall) => {

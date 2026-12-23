@@ -751,6 +751,7 @@ impl RoomScreen for RemindersRoot {
                         words::add_task(EN),
                         "Plus",
                     ),
+                    also: None,
                 }
             } else {
                 first::FirstOpen {
@@ -763,6 +764,7 @@ impl RoomScreen for RemindersRoot {
                         home_words::first_open_import_reminders(EN),
                         "Download",
                     ),
+                    also: None,
                 }
             };
             let card = first::first_open(b, card);

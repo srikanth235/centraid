@@ -159,6 +159,7 @@ catalog! {
     plain vitals_chart_summary = ("{metric} readings", "{metric} readings");
     plain vitals_chart_empty = ("No {metric} readings yet.", "No {metric} readings yet.");
     plain reading_add = ("Add reading", "Add reading");
+    plain reading_add_first = ("Add a reading", "Add a reading");
     plain reading_edit = ("Edit reading", "Edit reading");
     plain reading_saved = ("Reading saved", "Reading saved");
     plain reading_metric_label = ("Measurement", "Measurement");

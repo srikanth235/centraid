@@ -138,6 +138,8 @@ pub enum Handler {
     Field(String),
     /// Answer the status line's Undo.
     Undo,
+    /// Take up what the status line offers (`screen::Offer`).
+    Offer,
     /// The next page of the section or canvas that carries this selector.
     NextPage(String),
 }

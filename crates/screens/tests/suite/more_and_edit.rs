@@ -112,7 +112,7 @@ fn a_transaction_sets_its_category_on_the_page_and_tags_from_more() {
         "#menu/tag",
         "#menu/trash",
         "#category/set",
-        "None",
+        "No category",
     ] {
         assert!(page.contains(row), "{row}:\n{page}");
     }

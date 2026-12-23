@@ -625,6 +625,7 @@ fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
                 words::new_note_title(EN),
                 "Plus",
             ),
+            also: None,
         },
     )
 }

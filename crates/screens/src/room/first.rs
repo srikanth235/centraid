@@ -165,6 +165,8 @@ pub struct FirstOpen<'a> {
     pub hue: &'a str,
     pub sentence: String,
     pub action: (Handler, String, &'a str),
+    /// The way to start by hand, which needs no store: a plain key under the action.
+    pub also: Option<(Handler, String)>,
 }
 
 #[must_use]
@@ -180,7 +182,16 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
             handler,
         )
     });
-    blocks::empty(glyph(card.icon, card.hue), &card.sentence, action)
+    let also = card.also.map(|(handler, label)| {
+        blocks::action(
+            &mut b.sel,
+            &format!("first/{}/also", card.app),
+            &label,
+            "",
+            handler,
+        )
+    });
+    blocks::empty_or(glyph(card.icon, card.hue), &card.sentence, action, also)
 }
 
 /// The core's system for one of the stores a day-one widget or card names.

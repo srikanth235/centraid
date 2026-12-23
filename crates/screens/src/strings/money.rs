@@ -4,12 +4,13 @@ catalog! {
     plain tab_spending = ("Spending", "Spending");
     plain tab_cashflow = ("Cash flow", "Cash flow");
     plain search_placeholder = ("Search transactions", "Search transactions");
+    plain search_all = ("Searching all transactions, without the filter", "Searching all transactions, without the filter");
 
     plain spent_in = ("Spent in {month}", "Spent in {month}");
     plain pending_total_policy = ("Monthly totals count posted entries. Daily totals include pending entries.", "Monthly totals count posted entries. Daily totals include pending entries.");
     plain overview_line = ("In {in} · Net {net}", "In {in} · Net {net}");
-    plain planned_left = ("Planned {planned} · Left {left}", "Planned {planned} · Left {left}");
-    plain planned_over = ("Planned {planned} · Over {over}", "Planned {planned} · Over {over}");
+    plain planned_left = ("Budgets {planned} · Left {left}", "Budgets {planned} · Left {left}");
+    plain planned_over = ("Budgets {planned} · Over {over}", "Budgets {planned} · Over {over}");
     counted days_left = ("1 day left", "{n} days left");
     plain overview_in = ("In", "In");
     plain overview_out = ("Out", "Out");
@@ -38,6 +39,7 @@ catalog! {
     plain more_rules_meta = ("Name and file payments", "Name and file payments");
     plain more_import_meta = ("CSV, OFX or QFX", "CSV, OFX or QFX");
     plain more_export_meta = ("Transactions as a spreadsheet", "Transactions as a spreadsheet");
+    plain export_open_note = ("The file you save is not protected. Anyone who opens it can read it.", "The file you save is not protected. Anyone who opens it can read it.");
     plain more_export = ("Export", "Export");
 
     plain recurring_basis = ("Patterns from statement lines in the last 90 days.", "Patterns from statement lines in the last 90 days.");
@@ -53,7 +55,6 @@ catalog! {
     plain filter_section_account = ("Account", "Account");
     plain filter_section_category = ("Category", "Category");
     plain filter_section_show = ("Show", "Show");
-    plain filter_uncategorized = ("Uncategorized", "Uncategorized");
     plain filter_pending = ("Pending", "Pending");
     plain filter_all_accounts = ("All accounts", "All accounts");
     plain filter_all_categories = ("All categories", "All categories");
@@ -80,6 +81,7 @@ catalog! {
     plain menu_currency = ("Change currency", "Change currency");
     plain menu_checkpoint = ("Record balance", "Record balance");
     plain category_sheet_title = ("Category", "Category");
+    plain choose_category = ("Choose category", "Choose category");
     plain category_set = ("Category set", "Category set");
     plain category_removed = ("Category removed", "Category removed");
     plain filed_under = ("Filed under {category}", "Filed under {category}");
@@ -103,7 +105,11 @@ catalog! {
     plain field_date = ("Date", "Date");
     plain field_title = ("Title", "Title");
     plain field_payee = ("Payee", "Payee");
-    plain field_payee_hint = ("Who was paid", "Who was paid");
+    plain field_payee_hint = ("Who you paid", "Who you paid");
+    plain no_payee = ("No payee", "No payee");
+    plain category_same_for_all = ("Do the same for all {payee}", "Do the same for all {payee}");
+    plain category_same_done = ("All {payee} filed under {category}", "All {payee} filed under {category}");
+    plain field_payer_hint = ("Who paid you", "Who paid you");
     plain field_more_details = ("More details", "More details");
     plain field_none = ("None", "None");
     plain value_date_same = ("Same as date", "Same as date");
@@ -118,9 +124,10 @@ catalog! {
     plain status_pending = ("Pending", "Pending");
     plain field_amount_required = ("Enter an amount", "Enter an amount");
     plain field_amount_invalid = ("Enter a valid amount. Check the commas and decimal point.", "Enter a valid amount. Check the commas and decimal point.");
-    plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
+    plain field_amount_too_large = ("That amount is too large.", "That amount is too large.");
     plain field_account_required = ("Choose an account", "Choose an account");
     plain add_account_row = ("Add an account", "Add an account");
+    plain add_account_to_save = ("Add an account to save.", "Add an account to save.");
     plain split_left = ("Left to split: {amount}", "Left to split: {amount}");
     plain split_too_much = ("{amount} too much", "{amount} too much");
     plain split_incomplete = ("Each part needs a category and an amount", "Each part needs a category and an amount");
@@ -140,25 +147,21 @@ catalog! {
     plain origin_statement = ("From statement", "From statement");
 
     plain spending_title = ("Spending", "Spending");
-    plain spending_spent_budget = ("Spent · budget", "Spent · budget");
     plain spending_of_budget = ("of {amount}", "of {amount}");
     plain spending_other_categories = ("Other categories", "Other categories");
-    plain target_sheet_title = ("Target", "Target");
-    plain target_title = ("{category} target", "{category} target");
-    plain target_average = ("Six months averaged", "Six months averaged");
-    plain target_spent = ("Spent so far", "Spent so far");
-    plain target_carried = ("Carried in", "Carried in");
-    plain target_each_month = ("Each month", "Each month");
-    plain target_use_average = ("Use average", "Use average");
-    plain target_carry = ("Carry unused money", "Carry unused money");
-    plain target_carry_hint = ("What’s left adds to next month’s target.", "What’s left adds to next month’s target.");
-    plain target_next = ("{month} target", "{month} target");
-    plain target_next_carries = ("Unused money carries over.", "Unused money carries over.");
-    plain target_next_plain = ("Nothing carries over.", "Nothing carries over.");
-    plain target_save = ("Save target", "Save target");
-    plain target_remove = ("Remove target", "Remove target");
-    plain target_saved = ("Target saved", "Target saved");
-    plain target_removed = ("Target removed", "Target removed");
+    plain budget_title = ("{category} budget", "{category} budget");
+    plain budget_average = ("Six months averaged", "Six months averaged");
+    plain budget_spent = ("Spent so far", "Spent so far");
+    plain budget_carried = ("Carried in", "Carried in");
+    plain budget_each_month = ("Each month", "Each month");
+    plain budget_use_average = ("Use average", "Use average");
+    plain budget_carry = ("Carry over", "Carry over");
+    plain budget_carry_hint = ("What’s left adds to next month.", "What’s left adds to next month.");
+    plain budget_next_carries = ("Unused money carries over.", "Unused money carries over.");
+    plain budget_next_plain = ("Nothing carries over.", "Nothing carries over.");
+    plain budget_remove = ("Remove budget", "Remove budget");
+    plain budget_saved = ("{category} budget saved", "{category} budget saved");
+    plain budget_removed = ("{category} budget removed", "{category} budget removed");
 
     plain cashflow_title = ("Cash flow", "Cash flow");
     plain cashflow_net_caption = ("Net · {amount}", "Net · {amount}");
@@ -189,6 +192,8 @@ catalog! {
     plain csv_new = ("New", "New");
     plain csv_no_new_rows = ("No new rows.", "No new rows.");
     plain csv_already_in = ("Already in", "Already in");
+    plain csv_file_already_in = ("This file is already in {account}.", "This file is already in {account}.");
+    plain csv_rows_already_in = ("Some of these rows are already in {account}.", "Some of these rows are already in {account}.");
     plain csv_twice = ("Twice in file", "Twice in file");
     plain csv_cant_read = ("Can’t read", "Can’t read");
     plain csv_row_line = ("Row {line}", "Row {line}");
@@ -197,6 +202,8 @@ catalog! {
     plain csv_no_new_rows_explanation = ("No new rows. Existing matches will be checked for changes.", "No new rows. Existing matches will be checked for changes.");
     plain csv_new_rows_explanation = ("New rows will be added. Existing matches will be checked for changes.", "New rows will be added. Existing matches will be checked for changes.");
     plain csv_need_statement = ("Choose an account in this file first.", "Choose an account in this file first.");
+    plain csv_need_columns = ("Choose the columns first.", "Choose the columns first.");
+    plain csv_columns_question = ("Which column holds what?", "Which column holds what?");
     plain csv_need_date_order = ("Choose the date order first.", "Choose the date order first.");
     plain csv_need_sign = ("Choose which amounts are money out first.", "Choose which amounts are money out first.");
     plain csv_need_account = ("Choose an account to import into.", "Choose an account to import into.");
@@ -205,14 +212,11 @@ catalog! {
     plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
     plain csv_remember_note = ("Saved only if you turn this on and import.", "Saved only if you turn this on and import.");
     plain csv_remember_layout = ("Remember this CSV layout", "Remember this CSV layout");
-    plain csv_date_col = ("Date column", "Date column");
-    plain csv_desc_col = ("Description column", "Description column");
-    plain csv_amount_col = ("Amount column", "Amount column");
-    plain csv_debit_col = ("Debit column", "Debit column");
-    plain csv_credit_col = ("Credit column", "Credit column");
-    plain csv_indicator_col = ("Indicator column", "Indicator column");
-    plain csv_memo_col = ("Memo column", "Memo column");
-    plain csv_none_option = ("None", "None");
+    plain csv_date_col = ("Date", "Date");
+    plain csv_desc_col = ("Payee", "Payee");
+    plain csv_amount_col = ("Amount", "Amount");
+    plain csv_credit_col = ("Money in", "Money in");
+    plain csv_same_col = ("Same column as the amount", "Same column as the amount");
     plain csv_date_order = ("Date order", "Date order");
     plain csv_choose_date_order = (
         "A date like 03/04/2026 could mean March 4 or April 3. Choose the order used in this file.",
@@ -223,14 +227,8 @@ catalog! {
     plain csv_order_ymd = ("Year first", "Year first");
     plain csv_sign_mode = ("Amounts", "Amounts");
     plain csv_sign_signed = ("Signed", "Signed");
-    plain csv_sign_dc = ("Debit & credit", "Debit & credit");
-    plain csv_sign_indicator = ("Indicator", "Indicator");
     plain csv_sign_flip = ("Flip sign", "Flip sign");
-    plain csv_missing_amount = ("This layout does not say which columns hold the amount.", "This layout does not say which columns hold the amount.");
-    plain csv_missing_date = ("This layout does not say which column holds the date.", "This layout does not say which column holds the date.");
-    plain csv_bad_rows = ("Couldn’t read the date or amount. Check which column is which.", "Couldn’t read the date or amount. Check which column is which.");
     plain csv_no_rows = ("Paste or choose a CSV file with a header row.", "Paste or choose a CSV file with a header row.");
-    counted csv_imported = ("1 transaction imported", "{n} transactions imported");
     plain csv_done = ("Done", "Done");
     counted csv_done_added = ("1 row added to {account}.", "{n} rows added to {account}.");
     counted csv_done_updated = ("1 row updated in {account}.", "{n} rows updated in {account}.");
@@ -244,11 +242,16 @@ catalog! {
     plain accounts_title = ("Accounts", "Accounts");
     plain accounts_on_budget = ("Counts in budget", "Counts in budget");
     plain accounts_off_budget = ("Not in budget", "Not in budget");
-    plain account_closed = ("closed", "closed");
+    plain accounts_archived = ("Archived", "Archived");
     plain net_worth = ("Net worth", "Net worth");
     plain net_worth_note = ("Each currency stands alone. Nothing is converted.", "Each currency stands alone. Nothing is converted.");
     plain statement_matches = ("Matches {day} statement", "Matches {day} statement");
-    plain statement_off = ("Off from the {day} statement", "Off from the {day} statement");
+    plain statement_less = ("{amount} less than your statement of {day}", "{amount} less than your statement of {day}");
+    plain statement_more = ("{amount} more than your statement of {day}", "{amount} more than your statement of {day}");
+    plain statement_days_title = ("Since the last statement", "Since the last statement");
+    plain statement_days_body = ("Your statement of {day} says {stated}. The transactions here come to {here}. Look for one that is missing, entered twice or has another amount.", "Your statement of {day} says {stated}. The transactions here come to {here}. Look for one that is missing, entered twice or has another amount.");
+    plain statement_days_row = ("See the transactions up to then", "See the transactions up to then");
+    plain statement_days_empty = ("No transactions in these days.", "No transactions in these days.");
     plain statement_none = ("No statement balance yet", "No statement balance yet");
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
@@ -281,10 +284,8 @@ catalog! {
     plain checkpoint_saved = ("Balance recorded", "Balance recorded");
 
 
-    plain budgets_empty_body = ("Set a monthly amount for a category below.", "Set a monthly amount for a category below.");
-    plain budget_saved = ("Budget saved", "Budget saved");
-    plain budget_carry_on = ("Carry over", "Carry over");
-    plain budget_set_heading = ("Set budget", "Set budget");
+    plain budgets_empty_body = ("No budgets yet. Tap + to set a monthly amount for a category.", "No budgets yet. Tap + to set a monthly amount for a category.");
+    plain budget_new = ("New budget", "New budget");
 
     plain rules_title = ("Rules", "Rules");
     plain rules_empty_body = ("Rules name payees and file lines into categories.", "Rules name payees and file lines into categories.");
@@ -298,7 +299,6 @@ catalog! {
     plain rule_amount_limits = ("amount limits", "amount limits");
     plain rule_position_line = ("{position} · Earlier rules can take priority", "{position} · Earlier rules can take priority");
     plain rule_edit_subtitle = ("Choose what this rule matches and files", "Choose what this rule matches and files");
-    plain category_edit_subtitle = ("Change its name", "Change its name");
     plain csv_import = ("Import", "Import");
     plain csv_eyebrow = ("Money · Import", "Money · Import");
     plain rule_edit_title = ("Edit rule", "Edit rule");
@@ -321,8 +321,8 @@ catalog! {
     plain category_no_group = ("No group", "No group");
     plain categories_empty_body = ("Add categories to group spending.", "Add categories to group spending.");
     plain category_add_heading = ("New category", "New category");
-    plain category_edit_title = ("Edit category", "Edit category");
     plain field_category_name = ("Category name", "Category name");
+    plain field_category_group = ("Group", "Group");
     plain category_merge_title = ("Merge category", "Merge category");
     plain category_merge_pick = ("Merge {name} into", "Merge {name} into");
     plain category_merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
@@ -342,6 +342,12 @@ catalog! {
     plain category_merge_unresolved_note = ("This merge cannot be undone. No budgets change until every month is chosen.", "This merge cannot be undone. No budgets change until every month is chosen.");
     plain category_merge_unresolved = ("Choose what to do for each month to continue.", "Choose what to do for each month to continue.");
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
+    plain category_delete_title = ("Delete “{name}”?", "Delete “{name}”?");
+    counted category_delete_moves = ("1 transaction moves to “No category”.", "{n} transactions move to “No category”.");
+    counted category_delete_split = ("1 split transaction loses its other parts too.", "{n} split transactions lose their other parts too.");
+    plain category_delete_plans = ("Its budgets and rules are deleted too.", "Its budgets and rules are deleted too.");
+    plain category_deleted = ("“{name}” deleted", "“{name}” deleted");
+    plain category_delete_unused = ("Nothing is filed under it.", "Nothing is filed under it.");
 
 
     plain dismissals_empty_body = ("Dismissed statement matches appear here.", "Dismissed statement matches appear here.");
@@ -353,9 +359,7 @@ catalog! {
     plain plans_recurring = ("Recurring", "Recurring");
     plain review_title = ("To review", "To review");
     plain review_banner = ("{n} to review", "{n} to review");
-    plain review_banner_key = ("Review", "Review");
     plain review_need_category = ("Need a category", "Need a category");
-    plain review_choose_category = ("Choose category", "Choose category");
     plain review_same_payment = ("Same payment?", "Same payment?");
     plain review_same_note = ("Same keeps the statement line in place of your entry.", "Same keeps the statement line in place of your entry.");
     plain review_same = ("Same", "Same");

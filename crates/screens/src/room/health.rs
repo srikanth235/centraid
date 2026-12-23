@@ -231,8 +231,13 @@ fn unconnected(b: &mut Build<'_>) -> bool {
         && !first::holds(b, "reading")
 }
 
-/// The first-open card, worded for the store this phone has.
-fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wire::RoomBlock {
+/// The first-open card, worded for the store this phone has, and the way to log by hand.
+fn connect_card(
+    b: &mut Build<'_>,
+    apple: String,
+    health_connect: String,
+    by_hand: (&str, String),
+) -> wire::RoomBlock {
     let (sentence, label) = if b.door.reminders_source() {
         (apple, home_words::tile_empty_health(EN))
     } else {
@@ -246,6 +251,7 @@ fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wir
             hue: "app.health",
             sentence,
             action: (Handler::Open(CONNECT.to_owned()), label, "Download"),
+            also: Some((Handler::Open(by_hand.0.to_owned()), by_hand.1)),
         },
     )
 }
@@ -641,6 +647,7 @@ impl RoomScreen for SummaryRoom {
                 b,
                 home_words::first_open_health(EN),
                 home_words::first_open_health_connect(EN),
+                (NEW_READING, words::reading_add_first(EN)),
             );
             blocks_out.push(card);
         } else {
@@ -1402,6 +1409,7 @@ impl RoomScreen for TrendsRoom {
                     b,
                     home_words::first_open_health_trends(EN),
                     home_words::first_open_health_trends_connect(EN),
+                    (NEW_READING, words::reading_add_first(EN)),
                 )])
                 .collect()
         } else if cards.is_empty() {
@@ -2211,6 +2219,7 @@ impl RoomScreen for WorkoutsRoom {
                         b,
                         home_words::first_open_health_workouts(EN),
                         home_words::first_open_health_workouts_connect(EN),
+                        (NEW_WORKOUT, words::workout_new(EN)),
                     )])
                     .collect()
             } else {

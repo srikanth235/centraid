@@ -873,6 +873,7 @@ impl RoomScreen for DocsList {
                     hue: "docs",
                     sentence: home_words::first_open_docs(EN),
                     action: (Handler::Open(ADD_SHEET.to_owned()), add_label, "Plus"),
+                    also: None,
                 },
             ));
         } else {

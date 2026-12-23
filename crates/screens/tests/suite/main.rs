@@ -45,6 +45,7 @@ mod messages;
 mod money_accounts;
 mod money_amount_input;
 mod money_detail;
+mod money_everyday;
 mod money_import_preview;
 mod money_review;
 mod money_versions;

@@ -295,8 +295,35 @@ impl Frame {
             filtering,
             clear_selector_id,
             chip,
+            show: sheet.is_some().then(|| wire::RoomExplicitSave {
+                save_label: crate::strings::shared::kit_done(crate::strings::Locale::En),
+                save_selector_id: sel.anchor("filter/show"),
+                cancel_label: crate::strings::shared::kit_close(crate::strings::Locale::En),
+                cancel_selector_id: sel.anchor("filter/close"),
+                save_enabled: true,
+                ..wire::RoomExplicitSave::default()
+            }),
             filters: sheet,
         });
+        self
+    }
+
+    /// The filter sheet's action says how many items the page shows: "Show 12", "Show 50+" while
+    /// there are more to load.
+    #[must_use]
+    pub fn filter_count(mut self, count: usize, more: bool) -> Self {
+        if let Some(show) = self
+            .header()
+            .filter
+            .as_mut()
+            .and_then(|filter| filter.show.as_mut())
+        {
+            let plus = if more { "+" } else { "" };
+            show.save_label = crate::strings::fill(
+                &crate::strings::shared::kit_show_count(crate::strings::Locale::En),
+                &[("n", &format!("{count}{plus}"))],
+            );
+        }
         self
     }
 

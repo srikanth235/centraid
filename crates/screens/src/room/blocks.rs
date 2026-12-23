@@ -1188,12 +1188,28 @@ pub fn progress(
 }
 
 #[must_use]
+pub fn empty_or(
+    glyph: wire::RoomGlyph,
+    sentence: &str,
+    action: Option<wire::RoomAction>,
+    also: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    block(B::Empty(wire::RoomEmpty {
+        glyph: Some(glyph),
+        title: sentence.to_owned(),
+        body: String::new(),
+        action,
+        also,
+    }))
+}
+
+#[must_use]
 pub fn empty(
     glyph: wire::RoomGlyph,
     sentence: &str,
     action: Option<wire::RoomAction>,
 ) -> wire::RoomBlock {
-    explained(glyph, sentence, "", action)
+    empty_or(glyph, sentence, action, None)
 }
 
 #[must_use]
@@ -1222,6 +1238,7 @@ pub fn explained(
         title: title.to_owned(),
         body: body.to_owned(),
         action,
+        also: None,
     }))
 }
 

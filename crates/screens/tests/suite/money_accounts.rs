@@ -261,7 +261,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
         .find("\"Spent in EUR\"")
         .unwrap_or_else(|| panic!("{money}"));
     assert!(first < second, "{money}");
-    assert!(money.contains("Planned €200.00 · Left €12.00"), "{money}");
+    assert!(money.contains("Budgets €200.00 · Left €12.00"), "{money}");
     assert!(money.contains("-₹188 · -€188.00"), "{money}");
     assert!(!money.contains('$'), "{money}");
 
@@ -277,7 +277,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
     assert!(budgets.contains("of ₹500"), "{budgets}");
     let target = text(&open(
         &handle,
-        &format!("money/target/{groceries}/2026-11/EUR"),
+        &format!("money/budget/{groceries}/2026-11/EUR"),
         false,
     ));
     assert!(

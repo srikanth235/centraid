@@ -321,19 +321,19 @@ impl ReviewRoom {
                     let meta = format!(
                         "{} · {}",
                         crate::kit::civil::short(EN, &line.posted_on, &b.door.today()),
-                        money::fmt_minor_signed(line.amount_minor, &line.currency)
+                        money::flow_look(line.amount_minor, &line.currency).0
                     );
                     blocks::row(
                         &mut b.sel,
                         &format!("review/line/{}", line.id),
-                        &line.title,
+                        &money::payee(&line.title),
                         Handler::Open(format!("money/txn/{}", line.id)),
                     )
                     .meta(&meta)
                     .trailing_key(
                         &mut b.sel,
                         &format!("review/category/{}", line.id),
-                        &words::review_choose_category(EN),
+                        &words::choose_category(EN),
                         Handler::Open(format!("money/txn/{}/category", line.id)),
                     )
                     .into_block()
@@ -405,13 +405,17 @@ fn pair_card(b: &mut Build<'_>, pair: &Pair) -> wire::RoomBlock {
             ("account", &pair.account),
         ],
     );
-    let hand_row = blocks::still_row(&mut b.sel, &format!("review/hand/{id}"), &hand.hand_title)
-        .meta(&entered)
-        .amount(
-            &money::fmt_minor(hand.amount_minor, &hand.currency),
-            wire::RoomTone::Neutral,
-        )
-        .into_block();
+    let hand_row = blocks::still_row(
+        &mut b.sel,
+        &format!("review/hand/{id}"),
+        &money::payee(&hand.hand_title),
+    )
+    .meta(&entered)
+    .amount(
+        &money::fmt_minor(hand.amount_minor, &hand.currency),
+        wire::RoomTone::Neutral,
+    )
+    .into_block();
     let stated = fill(
         &words::review_statement(EN),
         &[(
@@ -422,7 +426,7 @@ fn pair_card(b: &mut Build<'_>, pair: &Pair) -> wire::RoomBlock {
     let statement_row = blocks::still_row(
         &mut b.sel,
         &format!("review/statement/{id}"),
-        &statement.statement_title,
+        &money::payee(&statement.statement_title),
     )
     .meta(&stated)
     .amount(
@@ -582,7 +586,11 @@ impl RoomScreen for DifferentRoom {
                     blocks::still_row(
                         &mut b.sel,
                         &format!("different/{id}"),
-                        &format!("{} ≠ {}", pair.hand_title, pair.statement_title),
+                        &format!(
+                            "{} ≠ {}",
+                            money::payee(&pair.hand_title),
+                            money::payee(&pair.statement_title)
+                        ),
                     )
                     .meta(&meta)
                     .trailing_key(

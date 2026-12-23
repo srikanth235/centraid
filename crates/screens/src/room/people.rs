@@ -14,7 +14,7 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
-use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen, Status};
+use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{
@@ -50,6 +50,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
                 home_words::first_open_import_contacts(EN),
                 "Download",
             ),
+            also: None,
         },
     )
 }
@@ -3732,13 +3733,7 @@ impl RoomScreen for PersonForm {
                 self.clear_draft(e.door);
                 return Outcome {
                     nav: super::screen::Nav::Pop,
-                    status: Some(Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    effect: None,
+                    ..Outcome::done(&done.sentence, done.undo)
                 };
             }
             _ => {}
