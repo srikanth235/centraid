@@ -377,7 +377,7 @@ impl RoomScreen for ConnectedApps {
         room(wire::RoomKind::PushedPage, CONNECTED_APPS)
             .title(&settings_words::settings_apps(EN))
             .back_from(b, &settings_words::settings_title(EN))
-            .ready(vec![list, blocks::footer(&follow_words::follow_meta(EN))])
+            .ready(vec![list, blocks::footnote(&follow_words::follow_meta(EN))])
             .build()
     }
 
@@ -675,7 +675,7 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
         .ready(vec![
             blocks::prose(&words::connect_body(EN)),
             list,
-            blocks::footer(&words::connect_foot(EN)),
+            blocks::footnote(&words::connect_foot(EN)),
         ])
         .foot(done)
         .build()

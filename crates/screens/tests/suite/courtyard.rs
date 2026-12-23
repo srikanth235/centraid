@@ -22,6 +22,19 @@ fn setup_of(shown: &wire::RoomShown) -> Option<wire::RoomSetup> {
     })
 }
 
+fn prose_starts_on_one_edge(shown: &wire::RoomShown) -> bool {
+    let Some(wire::room::State::Ready(ready)) =
+        shown.room.as_ref().and_then(|room| room.state.as_ref())
+    else {
+        return false;
+    };
+    let mut prose = ready.blocks.iter().filter_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Prose(prose)) => Some(prose),
+        _ => None,
+    });
+    prose.next().is_some_and(|first| !first.centred) && prose.all(|line| !line.centred)
+}
+
 fn lockup_of(shown: &wire::RoomShown) -> wire::RoomLockup {
     shown
         .room
@@ -413,6 +426,7 @@ fn back_from_connect_your_apps_returns_to_welcome_and_keeps_what_came_in() {
     assert!(text(&back).contains("Restore backup"));
     let connect = super::room_support::first(tap(&handle, back.instance, "welcome/start"));
     assert_eq!(super::room_support::key_of(&connect), "connect");
+    assert!(prose_starts_on_one_edge(&connect));
     let home = super::room_support::first(tap(&handle, connect.instance, "connect/continue"));
     assert_eq!(super::room_support::key_of(&home), "home");
 }
@@ -445,6 +459,7 @@ fn settings_lists_the_connected_apps_and_offers_a_restore() {
         said.contains("iPhone Contacts") && said.contains("Nothing is sent back"),
         "{said}"
     );
+    assert!(prose_starts_on_one_edge(&apps));
 }
 
 #[test]
