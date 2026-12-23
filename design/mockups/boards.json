@@ -227,7 +227,11 @@
             {"name": "HealthConnectUnavailable", "title": "Health Connect unavailable"},
             {"name": "HealthReading", "title": "Add a Health reading"},
             {"name": "OddValue", "title": "A Health reading that looks wrong, asked about once"},
-            {"name": "HealthVitals", "title": "Vitals with a full measurement label"},
+            {"name": "HealthVitals", "title": "Vitals: the latest, a chart from two readings, and the list"},
+            {"name": "HealthDayFigures", "title": "The figures of one day, the day chosen in the form"},
+            {"name": "HealthTrendsThin", "title": "Trends, not enough data for a year yet"},
+            {"name": "HealthWorkoutsFilter", "title": "Workouts, filtered by kind and star"},
+            {"name": "HealthWorkoutKinds", "title": "Workout kinds, with + and a menu on each row"},
             {"name": "RestoreNone", "title": "4 · Restore, no backup will open (#1188)"}
           ]
         },

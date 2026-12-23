@@ -518,6 +518,25 @@ reach = "manual: needs an item id, typed text or a staged state"
 [OddValue]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[HealthDayFigures]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HealthTrendsThin]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[HealthWorkoutsFilter]
+room = "health/workouts"
+events = ["shell:filter"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[HealthWorkoutKinds]
+room = "health/kinds"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [HealthVitals]
 room = "health/vitals"
 world = "demo"

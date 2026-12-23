@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Health trends, not enough data</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="padding: 56px 20px 4px;"><h1 style="margin: 4px 0 0; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">Trends</h1></div>
+<div role="radiogroup" style="margin: 8px 20px 0; height: 36px; border-radius: 10px; background: var(--surface-line); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; box-sizing: border-box; font-size: 14px; font-weight: 600;"><span role="radio" aria-checked="false" style="display: flex; align-items: center; justify-content: center; color: var(--text-meta);">30 days</span><span role="radio" aria-checked="false" style="display: flex; align-items: center; justify-content: center; color: var(--text-meta);">90 days</span><span role="radio" aria-checked="true" style="display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--surface-card); box-shadow: 0 1px 3px var(--shadow-card);">Year</span></div>
+<div style="margin: 14px 20px 8px; font-size: 14px; color: var(--text-meta);">Last year, against the year before</div>
+<div style="margin: 0 16px; display: flex; flex-direction: column; gap: 8px;"><div style="background: var(--surface-card); border-radius: 16px; padding: 14px 16px;"><div style="font-size: 14px; font-weight: 600; color: var(--app-health);">Steps</div><div style="margin-top: 4px;"><span style="font-size: 28px; font-weight: 600;">7,940</span> <span style="font-size: 14px; color: var(--text-meta);">steps</span></div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">+6% against the year before</div></div><div style="background: var(--surface-card); border-radius: 16px; padding: 14px 16px;"><div style="font-size: 14px; font-weight: 600; color: var(--app-health);">Sleep</div><div style="margin-top: 4px;"><span style="font-size: 28px; font-weight: 600;">—</span></div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Not enough data for a year yet.</div></div><div style="background: var(--surface-card); border-radius: 16px; padding: 14px 16px;"><div style="font-size: 14px; font-weight: 600; color: var(--app-health);">Resting heart rate</div><div style="margin-top: 4px;"><span style="font-size: 28px; font-weight: 600;">—</span></div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Not enough data for a year yet.</div></div></div>
+  <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(transparent, var(--surface-page) 32px); pointer-events: none;"></div>
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px;">
+    <button aria-label="Home" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>
+    </button>
+    <div style="flex-grow: 1; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: space-around; font-size: 11px;">
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21s-8-5-8-11a5 5 0 019-3 5 5 0 019 3c0 6-8 11-8 11z"></path></svg>Summary</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-ink); font-weight: 600;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 20V10M12 20V4M18 20v-7"></path></svg>Trends</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 8v8M18 8v8M3 10v4M21 10v4M6 12h12"></path></svg>Workouts</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>More</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
