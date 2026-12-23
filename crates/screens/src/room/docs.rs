@@ -14,6 +14,7 @@ use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use super::text_editor;
 use crate::kit::rich_text;
 use crate::strings::{Locale, docs as words, fill, home as home_words, shared};
 
@@ -1790,6 +1791,7 @@ struct TextEdit {
     autosave_phase: wire::RoomAutosavePhase,
     trigger: Option<(String, String)>,
     pins: Vec<(String, String)>,
+    asking: bool,
 }
 
 /// A document whose text is Markdown, read as such; any other text is drawn as written.
@@ -1925,6 +1927,7 @@ impl DocDetail {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             trigger: None,
             pins: Vec::new(),
+            asking: false,
         });
         Outcome::default()
     }
@@ -2003,9 +2006,17 @@ impl DocDetail {
         Some(self.autosave(e))
     }
 
-    /// The page while its words are being edited: the editor alone, with Done and the save's
-    /// state above it.
-    fn editing_room(&mut self, b: &mut Build<'_>, menu: wire::RoomMenu) -> Option<wire::Room> {
+    /// The page while its words are being edited: the editor alone, under the text editors' bar.
+    fn editing_room(
+        &mut self,
+        b: &mut Build<'_>,
+        name: &str,
+        menu: wire::RoomMenu,
+    ) -> Option<wire::Room> {
+        let key = format!("{}/editing", self.key());
+        if self.editing.as_ref()?.asking {
+            return Some(text_editor::ask_before_dropping(b, &key));
+        }
         let (body, accepted_seq, phase, trigger) = {
             let edit = self.editing.as_ref()?;
             (
@@ -2016,11 +2027,6 @@ impl DocDetail {
             )
         };
         let suggest = trigger.map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
-        let label = match phase {
-            wire::RoomAutosavePhase::Refused => shared::autosave_not_saved(EN),
-            wire::RoomAutosavePhase::Saving => shared::autosave_saving(EN),
-            _ => shared::autosave_saved(EN),
-        };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let toolbar = blocks::editor_toolbar(&mut b.sel);
         let editor = blocks::note_editor(wire::RoomNoteEditor {
@@ -2032,7 +2038,7 @@ impl DocDetail {
             accepted_seq,
             read_only: false,
             focused: true,
-            autosave: None,
+            autosave: Some(text_editor::saved(phase, &shared::autosave_not_saved(EN))),
             suggest,
             assets: Vec::new(),
             rich: Vec::new(),
@@ -2047,16 +2053,16 @@ impl DocDetail {
             tags: None,
         });
         Some(
-            room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))
-                .title(&label)
-                .back_to(
-                    &mut b.sel,
-                    &shared::kit_done(EN),
-                    Handler::Tag("done".to_owned()),
-                )
-                .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
-                .ready(vec![editor])
-                .build(),
+            text_editor::bar(
+                b,
+                &key,
+                name,
+                &words::title(EN),
+                phase == wire::RoomAutosavePhase::Refused,
+            )
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
+            .ready(vec![editor])
+            .build(),
         )
     }
 }
@@ -2156,7 +2162,7 @@ impl RoomScreen for DocDetail {
                 .share()
                 .trash(Handler::Tag("trash".to_owned()))
                 .build();
-            if let Some(editing) = self.editing_room(b, menu) {
+            if let Some(editing) = self.editing_room(b, &doc.title, menu) {
                 return editing;
             }
         }
@@ -2420,14 +2426,26 @@ impl RoomScreen for DocDetail {
         if let Some(out) = super::attachments::on(e, tag, input, &self.id) {
             return out;
         }
-        match tag {
-            "edit" => return self.start_editing(e.door),
-            "done" if self.only_editing => return Outcome::pop(),
-            "done" => {
-                self.editing = None;
+        if tag == "edit" {
+            return self.start_editing(e.door);
+        }
+        if tag == text_editor::LEAVE {
+            let mut saved = self.autosave(e);
+            if let Some(edit) = self
+                .editing
+                .as_mut()
+                .filter(|edit| edit.autosave_phase == wire::RoomAutosavePhase::Refused)
+            {
+                edit.asking = true;
                 return Outcome::default();
             }
-            _ => {}
+            saved.nav = super::screen::Nav::Pop;
+            return saved;
+        }
+        if let Some(edit) = self.editing.as_mut()
+            && let Some(out) = text_editor::answered(tag, &mut edit.asking)
+        {
+            return out;
         }
         if let Some(line) = tag.strip_prefix("check:") {
             return self.toggle(e, line);

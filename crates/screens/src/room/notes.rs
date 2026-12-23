@@ -16,6 +16,7 @@ use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use super::text_editor;
 use crate::kit::rich_text;
 use crate::strings::{Locale, fill, home as home_words, notes as words, shared};
 
@@ -1970,23 +1971,7 @@ impl RoomScreen for NoteEditor {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if self.confirm_discard {
-            let confirm = blocks::confirm(
-                &mut b.sel,
-                Confirm {
-                    class: wire::RoomConfirmClass::Outlined,
-                    title: &words::discard_title(EN),
-                    body: &words::discard_body(EN),
-                    warning: "",
-                    confirm_label: &words::discard_confirm(EN),
-                    confirm: Handler::Tag("discard:yes".to_owned()),
-                    cancel_label: &words::discard_keep(EN),
-                    cancel: Handler::Tag("discard:no".to_owned()),
-                },
-            );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::discard_title(EN))
-                .ready(vec![confirm])
-                .build();
+            return text_editor::ask_before_dropping(b, &self.key());
         }
         let mut starred = false;
         let mut subtitle: Option<String> = None;
@@ -2164,14 +2149,6 @@ impl RoomScreen for NoteEditor {
             read_only: false,
             focused: self.born_new || self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
-                phase: self.autosave_phase as i32,
-                label: match self.autosave_phase {
-                    wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved => {
-                        shared::autosave_saved(EN)
-                    }
-                    _ => self.autosave_label.clone(),
-                },
-                refused: self.autosave_phase == wire::RoomAutosavePhase::Refused,
                 reload_label: if self.conflict {
                     shared::stale_reload_label(EN)
                 } else {
@@ -2182,6 +2159,7 @@ impl RoomScreen for NoteEditor {
                 } else {
                     String::new()
                 },
+                ..text_editor::saved(self.autosave_phase, &self.autosave_label)
             }),
             suggest,
             assets: assets_blocks,
@@ -2200,16 +2178,13 @@ impl RoomScreen for NoteEditor {
         let mut blocks_out = vec![editor_block];
         blocks_out.extend(footer_blocks);
 
-        let mut frame = if self.holds_unsaved_text() {
-            let label = b.parent_or(&words::title(EN));
-            room(wire::RoomKind::Editor, &self.key()).back_to(
-                &mut b.sel,
-                &label,
-                Handler::Tag("leave".to_owned()),
-            )
-        } else {
-            room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN))
-        };
+        let mut frame = text_editor::bar(
+            b,
+            &self.key(),
+            "",
+            &words::title(EN),
+            self.holds_unsaved_text(),
+        );
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);
@@ -2266,25 +2241,19 @@ impl RoomScreen for NoteEditor {
             self.conflict = false;
             self.loaded = false;
             self.autosave_phase = wire::RoomAutosavePhase::Clean;
-            self.autosave_label.clear();
             return Outcome::default();
         }
-        match tag {
-            "leave" => {
-                let mut saved = self.autosave(e);
-                if self.autosave_phase == wire::RoomAutosavePhase::Refused {
-                    self.confirm_discard = true;
-                    return Outcome::default();
-                }
-                saved.nav = super::screen::Nav::Pop;
-                return saved;
-            }
-            "discard:yes" => return Outcome::pop(),
-            "discard:no" => {
-                self.confirm_discard = false;
+        if tag == text_editor::LEAVE {
+            let mut saved = self.autosave(e);
+            if self.autosave_phase == wire::RoomAutosavePhase::Refused {
+                self.confirm_discard = true;
                 return Outcome::default();
             }
-            _ => {}
+            saved.nav = super::screen::Nav::Pop;
+            return saved;
+        }
+        if let Some(out) = text_editor::answered(tag, &mut self.confirm_discard) {
+            return out;
         }
         if let Some(line) = tag.strip_prefix("check:") {
             let flipped = line
@@ -2405,7 +2374,6 @@ impl NoteEditor {
                         self.expected_rev = Some(rev);
                     }
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                    self.autosave_label = shared::autosave_saved(EN);
                     Outcome::default()
                 }
                 Err(refused) => {
@@ -2441,7 +2409,6 @@ impl NoteEditor {
                     self.id = Some(id);
                     self.expected_rev = Some(0);
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                    self.autosave_label = shared::autosave_saved(EN);
                     Outcome::done(&done.sentence, done.undo)
                 }
                 Err(refused) => {

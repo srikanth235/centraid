@@ -1,8 +1,4 @@
 catalog! {
-    plain discard_title = ("This note isn't saved", "This note isn't saved");
-    plain discard_body = ("Your latest changes will be lost.", "Your latest changes will be lost.");
-    plain discard_confirm = ("Discard", "Discard");
-    plain discard_keep = ("Keep editing", "Keep editing");
     plain title = ("Notes", "Notes");
     plain notebooks_title = ("Notebooks", "Notebooks");
     plain tags_title = ("Tags", "Tags");

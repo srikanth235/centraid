@@ -274,7 +274,13 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
         &editor,
         note_edit("", "Lisbon, 12 to 18 December.", 1),
     );
-    assert!(rendered(edited.shown.last().expect("the editor")).contains("title=\"Saved\""));
+    let bar = edited
+        .shown
+        .last()
+        .and_then(|shown| shown.room.as_ref()?.header.as_ref())
+        .expect("the editor's bar");
+    assert_eq!(bar.title, "Trip plan");
+    assert_eq!(bar.back.as_ref().expect("back").label, "Docs");
     let reopened = rendered(&open(&handle, &format!("docs/doc/{id}")));
     assert!(
         reopened.contains("12 to 18 December"),
@@ -299,7 +305,16 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
         "concurrent-doc-edit",
     );
     let stale = send(&handle, &editor, note_edit("", "Stale words", 2));
-    assert!(rendered(stale.shown.last().expect("the editor")).contains("title=\"Not saved\""));
+    let stale = stale.shown.last().expect("the editor");
+    assert!(rendered(stale).contains("Not saved"));
+    let asked = last(send(&handle, stale, tap("back")));
+    assert!(
+        rendered(&asked).contains("Your latest changes will be lost."),
+        "{}",
+        rendered(&asked)
+    );
+    let kept = last(send(&handle, &asked, tap("confirm/no")));
+    assert!(rendered(&kept).contains("Stale words"));
     let after = rendered(&open(&handle, &format!("docs/doc/{id}")));
     assert!(
         after.contains("Newer words") && !after.contains("Stale words"),
@@ -674,7 +689,10 @@ fn back_from_a_note_whose_save_was_refused_asks_before_the_words_are_dropped() {
 
     let asked = last(send(&handle, &created, tap("back")));
     let question = rendered(&asked);
-    assert!(question.contains("This note isn't saved"), "{question}");
+    assert!(
+        question.contains("Your latest changes will be lost."),
+        "{question}"
+    );
     let swiped = last(send(
         &handle,
         &asked,

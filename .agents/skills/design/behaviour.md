@@ -2,7 +2,7 @@
 
 ## Where will Back go?
 
-Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual parent and restores its state, even across apps. On iOS the pill carries the name when short, its first word when long; on Android the key is a chevron alone on the title's row and TalkBack says the name (2026-12-18, replacing the 12-character limit of 2026-12-04). Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
+Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual parent and restores its state, even across apps. On iOS the pill carries the name when short, its first word when long; on Android the key is a chevron alone on the title's row and TalkBack says the name (2026-12-18, replacing the 12-character limit of 2026-12-04). Notes and text documents are written under one bar: Back to the parent, the item’s name, a small grey Saved beneath it, and the … key (owner, #1301). A note’s name is the first line on its page, so its bar shows Saved alone. Saving is continuous, so Back leaves for the place it names and asks only when the vault refused the last words. Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
 
 Keep content and the band in a centred readable column on wide screens. Let Home widgets and the Photos and Calendar grids use the full width. Leave sheet sizing to the platform (rulings 26, 27 and 30).
 

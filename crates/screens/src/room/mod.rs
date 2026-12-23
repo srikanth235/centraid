@@ -57,6 +57,7 @@ pub mod selector;
 pub mod setup;
 pub mod shell;
 pub mod snapshot;
+mod text_editor;
 pub(crate) mod timeline;
 pub mod trash;
 pub mod ui;

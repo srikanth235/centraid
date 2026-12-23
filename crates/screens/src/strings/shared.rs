@@ -58,7 +58,6 @@ catalog! {
     plain check_open = ("{text}, not done", "{text}, not done");
     plain link_missing = ("{text}, missing", "{text}, missing");
     plain link_trashed = ("{text}, in Trash", "{text}, in Trash");
-    plain autosave_saving = ("Saving…", "Saving…");
     plain back = ("Back", "Back");
     plain clock_am = ("AM", "AM");
     plain clock_pm = ("PM", "PM");
@@ -493,6 +492,7 @@ catalog! {
     plain undone = ("Undone", "Undone");
     plain discard_title = ("Discard changes?", "Discard changes?");
     plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
+    plain discard_words_body = ("Your latest changes will be lost.", "Your latest changes will be lost.");
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
 }
