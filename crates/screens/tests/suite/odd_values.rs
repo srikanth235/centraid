@@ -140,11 +140,12 @@ fn a_day_has_24_hours_and_a_refused_figure_leaves_the_others_unsaved() {
     };
     let form = open(&handle, &format!("health/day/{day}/edit"));
     let form = typed(&handle, &form, "steps", "1,250");
-    let form = typed(&handle, &form, "sleep_min", "4500");
+    let form = typed(&handle, &form, "sleep_hours", "75");
     let refused = last(send(&handle, &form, tap("form/save")));
-    assert_eq!(error(&refused, "sleep_min"), "A day has 24 hours.");
+    assert_eq!(error(&refused, "sleep_hours"), "A day has 24 hours.");
     assert_eq!(totals(), []);
-    let form = typed(&handle, &refused, "sleep_min", "450");
+    let form = typed(&handle, &refused, "sleep_hours", "7");
+    let form = typed(&handle, &form, "sleep_minutes", "30");
     send(&handle, &form, tap("form/save"));
     assert_eq!(
         totals(),

@@ -1440,7 +1440,11 @@ impl RoomScreen for TrendsRoom {
                 .collect();
             let max = buckets.iter().copied().fold(0.0_f64, f64::max);
             cards.push(wire::RoomHealthMetric {
-                value_parts: Vec::new(),
+                value_parts: if metric == "sleep_min" {
+                    blocks::figure_parts_of(&figure)
+                } else {
+                    Vec::new()
+                },
                 selector_id: b.sel.on(
                     format!("trend/{metric}"),
                     Handler::Open(format!("health/metric/{metric}")),

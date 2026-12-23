@@ -2946,7 +2946,6 @@ struct RoomMenuBlock: View {
                         Text(section.heading)
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
-                            .padding(.horizontal, CentraidGeometry.pageMargin)
                             .padding(.bottom, 4)
                     }
                     VStack(spacing: 0) {
