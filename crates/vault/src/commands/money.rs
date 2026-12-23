@@ -1323,6 +1323,29 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     Ok(json!({ "id": id }))
 }
 
+fn pre_delete_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let connection = ctx.connection();
+    let id = ctx.required_str("id")?;
+    if !is_live(connection, id, Kind::Category)? {
+        return Ok(Some("That category is no longer here.".to_owned()));
+    }
+    let holds: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity WHERE parent_id = ?1 AND kind = 'category')",
+        [crate::id::parse_id_bytes(id)?],
+        |row| row.get(0),
+    )?;
+    Ok(holds.then(|| "Delete the categories in this group first.".to_owned()))
+}
+
+/// Its budgets and rules go with it; its transactions stay, with no category.
+fn delete_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let id = ctx.required_str("id")?.to_owned();
+    let unfiled = crate::commands::txn::unfile_parts_of(ctx, &id)?;
+    let mut deleted = Vec::new();
+    crate::commands::entity::purge_one(ctx, &id, &mut deleted)?;
+    Ok(json!({ "deleted": deleted, "unfiled": unfiled }))
+}
+
 // ---------------------------------------------------------------------------
 // The registry
 // ---------------------------------------------------------------------------
@@ -1360,6 +1383,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
     const CHECKPOINT: &[CommandCondition] = &[CommandCondition {
         predicate: "checkpoint_is_for_an_account_and_a_day",
         check: pre_checkpoint,
+    }];
+    const DELETE_CATEGORY: &[CommandCondition] = &[CommandCondition {
+        predicate: "category_holds_no_others",
+        check: pre_delete_category,
     }];
     const NEW_CATEGORY: &[CommandCondition] = &[CommandCondition {
         predicate: "category_is_new_and_under_a_group",
@@ -1518,5 +1545,18 @@ pub fn definitions() -> Vec<CommandDefinition> {
             NEW_CATEGORY,
             add_category,
         ),
+        crate::commands::entity::permanent(CommandDefinition::plain(
+            "category.delete",
+            "category",
+            r#"{
+              "type": "object",
+              "required": ["id"],
+              "additionalProperties": false,
+              "properties": { "id": { "type": "string", "minLength": 1 } }
+            }"#,
+            Idempotency::Once,
+            DELETE_CATEGORY,
+            delete_category,
+        )),
     ]
 }

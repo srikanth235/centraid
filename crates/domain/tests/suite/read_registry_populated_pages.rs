@@ -371,6 +371,21 @@ fn parameter_value(
                 "query" if decl.name.contains("container_matches") => "audit".to_owned(),
                 "query" => "Person".to_owned(),
                 "form" => "photo".to_owned(),
+                "payee" => world
+                    .vault
+                    .read(|connection| {
+                        Ok(connection.query_row(
+                            "SELECT e.title FROM entity e JOIN txn t ON t.id = e.id
+                              WHERE e.deleted_at IS NULL AND e.title <> ''
+                                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id)
+                                AND NOT EXISTS (SELECT 1 FROM transfer x
+                                      WHERE t.id IN (x.outflow_id, x.inflow_id))
+                              ORDER BY e.id LIMIT 1",
+                            [],
+                            |row| row.get::<_, String>(0),
+                        )?)
+                    })
+                    .expect("a payee without a category"),
                 "item_type" => world
                     .vault
                     .read(|connection| {
@@ -782,6 +797,16 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "follow.statement",
         json!({ "origin": { "ref": account, "label": "Audit statement", "fills": account },
                 "records": records }),
+    );
+    let current = world.made(
+        "account.add",
+        json!({ "title": "Audit current", "type": "checking", "currency": "USD" }),
+    );
+    world.ok(
+        "follow.statement",
+        json!({ "origin": { "ref": current, "label": "Audit current", "fills": current },
+                "records": [{ "external_id": "audit-current", "fields": {
+                    "title": "Audit current", "posted_on": "2026-06-14", "amount_minor": -700 } }] }),
     );
     let match_hand = world.made(
         "txn.add",

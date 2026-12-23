@@ -58,7 +58,7 @@ pub mod text;
 
 use serde::{Deserialize, Serialize};
 
-pub use csv::{AmountSpec, CsvOptions, CsvProfile, SavedProfile, SignChoice, read_csv};
+pub use csv::{AmountSpec, Columns, CsvOptions, CsvProfile, SavedProfile, SignChoice, read_csv};
 pub use date::DateOrder;
 pub use ofx::{AccountRef, OfxFile, OfxStatement, StatementRefusal, read_ofx, resolve_account};
 
@@ -203,7 +203,7 @@ pub struct ParsedRow {
 /// file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
-    #[error("The file is empty.")]
+    #[error("This file is empty. Choose another.")]
     Empty,
     #[error("That file is too large.")]
     TooLarge { bytes: usize, limit: usize },
@@ -244,17 +244,27 @@ pub struct DateOrderQuestion {
     pub options: Vec<DateOrder>,
 }
 
+/// The question a table whose columns cannot be told apart carries to the member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnsQuestion {
+    /// The layout's fingerprint; the answer carries it back.
+    pub layout: String,
+    /// Each column's heading, or its first value where the file has none.
+    pub names: Vec<String>,
+}
+
 /// A statement read: rows (or the one question that stands before any row can
 /// be read), the checkpoint, the profile that read it and what to warn about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
     pub source: Source,
-    /// Empty while [`Self::question`] is set.
+    /// Empty while [`Self::question`] or [`Self::columns`] is set.
     pub rows: Vec<ParsedRow>,
     pub checkpoint: Option<Checkpoint>,
     /// CSV only: the detected or re-applied profile.
     pub profile: Option<CsvProfile>,
     pub question: Option<DateOrderQuestion>,
+    pub columns: Option<ColumnsQuestion>,
     pub warnings: Vec<Warning>,
 }
 

@@ -112,6 +112,15 @@ pub const ACTIONS: &[ActionDecl] = &[
     .say("create", &["category"])
     .names(&[("title", &["name"])]),
     act(
+        "category",
+        "delete",
+        "category.delete",
+        &[req("id", Ty::Text)],
+    )
+    .irreversible()
+    .outlined()
+    .hand(Handoff::Destructive),
+    act(
         "checkpoint",
         "record",
         "checkpoint.record",
@@ -338,6 +347,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("account_id", Ty::NullableText),
             opt("transaction_id", Ty::NullableText),
+            opt("day", Ty::NullableText),
         ],
     )
     .irreversible()

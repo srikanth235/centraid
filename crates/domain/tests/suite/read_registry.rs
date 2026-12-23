@@ -103,7 +103,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 12] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 13] = [
         (
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
@@ -131,6 +131,16 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
             "money.statement_known",
             &money::STATEMENT_KNOWN.decl,
             &[
+                "origin_one_per_home",
+                "source_key (origin_id=? AND external_id=?)",
+            ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
+        (
+            "money.statement_homes",
+            &money::STATEMENT_HOMES.decl,
+            &[
+                "entity_by_title",
                 "origin_one_per_home",
                 "source_key (origin_id=? AND external_id=?)",
             ],

@@ -245,6 +245,23 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
     refile_parts_into(ctx, category, group)
 }
 
+/// Take a category off every line filed there, whole: a line's parts always add up to it, so one
+/// that was split keeps none of them. How many lines were changed.
+pub(crate) fn unfile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Result<usize> {
+    let connection = ctx.connection();
+    let lines: Vec<String> = connection
+        .prepare_cached("SELECT DISTINCT txn_id FROM txn_split WHERE category_id = ?1")?
+        .query_map([crate::id::parse_id_bytes(category)?], |row| {
+            crate::id::get_id(row, 0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &lines {
+        write_parts(connection, id, &[])?;
+        ctx.touch(id)?;
+    }
+    Ok(lines.len())
+}
+
 /// File every part that names `from` under `into` instead, so each line keeps summing and keeps
 /// its other parts; two parts left under one category become one (amounts added, the first one's
 /// memo, in order).

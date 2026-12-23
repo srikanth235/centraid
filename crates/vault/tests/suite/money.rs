@@ -3062,3 +3062,61 @@ fn bounded_rules_keep_their_currency_and_batch_changes_share_an_operation() {
         "SELECT EXISTS(SELECT 1 FROM revision WHERE entity_id IN (?1,?2) AND operation_id IS NOT NULL
           GROUP BY operation_id HAVING count(DISTINCT entity_id)=2)", &[&a,&b]));
 }
+
+#[test]
+fn deleting_a_category_leaves_its_transactions_whole_and_takes_its_budgets_and_rules() {
+    let w = world("category_delete");
+    let usd = account(&w, "Everyday");
+    let books = category(&w, "Books", Some("category:fun"));
+    let games = category(&w, "Games", Some("category:fun"));
+    let whole = hand(&w, &usd, "2026-03-01", -450, "Corner Books");
+    let split = hand(&w, &usd, "2026-03-02", -1_000, "Fair");
+    let gone = hand(&w, &usd, "2026-03-03", -700, "Old Books");
+    let other = hand(&w, &usd, "2026-03-04", -300, "Arcade");
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [&whole, &gone], "category_id": books }),
+    );
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [&other], "category_id": games }),
+    );
+    w.ok(
+        "txn.edit",
+        json!({ "id": split, "splits": [
+            { "category_id": books, "amount_minor": -400 },
+            { "category_id": games, "amount_minor": -600 },
+        ]}),
+    );
+    w.ok("entity.trash", json!({ "id": gone }));
+    w.ok(
+        "budget.set",
+        json!({ "category_id": books, "month": "2026-03", "currency": "USD", "amount_minor": 5_000 }),
+    );
+    w.ok(
+        "rule.add",
+        json!({ "match": "contains", "text": "books", "category_id": books }),
+    );
+
+    let done = w.ok("category.delete", json!({ "id": books }));
+
+    assert_eq!(done["unfiled"], 3, "{done}");
+    for (id, amount) in [(&whole, -450_i64), (&split, -1_000), (&gone, -700)] {
+        assert!(parts(&w, id).is_empty());
+        assert_eq!(
+            w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[id]),
+            amount
+        );
+    }
+    assert_eq!(parts(&w, &other), [(games.clone(), -300)]);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM budget", &[]), 0);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM rule", &[]), 0);
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM entity WHERE id = ?1", &[&books]),
+        0
+    );
+    w.ok("entity.restore", json!({ "id": gone }));
+
+    let refused = w.refused("category.delete", json!({ "id": "category:fun" }));
+    assert_eq!(refused, "Delete the categories in this group first.");
+}

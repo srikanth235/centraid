@@ -464,6 +464,7 @@ fn finish(builder: Builder) -> OfxStatement {
             checkpoint,
             profile: None,
             question: None,
+            columns: None,
             warnings: Vec::new(),
         },
     }
