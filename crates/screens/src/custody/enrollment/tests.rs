@@ -115,12 +115,6 @@ impl Phone {
                         secrets.absorb(&ops, &done.answers);
                         reply = Some(Reply::Secrets(done.answers));
                     }
-                    Step::Ask(Ask::Probe) => {
-                        reply = Some(Reply::Probe(wire::SyncedSecretsStatus {
-                            synchronizing: shell.synchronizing,
-                            restores_after_setup: shell.restores_after_setup,
-                        }));
-                    }
                     Step::Ask(Ask::Restore(request)) => {
                         let kind = if request.indices.is_empty() {
                             "restore"

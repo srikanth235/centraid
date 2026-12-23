@@ -134,8 +134,6 @@ pub struct Enter {
     origin: Origin,
     /// The locale of the last event, for sentences made when an answer lands.
     locale: Locale,
-    /// The platform of the last event ("ios", "android"), for where a held key came from.
-    platform: String,
     started: bool,
     finished: bool,
     /// The seed question is still being read: nothing is drawn yet.
@@ -221,7 +219,6 @@ impl Enter {
             },
             origin,
             locale: Locale::En,
-            platform: String::new(),
             started: false,
             finished: false,
             loading: false,
@@ -1194,11 +1191,7 @@ impl Enter {
                 String::new()
             },
             held_place: if held && entering {
-                if self.secrets.key_in_synced_store() {
-                    super::held_place(locale, &self.platform)
-                } else {
-                    String::new()
-                }
+                words::restore_held_here(locale)
             } else {
                 String::new()
             },
@@ -1218,7 +1211,6 @@ impl Screen for Enter {
         self.locale = ctx.locale();
         self.zone = ctx.zone().to_owned();
         self.cycle = ctx.hour_cycle();
-        self.platform = ctx.platform().to_owned();
         if self.finished {
             return Vec::new();
         }

@@ -16,13 +16,13 @@ catalog! {
     // it opens). The last has no board word: it is "when you tap", the rule where
     // nothing arrives on its own.
 
-    // WHERE THE RECOVERY KEY GOES, in the member's words, and what the platform
-    // promises about getting it back. Android says the uncomfortable thing: Block
-    // Store hands the key back during the new-phone setup and at no other time.
+    // WHERE THE RECOVERY KEY GOES. No phone says whether its keychain or its Google backup is on,
+    // so nothing here says the key is saved there. Android's store hands the key back during the
+    // new-phone setup and at no other time.
     plain key_place_ios = ("iCloud Keychain", "iCloud Keychain");
-    plain key_place_android = ("Google", "Google");
-    plain key_move_on_title = ("Save your recovery key in {place}?", "Save your recovery key in {place}?");
-    plain key_move_on_body = ("Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.", "Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.");
+    plain key_place_android = ("Google backup", "Google backup");
+    plain key_move_on_title = ("Sync your recovery key with {place}?", "Sync your recovery key with {place}?");
+    plain key_move_on_body = ("If {place} is on, your recovery key also reaches a new phone you set up with your account. Save a copy too.", "If {place} is on, your recovery key also reaches a new phone you set up with your account. Save a copy too.");
     plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
     plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
     plain use_phone_label = ("Use this phone instead", "Use this phone instead");
@@ -31,9 +31,10 @@ catalog! {
     plain use_phone_device = ("your backup device", "your backup device");
     plain use_phone_continue = ("Continue", "Continue");
     plain key_move_label = ("Move", "Move");
-    plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
-    plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
-    plain key_saved_android = ("Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.", "Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.");
+    plain key_syncs_ios = ("Syncs if iCloud Keychain is on.", "Syncs if iCloud Keychain is on.");
+    plain key_syncs_android = ("Syncs if Google backup is on, and comes back only while you set up a new phone.", "Syncs if Google backup is on, and comes back only while you set up a new phone.");
+    plain key_syncs_unsaved = ("Save a copy to be safe.", "Save a copy to be safe.");
+    plain key_syncs_saved = ("You also saved a copy.", "You also saved a copy.");
     plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
     plain forget_confirm_body = ("This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.", "This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.");
     plain key_saved_unknown = ("Can’t tell whether your recovery key is saved elsewhere. Save a copy.", "Can’t tell whether your recovery key is saved elsewhere. Save a copy.");

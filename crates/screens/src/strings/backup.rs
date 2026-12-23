@@ -51,7 +51,7 @@ catalog! {
     plain backup_held = ("Holds {size}", "Holds {size}");
     plain backup_key_summary_phone = ("Only on this phone", "Only on this phone");
     plain backup_key_summary_saved = ("Saved elsewhere", "Saved elsewhere");
-    plain backup_key_summary_synced = ("Saved in {place}", "Saved in {place}");
+    plain backup_key_summary_synced = ("Syncs if {place} is on", "Syncs if {place} is on");
     plain backup_unreachable = ("{name} hasn’t answered. Check it’s awake and on the same network as this phone.", "{name} hasn’t answered. Check it’s awake and on the same network as this phone.");
     plain backup_travel_heading = ("Wi-Fi and cellular", "Wi-Fi and cellular");
     plain backup_recovery_heading = ("Recovery", "Recovery");
@@ -68,7 +68,7 @@ catalog! {
     plain backup_key_show = ("Show recovery key", "Show recovery key");
     plain backup_key_sync_failed = ("Couldn’t update {place}. Try again.", "Couldn’t update {place}. Try again.");
     plain backup_key_sync_off = ("Keep my key off {place}", "Keep my key off {place}");
-    plain backup_key_sync_on = ("Save my key in {place}", "Save my key in {place}");
+    plain backup_key_sync_on = ("Sync my key with {place}", "Sync my key with {place}");
     plain backup_line_all = ("All {total} photos and files", "All {total} photos and files");
     plain backup_line_count = ("{confirmed} of {total} photos and files", "{confirmed} of {total} photos and files");
     counted backup_line_backlog = ("{count} photo not backed up. The oldest was added {when}.", "{count} photos not backed up. The oldest was added {when}.");

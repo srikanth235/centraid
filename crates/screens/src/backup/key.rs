@@ -1,10 +1,10 @@
 //! WHERE THE RECOVERY KEY IS (R-ONBOARD-10), read from the stores each time —
-//! never remembered by the screen, so a keychain turned off elsewhere is said as
-//! off.
+//! never remembered by the screen.
 //!
 //! The key is the vault's seed. This module reads what [`VaultSecrets`] last
-//! heard from the shell and the platform's answer to whether its synchronised
-//! store would carry a key to another device, and words it. It never sees the
+//! heard from the shell and whether the platform's synchronised store takes a
+//! key, and words it. **A synchronised key is never called saved**: no phone says
+//! whether that store leaves it, so only the member's own copy counts. It never sees the
 //! 24 words themselves: showing them is `words.show`'s, behind the passcode, and
 //! what crosses into a view is whether they are here, never what they are.
 
@@ -24,21 +24,14 @@ pub struct KeyCustody {
     pub saved: bool,
     /// This phone keeps the words, so it can show them.
     pub words_here: bool,
-    /// The platform's sentence for a synchronised key.
+    /// Where the key is, in one or two sentences.
     pub sentence: String,
-    /// Where the platform synchronises to ("iCloud Keychain", "Google"); empty
-    /// for nowhere.
+    /// What would synchronise the key ("iCloud Keychain", "Google backup"); empty when the
+    /// platform's store does not take one.
     pub place: String,
 }
 
 impl KeyCustody {
-    /// The synchronised store holds the key AND the platform carries that store to another device
-    /// (it names a place). A key in a store that does not synchronise is on this phone alone.
-    #[must_use]
-    pub fn carried(&self) -> bool {
-        self.synced && !self.place.is_empty()
-    }
-
     /// The key as the stores last said it. `probe` is the platform's answer to
     /// whether it synchronises, `None` when it would not say.
     #[must_use]
@@ -49,34 +42,35 @@ impl KeyCustody {
         probe: Option<&wire::SyncedSecretsStatus>,
     ) -> Self {
         let android = platform == "android";
-        let synchronizing = probe.is_some_and(|status| status.synchronizing);
+        let accepts = probe.is_some_and(|status| status.accepts);
+        let saved = secrets.words_saved();
+        let synced = secrets.seed_synced();
+        let sentence = if secrets.seed().is_none() || (synced && probe.is_none()) {
+            words::key_saved_unknown(locale)
+        } else if synced && accepts {
+            let syncs = if android {
+                words::key_syncs_android(locale)
+            } else {
+                words::key_syncs_ios(locale)
+            };
+            let copy = if saved {
+                words::key_syncs_saved(locale)
+            } else {
+                words::key_syncs_unsaved(locale)
+            };
+            format!("{syncs} {copy}")
+        } else if saved {
+            crate::strings::backup::backup_key_phone_only_saved(locale)
+        } else {
+            crate::strings::backup::backup_key_phone_only(locale)
+        };
         Self {
             held: secrets.seed().is_some(),
-            synced: secrets.seed_synced(),
-            saved: secrets.words_saved(),
+            synced,
+            saved,
             words_here: secrets.words().is_some(),
-            sentence: if secrets.seed().is_none() {
-                words::key_saved_unknown(locale)
-            } else {
-                let here_only = || {
-                    if secrets.words_saved() {
-                        crate::strings::backup::backup_key_phone_only_saved(locale)
-                    } else {
-                        crate::strings::backup::backup_key_phone_only(locale)
-                    }
-                };
-                match (android, probe) {
-                    _ if !secrets.seed_synced() => here_only(),
-                    (_, None) => words::key_saved_unknown(locale),
-                    // ANDROID SAYS THE UNCOMFORTABLE THING: Block Store hands the key
-                    // back during the new-phone setup and at no other time.
-                    (true, Some(_)) if synchronizing => words::key_saved_android(locale),
-                    (true, Some(_)) => here_only(),
-                    (false, Some(_)) if synchronizing => words::key_saved_ios(locale),
-                    (false, Some(_)) => words::key_saved_ios_off(locale),
-                }
-            },
-            place: if !synchronizing {
+            sentence,
+            place: if !accepts {
                 String::new()
             } else if android {
                 words::key_place_android(locale)
@@ -103,10 +97,7 @@ mod tests {
             ops.len()
         ];
         secrets.absorb(&ops, &answers);
-        let probe = wire::SyncedSecretsStatus {
-            synchronizing: true,
-            ..Default::default()
-        };
+        let probe = wire::SyncedSecretsStatus { accepts: true };
         let key = KeyCustody::read(Locale::En, &secrets, "ios", Some(&probe));
         assert!(key.held && !key.synced);
         assert_eq!(

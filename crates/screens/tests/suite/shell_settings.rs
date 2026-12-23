@@ -257,10 +257,7 @@ fn a_platform_sync_capability_does_not_claim_an_unknown_key_is_saved() {
         &mut d,
         i,
         |kind| matches!(kind, wire::effect::Kind::SyncedProbe(_)),
-        wire::effect_result::Outcome::SyncedStatus(wire::SyncedSecretsStatus {
-            synchronizing: true,
-            restores_after_setup: false,
-        }),
+        wire::effect_result::Outcome::SyncedStatus(wire::SyncedSecretsStatus { accepts: true }),
     );
     let key = data(&d, i).sections[1].rows[0].meta.clone();
     assert_eq!(

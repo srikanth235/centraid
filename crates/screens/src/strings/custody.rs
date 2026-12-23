@@ -68,7 +68,7 @@ catalog! {
     plain restore_first_title = ("Restore your vault first", "Restore your vault first");
     plain restore_held_body = ("Your recovery key is already on this phone, so there’s nothing to type.", "Your recovery key is already on this phone, so there’s nothing to type.");
     plain restore_held_found = ("Recovery key found", "Recovery key found");
-    plain restore_held_in = ("In {place}", "In {place}");
+    plain restore_held_here = ("On this phone", "On this phone");
     plain restore_held_own_prompt = ("This vault has its own recovery key and comes back too:", "This vault has its own recovery key and comes back too:");
     plain restore_held_own_unnamed = ("A vault with its own recovery key", "A vault with its own recovery key");
     plain restore_held_title = ("Restore your vault", "Restore your vault");
@@ -135,10 +135,5 @@ catalog! {
     plain found_no_core = ("Couldn’t make a vault on this phone.", "Couldn’t make a vault on this phone.");
     plain found_not_founded = ("Couldn’t make the vault. Try again.", "Couldn’t make the vault. Try again.");
     plain found_already_held = ("This phone already holds that vault.", "This phone already holds that vault.");
-    plain custody_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
-    plain custody_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
-    plain custody_android = ("Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.", "Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.");
-    plain custody_unknown = ("Can’t tell whether your recovery key is saved elsewhere. Save a copy.", "Can’t tell whether your recovery key is saved elsewhere. Save a copy.");
-    plain place_ios = ("iCloud Keychain", "iCloud Keychain");
-    plain place_android = ("Google", "Google");
+    plain save_a_copy_now = ("Save a copy. Without it, losing this phone can lose your vault.", "Save a copy. Without it, losing this phone can lose your vault.");
 }

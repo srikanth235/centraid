@@ -14,7 +14,7 @@ use words_support::*;
 fn no_keychain(phone: &mut Phone) {
     // Neither store synchronises (Block Store without Google Play services).
     phone.shell.synced_works = false;
-    phone.shell.synchronizing = false;
+    phone.shell.synced_accepts = false;
 }
 
 /// A phone that will keep the key on itself alone, with no seed yet.

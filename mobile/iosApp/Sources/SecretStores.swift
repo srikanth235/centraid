@@ -36,19 +36,15 @@ enum SecretStores {
         return done
     }
 
-    /// Whether a synchronizable item round-trips right now (iCloud Keychain on).
-    /// The Keychain will not answer "is iCloud Keychain on" directly; whether an
-    /// item round-trips is the same question asked the only way iOS answers it.
+    /// Whether the synchronizable store takes an item. It says nothing about iCloud: the item
+    /// round-trips on a phone with no account too, and iOS will not say whether iCloud Keychain is on.
     static func probe() -> Centraid_Core_V1_SyncedSecretsStatus {
         let value = Data("probe".utf8)
         let stored = write(.synced, key: probeKey, value: value)
         let readBack = stored ? read(.synced, key: probeKey) : nil
         _ = delete(.synced, key: probeKey)
         var status = Centraid_Core_V1_SyncedSecretsStatus()
-        status.synchronizing = readBack == value
-        // True on iOS: an iCloud Keychain item comes back whenever the member
-        // signs in, not only during a setup wizard.
-        status.restoresAfterSetup = true
+        status.accepts = readBack == value
         return status
     }
 

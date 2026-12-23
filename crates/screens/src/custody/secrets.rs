@@ -132,7 +132,6 @@ impl fmt::Debug for OwnSeed {
 struct Cache {
     device_loaded: bool,
     synced_loaded: bool,
-    synchronizing: Option<bool>,
     device: BTreeMap<String, String>,
     synced: BTreeMap<String, String>,
     /// The identity (64 hex, the spelling of a token's key) of each vault the shelf opened keyed this
@@ -542,15 +541,11 @@ impl VaultSecrets {
         }
     }
 
-    pub fn heard_sync(&self, synchronizing: bool) {
-        self.cache().synchronizing = Some(synchronizing);
-    }
-
+    /// The member has no copy of their own. A synchronised key does not count: no phone says
+    /// whether that store really leaves it.
     #[must_use]
-    pub fn key_only_here(&self) -> bool {
-        self.seed().is_some()
-            && !self.words_saved()
-            && (!self.seed_synced() || self.cache().synchronizing == Some(false))
+    pub fn needs_a_saved_copy(&self) -> bool {
+        self.seed().is_some() && !self.words_saved()
     }
 
     /// Whether the synchronised store holds this phone's seed right now, read
@@ -559,19 +554,6 @@ impl VaultSecrets {
     pub fn seed_synced(&self) -> bool {
         self.seed()
             .is_some_and(|held| self.synced_get(SEED_KEY).as_deref() == Some(held.as_str()))
-    }
-
-    /// Whether the key a held restore uses, the member's or a vault's own, sits in the synchronised
-    /// store rather than only in this device's copy.
-    #[must_use]
-    pub fn key_in_synced_store(&self) -> bool {
-        if self.seed().is_some() {
-            return self.seed_synced();
-        }
-        self.synced_index().iter().any(|(id, _)| {
-            self.synced_get(&format!("{OWN_SEED_PREFIX}{id}"))
-                .is_some_and(|seed| is_seed(&seed))
-        })
     }
 
     /// The member said they saved a copy of their recovery key.

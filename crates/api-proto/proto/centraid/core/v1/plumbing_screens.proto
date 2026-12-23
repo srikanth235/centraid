@@ -92,13 +92,10 @@ message VaultCalled {
   optional Error error = 2;
 }
 
-// Ask the platform whether its synchronised secret store would carry a key to
-// another device right now (iCloud Keychain on, Google Play services present).
+// Ask the platform whether its synchronised secret store takes a key. Neither platform says
+// whether that store leaves the phone: iCloud Keychain or Google backup may be off.
 message SyncedSecretsProbe {}
 
 message SyncedSecretsStatus {
-  bool synchronizing = 1;
-  // False on Android: Block Store returns a key only in the new-phone setup
-  // flow, so the written words are the common way back there.
-  bool restores_after_setup = 2;
+  bool accepts = 1;
 }

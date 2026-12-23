@@ -71,10 +71,6 @@ pub enum Standing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Assessed {
     pub standing: Standing,
-    /// The platform's sentence about where the key is kept.
-    pub custody: String,
-    /// Whether the synchronised store will take the key.
-    pub synchronizing: bool,
     /// Whether a vault is already on the phone.
     pub holds_a_vault: bool,
 }
@@ -159,14 +155,12 @@ pub enum Out {
 /// The one thing a job asks the shell for next.
 pub enum Ask {
     Secrets(Vec<wire::SecretOp>),
-    Probe,
     Restore(wire::RestoreRequest),
 }
 
 /// The shell's answer to an [`Ask`].
 pub enum Reply {
     Secrets(Vec<wire::SecretAnswer>),
-    Probe(wire::SyncedSecretsStatus),
     Restored(Result<RestoreAnswer, RestoreRefusal>),
 }
 
@@ -552,8 +546,7 @@ enum Flow {
 }
 
 impl Job {
-    /// Read what this phone holds: the seed, the platform's custody sentence
-    /// and whether a vault is here.
+    /// Read what this phone holds: the seed and whether a vault is here.
     #[must_use]
     pub fn assess() -> Self {
         Self(Flow::Assess(Assess::default()))
@@ -749,7 +742,7 @@ impl Job {
 
     fn step(&mut self, env: &Env, reply: Option<Reply>) -> Step<Out> {
         match &mut self.0 {
-            Flow::Assess(job) => job.step(env, reply),
+            Flow::Assess(job) => job.step(env),
             Flow::Keep(job) => job.step(env, reply),
             Flow::KeepOwn(job) => job.step(env, reply),
             Flow::Make(job) => job.step(env, reply),
@@ -774,46 +767,28 @@ impl Job {
 
 #[derive(Default)]
 struct Assess {
-    stage: u8,
+    asked: bool,
 }
 
 impl Assess {
-    fn step(&mut self, env: &Env, reply: Option<Reply>) -> Step<Out> {
-        match self.stage {
-            0 => {
-                self.stage = 1;
-                Step::Ask(Ask::Secrets(VaultSecrets::load_ops()))
-            }
-            1 => {
-                self.stage = 2;
-                Step::Ask(Ask::Probe)
-            }
-            _ => {
-                let status = match reply {
-                    Some(Reply::Probe(status)) => Some(status),
-                    _ => None,
-                };
-                let standing = if !env.secrets.loaded() {
-                    Standing::Unavailable
-                } else if env.secrets.seed().is_none() {
-                    Standing::NoSeed
-                } else if env.secrets.seed_settled() {
-                    Standing::Settled
-                } else {
-                    Standing::Unsettled
-                };
-                Step::Done(Out::Assessed(Assessed {
-                    standing,
-                    custody: super::custody_sentence(
-                        env.ctx.locale(),
-                        env.ctx.platform(),
-                        status.as_ref(),
-                    ),
-                    synchronizing: status.as_ref().is_some_and(|s| s.synchronizing),
-                    holds_a_vault: env.keeper.holds_a_vault(),
-                }))
-            }
+    fn step(&mut self, env: &Env) -> Step<Out> {
+        if !self.asked {
+            self.asked = true;
+            return Step::Ask(Ask::Secrets(VaultSecrets::load_ops()));
         }
+        let standing = if !env.secrets.loaded() {
+            Standing::Unavailable
+        } else if env.secrets.seed().is_none() {
+            Standing::NoSeed
+        } else if env.secrets.seed_settled() {
+            Standing::Settled
+        } else {
+            Standing::Unsettled
+        };
+        Step::Done(Out::Assessed(Assessed {
+            standing,
+            holds_a_vault: env.keeper.holds_a_vault(),
+        }))
     }
 }
 
@@ -1320,7 +1295,6 @@ pub struct Progress {
 enum Awaiting {
     Nothing,
     Secrets,
-    Probe,
     /// A restore is out on a worker thread.
     Restore,
 }
@@ -1416,10 +1390,6 @@ impl Runner {
                 env.secrets.absorb(&self.sent, &[]);
                 Reply::Secrets(Vec::new())
             }
-            (Awaiting::Probe, Some(Outcome::SyncedStatus(status))) => Reply::Probe(*status),
-            (Awaiting::Probe, Some(Outcome::Failed(_))) => {
-                Reply::Probe(wire::SyncedSecretsStatus::default())
-            }
             _ => return None,
         };
         self.awaiting = Awaiting::Nothing;
@@ -1470,13 +1440,6 @@ impl Runner {
                     progress.effects.push(secrets::effect(ops.clone()));
                     self.sent = ops;
                     self.awaiting = Awaiting::Secrets;
-                    return progress;
-                }
-                Step::Ask(Ask::Probe) => {
-                    progress.effects.push(wire::Effect {
-                        kind: Some(wire::effect::Kind::SyncedProbe(wire::SyncedSecretsProbe {})),
-                    });
-                    self.awaiting = Awaiting::Probe;
                     return progress;
                 }
                 Step::Ask(Ask::Restore(mut request)) => {

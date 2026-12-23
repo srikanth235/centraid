@@ -37,7 +37,7 @@ pub(super) fn keep(door: &dyn Door, thread: Option<&str>, typed: &str) {
     store(
         door,
         &texts,
-        typed.trim().is_empty().then_some("").unwrap_or(thread),
+        if typed.trim().is_empty() { "" } else { thread },
     );
 }
 

@@ -280,8 +280,7 @@ impl Page {
                 }
                 Some(wire::effect::Kind::SyncedProbe(_)) => {
                     wire::effect_result::Outcome::SyncedStatus(wire::SyncedSecretsStatus {
-                        synchronizing: self.shell.synchronizing,
-                        restores_after_setup: self.shell.restores_after_setup,
+                        accepts: self.shell.synced_accepts,
                     })
                 }
                 _ => wire::effect_result::Outcome::BackgroundStatus(wire::BackgroundStatus {
@@ -1410,15 +1409,16 @@ fn pair_of(page: &Page) -> (bool, String, bool, String, String, bool) {
 }
 
 #[test]
-fn a_key_in_the_keychain_is_one_quiet_sentence_the_show_control_and_the_way_off_it() {
+fn a_key_in_the_keychain_is_not_called_saved_and_the_way_to_the_words_stays() {
     let page = Page::open(paired());
     let data = page.data();
     assert_eq!(data.key_heading, words::backup_key_heading(EN));
     assert_eq!(
         data.key_line,
-        "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault."
+        "Syncs if iCloud Keychain is on. Save a copy to be safe."
     );
-    assert!(!data.key_warning);
+    assert_eq!(data.key_summary, "Syncs if iCloud Keychain is on");
+    assert!(data.key_warning, "no phone says iCloud Keychain is on");
     assert_eq!(data.key_show_label, words::backup_key_show(EN));
     assert_eq!(data.key_show, Some(routes::show_key()));
     assert_eq!(data.key_sync_label, "Keep my key off iCloud Keychain");
@@ -1437,7 +1437,7 @@ fn a_key_on_this_phone_alone_is_a_warning_until_the_member_says_they_saved_a_cop
     let data = page.data();
     assert!(data.key_warning);
     assert_eq!(data.key_line, words::backup_key_phone_only(EN));
-    assert_eq!(data.key_sync_label, "Save my key in iCloud Keychain");
+    assert_eq!(data.key_sync_label, "Sync my key with iCloud Keychain");
     assert!(!data.key_synced);
 
     let mut saved = Page::over(paired());
@@ -1458,7 +1458,7 @@ fn a_key_on_this_phone_alone_is_a_warning_until_the_member_says_they_saved_a_cop
 
     // NO KEYCHAIN AT ALL: nothing to move it to, so no link.
     let mut none = Page::over(paired());
-    none.shell.synchronizing = false;
+    none.shell.synced_accepts = false;
     none.shell.synced.remove(secrets::SEED_KEY);
     none.shell
         .device
@@ -1478,29 +1478,43 @@ fn a_key_on_this_phone_alone_is_a_warning_until_the_member_says_they_saved_a_cop
 }
 
 #[test]
-fn android_says_when_the_key_comes_back_and_what_a_member_who_skips_that_step_needs() {
+fn android_says_when_the_key_comes_back_and_never_that_google_has_it() {
     let mut page = Page::over(paired());
     page.env.platform = "android".to_owned();
     page.send(E::Appeared(wire::Appeared {}));
     page.serve();
     let data = page.data();
-    assert!(data.key_line.contains("while setting up a new one"));
-    assert!(data.key_line.contains("you’ll need your recovery key"));
-    assert!(!data.key_line.contains("automatically"));
-    assert_eq!(data.key_sync_label, "Keep my key off Google");
-    // A member with iCloud Keychain switched off is on iOS and is in Android's place.
-    let mut off = Page::over(paired());
-    off.shell.synchronizing = false;
-    off.send(E::Appeared(wire::Appeared {}));
-    off.serve();
-    assert!(off.data().key_line.contains("only on this iPhone"));
+    assert_eq!(
+        data.key_line,
+        "Syncs if Google backup is on, and comes back only while you set up a new phone. Save a copy to be safe."
+    );
+    assert_eq!(data.key_summary, "Syncs if Google backup is on");
+    assert!(data.key_warning);
+    assert_eq!(data.key_sync_label, "Keep my key off Google backup");
+}
+
+#[test]
+fn a_saved_copy_is_what_ends_the_warning_for_a_key_that_syncs() {
+    let mut page = Page::over(paired());
+    page.shell
+        .device
+        .insert(secrets::WORDS_SAVED.to_owned(), "1".to_owned());
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    assert!(!data.key_warning);
+    assert_eq!(data.key_summary, "Saved elsewhere");
+    assert_eq!(
+        data.key_line,
+        "Syncs if iCloud Keychain is on. You also saved a copy."
+    );
 }
 
 #[test]
 fn android_never_says_google_holds_a_key_it_does_not_carry() {
     let mut page = Page::over(paired());
     page.env.platform = "android".to_owned();
-    page.shell.synchronizing = false;
+    page.shell.synced_accepts = false;
     page.send(E::Appeared(wire::Appeared {}));
     page.serve();
     let data = page.data();
@@ -1550,7 +1564,7 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     );
     let data = page.data();
     assert!(!data.key_synced && data.notice.is_empty() && data.key_warning);
-    assert_eq!(data.key_sync_label, "Save my key in iCloud Keychain");
+    assert_eq!(data.key_sync_label, "Sync my key with iCloud Keychain");
     // And back in: the device copy goes, so there is one seed and not two.
     moved(&mut page, true);
     page.serve();
@@ -2297,7 +2311,7 @@ fn wi_fi_and_cellular_lists_the_three_rules_inline_with_one_picked() {
 fn recovery_has_a_summary_and_a_restore_row_and_a_moved_vault_has_no_restore() {
     let data = Page::open(paired()).data();
     assert_eq!(data.restore_label, "Restore my vault");
-    assert_eq!(data.key_summary, "Saved in iCloud Keychain");
+    assert_eq!(data.key_summary, "Syncs if iCloud Keychain is on");
     let moved = Page::open(wire::BackupStatusResponse {
         frozen: true,
         ..paired()
@@ -2833,65 +2847,17 @@ mod recovery_key_prompt {
         assert!(page.data().key_prompt.is_none());
     }
 
-    /// A KEY THE PLATFORM'S STORE HOLDS BUT WILL NOT CARRY (no end-to-end encryption, iCloud Keychain
-    /// off) IS ON THIS PHONE ALONE: the prompt is due, and the summary names no empty place.
     #[test]
-    fn it_is_asked_when_the_store_holding_the_key_does_not_synchronise() {
-        let mut page = Page::over(steady());
-        page.shell.synchronizing = false;
-        page.env.platform = "android".to_owned();
+    fn it_is_asked_for_a_key_that_may_sync_and_not_once_a_copy_is_saved() {
+        let mut page = Page::open(steady());
+        assert!(page.shell.synced.contains_key(secrets::SEED_KEY));
+        assert!(page.data().key_prompt.is_some(), "a synced key is no copy");
+        page.shell
+            .device
+            .insert(secrets::WORDS_SAVED.to_owned(), "1".to_owned());
         page.send(E::Appeared(wire::Appeared {}));
         page.serve();
-        let data = page.data();
-        assert!(data.key_prompt.is_some(), "the prompt is due");
-        assert!(
-            !data.key_summary.starts_with("Saved in"),
-            "{}",
-            data.key_summary
-        );
-        assert!(!data.key_summary.trim().is_empty());
-    }
-
-    /// A SHELL THAT CANNOT ANSWER THE PROBE does not leave a phone-only key unasked for ever: the failed
-    /// effect is the answer "not carried".
-    #[test]
-    fn it_is_asked_when_the_probe_fails_and_never_answers() {
-        let mut page = Page::over(steady());
-        page.shell.synced.clear();
-        page.send(E::Appeared(wire::Appeared {}));
-        let at = page
-            .effects
-            .iter()
-            .position(|effect| matches!(effect.kind, Some(wire::effect::Kind::SyncedProbe(_))))
-            .expect("the page probes");
-        page.effects.remove(at);
-        page.serve();
-        assert!(
-            page.data().key_prompt.is_none(),
-            "not before the probe has been answered or failed"
-        );
-        page.send(E::EffectResult(wire::EffectResult {
-            effect_id: 0,
-            outcome: Some(wire::effect_result::Outcome::Failed(wire::EffectFailed {
-                reason: "unavailable".to_owned(),
-                ..Default::default()
-            })),
-        }));
-        assert!(page.data().key_prompt.is_some(), "the prompt is due");
-    }
-
-    /// THE KEY ROW AND THE PROMPT SAY THE SAME THING: a key in the synchronised store that the platform
-    /// will not carry is warned about on the row too.
-    #[test]
-    fn the_key_row_warns_for_a_key_the_platform_does_not_carry() {
-        let mut page = Page::over(steady());
-        page.shell.synchronizing = false;
-        page.env.platform = "android".to_owned();
-        page.send(E::Appeared(wire::Appeared {}));
-        page.serve();
-        let data = page.data();
-        assert!(data.key_prompt.is_some());
-        assert!(data.key_warning, "the row reads the same as the prompt");
+        assert!(page.data().key_prompt.is_none());
     }
 
     #[test]
@@ -2899,13 +2865,6 @@ mod recovery_key_prompt {
         let mut never = steady();
         never.acked_at_ms = None;
         assert!(key_only_here(never).data().key_prompt.is_none());
-    }
-
-    #[test]
-    fn it_is_not_asked_when_the_key_is_already_saved_somewhere() {
-        let page = Page::open(steady());
-        // The fake's key is in the synced store: nothing to ask.
-        assert!(page.data().key_prompt.is_none());
     }
 
     fn rule_key_prompt() -> &'static str {
@@ -3952,10 +3911,10 @@ mod moving_the_key {
         assert!(data.key_move.is_none() && !data.key_synced);
         page.say(set(true));
         let asked = page.data().key_move.expect("asked again, the other way");
-        assert_eq!(asked.title, "Save your recovery key in iCloud Keychain?");
+        assert_eq!(asked.title, "Sync your recovery key with iCloud Keychain?");
         assert_eq!(
             asked.body,
-            "Your recovery key goes to iCloud Keychain, so a new phone signed in to your account can restore your vault."
+            "If iCloud Keychain is on, your recovery key also reaches a new phone you set up with your account. Save a copy too."
         );
     }
 }

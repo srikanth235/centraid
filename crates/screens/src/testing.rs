@@ -24,8 +24,7 @@ pub struct FakeShell {
     pub synced: BTreeMap<String, String>,
     pub synced_works: bool,
     pub refuse_listing: Option<wire::SecretStore>,
-    pub synchronizing: bool,
-    pub restores_after_setup: bool,
+    pub synced_accepts: bool,
     /// A device store that takes no write: every set and delete answers `ok: false`.
     pub refuse_device_writes: bool,
     /// Device stores set aside, oldest first, as they were.
@@ -40,8 +39,7 @@ impl Default for FakeShell {
             synced: BTreeMap::new(),
             synced_works: true,
             refuse_listing: None,
-            synchronizing: true,
-            restores_after_setup: true,
+            synced_accepts: true,
             refuse_device_writes: false,
             set_aside: Vec::new(),
             refuse_set_aside: false,
@@ -536,8 +534,7 @@ impl Driver {
                 }
                 Some(wire::effect::Kind::SyncedProbe(_)) => {
                     wire::effect_result::Outcome::SyncedStatus(wire::SyncedSecretsStatus {
-                        synchronizing: shell.synchronizing,
-                        restores_after_setup: shell.restores_after_setup,
+                        accepts: shell.synced_accepts,
                     })
                 }
                 _ => unreachable!("only plumbing effects are picked"),

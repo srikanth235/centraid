@@ -660,7 +660,6 @@ impl Backup {
         match result.outcome {
             Some(O::Secrets(batched)) => self.secrets_answered(&batched, ctx),
             Some(O::SyncedStatus(status)) => {
-                self.secrets.heard_sync(status.synchronizing);
                 self.synced = Some(status);
                 Vec::new()
             }
@@ -872,25 +871,14 @@ impl Backup {
         let key = self.key(ctx);
         let notify_ask = self.notify_ask(ctx);
         let unpaired = !frozen && destinations.is_empty();
-        // THE KEY SECTION: nothing at all on a phone holding no key. A synchronised
-        // key is the platform's own sentence; on this phone alone, a plain
-        // sentence once the member said they saved a copy and a warning until then.
+        // THE KEY SECTION: nothing at all on a phone holding no key, and a warning until the member
+        // says they saved a copy.
         let (key_heading, key_line, key_warning, key_show_label, key_sync_label) =
             if self.settled && key.held && !unpaired {
-                // THE SAME TEST AS THE PROMPT: a key the platform will not carry (no place) is on
-                // this phone alone, synchronised store or not. The sentence stays the platform's own,
-                // which says why.
-                let warning = !key.carried() && !key.saved;
                 (
                     words::backup_key_heading(locale),
-                    if key.synced {
-                        key.sentence.clone()
-                    } else if key.saved {
-                        words::backup_key_phone_only_saved(locale)
-                    } else {
-                        words::backup_key_phone_only(locale)
-                    },
-                    warning,
+                    key.sentence.clone(),
+                    !key.saved,
                     if key.words_here {
                         words::backup_key_show(locale)
                     } else {
@@ -927,13 +915,13 @@ impl Backup {
         };
         let key_summary = if key_heading.is_empty() {
             String::new()
-        } else if key.carried() {
+        } else if key.saved {
+            words::backup_key_summary_saved(locale)
+        } else if key.synced && !key.place.is_empty() {
             fill(
                 &words::backup_key_summary_synced(locale),
                 &[("place", &key.place)],
             )
-        } else if key.saved {
-            words::backup_key_summary_saved(locale)
         } else {
             words::backup_key_summary_phone(locale)
         };
@@ -1104,16 +1092,11 @@ impl Backup {
                 Self::posture(locale, ctx.platform())
             },
             check: Some(super::routes::check()),
-            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, while the key is nowhere but this phone, and
-            // never together with the notification ask: one sheet at a time.
+            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, until the member has saved a copy, and never
+            // together with the notification ask: one sheet at a time.
             key_prompt: (!frozen
                 && !self.key_prompt_answered
                 && !key.saved
-                // A KEY IN A STORE THAT DOES NOT SYNCHRONISE (Google's end-to-end encryption or
-                // iCloud Keychain off) is on this phone alone: the prompt is due. Not before the
-                // platform has said whether it synchronises.
-                && self.synced.is_some()
-                && !key.carried()
                 && self.reading().is_some_and(|r| r.last_ack_ms.is_some())
                 && notify_ask.is_none())
             .then(|| wire::BackupKeyPrompt {

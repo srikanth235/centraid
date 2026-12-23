@@ -54,15 +54,14 @@ internal object SecretStores {
         })
 
     /**
-     * Whether Block Store would carry a key to another device right now.
-     * `restores_after_setup` is false on Android, always: it is what the API does
-     * (Block Store restores only in the device-setup flow).
+     * Whether Block Store takes a key with end-to-end encryption. It says nothing about Google
+     * backup, which may be off: no API answers that.
      */
     suspend fun probe(context: Context): SyncedSecretsStatus {
-        val cloud = effectAttempt {
+        val encrypted = effectAttempt {
             Blockstore.getClient(context).isEndToEndEncryptionAvailable.await()
         }.getOrDefault(false)
-        return SyncedSecretsStatus(synchronizing = cloud, restores_after_setup = false)
+        return SyncedSecretsStatus(accepts = encrypted)
     }
 
     internal fun strictUtf8(bytes: ByteArray): String? =

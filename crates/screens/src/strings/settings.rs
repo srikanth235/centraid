@@ -43,10 +43,7 @@ catalog! {
     plain settings_units_metric = ("Metric", "Metric");
     plain settings_units_imperial = ("Imperial", "Imperial");
     plain settings_units_note = ("Distances, weights and temperatures. System follows your region.", "Distances, weights and temperatures. System follows your region.");
-    plain settings_recovery_only_here = (
-        "Your recovery key is only on this phone. Save a copy.",
-        "Your recovery key is only on this phone. Save a copy."
-    );
+    plain settings_recovery_unsaved = ("Save a copy of your recovery key. Without it, losing this phone can lose your vault.", "Save a copy of your recovery key. Without it, losing this phone can lose your vault.");
     plain settings_export = ("Export everything", "Export everything");
     plain settings_export_title = ("Export everything", "Export everything");
     plain settings_export_lede = (
