@@ -50,7 +50,7 @@ fn assemble_with_secrets() -> (
     let keeper = custody::keeper::KeeperSlot::with(shelf.clone());
     secrets.conductor().use_holdings(shelf.clone());
     let runtime = Runtime::new(
-        shell::registry(&secrets)
+        shell::registry()
             .merge(custody::registry_with(&secrets, &keeper))
             .merge(pairing::registry(&secrets))
             .merge(backup::registry(&secrets))
@@ -61,7 +61,6 @@ fn assemble_with_secrets() -> (
             (shell::band::BACKUP.to_owned(), backup::routes::home()),
         ],
     )
-    .with_units(&secrets)
     .with_band(shell::band::view)
     .with_services(
         [

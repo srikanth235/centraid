@@ -6,13 +6,6 @@ fn said(quantity: Quantity, pref: UnitsPref) -> String {
     quantity.words(EN, pref)
 }
 
-fn took() -> wire::SecretAnswer {
-    wire::SecretAnswer {
-        ok: true,
-        ..Default::default()
-    }
-}
-
 #[test]
 fn a_distance_a_climb_and_a_weight_convert_and_keep_their_rounding() {
     use UnitsPref::{Imperial, Metric};
@@ -152,54 +145,4 @@ fn every_byte_unit_says_a_tenth_below_100_and_whole_from_100_in_every_unit_switc
             );
         }
     }
-}
-
-#[test]
-fn only_the_regions_that_measure_in_miles_default_to_imperial() {
-    for region in ["US", "LR", "MM"] {
-        assert_eq!(UnitsPref::of_region(region), UnitsPref::Imperial);
-    }
-    for region in ["GB", "DE", "JP", ""] {
-        assert_eq!(UnitsPref::of_region(region), UnitsPref::Metric);
-    }
-}
-
-#[test]
-fn a_choice_is_kept_read_back_and_beats_the_region_until_it_is_cleared() {
-    let secrets = VaultSecrets::new();
-    assert_eq!(stored(&secrets), None);
-    assert_eq!(effective(stored(&secrets), "US"), UnitsPref::Imperial);
-    assert_eq!(effective(stored(&secrets), "DE"), UnitsPref::Metric);
-
-    let keep = [set_op(Some(UnitsPref::Imperial))];
-    assert_eq!(keep[0].key, UNITS_KEY);
-    secrets.absorb(&keep, &[took()]);
-    assert_eq!(stored(&secrets), Some(UnitsPref::Imperial));
-    assert_eq!(effective(stored(&secrets), "DE"), UnitsPref::Imperial);
-
-    let metric = [set_op(Some(UnitsPref::Metric))];
-    secrets.absorb(&metric, &[took()]);
-    assert_eq!(effective(stored(&secrets), "US"), UnitsPref::Metric);
-
-    // A write the platform refused is not a choice.
-    let refused = [set_op(Some(UnitsPref::Imperial))];
-    secrets.absorb(&refused, &[wire::SecretAnswer::default()]);
-    assert_eq!(stored(&secrets), Some(UnitsPref::Metric));
-
-    let clear = [set_op(None)];
-    secrets.absorb(&clear, &[took()]);
-    assert_eq!(stored(&secrets), None);
-    assert_eq!(effective(stored(&secrets), "US"), UnitsPref::Imperial);
-    assert_eq!(effective(stored(&secrets), "DE"), UnitsPref::Metric);
-}
-
-#[test]
-fn an_unreadable_stored_value_follows_the_region() {
-    assert_eq!(UnitsPref::of_stored("metric"), Some(UnitsPref::Metric));
-    assert_eq!(
-        UnitsPref::of_stored(" imperial\n"),
-        Some(UnitsPref::Imperial)
-    );
-    assert_eq!(UnitsPref::of_stored("furlongs"), None);
-    assert_eq!(UnitsPref::of_stored(""), None);
 }

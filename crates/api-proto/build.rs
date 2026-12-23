@@ -16,7 +16,7 @@ use std::path::PathBuf;
 /// Every file in the tree, named rather than globbed: a `.proto` that is not on
 /// this list is a file nothing generates from, and a glob would hide that.
 /// `tests/tree.rs` asserts the list and the directory agree.
-const PROTOS: [&str; 29] = [
+const PROTOS: [&str; 28] = [
     "proto/centraid/core/v1/value.proto",
     "proto/centraid/core/v1/room.proto",
     "proto/centraid/core/v1/query.proto",
@@ -70,9 +70,8 @@ const PROTOS: [&str; 29] = [
     // The vaults this phone holds (#1135, lane H2): the `holdings` query's
     // answer, imported by `app_query.proto`.
     "proto/centraid/core/v1/vault_screens.proto",
-    // The shell's own screens (#1135, lane H1): Home and Settings.
+    // The shell's own screens (#1135, lane H1): Home.
     "proto/centraid/core/v1/shell_home_screens.proto",
-    "proto/centraid/core/v1/shell_settings_screens.proto",
     "proto/centraid/core/v1/screens.proto",
     // The on-device chat: a session, a question and a stream of events, over
     // reads an app already answers. Its own file because a turn is neither a
@@ -102,7 +101,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.RoomTags.input")
         .boxed(".centraid.core.v1.RoomNoteEditor.tags")
         .boxed(".centraid.core.v1.RoomBlock.kind.row")
-        .boxed(".centraid.core.v1.SettingsState.content.data")
         .boxed(".centraid.core.v1.BackupHomeState.body.data")
         .boxed(".centraid.core.v1.Response.kind.app_query")
         .boxed(".centraid.core.v1.AppQueryResponse.answer.shell_backup_status")

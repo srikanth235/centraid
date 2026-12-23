@@ -26,7 +26,7 @@ message Route {
   reserved "chat_thread";
   reserved 1600;
   reserved "chat";
-  // The screen's registered name, e.g. `home.settings`, `pair.laptop`.
+  // The screen's registered name, e.g. `home.export`, `pair.laptop`.
   string screen = 1;
   // The screen opens as a sheet over the page that asked for it, not as a page pushed on the
   // stack (Money's target, Photos' picker): the shells present it that way, and a swipe down or
@@ -47,8 +47,8 @@ message Route {
   // screen (#1185).
   reserved 203, 602;
   reserved "docs_versions", "notes_history";
-  reserved 10;
-  reserved "counter";
+  reserved 10, 1010;
+  reserved "counter", "settings";
   oneof args {
     // ---- words (1300-1399, lane H2) ----
     WordsMakeRoute words_make = 1300;
@@ -73,7 +73,6 @@ message Route {
     // ---- the shell (1000-1999): Home 1000-1299 ----
     HomeRoute home = 1000;
     ShellAskRoute ask = 1002;
-    SettingsRoute settings = 1010;
   }
   // 1011 was `reconnect`: the Reconnect page died with the old plane.
   reserved 1011;
@@ -191,9 +190,6 @@ message BackupCheckRoute {}
 
 // Home takes no arguments: it is the root of the `home` tab.
 message HomeRoute {}
-
-// Settings takes no arguments.
-message SettingsRoute {}
 
 // What a tap on a search's Ask row opens: the assistant, asking `question` in
 // `scope` (an app's id, or empty for every app). The chat lane registers the

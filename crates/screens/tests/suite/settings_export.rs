@@ -1,4 +1,4 @@
-//! Export everything (`home.export`, #1185): Settings carries the row, the page has one key,
+//! Export everything (`home.export`, #1185): the page has one key,
 //! "Export", the owner check comes first, and then a STREAMED file: the core
 //! stages one zip on disk and the OS save sheet is offered its path (`SaveFilePath`). Locker's
 //! contents are not in it. Every test goes through `Driver`.
@@ -12,48 +12,8 @@ use wire::screen_event::Kind as E;
 fn started() -> (Driver, u64) {
     let mut d = Driver::with_runtime(shell::runtime());
     d.start();
-    let settings = d.push(shell::TAB, shell::routes::settings());
-    // The appearance comes from the Keychain; until it answers the page is loading.
-    let at = d
-        .effects
-        .iter()
-        .position(|request| {
-            request.instance == settings
-                && matches!(
-                    request.effect.as_ref().and_then(|e| e.kind.as_ref()),
-                    Some(wire::effect::Kind::Keychain(op)) if op.key == "appearance"
-                )
-        })
-        .expect("the appearance was asked for");
-    let request = d.effects.remove(at);
-    d.send(
-        settings,
-        E::EffectResult(wire::EffectResult {
-            effect_id: request.effect_id,
-            outcome: Some(wire::effect_result::Outcome::Keychain(
-                wire::KeychainValue {
-                    found: false,
-                    value: Vec::new(),
-                },
-            )),
-        }),
-    );
-    (d, settings)
-}
-
-fn settings_row(d: &Driver, settings: u64) -> wire::SettingsRow {
-    let Some(wire::view_state::Kind::Settings(state)) = &d.view(settings).kind else {
-        panic!("not Settings");
-    };
-    let Some(wire::settings_state::Content::Data(data)) = &state.content else {
-        panic!("Settings is still loading");
-    };
-    data.sections
-        .iter()
-        .flat_map(|section| &section.rows)
-        .find(|row| row.id == "export")
-        .cloned()
-        .expect("an Export everything row in Settings")
+    let page = d.push(shell::TAB, shell::routes::export());
+    (d, page)
 }
 
 fn transfer(v: &wire::ViewState) -> &wire::TransferView {
@@ -61,13 +21,6 @@ fn transfer(v: &wire::ViewState) -> &wire::TransferView {
         Some(wire::view_state::Kind::Transfer(view)) => view,
         other => panic!("not a transfer: {other:?}"),
     }
-}
-
-fn open(d: &mut Driver, settings: u64) -> u64 {
-    let route = settings_row(d, settings)
-        .route
-        .expect("the row has a route");
-    d.push(shell::TAB, route)
 }
 
 fn tap(d: &mut Driver, i: u64) {
@@ -144,13 +97,8 @@ fn finish_archive(d: &mut Driver, instance: u64) {
 }
 
 #[test]
-fn settings_has_an_export_row_that_opens_a_page_with_one_key() {
-    let (mut d, settings) = started();
-    let row = settings_row(&d, settings);
-    assert_eq!(row.title, "Export everything");
-    assert_eq!(row.route.as_ref().expect("a route").screen, shell::EXPORT);
-
-    let i = open(&mut d, settings);
+fn the_page_has_one_key_and_says_once_what_is_left_out() {
+    let (d, i) = started();
     let page = transfer(d.view(i));
     assert_eq!(page.title, "Export everything");
     assert_eq!(page.back_label, "Settings");
@@ -161,8 +109,7 @@ fn settings_has_an_export_row_that_opens_a_page_with_one_key() {
 
 #[test]
 fn a_tap_asks_the_owner_check_then_offers_the_staged_archive_to_the_save_sheet() {
-    let (mut d, settings) = started();
-    let i = open(&mut d, settings);
+    let (mut d, i) = started();
     tap(&mut d, i);
     assert!(matches!(
         first_kind(&d),
@@ -215,8 +162,7 @@ fn a_tap_asks_the_owner_check_then_offers_the_staged_archive_to_the_save_sheet()
 
 #[test]
 fn a_cancelled_check_makes_no_file() {
-    let (mut d, settings) = started();
-    let i = open(&mut d, settings);
+    let (mut d, i) = started();
     tap(&mut d, i);
     answer_owner_check(&mut d, wire::owner_checked::Outcome::Cancelled, true);
     assert!(saved_paths(&d).is_empty());
@@ -225,8 +171,7 @@ fn a_cancelled_check_makes_no_file() {
 
 #[test]
 fn a_phone_with_no_passcode_saves_with_the_warning() {
-    let (mut d, settings) = started();
-    let i = open(&mut d, settings);
+    let (mut d, i) = started();
     tap(&mut d, i);
     answer_owner_check(&mut d, wire::owner_checked::Outcome::Unavailable, false);
     finish_archive(&mut d, i);

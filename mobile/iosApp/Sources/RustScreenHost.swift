@@ -83,13 +83,6 @@ struct RustScreenView: View {
                     pop()
                 }
             )
-        case .settings(let state)?:
-            SettingsView(
-                state: state,
-                send: { store.send(instance, .settings($0)) },
-                open: open,
-                onBack: pop
-            )
         case .backupCheck(let state)?:
             BackupCheckView(
                 state: state,

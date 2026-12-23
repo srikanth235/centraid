@@ -55,7 +55,7 @@ pub struct Environment {
     pub locale: Locale,
     pub zone: String,
     /// The region of the locale tag (`US` of `en-US` or `en_US`), upper-cased;
-    /// empty when the tag names none. Units follow it.
+    /// empty when the tag names none.
     pub region: String,
     /// The OS the shell runs on (`ios`, `android`); empty before it says.
     pub platform: String,
@@ -63,11 +63,6 @@ pub struct Environment {
     pub library_deletes: bool,
     /// The phone keeps 12-hour time (`Environment.hour_cycle_12`); false is 24-hour.
     pub hour_cycle_12: bool,
-    /// The units the member chose (`kit::quantity::stored`), or `None` to follow the region. The
-    /// runtime fills it from the phone's store before every call; [`Ctx::units`] is the reader.
-    pub units: Option<crate::kit::quantity::UnitsPref>,
-    /// Notifications show their details (`kit::permission::details_shown`); filled like `units`.
-    pub show_details: bool,
 }
 
 impl Default for Environment {
@@ -79,8 +74,6 @@ impl Default for Environment {
             platform: String::new(),
             library_deletes: false,
             hour_cycle_12: false,
-            units: None,
-            show_details: true,
         }
     }
 }
@@ -275,13 +268,7 @@ impl<'a> Ctx<'a> {
             .push((screen.to_owned(), event));
     }
 
-    /// Whether a notification says what it is about, or only that something is due (#1188, NA3).
-    #[must_use]
-    pub fn show_details(&self) -> bool {
-        self.env.show_details
-    }
-
-    /// A SETTING EVERY SCREEN READS CHANGED (the units): every other open screen hears
+    /// A SETTING EVERY SCREEN READS CHANGED: every other open screen hears
     /// `EnvironmentChanged` after this update, in the same re-render, and draws again.
     pub fn redraw_all(&self) {
         self.done.borrow_mut().redraw_all = true;
@@ -305,13 +292,6 @@ impl<'a> Ctx<'a> {
     #[must_use]
     pub fn region(&self) -> &str {
         &self.env.region
-    }
-
-    /// THE MEMBER'S UNITS, metric or imperial: what they chose in Settings, else what the region
-    /// measures in. Every measured amount is worded with this (`kit::quantity`).
-    #[must_use]
-    pub fn units(&self) -> crate::kit::quantity::UnitsPref {
-        crate::kit::quantity::effective(self.env.units, &self.env.region)
     }
 
     /// The OS the shell runs on (`ios`, `android`), or empty.

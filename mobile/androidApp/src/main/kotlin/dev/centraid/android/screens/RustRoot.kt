@@ -440,8 +440,7 @@ internal class RustRoot(private val lastAppearance: String) {
     }
 
     private fun hasScreenView(view: ViewState): Boolean =
-        view.settings != null ||
-            view.transfer != null ||
+        view.transfer != null ||
             view.backup_home != null ||
             view.backup_check != null ||
             view.words_make != null ||
@@ -455,12 +454,6 @@ internal class RustRoot(private val lastAppearance: String) {
         val open: (Route) -> Unit = ::push
         val back: () -> Unit = { pop(instance) }
         when {
-            view.settings != null -> SettingsScreen(
-                state = view.settings!!,
-                onEvent = { send(ScreenEvent(settings = it)) },
-                onOpen = open,
-                onBack = back,
-            )
             view.transfer != null -> TransferScreen(
                 view = view.transfer!!,
                 onEvent = { send(ScreenEvent(transfer = it)) },

@@ -432,25 +432,30 @@ fn back_from_connect_your_apps_returns_to_welcome_and_keeps_what_came_in() {
 }
 
 #[test]
-fn settings_lists_the_connected_apps_and_offers_a_restore() {
+fn settings_lists_the_connected_apps_and_offers_a_restore_and_an_export() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "courtyard-settings-apps");
     let (settings, said) = settings_text(&handle, "ios");
     for line in ["\"Connected apps\"", "\"Restore from a backup\""] {
         assert!(said.contains(line), "{line}: {said}");
     }
-    let restore = tap(&handle, settings.instance, "row/restore");
-    let Some(wire::shell_effect::Kind::OpenScreen(open)) = restore
-        .effects
-        .first()
-        .and_then(|effect| effect.kind.clone())
-    else {
-        panic!("{restore:?}");
-    };
-    assert_eq!(
-        open.route.expect("a route").screen,
-        centraid_screens::custody::routes::restore().screen
-    );
+    for (row, page) in [
+        (
+            "row/restore",
+            centraid_screens::custody::routes::restore().screen.as_str(),
+        ),
+        ("row/export", centraid_screens::shell::EXPORT),
+    ] {
+        let opened = tap(&handle, settings.instance, row);
+        let Some(wire::shell_effect::Kind::OpenScreen(open)) = opened
+            .effects
+            .first()
+            .and_then(|effect| effect.kind.clone())
+        else {
+            panic!("{opened:?}");
+        };
+        assert_eq!(open.route.expect("a route").screen, page);
+    }
     let apps = super::room_support::first(tap(&handle, settings.instance, "row/apps"));
     let said = text(&apps);
     assert!(said.contains("title=\"Connected apps\""), "{said}");

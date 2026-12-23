@@ -94,7 +94,7 @@ pub struct Phone {
 /// front, to see a switch follow.
 pub fn runtime(shelf: &Arc<Shelf>, secrets: &VaultSecrets) -> Runtime {
     Runtime::new(
-        shell::registry(secrets).merge(vault::registry(shelf, secrets)),
+        shell::registry().merge(vault::registry(shelf, secrets)),
         vec![(shell::TAB.to_owned(), shell::routes::home())],
     )
     .with_services(vault::services())

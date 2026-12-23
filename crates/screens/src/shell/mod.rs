@@ -1,10 +1,9 @@
-//! THE SHELL'S OWN SCREENS (#1135, lane H1): the band, settings and the export, and the runtime the
+//! THE SHELL'S OWN SCREENS (#1135, lane H1): the band and the export, and the runtime the
 //! shells attach.
 //!
 //! | Screen | Route name | Machine |
 //! |---|---|---|
 //! | Home's root, empty | [`HOME`] | [`home`] |
-//! | Settings | [`SETTINGS`] | [`settings`] |
 //! | Export everything | [`EXPORT`] | [`export`] |
 //!
 //! Home is the root of the `home` tab; the springboard went with the apps it listed, and the shell
@@ -17,10 +16,8 @@ use crate::Registry;
 pub mod band;
 pub mod export;
 pub mod home;
-pub mod settings;
 
 pub const HOME: &str = "home.springboard";
-pub const SETTINGS: &str = "home.settings";
 pub const EXPORT: &str = "home.export";
 
 /// The tab Home is the root of.
@@ -28,16 +25,15 @@ pub const TAB: &str = band::HOME;
 
 /// Every shell screen, registered under its route name.
 #[must_use]
-pub fn registry(secrets: &crate::custody::secrets::VaultSecrets) -> Registry {
+pub fn registry() -> Registry {
     Registry::default()
         .with(HOME, home::build)
-        .with(SETTINGS, settings::build(secrets))
         .with(EXPORT, export::build)
 }
 
 /// The routes the shell's own screens hand to a shell inside a view state.
 pub mod routes {
-    use super::{HOME, SETTINGS, wire};
+    use super::{HOME, wire};
 
     /// Home, the springboard.
     #[must_use]
@@ -55,16 +51,6 @@ pub mod routes {
             sheet: false,
             screen: super::EXPORT.to_owned(),
             args: Some(wire::route::Args::Transfer(wire::TransferRoute::default())),
-        }
-    }
-
-    /// Settings: the appearance, the vault, the backup, the recovery key and the version.
-    #[must_use]
-    pub fn settings() -> wire::Route {
-        wire::Route {
-            sheet: false,
-            screen: SETTINGS.to_owned(),
-            args: Some(wire::route::Args::Settings(wire::SettingsRoute {})),
         }
     }
 
@@ -89,9 +75,5 @@ pub mod routes {
 /// what Home's own tests drive.
 #[must_use]
 pub fn runtime() -> crate::Runtime {
-    crate::Runtime::new(
-        registry(&crate::custody::secrets::VaultSecrets::new()),
-        vec![(TAB.to_owned(), routes::home())],
-    )
-    .with_band(band::view)
+    crate::Runtime::new(registry(), vec![(TAB.to_owned(), routes::home())]).with_band(band::view)
 }
