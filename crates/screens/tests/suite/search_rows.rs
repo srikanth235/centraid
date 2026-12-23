@@ -351,6 +351,7 @@ fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
         "reminders",
         "calendar",
         "health",
+        "health/trends",
     ] {
         let page = searched(&handle, key, "alfama");
         let keys: Vec<&str> = page
