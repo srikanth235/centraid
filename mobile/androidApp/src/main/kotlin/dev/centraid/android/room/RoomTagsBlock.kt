@@ -242,7 +242,7 @@ internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) 
             .clip(shape)
             .background(Surface.card)
             .border(1.dp, Surface.border, shape)
-            .padding(14.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
             .semantics(mergeDescendants = true) {}
             .testTag(notice.selector_id.ifEmpty { "block-notice" }),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -322,7 +322,7 @@ internal fun RoomTextField(
                             drawLine(line, Offset(0f, size.height - stroke / 2), Offset(size.width, size.height - stroke / 2), stroke)
                         }
                     } else if (inlineCapture || plain || rowMode) Modifier
-                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
+                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp),
                 ),
             contentAlignment = when {
                 unit -> Alignment.Center

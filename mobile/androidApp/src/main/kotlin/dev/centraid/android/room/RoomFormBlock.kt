@@ -177,8 +177,8 @@ internal fun RoomFormBlock(
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
                             run.indices.forEachIndexed { at, index ->
-                                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { shown(index) }
-                                if (at < run.indices.lastIndex) RoomHairline(startIndent = 16.dp)
+                                Box(Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { shown(index) }
+                                if (at < run.indices.lastIndex) RoomHairline(startIndent = KitGeometry.CARD_INSET)
                             }
                         }
                     }
@@ -231,7 +231,7 @@ internal fun RoomField.isAnswered(): Boolean = text != null && accessory != null
 private fun RoomFieldAnswer(field: RoomField, onTap: (String) -> Unit) {
     val action = field.accessory ?: return
     androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = KitGeometry.CARD_INSET),
         horizontalArrangement = Arrangement.SpaceBetween,
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -640,7 +640,7 @@ private fun RoomToggleField(
             .fillMaxWidth()
             .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
             .heightIn(min = KitGeometry.ROW_MIN)
-            .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+            .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp))
             .testTag(field.selector_id),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -916,7 +916,7 @@ private fun RoomRepeatView(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)
                                 .testTag(group.selector_id.ifEmpty { "repeat-row" }),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -947,7 +947,7 @@ private fun RoomRepeatView(
                                 }
                             }
                         }
-                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = 16.dp)
+                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = KitGeometry.CARD_INSET)
                     }
                 }
             }
@@ -963,6 +963,7 @@ private fun RoomRepeatView(
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .then(if (action.quiet) Modifier.clip(CircleShape).border(1.dp, Surface.border, CircleShape) else Modifier)
                     .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                    .padding(horizontal = KitGeometry.CARD_INSET)
                     .testTag(action.selector_id.ifEmpty { "repeat-add" }),
                 horizontalArrangement = if (action.quiet) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,

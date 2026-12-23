@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import dev.centraid.android.kit.kitCard
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -458,7 +459,7 @@ internal fun NoteEditorCanvas(
                         }
                     } else {
                         val paper = if (bodyOnly) {
-                            Modifier.clip(RoundedCornerShape(22.dp)).background(Surface.card).padding(16.dp)
+                            Modifier.kitCard().padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp)
                         } else {
                             Modifier
                         }

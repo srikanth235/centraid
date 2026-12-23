@@ -65,7 +65,7 @@ internal fun RoomLockerCodeBlock(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(Surface.card)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -49,7 +49,7 @@ internal fun RoomBannerBlock(banner: RoomBanner, modifier: Modifier = Modifier, 
             .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 6.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (warning) StateColor.Amber.tint else hueColor("violet").copy(alpha = 0.14f))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp)
             .testTag("block-banner"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -79,7 +79,7 @@ private fun RoomLine(banner: RoomBanner, modifier: Modifier, onTap: (String) -> 
         .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 6.dp)
         .clip(RoundedCornerShape(16.dp))
         .background(Surface.card)
-        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+        .padding(start = KitGeometry.CARD_INSET, end = 10.dp, top = 4.dp, bottom = 4.dp)
         .testTag("block-banner")
     val sentence = @Composable { weight: Modifier ->
         KitText(banner.title, KitType.Meta, Surface.ink, weight.padding(vertical = 8.dp))

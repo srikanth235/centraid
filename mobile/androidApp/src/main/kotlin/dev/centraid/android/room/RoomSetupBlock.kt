@@ -33,7 +33,7 @@ internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier:
             .padding(horizontal = KitGeometry.GUTTER)
             .kitCard()
             .clickable(role = Role.Button) { onTap(setup.selector_id) }
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
             .testTag("block-setup"),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,

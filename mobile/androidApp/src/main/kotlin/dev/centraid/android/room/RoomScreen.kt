@@ -777,7 +777,7 @@ internal fun RoomSheetModal(
 @Composable
 internal fun RoomFoot(room: Room, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
     val foot = room.foot ?: return
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)) {
         if (room.foot_caption.isNotEmpty()) {
             KitText(
                 room.foot_caption,
@@ -1123,7 +1123,7 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         RoomHairline()
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("room-action-bar"),
+            Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).testTag("room-action-bar"),
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
             bar.keys.forEach { key ->
