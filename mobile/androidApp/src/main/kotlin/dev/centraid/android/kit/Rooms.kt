@@ -707,28 +707,21 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * THE ONE STATUS LINE'S SHAPE (#1284): a capsule on the band's own glass plate, sized to its
- * words by the caller and centred above the band; state is a sentence in it, never a toast.
- */
+/** A solid capsule sized to its words, or a card for a refusal, over the page and above its bar. */
 @Composable
 public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false): Modifier {
-    // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round.
-    // AT THE LARGEST TEXT IT IS A BANNER (#1202): a sentence of four lines in a fully round pill was an oval that
-    // clipped its first and last letters; a rounded rectangle wraps it cleanly.
+    // At the largest text a fully round shape would clip the first and last letters of a wrapped sentence.
     val largest = rememberLargestText()
-    val shape = if (largest) RoundedCornerShape(CentraidScale.cardRadius.dp) else RoundedCornerShape(50)
-    if (refused) {
-        val card = RoundedCornerShape(12.dp)
-        return padding(vertical = 4.dp)
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .background(Surface.fill, card)
-            .border(1.dp, Surface.border, card)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+    val shape = when {
+        refused -> RoundedCornerShape(12.dp)
+        largest -> RoundedCornerShape(CentraidScale.cardRadius.dp)
+        else -> RoundedCornerShape(50)
     }
-    return padding(vertical = 4.dp)
+    return padding(vertical = 8.dp)
         .heightIn(min = KitGeometry.ROW_MIN)
-        .bandGround(shape)
+        .shadow(6.dp, shape)
+        .background(Surface.card, shape)
+        .border(CentraidGeometry.HAIRLINE.dp, Surface.border, shape)
         .padding(start = 16.dp, end = if (largest || !acts) 16.dp else 6.dp, top = 10.dp, bottom = 10.dp)
 }
 

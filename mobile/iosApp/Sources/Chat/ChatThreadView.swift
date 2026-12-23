@@ -233,7 +233,7 @@ struct RoomChatThreadBlock: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background(Surface.plainPage.opacity(0.94).ignoresSafeArea(edges: .bottom))
+        .pageFoot(Surface.plainPage)
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 latestKey(toLatest)

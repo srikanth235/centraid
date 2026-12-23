@@ -66,17 +66,18 @@ button{font:inherit;color:inherit}
   </div>
 
   <!-- part:StatusLine variant="refused" t0="Couldn’t refresh. Showing what was here before." t1="Try again" -->
-  <div role="status" style="position: absolute; left: 20px; right: 20px; bottom: 150px; min-height: 44px; border-radius: 12px; background: var(--surface-fill); border: 1px solid var(--surface-border); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; box-sizing: border-box;">
+  <div role="status" style="position: absolute; left: 20px; right: 20px; bottom: 92px; min-height: 44px; border-radius: 12px; background: var(--surface-card); border: 1px solid var(--surface-border); box-shadow: 0 8px 24px var(--shadow-card); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; box-sizing: border-box;">
     <span data-slot="t0" style="flex-grow: 1; font-size: 13px; line-height: 1.3; color: var(--text-ink);">Couldn’t refresh. Showing what was here before.</span>
     <button data-slot="t1" style="height: 44px; padding: 0 12px; border: none; background: none; color: var(--text-ink); font-size: 13px; font-weight: 600;">Try again</button>
   </div>
   <!-- /part -->
 
   <!-- part:StatusLine variant="acted" t0="Moved to trash" t1="Undo" -->
-  <div role="status" aria-live="polite" style="position: absolute; left: 0; right: 0; bottom: 88px; display: flex; justify-content: center;"><div style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 16px; box-sizing: border-box; border-radius: 22px; background: var(--glass-bar); border: 1px solid var(--surface-border); backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25); box-shadow: 0 3px 12px var(--shadow-card);"><span data-slot="t0" style="font-size: 15px; white-space: nowrap;">Moved to trash</span><button data-slot="t1" style="height: 28px; padding: 0 12px; border: none; border-radius: 14px; background: var(--text-ink); color: var(--surface-page); font-size: 14px; font-weight: 600;">Undo</button></div></div>
+  <div role="status" aria-live="polite" style="position: absolute; left: 0; right: 0; bottom: 88px; display: flex; justify-content: center;"><div style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 16px; box-sizing: border-box; border-radius: 22px; background: var(--surface-card); border: 1px solid var(--surface-border); box-shadow: 0 8px 24px var(--shadow-card);"><span data-slot="t0" style="font-size: 15px; white-space: nowrap;">Moved to trash</span><button data-slot="t1" style="height: 28px; padding: 0 12px; border: none; border-radius: 14px; background: var(--text-ink); color: var(--surface-page); font-size: 14px; font-weight: 600;">Undo</button></div></div>
   <!-- /part -->
   <div style="position: absolute; left: 0; right: 0; bottom: 56px; text-align: center; font-size: 12px; color: var(--text-meta);">No status line has a ✕: swipe down or sideways to dismiss. A confirmation fades; a refusal stays</div>
 
+  <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(transparent, var(--surface-page) 32px); pointer-events: none;"></div>
   <!-- part:Band variant="places" -->
   <div style="position: absolute; left: 16px; right: 16px; bottom: 8px; display: flex; align-items: center; gap: 8px;">
     <button aria-label="Home" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; background: var(--glass-band); border: 1px solid var(--surface-border); backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25); box-shadow: 0 3px 12px var(--shadow-card); display: flex; align-items: center; justify-content: center;">

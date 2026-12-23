@@ -85,9 +85,9 @@ struct BackupCheckView: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .padding(.top, 4)
                 }
-                StatusLineView(status: state.status, identifier: "backup-check-status")
             }
         }
+        .overlay(alignment: .bottom) { StatusLineView(status: state.status, identifier: "backup-check-status") }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("backup-check")
     }

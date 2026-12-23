@@ -436,11 +436,11 @@ struct CalendarGridCanvasView: View {
                                     }
                                 }
                                 .padding(.horizontal, CentraidGeometry.pageMargin)
-                                .padding(.vertical, 8)
-                                .padding(.bottom, 24)
+                                .padding(.top, 8)
                             }
                             .keepsPlace(dayLayout.day.day)
                         }
+                        .pageFades()
                     } else {
                         GeometryReader { space in
                             VStack(spacing: 0) {
@@ -456,10 +456,9 @@ struct CalendarGridCanvasView: View {
                                             hourGutter
                                             dayTimeColumn(dayLayout: dayLayout, compact: false)
                                         }
-                                        .padding(.bottom, 24)
                                         .keepsPlace(dayLayout.day.day)
                                     }
-                                    .clipped()
+                                    .pageFades()
                                     .onAppear { openAtHour(proxy, unlessKept: dayLayout.day.day) }
                                 }
                             }
@@ -613,9 +612,9 @@ struct CalendarGridCanvasView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.bottom, 24)
                     .keepsPlace("week")
                 }
+                .pageFades()
             } else {
             ScrollViewReader { proxy in
             ScrollView {
@@ -630,9 +629,9 @@ struct CalendarGridCanvasView: View {
                             }
                     }
                 }
-                .padding(.bottom, 24)
                 .keepsPlace("week")
             }
+            .pageFades()
             .onAppear { openAtHour(proxy, unlessKept: "week") }
             }
             }
@@ -948,9 +947,9 @@ struct CalendarGridCanvasView: View {
                 }
                 .padding(.horizontal, 12)
             }
-            .padding(.bottom, 24)
             .keepsPlace("month")
         }
+        .pageFades()
     }
 
     private func monthCellLines(_ day: Centraid_Core_V1_RoomCalendarDay) -> some View {
@@ -1129,9 +1128,10 @@ struct CalendarGridCanvasView: View {
                 }
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
             .keepsPlace("year")
         }
+        .pageFades()
     }
 
     @ScaledMetric(relativeTo: .caption2) private var yearDigitSize: CGFloat = 9

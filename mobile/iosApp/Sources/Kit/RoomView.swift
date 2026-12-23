@@ -82,14 +82,6 @@ struct RoomHostView: View {
             }
         }
         .overlay { ChatDrawerHost(store: store) }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let sentence = store.hostStatusSentence, !sentence.isEmpty {
-                StatusLineView(
-                    status: .with { $0.sentence = sentence },
-                    identifier: "shell-status"
-                )
-            }
-        }
         .task {
             await store.start()
         }
@@ -168,10 +160,30 @@ struct RoomView: View {
 
     @State private var keyboardUp = false
 
+    private var message: Centraid_Core_V1_RoomStatusLine? {
+        if let notice = store.notice, isFront { return notice }
+        return room.hasStatusLine && !room.statusLine.sentence.isEmpty ? room.statusLine : nil
+    }
+
+    private var isFront: Bool {
+        isOverlay || (store.overlays[shown.instance] == nil && store.frontInstance == shown.instance)
+    }
+
+    @ViewBuilder
+    private var messageLine: some View {
+        if let message { RoomStatusLineView(status: message, onTap: callbacks.tap) }
+    }
+
+    private var hasBottomBar: Bool {
+        (room.hasSelection && room.selection.on) || room.hasActionBar || room.hasFoot
+            || (room.hasSearch && room.search.open)
+            || ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp)
+    }
+
     private var chatStatus: Centraid_Core_V1_RoomStatusLine? {
-        guard room.kind == .chat, room.hasStatusLine, !room.statusLine.sentence.isEmpty,
+        guard room.kind == .chat, let message,
               room.ready.blocks.contains(where: { if case .chatThread? = $0.kind { true } else { false } }) else { return nil }
-        return room.statusLine
+        return message
     }
 
     @Environment(\.roomsCovered) private var covered
@@ -390,6 +402,9 @@ struct RoomView: View {
                     }
             }
         }
+        .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn() } }
+        .environment(\.pageGround, plainGround ? Surface.plainPage : Surface.page)
+        .environment(\.pageHasBar, hasBottomBar)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
@@ -398,25 +413,18 @@ struct RoomView: View {
         .environment(\.chatStatus, chatStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = room.kind == .chat }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
-        .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
+        .navigationTitle(largeRootTitleInContent ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(plainGround ? Surface.plainPage : Surface.page, for: .navigationBar)
         .toolbarColorScheme(photosUnderBar ? .dark : nil, for: .navigationBar)
         .toolbar {
-            if !moreMenuPresented && !lockedUp && !ownsChrome {
+            if !lockedUp && !ownsChrome {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)
             }
         }
-        .toolbar(covered || moreMenuPresented || lockedUp || ownsChrome || (room.kind == .chat && store.drawer != nil) ? .hidden : .automatic, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            // Home has no bar, and its lockup scrolls away: the page's colour stands under the
-            // status bar so the widgets never run beneath the clock.
-            if lockedUp {
-                Color.clear.frame(height: 0).background(Surface.page.ignoresSafeArea(edges: .top))
-            }
-        }
+        .toolbar(covered || lockedUp || ownsChrome || (room.kind == .chat && store.drawer != nil) ? .hidden : .automatic, for: .navigationBar)
         // THE CONTENT SCROLLS UNDER THE BAND (#1284): the chrome is an inset, so a list ends a band's height
         // above the foot and shows through the clear gaps around the band's glass, never a page-coloured strip.
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -546,12 +554,7 @@ struct RoomView: View {
             }
         }
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
-                RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
-                    .readableColumn()
-            }
-        }
+        .overlay(alignment: .bottom) { messageLine.readableColumn() }
     }
 
     private var sheetRoom: some View {
@@ -603,17 +606,15 @@ struct RoomView: View {
                 ForEach(Array(ready.blocks.enumerated()), id: \.offset) { _, block in
                     RoomBlockView(block: block, callbacks: callbacks)
                 }
+                messageLine
             } else {
                 roomBodyContent(readable: false)
                     .environment(\.saveInHeader, headerSave != nil)
+                    .overlay(alignment: .bottom) { messageLine }
             }
 
             if room.hasFoot {
                 roomFoot
-            }
-            if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
-                RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
-                    .padding(.bottom, 12)
             }
         }
         .padding(.bottom, room.isCompactSheet ? 12 : 0)
@@ -750,6 +751,7 @@ struct RoomView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .pageFades()
         } else {
             roomPlaceholder(readable: readable)
         }
@@ -828,9 +830,6 @@ struct RoomView: View {
                             }
                     }
                 }
-            }
-            if chatStatus == nil, room.hasStatusLine, !room.statusLine.sentence.isEmpty {
-                RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
             }
             if room.hasSelection, room.selection.on {
                 RoomSelectionBar(selection: room.selection, onTap: callbacks.tap)
@@ -960,8 +959,7 @@ struct RoomReadyContent: View {
                     .keepsPlace()
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .contentMargins(.bottom, 12, for: .scrollContent)
-                .clearBottomScrollEdge()
+                .pageFades()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
                 .overlay(alignment: .trailing) {
                     if !railSections.isEmpty, showsRail {
@@ -1097,7 +1095,7 @@ struct RoomReadyContent: View {
                 .keepsPlace()
             }
             .scrollDismissesKeyboard(.interactively)
-            .clearBottomScrollEdge()
+            .pageFades()
         }
     }
 

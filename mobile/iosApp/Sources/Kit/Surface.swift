@@ -207,15 +207,17 @@ struct KitBadge: View {
 /// largest text sits against the curve with no room inside it (#1202); capping the radius keeps
 /// the words inside the straight edge.
 struct KitPillShape: InsettableShape {
+    static let standard: CGFloat = 26
     var inset: CGFloat = 0
+    var limit = KitPillShape.standard
 
     func path(in rect: CGRect) -> Path {
-        RoundedRectangle(cornerRadius: min(rect.height / 2, 26), style: .continuous)
+        RoundedRectangle(cornerRadius: min(rect.height / 2, limit), style: .continuous)
             .path(in: rect.insetBy(dx: inset, dy: inset))
     }
 
     func inset(by amount: CGFloat) -> KitPillShape {
-        KitPillShape(inset: inset + amount)
+        KitPillShape(inset: inset + amount, limit: limit)
     }
 }
 

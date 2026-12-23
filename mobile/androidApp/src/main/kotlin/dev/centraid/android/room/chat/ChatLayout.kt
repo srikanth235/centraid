@@ -62,6 +62,7 @@ import dev.centraid.android.room.RoomBandSlot
 import dev.centraid.android.room.RoomDropdownMenu
 import dev.centraid.android.room.RoomPlaceholder
 import dev.centraid.android.room.RoomStatusLineSlot
+import dev.centraid.android.room.roomMessage
 
 /**
  * CHAT, the Chat tab's root: the header, the canvas, the setup card and composer pinned above the
@@ -96,12 +97,13 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
     Column(modifier.fillMaxSize().background(Surface.plainPage).navigationFootPadding().testTag("room-chat")) {
         room.header_?.let { ChatHeader(it, onTap) }
         var statusPx by remember { mutableIntStateOf(0) }
+        val message = roomMessage(room)
         Box(Modifier.weight(1f).fillMaxWidth().readableColumn()) {
             when {
                 room.ready == null -> RoomPlaceholder(room, onTap)
-                thread != null -> ChatTranscript(thread, env, latestLift = if (room.status_line != null) with(LocalDensity.current) { statusPx.toDp() } else 0.dp)
+                thread != null -> ChatTranscript(thread, env, latestLift = if (message != null) with(LocalDensity.current) { statusPx.toDp() } else 0.dp)
             }
-            room.status_line?.let { line ->
+            message?.let { line ->
                 Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { statusPx = it.height }) { RoomStatusLineSlot(line, onTap) }
             }
             if (opener.isNotEmpty()) ChatEdgeSwipe(Modifier.align(Alignment.CenterStart)) { onTap(opener) }

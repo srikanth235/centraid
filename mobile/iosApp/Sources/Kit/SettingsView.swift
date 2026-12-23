@@ -94,8 +94,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            // A REFUSED WRITE (units) is Rust's one sentence in the kit's status line, docked at the foot.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .overlay(alignment: .bottom) {
                 if state.hasStatus {
                     StatusLineView(status: state.status, identifier: "settings-status-action")
                         .accessibilityIdentifier("settings-status")

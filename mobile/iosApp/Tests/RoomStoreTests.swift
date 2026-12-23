@@ -217,7 +217,7 @@ final class RoomStoreTests: XCTestCase {
         }
         await store.start()
         XCTAssertTrue(schemes.isEmpty)
-        XCTAssertNil(store.errorSentence)
+        XCTAssertNil(store.notice)
         await core.closeVault(false)
         await core.emitChange(table: "shelf")
         await fulfillment(of: [applied], timeout: 2)
@@ -288,19 +288,12 @@ final class RoomStoreTests: XCTestCase {
             "Keep this note",
             uuid: "01930000-0000-7000-8000-000000000011"
         )
-        let core = RoomEffectTestCore(followSentence: "Older follow status", failShareIn: true)
+        let core = RoomEffectTestCore(failShareIn: true)
         let store = RoomStore(core: core)
-        var effect = Centraid_Core_V1_ShellEffect()
-        effect.effectID = 55
-        effect.kind = .storeRead(.with { $0.system = "contacts" })
-        await store.answerCoreEffect(effect)
-        XCTAssertEqual(store.hostStatusSentence, "Older follow status")
 
         let items = await store.drainShareInbox(inboxURL: inbox)
         XCTAssertTrue(items.isEmpty)
-        XCTAssertEqual(store.errorSentence, KitWords.CORE_REQUEST_FAILED)
-        XCTAssertNil(store.followSentence)
-        XCTAssertEqual(store.hostStatusSentence, KitWords.CORE_REQUEST_FAILED)
+        XCTAssertEqual(store.notice?.sentence, KitWords.CORE_REQUEST_FAILED)
     }
 
     func testShareInDrainRunsOnlyOneCoreRequestAtATime() async throws {
@@ -598,15 +591,51 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(replies, 0)
     }
 
-    func testFollowMergeRefusalShowsCoreSentence() async throws {
-        let core = RoomEffectTestCore(followSentence: "The phone's contacts could not be added.")
+    func testWorkThePhoneDoesByItselfIsNeverSaidOverThePage() async throws {
+        let read = Centraid_Core_V1_ShellEffect.with {
+            $0.effectID = 102
+            $0.kind = .storeRead(.with { $0.system = "contacts" })
+        }
+        for core in [
+            RoomEffectTestCore(followSentence: "The phone's contacts could not be added."),
+            RoomEffectTestCore(failsEveryCall: true),
+        ] {
+            let store = RoomStore(core: core)
+            await store.answerCoreEffect(read)
+            XCTAssertTrue(store.scheduleFilesTrigger())
+            for await request in core.requests {
+                if case .follow(let follow)? = request.kind, follow.verb == .trigger { break }
+            }
+            _ = await store.reportDeviceFacts(.init())
+            XCTAssertNil(store.notice)
+        }
+    }
+
+    func testAnActTheCoreRefusedIsSaidUntilTheNextOne() async throws {
+        let core = RoomEffectTestCore(failsEveryCall: true)
         let store = RoomStore(core: core)
-        var effect = Centraid_Core_V1_ShellEffect()
-        effect.effectID = 102
-        effect.kind = .storeRead(.with { $0.system = "contacts" })
-        await store.answerCoreEffect(effect)
-        XCTAssertEqual(store.followSentence, "The phone's contacts could not be added.")
-        XCTAssertEqual(store.hostStatusSentence, "The phone's contacts could not be added.")
+        await store.open(key: "notes")
+        let first = try XCTUnwrap(store.notice)
+        XCTAssertEqual(first.sentence, KitWords.CORE_REQUEST_FAILED)
+        await store.open(key: "notes")
+        XCTAssertNotEqual(store.notice?.seq, first.seq)
+    }
+
+    func testASheetLeavesThePageUnderItAsItWas() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        let locker = shown(instance: 1, depth: 1, key: "locker", secure: true, transition: .replace, revision: 1)
+        let item = shown(instance: 2, depth: 2, key: "locker/item/a", secure: true, transition: .push, revision: 2)
+        var history = shown(instance: 3, depth: 3, key: "locker/item/a/versions", secure: true, transition: .push, revision: 4)
+        history.room.kind = .sheet
+        [locker, item, history].forEach(store.apply)
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["", "locker/item/a"])
+
+        store.apply(shown(instance: 2, depth: 2, key: "locker/item/a", secure: true, transition: .reload, revision: 3))
+        XCTAssertEqual(store.currentStack.last?.room.key, "locker/item/a")
+        XCTAssertEqual(store.sheet?.instance, 3)
+
+        store.lifecycle(foreground: false)
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["", ""])
     }
 
     func testContactSnapshotMapsEveryFollowedFieldAndChildRow() throws {
@@ -1944,6 +1973,7 @@ private actor RoomEffectTestCore: ScreenCore {
     private nonisolated let effectSink: AsyncStream<Centraid_Core_V1_ShellEffect>.Continuation
     private let followSentence: String?
     private let failShareIn: Bool
+    private let failsEveryCall: Bool
     private let failStageRequestAt: Int?
     private let roomAnswer: @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse
     private var appearance: String?
@@ -1962,6 +1992,7 @@ private actor RoomEffectTestCore: ScreenCore {
         followSentence: String? = nil,
         appearance: String? = nil,
         failShareIn: Bool = false,
+        failsEveryCall: Bool = false,
         failStageRequestAt: Int? = nil,
         roomAnswer: @escaping @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse = { _ in .init() }
     ) {
@@ -1969,6 +2000,7 @@ private actor RoomEffectTestCore: ScreenCore {
         self.followSentence = followSentence
         self.appearance = appearance
         self.failShareIn = failShareIn
+        self.failsEveryCall = failsEveryCall
         self.failStageRequestAt = failStageRequestAt
         updates = AsyncStream { $0.finish() }
         let stream = AsyncStream<Centraid_Core_V1_ShellEffectResult>.makeStream()
@@ -1987,6 +2019,7 @@ private actor RoomEffectTestCore: ScreenCore {
 
     func call(_ request: Centraid_Core_V1_Request) async throws -> Centraid_Core_V1_Response {
         requestSink.yield(request)
+        if failsEveryCall { throw RoomTestBridgeFailure.failed }
         if case .shareIn? = request.kind {
             shareInCount += 1
             shareInStarted = true

@@ -109,9 +109,8 @@ import dev.centraid.android.room.chat.RoomChatLayout
 import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomSelection
 import centraid.core.v1.RoomStatusLine
-import dev.centraid.android.kit.rememberStatusLineShown
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.AnimatedVisibility
+import centraid.core.v1.StatusLine as StatusLineMessage
+import dev.centraid.android.kit.StatusLine
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -156,7 +155,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import dev.centraid.android.kit.StageScheme
 import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.StateColor
-import dev.centraid.android.kit.UndoPill
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.bandFloor
@@ -164,7 +162,6 @@ import dev.centraid.android.kit.bandGround
 import dev.centraid.android.kit.bandStrip
 import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.kit.kitCard
-import dev.centraid.android.kit.kitStatusPill
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.kit.readableColumn
@@ -176,6 +173,9 @@ import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import dev.centraid.design.CentraidScale
+
+/** Said over the page in front when no room could say it. */
+internal val LocalNotice = compositionLocalOf<RoomStatusLine?> { null }
 
 internal val LocalSearchPhotoPaths = compositionLocalOf { emptyMap<String, String>() }
 
@@ -300,6 +300,7 @@ private fun RoomStandardLayout(
 ) {
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
+    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null
     val listState = rememberRoomListState()
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }
@@ -461,6 +462,7 @@ private fun RoomStandardLayout(
                             bottom = when {
                                 photoLibrary -> 0.dp
                                 capturing -> 12.dp
+                                hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
                                 else -> with(density) { footerHeightPx.toDp() } + 24.dp
                             },
                         ),
@@ -578,6 +580,19 @@ private fun RoomStandardLayout(
                         .testTag("room-header-fade"),
                 )
             }
+            if (!photoLibrary && hasBar && footerHeightPx > 0) {
+                val ground = roomGround(room)
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it, zIndex = 1f) } ?: Modifier)
+                        .testTag("room-foot-fade"),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(32.dp).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
+                    Box(Modifier.fillMaxWidth().height(with(density) { footerHeightPx.toDp() }).background(ground))
+                }
+            }
             if (photoLibrary) {
                 val scrim by animateFloatAsState(
                     if (PhotoLibraryChrome.underHeader) 1f else 0f,
@@ -602,6 +617,7 @@ private fun RoomStandardLayout(
                     ) { headerContent() }
                 }
             }
+            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { footerHeightPx.toDp() }))
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -621,9 +637,6 @@ private fun RoomStandardLayout(
                     } else {
                         RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                     }
-                }
-                room.status_line?.let { statusLine ->
-                    RoomStatusLineSlot(statusLine, onTap)
                 }
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
@@ -836,8 +849,10 @@ internal fun RoomSheetBody(
             )
         }
         val scroll = if (blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
+        val short = blocks.size in 1..3 && blocks.all { it.prose != null || it.row != null || it.facts != null || it.empty != null || it.confirm != null }
+        Box(Modifier.weight(1f, fill = false)) {
         Column(
-            Modifier.weight(1f, fill = false).then(scroll),
+            scroll,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
@@ -860,10 +875,15 @@ internal fun RoomSheetBody(
                 }
             }
         }
+        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter))
+        }
+        if (short) RoomMessage(room, onTap)
         RoomFoot(room, onTap)
-        room.status_line?.let { RoomStatusLineSlot(it, onTap) }
     }
 }
+
+/** Kept clear below a page's last row, so it never rests in the fade above the bar. */
+private val FOOT_REST = 40.dp
 
 private val PHOTO_HEADER_GROUND = listOf(0.8f, 0.55f, 0.2f, 0f)
 
@@ -1317,32 +1337,33 @@ internal fun RoomBandSlot(
     }
 }
 
+/** Lies over the page and above its bar, and never moves either. */
+@Composable
+internal fun RoomMessage(room: Room, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    roomMessage(room)?.let { RoomStatusLineSlot(it, onTap, modifier.readableColumn()) }
+}
+
+@Composable
+internal fun roomMessage(room: Room): RoomStatusLine? = LocalNotice.current ?: room.status_line?.takeIf { it.sentence.isNotEmpty() }
+
 @Composable
 internal fun RoomStatusLineSlot(
     line: RoomStatusLine,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (line.sentence.isEmpty()) return
-    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
-    AnimatedVisibility(visible = shown, exit = fadeOut()) {
-    Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
-    Row(
-        Modifier.kitStatusPill(acts = line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty(), refused = line.refused).testTag("room-status-line"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        KitText(
-            line.sentence,
-            KitType.Row,
-            Surface.ink,
-            Modifier.weight(1f, fill = false),
-        )
-        if (line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()) {
-            UndoPill(line.action_label, { onTap(line.action_selector_id) }, line.action_selector_id)
-        }
-    }
-    }
-    }
+    StatusLine(
+        StatusLineMessage(
+            sentence = line.sentence,
+            action_label = line.action_label,
+            refused = line.refused,
+            kind = line.kind,
+            seq = line.seq,
+        ),
+        modifier,
+        actTag = line.action_selector_id,
+        onAct = line.action_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
+    )
 }
 
 @Composable

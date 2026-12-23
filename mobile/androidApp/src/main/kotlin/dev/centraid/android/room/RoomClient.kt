@@ -2,6 +2,7 @@ package dev.centraid.android.room
 
 import okio.ByteString.Companion.decodeHex
 import android.os.Build
+import android.util.Log
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DeviceRequest
 import centraid.core.v1.ContentRef
@@ -22,6 +23,7 @@ import centraid.core.v1.RoomRequest
 import centraid.core.v1.RoomScrolled
 import centraid.core.v1.RoomSend
 import centraid.core.v1.RoomShown
+import centraid.core.v1.RoomStatusLine
 import centraid.core.v1.RoomTap
 import centraid.core.v1.RoomTransition
 import centraid.core.v1.ShellEffect
@@ -86,7 +88,8 @@ internal class RoomClient internal constructor(
     private val chatBelow = mutableMapOf<String, RoomShown>()
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
     private val appearanceState = MutableStateFlow(lastAppearance)
-    private val noticeState = MutableStateFlow<List<String>>(emptyList())
+    private val noticeState = MutableStateFlow<RoomStatusLine?>(null)
+    private val noticeSeq = AtomicLong(0)
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
     @Volatile private var minimumSecureEpoch = 0L
@@ -102,7 +105,12 @@ internal class RoomClient internal constructor(
     val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
     val appearance: StateFlow<String> = appearanceState.asStateFlow()
-    val notices: StateFlow<List<String>> = noticeState.asStateFlow()
+
+    /**
+     * What the member's own act came to when no room could say it. Work the phone does by itself never lands
+     * here: it is logged, and the app that owns it says how it stands.
+     */
+    val notice: StateFlow<RoomStatusLine?> = noticeState.asStateFlow()
 
     fun attach(): Job {
         val events = eventStream ?: return scope.launch {}
@@ -151,7 +159,7 @@ internal class RoomClient internal constructor(
                     ),
                 ),
             )
-            applyResponse(outcome, asker = null)
+            applyAct(outcome, asker = null)
         }
 
     suspend fun send(instance: Long, event: RoomEvent): CoreOutcome<Unit> =
@@ -164,8 +172,7 @@ internal class RoomClient internal constructor(
                     ),
                 ),
             )
-            val result = applyResponse(outcome, asker = instance)
-            result
+            if (event.scrolled != null) applyResponse(outcome, asker = instance) else applyAct(outcome, asker = instance)
         }
 
     /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
@@ -190,13 +197,9 @@ internal class RoomClient internal constructor(
         )
     }
 
-    /** What the phone reports on its own: the member did nothing, so a refusal shows no sentence. */
     private suspend fun sendRequest(request: RoomRequest): CoreOutcome<Unit> =
         sendLock.withLock {
-            when (val outcome = callCore(Envelope(request_id = 0, request = Request(room = request)))) {
-                is CoreOutcome.Failed -> outcome
-                is CoreOutcome.Answered -> applyResponse(outcome, asker = null)
-            }
+            applyResponse(callCore(Envelope(request_id = 0, request = Request(room = request))), asker = null)
         }
 
     suspend fun tap(instance: Long, selectorId: String): CoreOutcome<Unit> =
@@ -373,7 +376,7 @@ internal class RoomClient internal constructor(
     suspend fun background() {
         coverSecureRoomsImmediately()
         sendLock.withLock {
-            showCoreFailure(applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_BACKGROUND), asker = null))
+            applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_BACKGROUND), asker = null)
         }
     }
 
@@ -383,7 +386,7 @@ internal class RoomClient internal constructor(
             // raised while applying it so queued pre-background events cannot win this race.
             val outcome = callLifecycle(RoomLifecycle.Phase.PHASE_FOREGROUND)
             if (outcome is CoreOutcome.Answered) synchronized(secureCacheLock) { backgrounded = false }
-            showCoreFailure(applyResponse(outcome, asker = null))
+            applyResponse(outcome, asker = null)
         }
     }
 
@@ -431,7 +434,7 @@ internal class RoomClient internal constructor(
         val outcome = callCore(
             Envelope(request_id = 0, request = Request(room = RoomRequest(open_ = open))),
         )
-        applyResponse(outcome, asker = null)
+        applyAct(outcome, asker = null)
     }
 
     suspend fun drainShareIn(inboxDir: String): CoreOutcome<ShareInResponse> =
@@ -450,24 +453,24 @@ internal class RoomClient internal constructor(
                     .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
                     .map { it.detail }
                     .filter(String::isNotBlank)
-                if (kept.isNotEmpty()) appendNotice(kept)
+                if (kept.isNotEmpty()) tell(kept.joinToString("\n"))
                 CoreOutcome.Answered(response)
             }
         }
 
-    fun dismissNotice() {
-        noticeState.value = emptyList()
+    fun tell(sentence: String) {
+        noticeState.value = RoomStatusLine(sentence = sentence, seq = noticeSeq.incrementAndGet())
     }
 
-    fun appendNotice(message: String) = appendNotice(listOf(message))
-
-    private fun appendNotice(messages: List<String>) {
-        noticeState.value = (noticeState.value + messages).filter(String::isNotBlank).distinct()
+    private fun applyAct(outcome: CoreOutcome<Envelope>, asker: Long?): CoreOutcome<Unit> {
+        noticeState.value = null
+        if (outcome is CoreOutcome.Failed) tell(KitWords.CORE_REQUEST_FAILED)
+        return applyResponse(outcome, asker)
     }
 
     private fun applyResponse(outcome: CoreOutcome<Envelope>, asker: Long?): CoreOutcome<Unit> = when (outcome) {
         is CoreOutcome.Failed -> {
-            showCoreFailure(outcome)
+            Log.w(LOG_TAG, "room: ${outcome.failure}")
             outcome
         }
         is CoreOutcome.Answered -> {
@@ -559,7 +562,7 @@ internal class RoomClient internal constructor(
                     val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
                     val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
                     if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
-                    followNotice(outcome)?.let { noticeState.value = listOf(it) }
+                    logFollow(answer.system, outcome)
                 } else {
                     answerRoomEffect(instance, effect, ownerRevisionAtResponse)
                 }
@@ -646,7 +649,7 @@ internal class RoomClient internal constructor(
             val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
                     val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
                     if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
-            followNotice(outcome)?.let { noticeState.value = listOf(it) }
+            logFollow(answer.system, outcome)
         }
     }
 
@@ -678,8 +681,7 @@ internal class RoomClient internal constructor(
             ) {
                 val under = underByTab.value[tab]
                 if (under?.instance == shown.instance && shown.revision > under.revision) {
-                    underByTab.value = underByTab.value +
-                        (tab to if (shown.room?.secure == true) maskedSecureSnapshot(shown) else shown)
+                    underByTab.value = underByTab.value + (tab to shown)
                 }
                 return
             }
@@ -694,8 +696,7 @@ internal class RoomClient internal constructor(
             }
             underByTab.value = when {
                 !sheet -> underByTab.value - tab
-                beneath != null && !covered ->
-                    underByTab.value + (tab to if (beneath.room?.secure == true) maskedSecureSnapshot(beneath) else beneath)
+                beneath != null && !covered -> underByTab.value + (tab to beneath)
                 else -> underByTab.value
             }
             val inactiveSecureReload = shown.room?.secure == true &&
@@ -751,8 +752,12 @@ internal class RoomClient internal constructor(
         }
     }
 
-    private fun showCoreFailure(outcome: CoreOutcome<*>) {
-        if (outcome is CoreOutcome.Failed) noticeState.value = listOf(KitWords.CORE_REQUEST_FAILED)
+    private fun logFollow(system: String, outcome: CoreOutcome<Envelope>) {
+        when (outcome) {
+            is CoreOutcome.Failed -> Log.w(LOG_TAG, "follow $system: ${outcome.failure}")
+            is CoreOutcome.Answered -> outcome.value.response?.follow?.sentence?.takeIf(String::isNotBlank)
+                ?.let { Log.i(LOG_TAG, "follow $system: $it") }
+        }
     }
 
     companion object {
@@ -771,6 +776,7 @@ internal class RoomClient internal constructor(
         const val APPEARANCE_LIGHT: String = "light"
         const val APPEARANCE_DARK: String = "dark"
         const val MAX_CONTENT_URLS = 100
+        private const val LOG_TAG = "Centraid"
         private const val MAX_CLAIMED_ROOM_EFFECTS = 2_048
         private const val MAX_SECURE_REVISION_FLOORS = 2_048
     }
@@ -778,11 +784,6 @@ internal class RoomClient internal constructor(
 
 /** A sheet or the list of chats is drawn over the room beneath it, which stays shown. */
 internal fun RoomKind?.drawsOver(): Boolean = this == RoomKind.ROOM_KIND_SHEET || this == RoomKind.ROOM_KIND_DRAWER
-
-internal fun followNotice(outcome: CoreOutcome<Envelope>): String? {
-    val response = (outcome as? CoreOutcome.Answered)?.value?.response?.follow ?: return null
-    return response.sentence.takeIf(String::isNotBlank)
-}
 
 internal fun appearanceValue(found: Boolean, json: String): String {
     if (!found || json.isEmpty()) return RoomClient.APPEARANCE_SYSTEM
