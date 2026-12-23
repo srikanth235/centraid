@@ -347,6 +347,9 @@ final class CanvasTests: XCTestCase {
         XCTAssertFalse(sync.takes(noteEditor("Gard", "", accepted: 13), writing: true))
         XCTAssertFalse(sync.takes(noteEditor("Gard", "", accepted: 13), writing: false))
         XCTAssertFalse(sync.takes(noteEditor("Garden plan", "", accepted: 14), writing: true))
+        var failed = noteEditor("Garden plan", "", accepted: 14)
+        failed.autosave.refused = true
+        XCTAssertFalse(sync.takes(failed, writing: true), "a failed save leaves the words and the caret alone")
         XCTAssertTrue(sync.takes(noteEditor("Garden plan", "[[Ada]]", accepted: 14), writing: true), "a pick the member made")
     }
 

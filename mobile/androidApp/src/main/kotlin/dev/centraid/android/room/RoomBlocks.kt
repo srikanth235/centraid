@@ -2551,7 +2551,6 @@ internal fun RoomMenuBlock(
                     chevron = item.chevron || item.submenu.isNotEmpty(),
                     destructive = item.destructive,
                     selected = item.checked,
-                    tickFirst = section.items.any { it.checked },
                     enabled = item.enabled,
                     divider = index < section.items.lastIndex,
                     testTag = item.selector_id.ifEmpty { "menu-item-$index" },

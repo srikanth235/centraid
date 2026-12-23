@@ -3053,7 +3053,6 @@ struct RoomMenuBlock: View {
                                     value: item.value,
                                     destructive: item.destructive,
                                     selected: item.checked,
-                                    tickFirst: section.items.contains(where: \.checked),
                                     chevron: item.chevron,
                                     identifier: item.selectorID,
                                     onTap: { onTap(item.selectorID) }

@@ -1777,6 +1777,14 @@ extension Centraid_Core_V1_Room {
     }
 }
 
+private extension Centraid_Core_V1_RoomSection {
+    var isAFewRows: Bool {
+        heading.isEmpty && (1...3).contains(blocks.count) && blocks.allSatisfy {
+            if case .row? = $0.kind { true } else { false }
+        }
+    }
+}
+
 private extension Centraid_Core_V1_RoomField {
     var keepsItsHeight: Bool {
         guard case .text(let text)? = input else { return false }
@@ -1794,6 +1802,7 @@ extension Centraid_Core_V1_Room {
             switch block.kind {
             case .prose?, .row?, .facts?, .empty?, .menu?: true
             case .categoryGrid(let grid)?: grid.choices
+            case .section(let section)?: section.isAFewRows
             case .form(let form)?: form.fields.count == 1 && form.fields[0].keepsItsHeight
             default: false
             }
