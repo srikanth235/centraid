@@ -511,7 +511,7 @@ struct RoomHeroBlock: View {
                 Text(hero.title)
                     .kitType(markBeside && !checkMarked ? .key : .hero)
                     .foregroundStyle(Surface.ink)
-                    .multilineTextAlignment(hero.leading ? .leading : .center)
+                    .multilineTextAlignment(hero.leading || hero.carded ? .leading : .center)
                     .alignFirstLineCenter()
                     .accessibilityAddTraits(.isHeader)
                 if !hero.starred.isEmpty {
@@ -523,7 +523,7 @@ struct RoomHeroBlock: View {
                 Text(line)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .multilineTextAlignment(hero.leading ? .leading : .center)
+                    .multilineTextAlignment(hero.leading || hero.carded ? .leading : .center)
             }
             if !hero.leading, !hero.chips.isEmpty {
                 chipRow

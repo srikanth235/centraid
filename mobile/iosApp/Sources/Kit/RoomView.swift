@@ -206,8 +206,8 @@ struct RoomView: View {
     static func compactChatPage(_ key: String) -> Bool { key.hasPrefix("chat/") && key != "chat/trash" }
 
     private var heroFirst: Bool {
-        guard case .ready(let ready)? = room.state, case .hero? = ready.blocks.first?.kind else { return false }
-        return true
+        guard case .ready(let ready)? = room.state, case .hero(let hero)? = ready.blocks.first?.kind else { return false }
+        return !hero.carded
     }
 
     /// What scrolls at the head of the content: Home's lockup, or a pushed page's title and scope
