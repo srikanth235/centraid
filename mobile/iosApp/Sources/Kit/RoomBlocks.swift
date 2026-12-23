@@ -2008,12 +2008,11 @@ struct RoomChoiceBlock: View {
                 .accessibilityIdentifier(choice.selectorID)
 
             case .chips:
-                KitWrapLayout(spacing: 4, lineSpacing: dynamicTypeSize >= Theme.reflowSize ? 8 : 4) {
+                KitWrapLayout(spacing: 8, lineSpacing: dynamicTypeSize >= Theme.reflowSize ? 8 : 0) {
                     ForEach(choice.options, id: \.id) { option in
                         KitChip(
                             label: option.label,
                             selected: option.selected,
-                            tight: dynamicTypeSize < Theme.reflowSize,
                             filled: true,
                             identifier: "\(choice.selectorID)-\(option.id)",
                             action: { pick(option.id) }
