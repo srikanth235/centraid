@@ -475,7 +475,7 @@ struct KitOutlineButton: View {
             }
             .padding(.horizontal, inRow ? 8 : 18)
             .padding(.vertical, 8)
-            .frame(maxWidth: stacked ? .infinity : nil, minHeight: CentraidGeometry.targetMinCoarse)
+            .frame(maxWidth: stacked ? .infinity : nil, minHeight: stacked && !inRow ? sheetButtonHeight : CentraidGeometry.targetMinCoarse)
             .fixedSize(horizontal: false, vertical: true)
             // THE ACTION ROW'S KEYS ARE WHITE PILLS: inside a `KitChoiceRow` the
             // outline sits on a card fill, so the three read as keys on the page.

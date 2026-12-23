@@ -174,7 +174,7 @@ struct NamedBack: ViewModifier {
 }
 
 /// A sheet's full-width keys (the ink button and the text key under it): the boards draw them 50 tall.
-private let sheetButtonHeight: CGFloat = 50
+let sheetButtonHeight: CGFloat = 50
 
 /// THE ONE INK BUTTON a sheet may carry.
 struct SheetPrimary {
