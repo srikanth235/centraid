@@ -3,7 +3,8 @@ import UIKit
 
 /// THE LAUNCH HAND-OFF (#1273). The launch screen is the still mark on the page colour; this overlay
 /// draws the same mark in the same place, slides the rooms in clockwise, ticks as the last lands and,
-/// the moment the first screen has drawn, glides the mark up into that screen's lockup. It plays
+/// the moment the first screen has drawn, glides the mark up into that screen's lockup and only then
+/// uncovers the screen, so the mark never crosses its title. It plays
 /// only while the core opens: a core that is ready early ends it early, and it never holds the screen.
 @MainActor
 final class LaunchHandoff: ObservableObject {
@@ -115,6 +116,7 @@ struct LaunchOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var began = Date()
     @State private var gliding = false
+    @State private var uncovered = false
     @State private var ticked = false
     @State private var stage = VaultLoading.Stage.mark
 
@@ -123,7 +125,7 @@ struct LaunchOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Surface.page
-                .opacity(gliding ? 0 : 1)
+                .opacity(uncovered ? 0 : 1)
             Group {
                 if stage != .mark, !gliding, !reduceMotion {
                     CourtyardLoader(size: Self.size)
@@ -141,7 +143,7 @@ struct LaunchOverlay: View {
             }
             .frame(width: Self.size, height: Self.size)
             .opacity(gliding && !targetIsMark ? 0 : 1)
-            .animation(.easeIn(duration: CourtyardTiming.handoff * 0.4).delay(CourtyardTiming.handoff * 0.5), value: gliding)
+            .animation(.easeIn(duration: CourtyardTiming.slide * 0.4).delay(CourtyardTiming.slide * 0.5), value: gliding)
             .scaleEffect(gliding ? scaleAtTarget : 1, anchor: .topLeading)
             .offset(x: gliding ? goal.x : centre.x, y: gliding ? goal.y : centre.y)
             .accessibilityHidden(true)
@@ -232,10 +234,14 @@ struct LaunchOverlay: View {
             launch.finish()
             return
         }
-        withAnimation(.easeInOut(duration: CourtyardTiming.handoff)) {
+        withAnimation(.easeInOut(duration: CourtyardTiming.slide)) {
             gliding = true
         } completion: {
-            launch.finish()
+            withAnimation(.easeOut(duration: CourtyardTiming.uncover)) {
+                uncovered = true
+            } completion: {
+                launch.finish()
+            }
         }
     }
 }

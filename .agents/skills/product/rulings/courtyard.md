@@ -2,7 +2,7 @@
 
 The four rooms around an open heart give Welcome, Home, recovery and the mark one meaning (#1273, 2026-12-09). Keep the same clockwise order everywhere. Brand colour belongs to the mark or one of its rooms. See the [approved design](../../../../design/mockups/Courtyard.dc.html) for appearance and motion.
 
-Member-facing words never say "room" or "courtyard" (2026-12-22, #1301): the day-one card and the sheet read Finish setting up, the finished sheet Your setup, and the header mark is "the logo". Welcome explains all four promises and offers Get started and Restore backup. Ask for each phone permission only when the member turns on its connection. Wait for launch to establish which screen belongs here. Never delay launch for animation or flash Welcome over an opening vault.
+Member-facing words never say "room" or "courtyard" (2026-12-22, #1301): the day-one card and the sheet read Finish setting up, the finished sheet Your setup, and the header mark is "the logo". Welcome explains all four promises and offers Get started and Restore backup. Ask for each phone permission only when the member turns on its connection. Wait for launch to establish which screen belongs here. Never delay launch for animation or flash Welcome over an opening vault. The logo reaches its place before the first screen’s words appear, so it never crosses a title (2026-12-22, #1301).
 
 ## What lights a room?
 

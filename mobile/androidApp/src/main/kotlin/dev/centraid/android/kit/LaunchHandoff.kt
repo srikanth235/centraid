@@ -20,6 +20,7 @@ import java.io.File
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -119,8 +120,9 @@ internal fun Modifier.launchTarget(hidden: Boolean): Modifier {
 
 /**
  * THE OVERLAY: the launch mark and the page colour over the first screen, [ready] once the core has
- * opened and the screen is composing. The glide takes [CourtyardTiming.HANDOFF_MS], a plain fade
- * under reduced motion.
+ * opened and the screen is composing. The mark reaches its place on the bare page and only then does
+ * the page uncover, so it never crosses the title; both take [CourtyardTiming.HANDOFF_MS], a plain
+ * change under reduced motion.
  */
 @Composable
 internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean, hadVault: Boolean) {
@@ -135,7 +137,7 @@ internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean, hadVault: Boo
     }
     val reduced = rememberReducedMotion()
     val glide = remember { Animatable(0f) }
-    val spec = motion(tween<Float>(CourtyardTiming.HANDOFF_MS, easing = GLIDE))
+    val spec = motion(tween<Float>(CourtyardTiming.HANDOFF_MS, easing = LinearEasing))
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
         withTimeoutOrNull(TARGET_WAIT_MS) { snapshotFlow { handoff.target }.first { it != null } }
@@ -143,13 +145,13 @@ internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean, hadVault: Boo
         handoff.finish()
     }
     val page = Surface.page
-    Box(Modifier.fillMaxSize().alpha(1f - glide.value).background(page))
+    Box(Modifier.fillMaxSize().alpha(LaunchGlide.cover(glide.value)).background(page))
     val aimed = handoff.target
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val progress = glide.value
+                val progress = LaunchGlide.slide(glide.value)
                 if (aimed == null) {
                     alpha = 1f - progress
                     translationY = -LIFT.toPx() * progress
@@ -172,7 +174,7 @@ internal fun LaunchOverlay(handoff: LaunchHandoff, ready: Boolean, hadVault: Boo
         }
     }
     if (stage != VaultLoading.Stage.Mark) {
-        VaultLoadingWords(stage, hadVault, Modifier.alpha(1f - glide.value))
+        VaultLoadingWords(stage, hadVault, Modifier.alpha(1f - LaunchGlide.slide(glide.value)))
     }
 }
 
@@ -227,3 +229,12 @@ private const val TARGET_WAIT_MS: Long = 120
 private val MARK_SIZE = 128.dp
 private val LIFT = 24.dp
 private val GLIDE = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/** The hand-off's two parts, one after the other, from its whole [0, 1] progress. */
+internal object LaunchGlide {
+    private const val SLIDE = 0.65f
+
+    fun slide(progress: Float): Float = GLIDE.transform((progress / SLIDE).coerceIn(0f, 1f))
+
+    fun cover(progress: Float): Float = 1f - ((progress - SLIDE) / (1f - SLIDE)).coerceIn(0f, 1f)
+}
