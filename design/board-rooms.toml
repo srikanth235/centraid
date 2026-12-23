@@ -175,6 +175,9 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 [BackupBehindFull]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[BackupDamaged]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [TrashPhotosConfirmMany]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
@@ -220,6 +223,9 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [BackupRunning]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[BackupConnecting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [PairDeviceScan]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
@@ -229,7 +235,13 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [BackupCheckRunning]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[BackupCheckRepair]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [HomeBackupPhotosWaiting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[HomeBackupDamaged]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [Calendar]
@@ -336,6 +348,9 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[EventTrashDays]
+reach = "manual: needs a day of a repeating event"
+
 [RemindersFilterMenu]
 room = "reminders"
 events = ["shell:filter"]
@@ -400,6 +415,9 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [PersonTouchKind]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonTouchEdit]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [MoneyAccountNew]

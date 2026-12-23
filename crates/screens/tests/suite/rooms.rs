@@ -1201,12 +1201,15 @@ fn a_reminder_with_an_alert_says_notifications_are_off() {
 }
 
 #[test]
-fn settings_says_only_on_this_phone_only_when_the_key_is_nowhere_else() {
+fn settings_asks_for_a_saved_copy_until_the_member_has_one_wherever_the_key_syncs() {
     use centraid_screens::custody::secrets::VaultSecrets;
 
-    let said = |synced: bool, carried: Option<bool>| {
+    let asked = |synced: bool, saved: bool| {
         let secrets = VaultSecrets::new();
-        let ops = VaultSecrets::remember_seed(&"a".repeat(128), synced).first();
+        let mut ops = VaultSecrets::remember_seed(&"a".repeat(128), synced).first();
+        if saved {
+            ops.push(VaultSecrets::mark_words_saved());
+        }
         let answers = vec![
             wire::SecretAnswer {
                 ok: true,
@@ -1215,20 +1218,17 @@ fn settings_says_only_on_this_phone_only_when_the_key_is_nowhere_else() {
             ops.len()
         ];
         secrets.absorb(&ops, &answers);
-        if let Some(carried) = carried {
-            secrets.heard_sync(carried);
-        }
         drawn_room(
             &Recorder::default(),
             centraid_screens::room::shell::registry_with(&secrets),
             "settings",
         )
-        .contains("only on this phone")
+        .contains("Save a copy of your recovery key")
     };
-    assert!(!said(true, Some(true)));
-    assert!(!said(true, None));
-    assert!(said(false, Some(true)));
-    assert!(said(true, Some(false)));
+    for synced in [true, false] {
+        assert!(asked(synced, false), "a synced key is not a saved copy");
+        assert!(!asked(synced, true));
+    }
 }
 
 #[test]

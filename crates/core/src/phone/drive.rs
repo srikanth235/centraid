@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
@@ -223,8 +224,7 @@ fn note_refusal(state: &DeviceState, gateway: &str, stop: Option<&Stop>) -> Resu
         Some(Stop::Full) => Some(wire::WaitReason::Refused),
         Some(Stop::Refused(code)) if code == "TOO_LARGE" => Some(wire::WaitReason::TooLarge),
         Some(Stop::Refused(_)) => Some(wire::WaitReason::RefusedOther),
-        None => None,
-        _ => return Ok(()),
+        _ => None,
     };
     state
         .update_gateway_notes(gateway, |notes| {
@@ -629,7 +629,13 @@ fn connect(
     now_ms: u64,
 ) -> Result<ConnectionOutcome> {
     let tokens = plane.tokens();
-    let outcome = link::reach(state, &tokens, keyring.vault.identity.signing(), runtime)?;
+    let outcome = link::reach(
+        state,
+        &tokens,
+        plane.contact(),
+        keyring.vault.identity.signing(),
+        runtime,
+    )?;
     if let Some(epoch) = super::moved_epoch(state)? {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
@@ -638,7 +644,14 @@ fn connect(
     }
     let mut reached = match outcome {
         Ok(reached) => reached,
-        Err(reason) => return Ok(Err(reason)),
+        Err(reason) => {
+            if let Some(gateway) = state.paired_gateway().map_err(plane_error)?
+                && gateway.notes.refusal_code.is_some()
+            {
+                note_refusal(state, &gateway.gateway_id, None)?;
+            }
+            return Ok(Err(reason));
+        }
     };
     reached.store.set_cancellation(cancellation.cloned());
     if reached.gateway.claim_owed {
@@ -671,6 +684,10 @@ pub(crate) fn flush_now(
     }
     let conditions = Conditions::of(request);
     handle.plane().remember(conditions);
+    if request.reach_now {
+        handle.plane().with_contact(link::Contact::try_now);
+    }
+    note_repair(handle.plane(), request)?;
     let state = handle.plane().state()?;
     if let Some(cancellation) = &cancellation {
         cancellation.check()?;
@@ -721,16 +738,160 @@ pub(crate) fn flush_now(
         stopped: stop_of(&stops).unwrap_or_else(|| connection_stop(&outcome)) as i32,
         acked_at_ms: status.acked_at_ms,
         classes: status.classes,
+        retry_after_ms: retry_after_ms(handle.plane()),
         ..Default::default()
     })
 }
 
+fn retry_after_ms(plane: &Plane) -> u64 {
+    plane
+        .with_contact(|contact| contact.retry_after())
+        .map_or(0, |wait| {
+            u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1)
+        })
+}
+
+/// One pass. Photographs waiting to come in are asked for at once while the gateway is not known to
+/// answer: the records flush beside this pass finds that out, and no photograph waits for it.
 pub(crate) fn run_cancellable(
     handle: &Handle,
     keyring: &Keyring,
     request: &wire::DrainRequest,
     runtime: &tokio::runtime::Handle,
     cancellation: Option<Cancellation>,
+) -> Result<wire::DrainResponse> {
+    let plane = handle.plane();
+    if request.reach_now {
+        plane.with_contact(link::Contact::try_now);
+    }
+    note_repair(plane, request)?;
+    let photos_first = !plane.with_contact(|contact| contact.answers())
+        && !plane
+            .state()?
+            .discovery_candidates_ordered(false, 1)
+            .map_err(plane_error)?
+            .is_empty();
+    if photos_first {
+        let answer = pass(
+            handle,
+            keyring,
+            request,
+            runtime,
+            cancellation.clone(),
+            false,
+        )?;
+        if !answer.need_bytes.is_empty() {
+            return Ok(answer);
+        }
+    }
+    let answer = pass(
+        handle,
+        keyring,
+        request,
+        runtime,
+        cancellation.clone(),
+        true,
+    )?;
+    let sent = answer.stopped == wire::DrainStop::Empty as i32
+        && answer.need_bytes.is_empty()
+        && !answer.restore_more;
+    if sent && plane.repair_owed().swap(false, Ordering::SeqCst) {
+        // The check stops at records that do not open, and only a later one reads the files.
+        for _ in 0..REPAIR_ROUNDS {
+            repair(handle, keyring, request, runtime, cancellation.as_ref())?;
+            if !newest_damaged(plane)? {
+                break;
+            }
+            pass(
+                handle,
+                keyring,
+                request,
+                runtime,
+                cancellation.clone(),
+                true,
+            )?;
+        }
+    }
+    Ok(answer)
+}
+
+const REPAIR_ROUNDS: usize = 3;
+
+fn newest_damaged(plane: &Plane) -> Result<bool> {
+    Ok(plane
+        .state()?
+        .paired_gateway()
+        .map_err(plane_error)?
+        .is_some_and(|gateway| gateway.notes.verdict_damaged))
+}
+
+fn note_repair(plane: &Plane, request: &wire::DrainRequest) -> Result<()> {
+    if request.asked && request.reach_now && newest_damaged(plane)? {
+        plane.repair_owed().store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+/// Replaces a backup a check found damaged: every record is sealed again, what the gateway no
+/// longer holds is sent, and the new copy is checked. Only that check says the damage is gone.
+fn repair(
+    handle: &Handle,
+    keyring: &Keyring,
+    request: &wire::DrainRequest,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<&Cancellation>,
+) -> Result<()> {
+    let state = handle.plane().state()?;
+    let now_ms =
+        handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
+    let Ok(reached) = connect(
+        handle.plane(),
+        &state,
+        keyring,
+        runtime,
+        cancellation,
+        now_ms,
+    )?
+    else {
+        return Ok(());
+    };
+    if let Err(error) = flush_records_force(
+        handle,
+        keyring,
+        &state,
+        &reached.store,
+        Options {
+            exclude_videos: request.exclude_videos,
+            force_full: true,
+            ..Options::at(now_ms)
+        },
+        cancellation,
+    ) {
+        return flush_stop(error).map(|_| ());
+    }
+    let Some(cancellation) = cancellation else {
+        return Ok(());
+    };
+    handle.check_fresh_copy(
+        keyring,
+        &wire::CheckBackupRequest {
+            rule: request.rule,
+            metered: request.metered,
+            exclude_videos: request.exclude_videos,
+            ..Default::default()
+        },
+        runtime,
+        cancellation,
+    )
+}
+
+fn pass(
+    handle: &Handle,
+    keyring: &Keyring,
+    request: &wire::DrainRequest,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<Cancellation>,
+    reach: bool,
 ) -> Result<wire::DrainResponse> {
     let plane = handle.plane();
     let conditions = Conditions::of(request);
@@ -757,14 +918,18 @@ pub(crate) fn run_cancellable(
     check()?;
     let now_ms =
         handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
-    let outcome = connect(
-        plane,
-        &state,
-        keyring,
-        runtime,
-        cancellation.as_ref(),
-        now_ms,
-    )?;
+    let outcome = if reach {
+        connect(
+            plane,
+            &state,
+            keyring,
+            runtime,
+            cancellation.as_ref(),
+            now_ms,
+        )?
+    } else {
+        Err(ConnectionFailure::Silent)
+    };
     let path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
     let bytes = handle.bytes();
     let blobs = bytes
@@ -823,6 +988,7 @@ pub(crate) fn run_cancellable(
                     pass.recheck_head().map_err(plane_error)?;
                 }
                 let bundles_before = pass.stats.bundles;
+                let stored_before = pass.stats.stored;
                 match pass.step() {
                     Err(PlaneError::SnapshotRestart) => {
                         if let Err(error) = flush_records_force(
@@ -845,6 +1011,9 @@ pub(crate) fn run_cancellable(
                     outcome => {
                         outcome.map_err(plane_error)?;
                     }
+                }
+                if stored_before == 0 && pass.stats.stored > 0 && pass.stop_reason().is_none() {
+                    note_refusal(&state, &reached.gateway.gateway_id, None)?;
                 }
                 if pass.stats.bundles > bundles_before
                     && pass.current_tier().is_some()
@@ -950,7 +1119,7 @@ pub(crate) fn run_cancellable(
                 .map_err(plane_error)
         })?;
     }
-    if !deadline_hit {
+    if !deadline_hit && reach {
         super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
     }
     let restore_more = if !deadline_hit && outcome.is_ok() {
@@ -1000,6 +1169,7 @@ pub(crate) fn run_cancellable(
         classes: status.classes,
         restore_more,
         restore_waiting,
+        retry_after_ms: retry_after_ms(plane),
     })
 }
 

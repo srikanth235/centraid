@@ -143,16 +143,12 @@ fn link(b: &mut Build<'_>, id: &str, label: &str, handler: Handler) -> wire::Roo
 
 fn album_fact(b: &mut Build<'_>, id: &str) -> Option<wire::RoomPhotoFact> {
     let albums = b
-        .run(&reads::PHOTO_ALBUMS, &Args::new().text("id", id))
+        .all(&reads::PHOTO_ALBUMS, &Args::new().text("id", id))
         .ok()?;
-    if albums.rows.is_empty() {
+    if albums.is_empty() {
         return None;
     }
-    let titles: Vec<&str> = albums
-        .rows
-        .iter()
-        .map(|album| album.title.as_str())
-        .collect();
+    let titles: Vec<&str> = albums.iter().map(|album| album.title.as_str()).collect();
     Some(wire::RoomPhotoFact {
         icon: "Layers".to_owned(),
         label: words::fact_albums(EN),

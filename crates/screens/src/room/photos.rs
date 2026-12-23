@@ -245,7 +245,7 @@ pub fn registry() -> Registry {
     let gallery = Gallery::default();
     Registry::new()
         .exact(PHOTOS, || Box::new(LibraryPage::default()))
-        .exact(COLLECTIONS, || Box::new(Collections))
+        .exact(COLLECTIONS, || Box::new(Collections { loaded: 50 }))
         .exact(SHELF_STARRED, || Box::new(ShelfPage::new(Shelf::Starred)))
         .exact(SHELF_VIDEOS, || Box::new(ShelfPage::new(Shelf::Videos)))
         .exact(SHELF_ARCHIVED, || Box::new(ShelfPage::new(Shelf::Archived)))
@@ -255,7 +255,12 @@ pub fn registry() -> Registry {
         .exact(NEW_PLACE, || Box::new(NewPlaceForm::default()))
         .exact(TRASH, || Box::new(PhotosTrash::default()))
         .exact("photos/trash/empty", || Box::new(EmptyTrashConfirm))
-        .exact(FREE_SPACE, || Box::new(FreeSpaceReview::default()))
+        .exact(FREE_SPACE, || {
+            Box::new(FreeSpaceReview {
+                pending: None,
+                albums_loaded: 50,
+            })
+        })
         .exact(ROLL_GONE, || Box::new(RollGoneReview))
         .with(Box::new(move |key| {
             if let Some(ids) = key.strip_prefix(DELETE_CHOICE) {
@@ -267,6 +272,7 @@ pub fn registry() -> Registry {
             if let Some(ids) = key.strip_prefix(ALBUMS_FOR) {
                 return Some(Box::new(PickAlbumForPhoto {
                     ids: ids.split(',').map(str::to_owned).collect(),
+                    loaded: 50,
                 }));
             }
             if let Some(rest) = key.strip_prefix(OPEN_TRASHED) {
@@ -309,6 +315,7 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/albums") {
                     return Some(Box::new(PickAlbumForPhoto {
                         ids: vec![id.to_owned()],
+                        loaded: 50,
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/place") {
@@ -898,7 +905,7 @@ fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) ->
         return None;
     }
     let id = Args::new().text("id", &hit.id);
-    let albums = b.run(&reads::PHOTO_ALBUMS, &id).map(|answer| answer.rows);
+    let albums = b.all(&reads::PHOTO_ALBUMS, &id);
     let tags = b
         .run(&centraid_domain::apps::notes::NOTE_TAGS, &id)
         .map(|answer| answer.rows);
@@ -2430,6 +2437,7 @@ impl RoomScreen for SlideshowStage {
 
 struct PickAlbumForPhoto {
     ids: Vec<String>,
+    loaded: usize,
 }
 
 impl RoomScreen for PickAlbumForPhoto {
@@ -2441,12 +2449,17 @@ impl RoomScreen for PickAlbumForPhoto {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let albums = b
-            .run(&reads::ALBUMS, &Args::new())
-            .map(|a| a.rows)
-            .unwrap_or_default();
+        let albums = match b.pages(&reads::ALBUMS, &Args::new(), self.loaded, LastPage::Keep) {
+            Ok(albums) => albums,
+            Err(err) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::add_to_album(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
         let mut content = Vec::new();
-        if albums.is_empty() {
+        if albums.rows.is_empty() {
             content.push(blocks::empty(
                 glyph("Layers", "photos"),
                 &words::empty_albums_title(EN),
@@ -2455,6 +2468,7 @@ impl RoomScreen for PickAlbumForPhoto {
             ));
         } else {
             let rows: Vec<_> = albums
+                .rows
                 .iter()
                 .map(|album| {
                     blocks::row(
@@ -2467,11 +2481,12 @@ impl RoomScreen for PickAlbumForPhoto {
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
+            let mut sec = blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
+                .blocks(rows);
+            if albums.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/albums/more");
+            }
+            content.push(sec.into_block());
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::add_to_album(EN))
@@ -2480,6 +2495,10 @@ impl RoomScreen for PickAlbumForPhoto {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         let Some(album_id) = tag.strip_prefix("add:") else {
             return Outcome::default();
         };
@@ -2803,8 +2822,8 @@ impl RoomScreen for AddPhotosToAlbum {
             let mut any_already = false;
             for photo in &library.rows {
                 let already = b
-                    .run(&reads::PHOTO_ALBUMS, &Args::new().text("id", &photo.id))
-                    .is_ok_and(|albums| albums.rows.iter().any(|album| album.id == self.album_id));
+                    .all(&reads::PHOTO_ALBUMS, &Args::new().text("id", &photo.id))
+                    .is_ok_and(|albums| albums.iter().any(|album| album.id == self.album_id));
                 let label = if photo.title.is_empty() {
                     words::kind_photo(EN)
                 } else {
@@ -3079,7 +3098,9 @@ impl RoomScreen for TrashAlbumConfirm {
     }
 }
 
-struct Collections;
+struct Collections {
+    loaded: usize,
+}
 
 impl RoomScreen for Collections {
     fn key(&self) -> String {
@@ -3106,9 +3127,9 @@ impl RoomScreen for Collections {
         let read = b
             .run(&reads::SHELF_COUNTS, &Args::new())
             .and_then(|shelves| {
-                let albums = b.run(&reads::ALBUMS, &Args::new())?;
-                let counts = b.run(&reads::ALBUM_COUNTS, &Args::new())?;
-                Ok((shelves.rows, albums.rows, counts.rows))
+                let albums = b.pages(&reads::ALBUMS, &Args::new(), self.loaded, LastPage::Keep)?;
+                let counts = album_tallies(b, self.loaded)?;
+                Ok((shelves.rows, albums, counts))
             });
         let (shelves, albums, album_counts) = match read {
             Ok(read) => read,
@@ -3180,7 +3201,7 @@ impl RoomScreen for Collections {
             "Plus",
             Handler::Open(NEW_ALBUM.to_owned()),
         );
-        let album_block = if albums.is_empty() {
+        let album_block = if albums.rows.is_empty() {
             blocks::empty(
                 glyph("Layers", "photos"),
                 &words::empty_albums_title(EN),
@@ -3190,6 +3211,7 @@ impl RoomScreen for Collections {
         } else {
             blocks::photo_shelves(
                 albums
+                    .rows
                     .iter()
                     .map(|album| {
                         let tally = album_counts.iter().find(|tally| tally.album == album.id);
@@ -3206,13 +3228,14 @@ impl RoomScreen for Collections {
                     .collect(),
             )
         };
-        content.push(
-            blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
-                .style(wire::RoomSectionStyle::Title)
-                .trailing(new_album)
-                .blocks(vec![album_block])
-                .into_block(),
-        );
+        let mut sec = blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
+            .style(wire::RoomSectionStyle::Title)
+            .trailing(new_album)
+            .blocks(vec![album_block]);
+        if albums.next.is_some() {
+            sec = sec.next_page(&mut b.sel, "section/albums/more");
+        }
+        content.push(sec.into_block());
 
         content.push(utilities(b));
 
@@ -3229,8 +3252,22 @@ impl RoomScreen for Collections {
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         handle_nav(e, tag).unwrap_or_default()
     }
+}
+
+/// The tallies of the first `loaded` albums. An empty album has no tally and both reads go by
+/// album id, so as many tallies reach at least as far as the albums do.
+fn album_tallies(
+    b: &mut Build<'_>,
+    loaded: usize,
+) -> Result<Vec<reads::AlbumTally>, super::door::Refused> {
+    b.pages(&reads::ALBUM_COUNTS, &Args::new(), loaded, LastPage::Keep)
+        .map(|answer| answer.rows)
 }
 
 /// One shelf card: its cover when it has one, else its glyph; "Empty" for nothing.
@@ -4083,18 +4120,18 @@ impl RoomScreen for MergePlaceConfirm {
 }
 
 /// "Always keep on this phone": a switch per album; a kept album's photos are never in a batch.
-fn keep_section(b: &mut Build<'_>) -> Result<Vec<wire::RoomBlock>, String> {
+fn keep_section(b: &mut Build<'_>, loaded: usize) -> Result<Vec<wire::RoomBlock>, String> {
     let kept = kept_album_ids(b.door)?;
     let failed = |_| words::free_up_space_failed(EN);
-    let albums = b.run(&reads::ALBUMS, &Args::new()).map_err(failed)?.rows;
-    if albums.is_empty() {
+    let albums = b
+        .pages(&reads::ALBUMS, &Args::new(), loaded, LastPage::Keep)
+        .map_err(failed)?;
+    if albums.rows.is_empty() {
         return Ok(Vec::new());
     }
-    let counts = b
-        .run(&reads::ALBUM_COUNTS, &Args::new())
-        .map_err(failed)?
-        .rows;
+    let counts = album_tallies(b, loaded).map_err(failed)?;
     let rows: Vec<wire::RoomBlock> = albums
+        .rows
         .iter()
         .map(|album| {
             let count = counts
@@ -4117,18 +4154,21 @@ fn keep_section(b: &mut Build<'_>) -> Result<Vec<wire::RoomBlock>, String> {
             .into_block()
         })
         .collect();
+    let mut section = blocks::section(&mut b.sel, "section/keep", &words::keep_section(EN))
+        .style(wire::RoomSectionStyle::Title)
+        .blocks(rows);
+    if albums.next.is_some() {
+        section = section.next_page(&mut b.sel, "section/keep/more");
+    }
     Ok(vec![
-        blocks::section(&mut b.sel, "section/keep", &words::keep_section(EN))
-            .style(wire::RoomSectionStyle::Title)
-            .blocks(rows)
-            .into_block(),
+        section.into_block(),
         blocks::prose(&words::keep_section_note(EN)),
     ])
 }
 
-#[derive(Default)]
 struct FreeSpaceReview {
     pending: Option<Vec<wire::Releasable>>,
+    albums_loaded: usize,
 }
 
 impl RoomScreen for FreeSpaceReview {
@@ -4210,7 +4250,7 @@ impl RoomScreen for FreeSpaceReview {
             .map(|item| item.os_ref.split('#').next().unwrap_or(&item.os_ref))
             .collect::<std::collections::BTreeSet<_>>()
             .len();
-        let Ok(keep) = keep_section(b) else {
+        let Ok(keep) = keep_section(b, self.albums_loaded) else {
             return room(wire::RoomKind::PushedPage, FREE_SPACE)
                 .title(&words::free_up_space_title(EN))
                 .back(&mut b.sel, &words::title(EN))
@@ -4262,6 +4302,10 @@ impl RoomScreen for FreeSpaceReview {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "next:section/keep" {
+            self.albums_loaded = self.albums_loaded.saturating_add(50);
+            return Outcome::default();
+        }
         if let Some(album) = tag.strip_prefix("free-space:keep:") {
             let keep = match kept_album_ids(e.door) {
                 Ok(kept) => !kept.contains(album),

@@ -380,10 +380,10 @@ impl RoomScreen for Settings {
             .block(version)
             .into_block(),
         ];
-        if self.secrets.key_only_here() {
+        if self.secrets.needs_a_saved_copy() {
             sections.insert(
                 sections.len() - 1,
-                blocks::quiet(&settings_words::settings_recovery_only_here(EN)),
+                blocks::quiet(&settings_words::settings_recovery_unsaved(EN)),
             );
         }
         if let Some(launcher) = launcher_section {

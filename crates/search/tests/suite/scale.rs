@@ -260,6 +260,8 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
             &door,
             &centraid_search::runner::Job {
                 channel: 1,
+                run: 1,
+                refresh: false,
                 home: true,
                 request: SearchRequest::across(vec![], query, 3),
             },

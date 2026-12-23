@@ -76,6 +76,12 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
 
     plain catch_up = ("Log a touch", "Log a touch");
+    plain touch_edit = ("Edit touch", "Edit touch");
+    plain touch_type = ("Type", "Type");
+    plain touch_when = ("When", "When");
+    plain touch_note = ("Note", "Note");
+    plain touch_remove = ("Remove touch", "Remove touch");
+    plain touch_gone = ("That touch is no longer here.", "That touch is no longer here.");
     plain catch_up_logged = ("Touch logged · {kind}", "Touch logged · {kind}");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");

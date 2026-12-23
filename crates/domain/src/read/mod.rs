@@ -149,6 +149,17 @@ pub const fn asc_int(column: &'static str, param: &'static str) -> Key {
     }
 }
 
+/// An ascending cursor key stored as a SQLite REAL.
+#[must_use]
+pub const fn asc_real(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: true,
+        term: ParamTy::Real,
+    }
+}
+
 /// An ascending cursor key stored as a 16-byte binary id.
 #[must_use]
 pub const fn asc_id(column: &'static str, param: &'static str) -> Key {

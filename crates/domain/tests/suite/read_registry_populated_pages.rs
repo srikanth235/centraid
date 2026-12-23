@@ -282,6 +282,7 @@ fn parameter_value(
                 "place" => Some("place"),
                 "tag" => Some("tag"),
                 "source" | "destination" | "category" => Some("category"),
+                "id" if decl.name == "photos.photo_albums" => Some("photo"),
                 _ => None,
             };
             if name == "person"
@@ -303,6 +304,21 @@ fn parameter_value(
                             )?)
                         })
                         .expect("a seeded overflow note tag"),
+                )
+            } else if decl.name == "people.touch_by_id" {
+                Bound::Text(
+                    world
+                        .vault
+                        .read(|connection| {
+                            Ok(connection.query_row(
+                                "SELECT x.from_id FROM edge x JOIN entity e ON e.id = x.from_id
+                                  WHERE x.rel = 'with' AND e.kind = 'touch' AND e.deleted_at IS NULL
+                                  GROUP BY x.from_id ORDER BY COUNT(*) DESC LIMIT 1",
+                                [],
+                                |row| centraid_vault::id::get_id(row, 0),
+                            )?)
+                        })
+                        .expect("a touch with more people than a page"),
                 )
             } else if name == "series_id" {
                 Bound::Text(
@@ -339,6 +355,7 @@ fn parameter_value(
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
+                "kind" if decl.name == "chat.concepts_by_kind" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
                 "query" if decl.name.starts_with("notes.") => "year-three".to_owned(),
@@ -777,6 +794,34 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "txn.dismiss_match",
         json!({ "hand_id": match_hand, "statement_id": match_statement }),
     );
+    let someone = id_for(&world, "person");
+    let named = world
+        .vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [centraid_vault::id::parse_id_bytes(&someone).expect("person id")],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .expect("the person's name");
+    let shelf = id_for(&world, "folder");
+    let list = id_for(&world, "task_list");
+    for index in 0..55 {
+        let note = world.made(
+            "note.create",
+            json!({ "title": format!("Audit tied {index:02}"), "body": format!("[[{named}]]") }),
+        );
+        world.ok("link.add", json!({ "a": someone, "b": note }));
+        world.made(
+            "container.create",
+            json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent": shelf }),
+        );
+        world.ok(
+            "task_list.section_add",
+            json!({ "id": list, "title": format!("Audit section {index:02}") }),
+        );
+    }
     // Put the page boundary inside one touch with more participants than a page.
     let participants: Vec<_> = (0..55)
         .map(|offset| id_at(&world, "person", offset))
@@ -978,7 +1023,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "docs.library_by_size",
                 "docs.in_folder",
                 "docs.starred",
+                "docs.subfolders",
                 "entity.in_home",
+                "entity.linked",
+                "entity.mentioned_in",
                 "entity.around_after_photo",
                 "entity.around_before_photo",
                 "entity.around_after_workout",
@@ -992,6 +1040,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "entity.around_note",
                 "entity.around_document",
                 "entity.by_kind_recent",
+                "entity.containers_by_kind",
                 "entity.titles_by_kind_page",
                 "health.workouts",
                 "health.workouts_in_range",
@@ -1009,10 +1058,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "people.roster",
                 "people.derived_contacts",
                 "people.recent_touches",
+                "people.touch_by_id",
                 "people.list",
                 "people.contact_points",
                 "people.list_members",
                 "people.list_candidates",
+                "people.with_notes",
                 "photos.library",
                 "photos.library_grid",
                 "photos.by_taken",
@@ -1023,6 +1074,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
+                "reminders.sections",
             ],
         "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );

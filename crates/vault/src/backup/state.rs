@@ -87,6 +87,10 @@ pub struct GatewayNotesRecord {
     pub sample_checked: u64,
     pub sample_of: u64,
     pub manifest_unreadable: bool,
+    /// When a check last opened the backup or failed to; 0 before one has.
+    pub verdict_ms: u64,
+    /// The last check that got that far found the newest backup damaged.
+    pub verdict_damaged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +159,8 @@ impl Gateway {
                 sample_checked: 0,
                 sample_of: 0,
                 manifest_unreadable: false,
+                verdict_ms: 0,
+                verdict_damaged: false,
             },
             discovery_slot: None,
             discovery_dirty: true,
@@ -251,7 +257,8 @@ const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label
      scrub_cursor, regressed, collected_ms, held_count, held_purge_at_ms, \
      refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable, \
      discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, \
-     checked_ms, checked_head, checked_bytes, acked_writes, readback_ms";
+     checked_ms, checked_head, checked_bytes, acked_writes, readback_ms, verdict_ms, \
+     verdict_damaged";
 
 pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
     let head = state_head_version(STATE_LADDER);
@@ -562,6 +569,8 @@ impl DeviceState {
                conf_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf_ms END,
                generation = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.generation ELSE 0 END,
                regressed = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.regressed ELSE 0 END,
+               verdict_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.verdict_ms ELSE 0 END,
+               verdict_damaged = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.verdict_damaged ELSE 0 END,
                epoch = excluded.epoch",
             params![
                 gateway.gateway_id,
@@ -609,6 +618,8 @@ impl DeviceState {
                 sample_checked: unsigned(row.get("sample_checked")?),
                 sample_of: unsigned(row.get("sample_of")?),
                 manifest_unreadable: row.get("manifest_unreadable")?,
+                verdict_ms: unsigned(row.get("verdict_ms")?),
+                verdict_damaged: row.get("verdict_damaged")?,
             },
             discovery_slot: row.get("discovery_slot")?,
             discovery_dirty: row.get("discovery_dirty")?,
@@ -897,7 +908,9 @@ impl DeviceState {
                 damaged_flag = ?6,
                 sample_checked = ?7,
                 sample_of = ?8,
-                manifest_unreadable = ?9
+                manifest_unreadable = ?9,
+                verdict_ms = ?10,
+                verdict_damaged = ?11
              WHERE gateway_id = ?1",
             params![
                 gateway_id,
@@ -909,6 +922,8 @@ impl DeviceState {
                 signed(notes.sample_checked),
                 signed(notes.sample_of),
                 i64::from(notes.manifest_unreadable),
+                signed(notes.verdict_ms),
+                i64::from(notes.verdict_damaged),
             ],
         )?;
         Ok(())

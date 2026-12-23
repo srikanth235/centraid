@@ -281,6 +281,7 @@ struct Entry {
     since: String,
     title: String,
     fields: Vec<Field>,
+    canceled: bool,
     body: Option<String>,
 }
 
@@ -303,6 +304,13 @@ fn change_line(key: &str, newer: &Entry, older: Option<&Entry>) -> String {
                 &shared::history_caption_changed(EN),
                 &[("title", &newer.title)],
             )
+        });
+    }
+    if newer.canceled != older.canceled {
+        phrases.push(if newer.canceled {
+            shared::history_canceled(EN)
+        } else {
+            shared::history_uncanceled(EN)
         });
     }
     let moved = |key: Key| {
@@ -418,6 +426,7 @@ fn entries(
             since: began_at(versions, at, created),
             title: title_of(&state),
             fields: fields(b, key, &state, &currency),
+            canceled: state.pointer("/event/status").and_then(Value::as_str) == Some("cancelled"),
             body,
         })
         .collect()
@@ -436,7 +445,7 @@ fn current_state(b: &mut Build<'_>, id: &str, key: &str) -> Option<Value> {
         return Some(json!({
             "entity": { "title": row.title },
             "event": { "starts": row.starts, "ends": row.ends, "timing": row.timing,
-                       "location": row.location },
+                       "location": row.location, "status": row.status },
         }));
     }
     if key.starts_with("person/") {

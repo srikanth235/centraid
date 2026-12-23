@@ -391,7 +391,6 @@ impl Screen for Settings {
                     self.appearance_kept(result.effect_id, false, ctx);
                 }
                 Some(wire::effect_result::Outcome::SyncedStatus(status)) => {
-                    self.secrets.heard_sync(status.synchronizing);
                     self.synced = Some(status);
                 }
                 Some(wire::effect_result::Outcome::Secrets(batched)) => {

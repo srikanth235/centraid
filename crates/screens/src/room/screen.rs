@@ -310,6 +310,28 @@ impl<'a> Build<'a> {
         self.load_pages(read, args, limit, last, None)
     }
 
+    /// Every row of a paged read: for a lookup, or a native menu, which holds each choice.
+    ///
+    /// # Errors
+    /// The door's or reader's refusal.
+    pub(super) fn all<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+    ) -> Result<Vec<R>, super::door::Refused> {
+        self.pages(read, args, usize::MAX, LastPage::Keep)
+            .map(|answer| answer.rows)
+    }
+
+    /// How many items of `kind` are not in Trash: a list that is read in pages says them all.
+    pub(super) fn live_of_kind(&mut self, kind: &str) -> Result<u64, super::door::Refused> {
+        self.run(
+            &centraid_domain::apps::entity::LIVE_OF_KIND,
+            &Args::new().text("kind", kind),
+        )
+        .map(|answer| answer.rows.first().map_or(0, |count| count.unsigned_abs()))
+    }
+
     fn load_pages<R: 'static>(
         &mut self,
         read: &Read<R>,

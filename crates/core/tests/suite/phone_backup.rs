@@ -1191,13 +1191,14 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
         "{offline:?}"
     );
     let offline_status = status(&phone);
-    assert!(waiting(&offline_status, wire::WaitReason::Refused) > 0);
+    assert_eq!(waiting(&offline_status, wire::WaitReason::Refused), 0);
     let row = &offline_status.destinations[0];
-    assert_eq!(row.reach, wire::WaitReason::Refused as i32);
-    assert_eq!(row.reach_state, wire::DestinationReach::Refused as i32);
+    assert_eq!(row.reach, wire::WaitReason::Gateway as i32);
+    assert_eq!(row.reach_state, wire::DestinationReach::Unreachable as i32);
 
-    // Once the gateway has room again and a step actually runs, the refusal clears.
     home.cable().mend();
+    let still_full = drain(&phone, at_home());
+    assert_eq!(still_full.stopped, wire::DrainStop::Refused as i32);
     home.spawned.fill_disk(false);
     let recovered = drain(&phone, at_home());
     assert_eq!(
@@ -1583,4 +1584,43 @@ fn twenty_four_words_only_discovery_restores_full_vault_in_r3_order() {
         bytes.store().path_of(photo_hash).expect("reads").is_some(),
         "R3 phase 3: original restored"
     );
+}
+
+#[test]
+fn an_address_that_cannot_be_published_is_not_tried_again_on_every_pass() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}", relay.local_addr().expect("an address"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    std::thread::spawn(move || {
+        for call in relay.incoming() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            drop(call);
+        }
+    });
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![url.clone()])
+    });
+    pair(&phone, &home);
+    let paired = calls.load(Ordering::SeqCst);
+    assert!(paired > 0, "pairing publishes the address");
+
+    let unasked = wire::DrainRequest {
+        reach_now: false,
+        ..at_home()
+    };
+    for title in ["One", "Two", "Three"] {
+        note(&phone, title, "words");
+        let answer = drain(&phone, unasked);
+        assert_eq!(answer.stopped, wire::DrainStop::Empty as i32, "{answer:?}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), paired, "it waits its turn");
+
+    drain(&phone, at_home());
+    assert!(calls.load(Ordering::SeqCst) > paired);
 }

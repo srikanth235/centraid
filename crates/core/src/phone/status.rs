@@ -171,7 +171,10 @@ pub fn backup_status(
         writes,
         snapshot_ms,
     };
-    Ok(health.status(conditions, vault.and_then(first_item_ms)))
+    Ok(wire::BackupStatusResponse {
+        gateway_tries: plane.gateway_tries() as u64,
+        ..health.status(conditions, vault.and_then(first_item_ms))
+    })
 }
 
 impl BackupHealth {
@@ -215,8 +218,7 @@ impl BackupHealth {
             .refusal_code
             .and_then(|code| wire::WaitReason::try_from(code).ok())
             .filter(|reason| *reason != wire::WaitReason::Unspecified)
-            // A missed connection tells us nothing about whether the gateway has room again.
-            .filter(|_| gateway.is_some_and(|d| matches!(d.reach, Reach::Ok | Reach::Unreachable)));
+            .filter(|_| gateway.is_some_and(|d| d.reach == Reach::Ok));
         let reason = gateway
             .and_then(|gateway| refusal.or_else(|| wait_reason_of(gateway.reach)))
             .unwrap_or_else(|| {
@@ -333,11 +335,6 @@ impl BackupHealth {
             row.reach = refusal
                 .or_else(|| wait_reason_of(gateway.reach))
                 .unwrap_or(wire::WaitReason::Unspecified) as i32;
-            row.refused_limit_bytes = if row.reach == wire::WaitReason::TooLarge as i32 {
-                centraid_gateway::rules::limits::MAX_OBJECT_BYTES
-            } else {
-                0
-            };
             row.classes = classes.clone();
             destinations.push(row);
         }
@@ -376,6 +373,8 @@ impl BackupHealth {
                 .unwrap_or(0)
                 .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
             discovery_pending: counts.discovery_pending,
+            gateway_tries: 0,
+            checking: None,
         }
     }
 }

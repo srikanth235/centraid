@@ -981,6 +981,7 @@ impl Door for CtxDoor<'_> {
                             serde_json::json!({
                                 "id": entity.id,
                                 "expected_rev": 0,
+                                "erase": true,
                             })
                         })
                         .collect::<Vec<_>>();
@@ -1039,6 +1040,9 @@ impl Door for CtxDoor<'_> {
                 }),
                 words::act_restored(Locale::En),
             ),
+            _ if output.get("kept_next") == Some(&serde_json::Value::Bool(true)) => {
+                crate::strings::reminders::status_next_kept(Locale::En)
+            }
             _ => words::act_done(Locale::En),
         };
         Ok(Done {
@@ -1370,9 +1374,6 @@ impl RoomHost for RoomRuntime {
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
-        if tables.iter().any(|s| super::rooms::invalidates_search(s)) {
-            ctx.search_invalidate();
-        }
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);

@@ -944,7 +944,7 @@ impl HandleState {
                     state.index_draining.store(false, Ordering::SeqCst);
                     if total > 0 {
                         crate::events::ChangeFeed::new(state.events())
-                            .tables_changed(&["search_index".to_owned()]);
+                            .tables_changed(&[centraid_vault::index::SEARCH_ANY.to_owned()]);
                     }
                 }
             });
@@ -1926,6 +1926,7 @@ impl HandleState {
                 status.restoring =
                     crate::phone::restore_progress(&self.plane, vault, door.store())?;
             }
+            status.checking = Some(self.check_progress.read()).filter(|check| check.running);
             Ok(status)
         })
     }
@@ -3030,6 +3031,34 @@ impl HandleState {
         self.plane.pretend_free_bytes(bytes);
     }
 
+    /// The check a pass runs over the fresh copy it just sent. A member's own check goes first.
+    pub(crate) fn check_fresh_copy(
+        &self,
+        keyring: &crate::phone::Keyring,
+        request: &wire::CheckBackupRequest,
+        runtime: &tokio::runtime::Handle,
+        cancellation: &Cancellation,
+    ) -> Result<()> {
+        if self
+            .checking
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Ok(());
+        }
+        self.check_progress.reset();
+        let checked = crate::phone::check::run(
+            self,
+            keyring,
+            request,
+            runtime,
+            cancellation,
+            &self.check_progress,
+        );
+        self.checking.store(false, Ordering::SeqCst);
+        checked.map(|_| ())
+    }
+
     /// Record one walk of the vault that sealed `ranges` ranges.
     pub(crate) fn note_walk(&self, ranges: u64) {
         self.walks.fetch_add(1, Ordering::Relaxed);
@@ -3055,6 +3084,13 @@ impl HandleState {
     #[doc(hidden)]
     pub fn backup_source_bytes(&self) -> u64 {
         self.blob_source_read_bytes.load(Ordering::Relaxed)
+    }
+
+    /// How many times this process has tried to reach the paired gateway.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn gateway_tries(&self) -> usize {
+        self.plane.gateway_tries()
     }
 
     /// Pretend a check is running (or is not): see [`Self::pretend_a_pass_is_running`].
@@ -3545,15 +3581,28 @@ impl HandleState {
                 Option<crate::stage::NeedsUpload>,
                 Option<crate::stage::Boundary>,
             ) = if let Some(gateway) = gateway.filter(|_| admitted) {
-                if let Some(token) = self.plane.tokens().get(&gateway.gateway_id).copied() {
+                let line = self
+                    .plane
+                    .with_contact(|contact| contact.line(&gateway.gateway_id));
+                if let Some((token, line)) = self
+                    .plane
+                    .tokens()
+                    .get(&gateway.gateway_id)
+                    .copied()
+                    .zip(line)
+                {
                     let runtime = self.runtime_handle()?;
-                    let store = crate::phone::link::GatewayStore::for_gateway(
-                        &gateway,
-                        token,
+                    line.set_token(token);
+                    let store = crate::phone::link::GatewayStore::over(
+                        line,
                         keys.vault.identity.signing(),
+                        gateway.gateway_id.clone(),
+                        gateway.epoch,
+                        gateway.generation,
                         &runtime,
                     )?;
                     let store = Arc::new(store);
+                    let checked_contact = Arc::clone(self.plane.contact());
                     let checked_store = Arc::clone(&store);
                     let checked_ledger = self.plane.ledgers();
                     let checked_gateway = gateway.gateway_id.clone();
@@ -3561,9 +3610,25 @@ impl HandleState {
                     let check_gateway: Arc<dyn Fn() -> Result<()> + Send + Sync> =
                         Arc::new(move || {
                             use centraid_vault::backup::store::Store;
-                            let incarnation = checked_store
-                                .incarnation()
-                                .map_err(crate::phone::store_error)?;
+                            let contact = || {
+                                checked_contact
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            };
+                            if !contact().answers() {
+                                return Err(CoreError::Unavailable {
+                                    reason: "the backup device stopped answering".to_owned(),
+                                });
+                            }
+                            let incarnation = checked_store.incarnation().map_err(|error| {
+                                if matches!(
+                                    crate::phone::link::reach_of(&error),
+                                    Some(centraid_vault::backup::state::Reach::Unreachable)
+                                ) {
+                                    contact().missed();
+                                }
+                                crate::phone::store_error(error)
+                            })?;
                             let state = checked_ledger.take().map_err(crate::phone::plane_error)?;
                             state
                                 .observe_gateway_store(checked_store.as_ref(), &incarnation)

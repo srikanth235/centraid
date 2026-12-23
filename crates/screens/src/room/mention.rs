@@ -72,11 +72,9 @@ pub fn tag_sheet(
 ) -> wire::RoomNoteMentionSuggest {
     let wanted = fold_label(&query);
     let typing = typing.map(fold_label);
-    let (tags, unavailable) = match b.run(&centraid_domain::apps::notes::TAGS, &Args::new()) {
-        Ok(answer) => (
-            answer
-                .rows
-                .into_iter()
+    let (tags, unavailable) = match b.all(&centraid_domain::apps::notes::TAGS, &Args::new()) {
+        Ok(tags) => (
+            tags.into_iter()
                 .filter(|tag| tag.uses > 1 || Some(fold_label(&tag.title)) != typing)
                 .collect(),
             String::new(),

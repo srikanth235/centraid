@@ -51,6 +51,7 @@ mod import_ics;
 pub mod reads;
 mod split;
 mod times;
+pub use split::rule_before;
 pub(crate) use times::moved_end;
 
 use rusqlite::Connection;

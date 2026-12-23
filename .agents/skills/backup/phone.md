@@ -4,7 +4,7 @@
 
 Seal the whole vault on the phone. Keep gateway credentials in the device secret store, out of core storage and logs ([#1191](../../../crates/core-ffi/CONTRACT.md)). Android uses that store's hardware key once per process, to unwrap the key that seals every entry, because some chips serve a limited number of operations per boot (#1301, 2026-12-22). Pairing proves control of a vault key. Someone who sees the one-time secret could spend it first on another vault. Preserve the safety number so the member can detect this.
 
-Keep vault-derived files out of iOS system backups. The member can choose encrypted Keychain sync for the recovery key. Explain the consequence and require confirmation before moving it (2026-11-30). Clear recovery words on exit or success.
+Keep vault-derived files out of iOS system backups. The member can choose encrypted Keychain sync for the recovery key. Explain the consequence and require confirmation before moving it (2026-11-30). Neither phone says whether iCloud Keychain or Google backup is on, so a synced key is never called saved and never counts as a copy (#1301). Clear recovery words on exit or success.
 
 ## Losing a phone
 
@@ -16,7 +16,7 @@ A superseded phone may take the vault back only by the ordinary restore, started
 
 Open the vault as soon as records are restored, even if media is unreachable. Resume interrupted work. Fetch thumbnails, then originals newest first or on demand (2026-11-23, #1209). Consult the [phone implementation](../../../crates/core/src/phone) and [restore tests](../../../crates/core/tests/suite/restore_edges.rs).
 
-When the vault or its key cannot be read, the member may restore a separate copy after confirming. The unreadable store and vault stay on the phone and the restore never deletes them. A device secret store that cannot be read is set aside for a new empty one, only for that confirmed restore, so a later launch still says Vault locked (#1301, 2026-12-22).
+When the vault or its key cannot be read, the member may restore a separate copy after confirming. The unreadable store and vault stay on the phone and the restore never deletes them. A device secret store that cannot be read is set aside for a new empty one, only for that confirmed restore, so a later launch still says Vault locked (#1301, 2026-12-22). A vault with keys, the demo vault included, lives only in the directory its keys name, so restoring a damaged one replaces that copy once the restored vault has opened, and never stands beside it.
 
 ## Keeping or removing originals
 

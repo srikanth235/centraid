@@ -16,13 +16,13 @@ catalog! {
     // it opens). The last has no board word: it is "when you tap", the rule where
     // nothing arrives on its own.
 
-    // WHERE THE RECOVERY KEY GOES, in the member's words, and what the platform
-    // promises about getting it back. Android says the uncomfortable thing: Block
-    // Store hands the key back during the new-phone setup and at no other time.
+    // WHERE THE RECOVERY KEY GOES. No phone says whether its keychain or its Google backup is on,
+    // so nothing here says the key is saved there. Android's store hands the key back during the
+    // new-phone setup and at no other time.
     plain key_place_ios = ("iCloud Keychain", "iCloud Keychain");
-    plain key_place_android = ("Google", "Google");
-    plain key_move_on_title = ("Save your recovery key in {place}?", "Save your recovery key in {place}?");
-    plain key_move_on_body = ("Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.", "Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.");
+    plain key_place_android = ("Google backup", "Google backup");
+    plain key_move_on_title = ("Sync your recovery key with {place}?", "Sync your recovery key with {place}?");
+    plain key_move_on_body = ("If {place} is on, your recovery key also reaches a new phone you set up with your account. Save a copy too.", "If {place} is on, your recovery key also reaches a new phone you set up with your account. Save a copy too.");
     plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
     plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
     plain use_phone_label = ("Use this phone instead", "Use this phone instead");
@@ -31,9 +31,10 @@ catalog! {
     plain use_phone_device = ("your backup device", "your backup device");
     plain use_phone_continue = ("Continue", "Continue");
     plain key_move_label = ("Move", "Move");
-    plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
-    plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
-    plain key_saved_android = ("Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.", "Backed up with Google. It returns when you restore this phone’s backup while setting up a new one. If you skip that step, you’ll need your recovery key.");
+    plain key_syncs_ios = ("Syncs if iCloud Keychain is on.", "Syncs if iCloud Keychain is on.");
+    plain key_syncs_android = ("Syncs if Google backup is on, and comes back only while you set up a new phone.", "Syncs if Google backup is on, and comes back only while you set up a new phone.");
+    plain key_syncs_unsaved = ("Save a copy to be safe.", "Save a copy to be safe.");
+    plain key_syncs_saved = ("You also saved a copy.", "You also saved a copy.");
     plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
     plain forget_confirm_body = ("This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.", "This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.");
     plain key_saved_unknown = ("Can’t tell whether your recovery key is saved elsewhere. Save a copy.", "Can’t tell whether your recovery key is saved elsewhere. Save a copy.");
@@ -52,17 +53,17 @@ catalog! {
 
     // WHICH BACKUP DEVICE IS BEHIND, FULL OR HOLDING AN OLDER BACKUP (#1188, NB1): the card names
     // it by the name the member gave it, and each row says how it stands.
-    plain device_behind = ("{name} is behind", "{name} is behind");
     plain device_full = ("{name} is full", "{name} is full");
     plain device_older = ("{name} has an older backup", "{name} has an older backup");
     plain device_silent_since = ("It hasn’t answered since {day}, so check it’s awake and on this network.", "It hasn’t answered since {day}, so check it’s awake and on this network.");
-    plain device_missed_last = ("It didn’t take the last backup, so check it’s awake and on this network.", "It didn’t take the last backup, so check it’s awake and on this network.");
+    plain device_silent_now = ("It isn’t answering, so check it’s awake and on this network.", "It isn’t answering, so check it’s awake and on this network.");
+    plain device_silent_for = ("It hasn’t answered for {time}, so check it’s awake and on this network.", "It hasn’t answered for {time}, so check it’s awake and on this network.");
     plain device_too_large = ("A file is too large for {name}", "A file is too large for {name}");
     plain device_refusing = ("{name} isn’t accepting the backup", "{name} isn’t accepting the backup");
     plain device_unknown = ("{name} doesn’t recognize this phone", "{name} doesn’t recognize this phone");
-    plain device_too_large_reason = ("A file is over its {limit} limit. Update Centraid on this phone and on {name}.", "A file is over its {limit} limit. Update Centraid on this phone and on {name}.");
+    plain device_too_large_reason = ("Update Centraid on this phone and on {name}, then back up again.", "Update Centraid on this phone and on {name}, then back up again.");
     plain device_refusing_reason = ("Check that it has free space and its Centraid is up to date, then back up again.", "Check that it has free space and its Centraid is up to date, then back up again.");
-    plain device_full_reason = ("Its disk is full, so free some space on it, then back up again.", "Its disk is full, so free some space on it, then back up again.");
+    plain device_full_reason = ("Free some space on it, then back up again.", "Free some space on it, then back up again.");
     plain device_older_reason = ("{name} holds an older copy than this phone sent.", "{name} holds an older copy than this phone sent.");
     plain device_catching_up = ("{name} is catching up. Back up now to send what it is missing.", "{name} is catching up. Back up now to send what it is missing.");
     plain row_up_to_date = ("Up to date", "Up to date");
@@ -81,6 +82,7 @@ catalog! {
     plain row_moved = ("Another phone took over", "Another phone took over");
     plain row_paused = ("Paused by whoever runs it", "Paused by whoever runs it");
     plain row_too_old = ("Needs an update", "Needs an update");
+    plain row_damaged = ("Newest backup is damaged", "Newest backup is damaged");
     plain row_unreadable = ("One old backup can’t be read", "One old backup can’t be read");
     plain row_damage_resent = ("Part of a backup was damaged. Sending it again.", "Part of a backup was damaged. Sending it again.");
     counted row_held = ("{count} old file is removed on {date}", "{count} old files are removed on {date}");
@@ -96,15 +98,19 @@ catalog! {
     // THE STATUS CARD (boards Backup*): one title, one sentence, at most one button.
     plain card_backed_up = ("Backed up", "Backed up");
     plain card_backing_up = ("Backing up", "Backing up");
+    plain card_connecting = ("Connecting to {name}", "Connecting to {name}");
+    plain card_checking = ("Checking the new backup", "Checking the new backup");
+    plain card_checking_reason = ("Making sure the copy on {name} opens.", "Making sure the copy on {name} opens.");
     plain card_waiting_wifi = ("Waiting for Wi-Fi", "Waiting for Wi-Fi");
     plain card_not_fully = ("Not fully backed up", "Not fully backed up");
     plain card_unreachable = ("Can’t reach {name}", "Can’t reach {name}");
-    plain card_cannot_take = ("{name} can’t take the backup", "{name} can’t take the backup");
     plain card_pair_again = ("Pair again", "Pair again");
     plain card_paused = ("Paused on {name}", "Paused on {name}");
     plain card_moved = ("Moved to another phone", "Moved to another phone");
     plain card_restoring = ("Restoring", "Restoring");
     plain card_damaged = ("Your vault needs restoring", "Your vault needs restoring");
+    plain card_newest_damaged = ("Your newest backup is damaged", "Your newest backup is damaged");
+    plain card_newest_damaged_reason = ("Your vault isn’t affected. Back up again to replace it.", "Your vault isn’t affected. Back up again to replace it.");
     plain card_unknown_reason = ("{name} doesn’t recognize this phone any more.", "{name} doesn’t recognize this phone any more.");
     plain card_never = ("Nothing has reached {name} yet.", "Nothing has reached {name} yet.");
     plain card_all = ("All {total} was backed up {when}.", "All {total} was backed up {when}.");
@@ -118,17 +124,16 @@ catalog! {
     counted card_wifi_oldest = ("{count} photo is waiting, the oldest for {age}; records were backed up {when}.", "{count} photos are waiting, the oldest for {age}; records were backed up {when}.");
     counted card_age_days = ("{count} day", "{count} days");
     counted card_age_hours = ("{count} hour", "{count} hours");
+    counted card_age_minutes = ("{count} minute", "{count} minutes");
     plain card_waits = ("{waiting} Records were backed up {when}.", "{waiting} Records were backed up {when}.");
     plain card_edits = ("New edits are waiting; the last backup was {when}.", "New edits are waiting; the last backup was {when}.");
-    plain card_edits_and = ("New edits are waiting, and {problem}", "New edits are waiting, and {problem}");
-    plain card_edits_then = ("New edits are waiting. {problem}", "New edits are waiting. {problem}");
-    plain card_edits_silent = ("{name} hasn’t answered since {day}.", "{name} hasn’t answered since {day}.");
     plain card_finding = ("Still finding your photos.", "Still finding your photos.");
     plain card_finding_because = ("Still finding your photos: {why}.", "Still finding your photos: {why}.");
     counted card_finding_icloud = ("{count} is waiting in iCloud", "{count} are waiting in iCloud");
     plain card_finding_unread = ("{count} can’t be read", "{count} can’t be read");
     plain card_and = ("{a} and {b}", "{a} and {b}");
     plain card_resending = ("Sending {name} a damaged part of the backup again.", "Sending {name} a damaged part of the backup again.");
+    plain line_needs_attention = ("Backup needs attention", "Backup needs attention");
 
     // THE REST OF THE PAGE: the setup row before pairing, and Backup options.
     plain setup_row = ("Set up your computer", "Set up your computer");

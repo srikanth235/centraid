@@ -15,7 +15,10 @@ pub enum Reason {
     BecameActive,
     AfterCommit,
     AfterImport,
+    /// The network changed.
     Connectivity,
+    /// The wait after something that did not answer is over.
+    Retry,
     Scheduled,
     BackUpNow,
     EnteredBackground,
@@ -24,12 +27,13 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SessionOpened,
         Self::BecameActive,
         Self::AfterCommit,
         Self::AfterImport,
         Self::Connectivity,
+        Self::Retry,
         Self::Scheduled,
         Self::BackUpNow,
         Self::EnteredBackground,
@@ -45,6 +49,20 @@ impl Reason {
                 | Self::AfterImport
                 | Self::BackUpNow
                 | Self::EnteredBackground
+                | Self::Restored
+                | Self::Paired
+        )
+    }
+
+    /// Whether a gateway that did not answer a moment ago is tried again at once.
+    #[must_use]
+    pub fn reaches_now(self) -> bool {
+        matches!(
+            self,
+            Self::BecameActive
+                | Self::Connectivity
+                | Self::Scheduled
+                | Self::BackUpNow
                 | Self::Restored
                 | Self::Paired
         )
@@ -110,6 +128,7 @@ impl Conditions {
             exclude_videos: !self.rules.include_videos,
             // THE MEMBER'S TAP AND NOTHING ELSE (#1080 A24).
             asked: reason.asked(),
+            reach_now: reason.reaches_now(),
         }
     }
 }

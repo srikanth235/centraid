@@ -967,6 +967,7 @@ fn review_manual_owned() {
         wire::DrainRequest {
             rule: wire::TransferRule::Manual as i32,
             asked: false,
+            reach_now: true,
             ..at_home()
         },
     );

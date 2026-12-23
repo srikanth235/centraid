@@ -70,8 +70,6 @@ enum Job {
     Prompt,
     /// The notification ask was dismissed with Not now: remember it.
     NotifyDismissed,
-    /// What the last check found, read again after the check page closes.
-    CheckKept,
     /// The device-store delete of a forgotten gateway's token (#1191 E12).
     Forget(Vec<wire::SecretOp>),
     /// Moving the recovery key into the keychain, or out of it: the first batch,
@@ -127,6 +125,7 @@ struct Backup {
     /// The platform's reading of its synchronised store; `None` before it says.
     synced: Option<wire::SyncedSecretsStatus>,
     backing_up_now: bool,
+    tries_before: u64,
     /// The browse for a gateway that moved to another address (#1080): on while the core says
     /// items wait for a backup device that does not answer, and only while this page is in front.
     rediscovery: Rediscovery,
@@ -165,6 +164,7 @@ impl Backup {
             registered: None,
             synced: None,
             backing_up_now: false,
+            tries_before: 0,
             rediscovery: Rediscovery::default(),
             foreground: true,
             found: false,
@@ -179,7 +179,11 @@ impl Backup {
     // ---- reading ----------------------------------------------------------
 
     fn read(&mut self, ctx: &Ctx) {
-        self.run_over(ctx);
+        let going = self.secrets.conductor().back_up_now_going();
+        if self.backing_up_now && !going {
+            self.backing_up_now = false;
+            ctx.cancel_timer(PROGRESS_TIMER);
+        }
         match reading::load(ctx) {
             Reading::Data(standing) => {
                 self.standing = Some(standing);
@@ -192,6 +196,9 @@ impl Backup {
                 self.failed = self.standing.is_none();
                 self.refresh_failed = self.standing.is_some();
             }
+        }
+        if going && !self.backing_up_now {
+            self.run_began(ctx);
         }
     }
 
@@ -267,7 +274,6 @@ impl Backup {
             Job::Videos => vec![rule::write_include_videos(self.include_videos)],
             Job::Prompt => vec![rule::write_key_prompt_answered()],
             Job::NotifyDismissed => vec![rule::write_notify_ask_dismissed()],
-            Job::CheckKept => vec![rule::read_check()],
             Job::Forget(ops) => ops.clone(),
             Job::Seed { write, stage, .. } => match stage {
                 Stage::First => write.first(),
@@ -307,7 +313,6 @@ impl Backup {
                     rule::notify_ask_dismissed(answers.get(2..).unwrap_or_default());
                 self.settled = true;
             }
-            Job::CheckKept => self.secrets.absorb(&ops, answers),
             Job::Prompt | Job::NotifyDismissed => {}
             Job::Forget(_) => self.secrets.absorb(&ops, answers),
             Job::Rule(_) | Job::Videos => {
@@ -335,7 +340,7 @@ impl Backup {
                 self.secrets.absorb(&ops, answers);
                 let second = write.second(answers);
                 if second.is_empty() {
-                    self.key_moved(on);
+                    self.key_moved(on, ctx);
                 } else {
                     let effect = secrets::effect(second.clone());
                     self.in_flight = Some((
@@ -355,7 +360,7 @@ impl Backup {
                 ..
             } => {
                 self.secrets.absorb(&ops, answers);
-                self.key_moved(on);
+                self.key_moved(on, ctx);
             }
         }
         self.next_job()
@@ -363,8 +368,9 @@ impl Backup {
 
     /// The key was asked to move: say so only when it did not end up where it was
     /// asked to.
-    fn key_moved(&mut self, on: bool) {
+    fn key_moved(&mut self, on: bool, ctx: &Ctx) {
         self.notice = if self.secrets.seed_synced() == on {
+            ctx.redraw_all();
             Notice::None
         } else {
             Notice::KeyNotMoved
@@ -415,9 +421,8 @@ impl Backup {
         if !self.can_back_up_now() {
             return Vec::new();
         }
-        self.backing_up_now = true;
+        self.run_began(ctx);
         self.notice = Notice::None;
-        ctx.start_timer(PROGRESS_TIMER, PROGRESS_EVERY);
         // THE PASS CONDUCTOR RUNS IT, as it runs every pass: the camera-roll walk first, the
         // long run the platform keeps alive (iOS's keep-awake and background session, Android's
         // foreground job), and the drain under the member's rule and the link the platform
@@ -428,13 +433,12 @@ impl Backup {
         Vec::new()
     }
 
-    /// The run is the conductor's: when it no longer holds a "Back up now" (it ended, however it
-    /// ended), the screen stops drawing one and reads what the run moved.
-    fn run_over(&mut self, ctx: &Ctx) {
-        if self.backing_up_now && !self.secrets.conductor().back_up_now_going() {
-            self.backing_up_now = false;
-            ctx.cancel_timer(PROGRESS_TIMER);
-        }
+    /// The run is the conductor's, whichever page asked for it: this one draws it for as long as the
+    /// conductor holds it.
+    fn run_began(&mut self, ctx: &Ctx) {
+        self.backing_up_now = true;
+        self.tries_before = self.reading().map_or(0, |reading| reading.gateway_tries);
+        ctx.start_timer(PROGRESS_TIMER, PROGRESS_EVERY);
     }
 
     fn forget(&mut self, gateway_id: &str, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -657,7 +661,6 @@ impl Backup {
         match result.outcome {
             Some(O::Secrets(batched)) => self.secrets_answered(&batched, ctx),
             Some(O::SyncedStatus(status)) => {
-                self.secrets.heard_sync(status.synchronizing);
                 self.synced = Some(status);
                 Vec::new()
             }
@@ -750,7 +753,9 @@ impl Backup {
         };
         // ONE LINE SAYS HOW IT STANDS (BA-3): the card says when the backup was last made, so the
         // row adds a second line only for a device that never acknowledged one.
-        let backed_up = if destination.last_ack_ms.is_none() {
+        let backed_up = if destination.newest_damaged {
+            backup_home::row_damaged(locale)
+        } else if destination.last_ack_ms.is_none() {
             words::backup_dest_acked_never(locale)
         } else {
             String::new()
@@ -785,6 +790,7 @@ impl Backup {
     fn standing_of(&self, locale: Locale, destination: &Destination) -> String {
         if destination.footing() == Footing::Current
             && destination.last_ack_ms.is_some()
+            && !destination.newest_damaged
             && self
                 .reading()
                 .is_some_and(|reading| reading.discovery_pending > 0)
@@ -843,7 +849,13 @@ impl Backup {
             ctx.zone(),
             reading,
             self.frozen(),
-            self.backing_up_now,
+            if !self.backing_up_now {
+                card::Run::None
+            } else if reading.gateway_tries == self.tries_before {
+                card::Run::Connecting
+            } else {
+                card::Run::Going
+            },
             self.now_ms(),
         );
         if built.action() == wire::BackupCardAction::BackUpNow && !self.can_back_up_now() {
@@ -862,25 +874,14 @@ impl Backup {
         let key = self.key(ctx);
         let notify_ask = self.notify_ask(ctx);
         let unpaired = !frozen && destinations.is_empty();
-        // THE KEY SECTION: nothing at all on a phone holding no key. A synchronised
-        // key is the platform's own sentence; on this phone alone, a plain
-        // sentence once the member said they saved a copy and a warning until then.
+        // THE KEY SECTION: nothing at all on a phone holding no key, and a warning until the member
+        // says they saved a copy.
         let (key_heading, key_line, key_warning, key_show_label, key_sync_label) =
             if self.settled && key.held && !unpaired {
-                // THE SAME TEST AS THE PROMPT: a key the platform will not carry (no place) is on
-                // this phone alone, synchronised store or not. The sentence stays the platform's own,
-                // which says why.
-                let warning = !key.carried() && !key.saved;
                 (
                     words::backup_key_heading(locale),
-                    if key.synced {
-                        key.sentence.clone()
-                    } else if key.saved {
-                        words::backup_key_phone_only_saved(locale)
-                    } else {
-                        words::backup_key_phone_only(locale)
-                    },
-                    warning,
+                    key.sentence.clone(),
+                    !key.saved,
                     if key.words_here {
                         words::backup_key_show(locale)
                     } else {
@@ -917,13 +918,13 @@ impl Backup {
         };
         let key_summary = if key_heading.is_empty() {
             String::new()
-        } else if key.carried() {
+        } else if key.saved {
+            words::backup_key_summary_saved(locale)
+        } else if key.synced && !key.place.is_empty() {
             fill(
                 &words::backup_key_summary_synced(locale),
                 &[("place", &key.place)],
             )
-        } else if key.saved {
-            words::backup_key_summary_saved(locale)
         } else {
             words::backup_key_summary_phone(locale)
         };
@@ -1087,25 +1088,18 @@ impl Backup {
                 .and_then(|reading| reading.sample)
                 .and_then(|(read, stored)| states::rate_sentence(locale, read, stored))
                 .unwrap_or_default(),
-            check_warning: self
-                .check_kept()
-                .is_some_and(|kept| kept.kind == rule::CheckKind::Problem),
+            check_warning: self.reading().is_some_and(reading::Reading::newest_damaged),
             posture: if frozen {
                 String::new()
             } else {
                 Self::posture(locale, ctx.platform())
             },
             check: Some(super::routes::check()),
-            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, while the key is nowhere but this phone, and
-            // never together with the notification ask: one sheet at a time.
+            // ONCE, AFTER THE FIRST CONFIRMED BACKUP, until the member has saved a copy, and never
+            // together with the notification ask: one sheet at a time.
             key_prompt: (!frozen
                 && !self.key_prompt_answered
                 && !key.saved
-                // A KEY IN A STORE THAT DOES NOT SYNCHRONISE (Google's end-to-end encryption or
-                // iCloud Keychain off) is on this phone alone: the prompt is due. Not before the
-                // platform has said whether it synchronises.
-                && self.synced.is_some()
-                && !key.carried()
                 && self.reading().is_some_and(|r| r.last_ack_ms.is_some())
                 && notify_ask.is_none())
             .then(|| wire::BackupKeyPrompt {
@@ -1125,34 +1119,12 @@ impl Backup {
         }
     }
 
-    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Opens a copy to prove it restores", from the verdict
-    /// this phone kept.
+    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Opens a copy to prove it restores".
     fn check_status(&self, locale: Locale, now_ms: i64) -> String {
-        use crate::strings::backup_check as check;
-        let Some(kept) = self.check_kept() else {
-            return check::check_row_never(locale);
-        };
-        let when = line::ago(locale, kept.at_ms, now_ms).to_lowercase();
-        let sentence = match kept.kind {
-            rule::CheckKind::Opens => check::check_foot_done(locale),
-            rule::CheckKind::Problem => check::check_foot_problem(locale),
-        };
-        fill(&sentence, &[("when", &when)])
-    }
-
-    /// THE VERDICT "Check my backup" kept, from the cache the check page writes into, so this row
-    /// and that page read one value. A verdict from before the newest pairing is about devices
-    /// that are not all the ones paired now, so it is none.
-    fn check_kept(&self) -> Option<rule::KeptCheck> {
-        let kept = rule::kept_check_of(&self.secrets.device_value(rule::CHECK_KEY)?)?;
-        let newest_pairing = self
-            .destinations()
-            .iter()
-            .filter_map(|d| d.paired_at_ms)
-            .max();
-        newest_pairing
-            .is_none_or(|paired| kept.at_ms >= paired)
-            .then_some(kept)
+        self.destinations()
+            .first()
+            .and_then(|device| super::check::last_checked(locale, device, now_ms))
+            .unwrap_or_else(|| crate::strings::backup_check::check_row_never(locale))
     }
 
     /// HOW BACKUP RUNS on this platform, never as continuous: what the OS keeps going after the
@@ -1219,15 +1191,9 @@ impl Screen for Backup {
             Some(E::BackupHome(event)) => self.on_event(event, ctx),
             // The ledger or the vault's files moved, or a run that goes on is due
             // another look: read again.
-            Some(E::DataChanged(changed)) => {
+            Some(E::DataChanged(_)) => {
                 self.read(ctx);
-                let mut effects = self.rediscover();
-                // THE PAGE ABOVE WAS POPPED (a change with no tables): the check page may have
-                // kept a new verdict, so the "Check my backup" row reads it again.
-                if changed.tables.is_empty() && self.settled {
-                    effects.extend(self.run(Job::CheckKept));
-                }
-                effects
+                self.rediscover()
             }
             Some(E::TimerFired(fired)) if fired.timer == PROGRESS_TIMER => {
                 if self.backing_up_now {

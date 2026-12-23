@@ -222,6 +222,10 @@ fn read_of(effect: &wire::ShellEffect) -> &wire::ShellStoreRead {
 }
 
 fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomShown> {
+    room_answer(handle, kind).shown
+}
+
+fn room_answer(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomResponse {
     match handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Room(wire::RoomRequest {
@@ -231,7 +235,7 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
         .expect("the room call answers")
         .kind
     {
-        Some(wire::response::Kind::Room(answer)) => answer.shown,
+        Some(wire::response::Kind::Room(answer)) => answer,
         other => panic!("not a room answer: {other:?}"),
     }
 }
@@ -437,6 +441,56 @@ fn current_phone_access_restores_settings_without_enrolling_or_prompting() {
         );
     }
     assert!(shell.pump().is_empty());
+}
+
+#[test]
+fn a_refused_card_on_home_opens_its_app_and_only_its_own_key_opens_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    handle
+        .command("note.create", &json!({ "title": "Books" }), "begun")
+        .expect("added");
+    for (system, app) in [
+        ("contacts", "people"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+        ("camera_roll", "photos"),
+    ] {
+        observe(&shell, system, wire::FollowGrant::Refused);
+        shell.open("home");
+        let page = snapshot::render(shell.room.as_ref().unwrap().room.as_ref().unwrap());
+        assert!(
+            page.contains(&format!("settings \"Open Settings\" #tile/{app}/settings")),
+            "{page}"
+        );
+        let instance = shell.room.as_ref().unwrap().instance;
+        let tap = |id: String| {
+            room_answer(
+                &handle,
+                wire::room_request::Kind::Send(wire::RoomSend {
+                    instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                            selector_id: id,
+                        })),
+                    }),
+                }),
+            )
+        };
+        let left = tap(format!("tile/{app}/settings"));
+        assert!(
+            matches!(
+                left.effects[..],
+                [wire::ShellEffect { kind: Some(wire::shell_effect::Kind::OpenSettings(ref open)), .. }]
+                    if open.system == system
+            ),
+            "{left:?}"
+        );
+        let opened = tap(format!("tile/{app}"));
+        assert!(opened.effects.is_empty(), "{opened:?}");
+        assert_eq!(opened.shown.last().unwrap().room.as_ref().unwrap().key, app);
+    }
 }
 
 #[test]

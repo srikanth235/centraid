@@ -4,7 +4,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc_id, desc_int, param, read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_real, desc_id, desc_int, param,
+    read,
 };
 
 use super::calendar::{AlertRow, SnoozeRow};
@@ -600,15 +601,18 @@ impl SectionRow {
 pub const SECTIONS: Read<SectionRow> = read(
     ReadDecl {
         name: "reminders.sections",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT id, title, position FROM task_section INDEXED BY task_section_by_list \
-              WHERE list_id = :list_id \
-              ORDER BY position ASC, id ASC LIMIT 101",
+              WHERE list_id = :list_id AND (position, id) > (:after_position, :after_id) \
+              ORDER BY position ASC, id ASC LIMIT :n",
         params: &[param("list_id", ParamTy::Id)],
         reads: &["task_section"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc_real("position", "after_position"),
+            asc_id("id", "after_id"),
+        ],
     },
     SectionRow::of,
 );

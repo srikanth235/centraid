@@ -60,7 +60,6 @@ pub struct Make {
     started: bool,
     finished: bool,
     phrase: Vec<String>,
-    custody: String,
     notice: String,
     retry: Retry,
     /// The owner check "Save a copy" asks first (the words leave the phone in
@@ -112,7 +111,6 @@ impl Make {
             started: false,
             finished: false,
             phrase: Vec::new(),
-            custody: String::new(),
             notice: String::new(),
             retry: Retry::None,
             gate: OwnerGate::default(),
@@ -185,14 +183,9 @@ impl Make {
                 self.fail(words::read_key_failed(ctx.locale()), Retry::Mint);
                 Vec::new()
             }
-            // NO WORDS YET: mint them now, and keep the custody sentence for the
-            // show that follows.
-            Standing::NoSeed => {
-                self.custody = assessed.custody;
-                self.mint(ctx)
-            }
+            // NO WORDS YET: mint them now.
+            Standing::NoSeed => self.mint(ctx),
             Standing::Settled => {
-                self.custody = assessed.custody;
                 self.phase = Phase::Making;
                 self.make(ctx)
             }
@@ -332,7 +325,6 @@ impl Make {
     fn reset(&mut self) {
         self.phase = Phase::Checking;
         self.phrase.clear();
-        self.custody.clear();
         self.notice.clear();
         self.retry = Retry::None;
     }
@@ -470,11 +462,10 @@ impl Make {
             secondary_label: secondary,
             notice: self.notice.clone(),
             // NO CHECKBOX (R-ONBOARD-10): the words are shown only where the
-            // keychain will not hold the key, and the platform's sentence says
-            // so; keeping it off the keychain is the Backup tab's, after the
-            // vault exists.
+            // keychain will not hold the key; keeping it off the keychain is the
+            // Backup tab's, after the vault exists.
             custody: if show {
-                self.custody.clone()
+                words::save_a_copy_now(locale)
             } else {
                 String::new()
             },

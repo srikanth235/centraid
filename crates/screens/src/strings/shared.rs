@@ -341,6 +341,8 @@ catalog! {
     plain history_changed_to = ("{label} changed to {value}", "{label} changed to {value}");
     plain history_set_to = ("{label} set to {value}", "{label} set to {value}");
     plain history_field_added = ("{label} added", "{label} added");
+    plain history_canceled = ("Canceled", "Canceled");
+    plain history_uncanceled = ("Brought back", "Brought back");
     plain history_removed = ("{label} removed", "{label} removed");
     plain history_edited = ("Edited", "Edited");
     plain history_now = ("Now {value}", "Now {value}");

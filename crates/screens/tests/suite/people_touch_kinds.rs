@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::promise_support::{command, open, phone, rendered};
+use super::promise_support::{command, last, open, phone, push, rendered, send, tap, text_change};
 
 #[test]
 fn logging_a_touch_by_the_seeded_key_adds_no_second_met_up() {
@@ -67,4 +67,60 @@ fn a_person_page_marks_log_a_touch_primary_and_the_reach_keys_tonal() {
     assert!(keys.actions[..2].iter().all(|a| a.tonal && !a.primary));
     let log = keys.actions.last().expect("log a touch");
     assert!(log.primary && !log.tonal);
+}
+
+#[test]
+fn a_touch_opens_to_change_its_type_its_time_and_its_note_and_to_remove_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "touch-sheet");
+    let person = command(
+        &handle,
+        "person.add",
+        json!({ "title": "Leo Park" }),
+        "person",
+    )["id"]
+        .as_str()
+        .expect("person id")
+        .to_owned();
+    let touch = command(
+        &handle,
+        "touch.log",
+        json!({ "people": [person], "kind": "call", "starts": "2026-11-26T09:00:00.000Z" }),
+        "touch",
+    )["id"]
+        .as_str()
+        .expect("touch id")
+        .to_owned();
+    let page = push(&handle, &format!("person/{person}"));
+    let row = tap(&format!("with/{touch}"));
+    let sheet = last(send(&handle, &page, row.clone()));
+    assert_eq!(
+        sheet.room.as_ref().expect("a room").key,
+        format!("people/touch/{touch}")
+    );
+    let sheet = last(send(
+        &handle,
+        &sheet,
+        text_change("field/when", 1, "2026-11-24T18:30"),
+    ));
+    let sheet = last(send(
+        &handle,
+        &sheet,
+        text_change("field/note", 1, "Talked about the move"),
+    ));
+    let page = last(send(&handle, &sheet, tap("form/save")));
+    let drawn = rendered(&page);
+    assert!(drawn.contains("Touch · Tue 24 November"), "{drawn}");
+    assert!(drawn.contains("#status/undo"), "{drawn}");
+    let sheet = last(send(&handle, &page, row.clone()));
+    assert!(
+        rendered(&sheet).contains("Talked about the move"),
+        "{}",
+        rendered(&sheet)
+    );
+
+    let page = last(send(&handle, &sheet, tap("touch/remove")));
+    assert!(!rendered(&page).contains(&format!("#with/{touch}")));
+    let page = last(send(&handle, &page, tap("status/undo")));
+    assert!(rendered(&page).contains(&format!("#with/{touch}")));
 }

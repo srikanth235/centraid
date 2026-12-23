@@ -153,6 +153,9 @@ message DrainRequest {
   reserved 8;
   reserved "os_uploads";
   bool records_only = 9;
+  // TRY THE GATEWAY NOW even if it did not answer a moment ago: the member tapped, or the
+  // network changed. Without it a gateway that did not answer is left alone for a while.
+  bool reach_now = 10;
 }
 
 // Why the pass stopped. Every arm is a fact about the spool or the gateway, and
@@ -219,6 +222,8 @@ message DrainResponse {
   // Photos are still coming back and this pass did not go on with them (the backup device
   // did not answer, or stopped answering): the shell tries again soon.
   bool restore_waiting = 11;
+  // How long until a gateway that did not answer is tried again; 0 when none is waited for.
+  uint64 retry_after_ms = 12;
 }
 
 // The three classes of what a gateway is owed (#1209, `contracts/backup/spec.md` §2): the
@@ -710,6 +715,11 @@ message BackupStatusResponse {
   optional RestoreProgress restoring = 20;
   uint64 pending_writes = 21;
   uint64 discovery_pending = 22;
+  // How many times this process has asked the gateway and learned whether it answers. A run that
+  // has not raised it is still connecting.
+  uint64 gateway_tries = 23;
+  // The check in hand, while one runs.
+  optional CheckProgress checking = 24;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).
@@ -756,9 +766,8 @@ enum WaitReason {
   // (#1243), so this phone's free space never holds a backup back.
   reserved 11;
   reserved "WAIT_REASON_NO_ROOM";
-  // The gateway refused a part as over its size limit (`TOO_LARGE`); the limit is
-  // `Destination.refused_limit_bytes`. Not time and not room: this build and that gateway
-  // disagree about how big a part may be. (REFUSED, above, is a full disk.)
+  // The gateway refused a part as over its size limit (`TOO_LARGE`). Not time and not room: this
+  // build and that gateway disagree about how big a part may be. (REFUSED, above, is a full disk.)
   WAIT_REASON_TOO_LARGE = 12;
   // The gateway refused a write for a reason that is neither: a code this build does not know.
   // Only that gateway's pass stops; the others are fed.
@@ -829,11 +838,9 @@ message Destination {
   // never confirmed anything is counted from.
   int64 paired_at_ms = 15;
   // 16 was `waiting_apps` (`DeviceWaiting`), retired when Backup switched to per-class `classes`.
-  reserved 16;
-  reserved "waiting_apps";
-  // The size limit a TOO_LARGE refusal crossed, in bytes (the protocol's largest object); 0
-  // when `reach` is anything else. Set only by `backup_status`.
-  uint64 refused_limit_bytes = 17;
+  // 17 was `refused_limit_bytes`: the limit is a part's, never a file's, so no sentence says it.
+  reserved 16, 17;
+  reserved "waiting_apps", "refused_limit_bytes";
   // HOW THIS GATEWAY STANDS, in one word the Backup screen draws (#1191, B16): the last answer
   // this phone had from it. Set only by `backup_status`.
   DestinationReach reach_state = 18;
@@ -855,6 +862,11 @@ message Destination {
   repeated ClassStatus classes = 25;
   // Optional iroh home relay URL for this gateway (empty for `--relay off`).
   string relay_url = 26;
+  // THE LAST CHECK THAT OPENED THE BACKUP HERE, OR FAILED TO: when it ended (this phone's clock, 0
+  // when none has) and whether it found the newest backup damaged. A check that did not finish
+  // changes neither. Damage stands until a later check opens the backup.
+  int64 checked_at_ms = 27;
+  bool newest_damaged = 28;
 }
 
 // How a gateway last answered this phone (`Destination.reach_state`).

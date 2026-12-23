@@ -135,11 +135,7 @@ fn a_gateway_that_was_never_updated_reads_as_needing_an_update() {
     rig.arm();
     rig.pass();
     let data = rig.page();
-    assert_eq!(
-        card(&data).title,
-        "Office Mac can’t take the backup",
-        "{data:?}"
-    );
+    assert_eq!(card(&data).title, "Office Mac needs an update", "{data:?}");
     assert_eq!(
         card(&data).sentence,
         "Update Centraid on Office Mac, then back up again."
@@ -156,7 +152,7 @@ fn a_gateway_that_refuses_an_upload_as_too_large_says_so() {
     let data = rig.page();
     assert_eq!(
         card(&data).sentence,
-        "New edits are waiting. A file is over its 4.1 MB limit. Update Centraid on this phone and on Office Mac."
+        "A file is too large for Office Mac. Update Centraid on this phone and on Office Mac, then back up again."
     );
     assert_eq!(card(&data).tone(), wire::BackupMarkTone::Attention);
 }
@@ -171,7 +167,7 @@ fn a_gateway_with_no_room_for_an_upload_reads_as_full() {
     let data = rig.page();
     assert_eq!(
         card(&data).sentence,
-        "New edits are waiting. Its disk is full, so free some space on it, then back up again."
+        "Office Mac is full. Free some space on it, then back up again."
     );
     assert_eq!(card(&data).tone(), wire::BackupMarkTone::Attention);
 }

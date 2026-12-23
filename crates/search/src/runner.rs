@@ -4,15 +4,23 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Condvar, Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
 
 const HOME_ROWS_PER_APP: usize = 4;
 
+/// How long a refresh waits before it reads, so that writes landing together are one search.
+const REFRESH_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub channel: u64,
+    /// Tells one ask of a channel from the next: the same words are searched again under a new run.
+    pub run: u64,
+    /// The results are already shown and only what was written since is missing: this job lets
+    /// every other go first.
+    pub refresh: bool,
     pub request: SearchRequest,
     pub home: bool,
 }
@@ -46,9 +54,21 @@ struct State {
     running: bool,
 }
 
+impl State {
+    fn take_asked(&mut self) -> Option<u64> {
+        let at = self.queue.iter().position(|id| {
+            self.channels
+                .get(id)
+                .is_none_or(|channel| !channel.key.1.refresh)
+        })?;
+        self.queue.remove(at)
+    }
+}
+
 #[derive(Default)]
 pub struct Runner {
     state: Mutex<State>,
+    asked: Condvar,
 }
 
 impl Runner {
@@ -81,6 +101,7 @@ impl Runner {
         if !state.queue.contains(&job.channel) {
             state.queue.push_back(job.channel);
         }
+        self.asked.notify_one();
         if !state.running {
             state.running = true;
             let this = Arc::clone(self);
@@ -88,9 +109,24 @@ impl Runner {
                 loop {
                     let (path, job, generation) = {
                         let mut state = this.state.lock().unwrap_or_else(PoisonError::into_inner);
-                        let Some(id) = state.queue.pop_front() else {
-                            state.running = false;
-                            return;
+                        let id = loop {
+                            if let Some(id) = state.take_asked() {
+                                break id;
+                            }
+                            if state.queue.is_empty() {
+                                state.running = false;
+                                return;
+                            }
+                            let (held, paused) = this
+                                .asked
+                                .wait_timeout(state, REFRESH_PAUSE)
+                                .unwrap_or_else(PoisonError::into_inner);
+                            state = held;
+                            if paused.timed_out()
+                                && let Some(id) = state.queue.pop_front()
+                            {
+                                break id;
+                            }
                         };
                         let Some(channel) = state.channels.get(&id) else {
                             continue;

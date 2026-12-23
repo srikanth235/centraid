@@ -1040,33 +1040,11 @@ fn a_held_seed_restore_offers_the_grid_instead_keeping_the_pasted_code() {
 }
 
 #[test]
-fn a_held_restore_says_the_key_was_found_and_where_it_is_kept_and_a_typed_one_says_neither() {
-    // THE RestoreHeld BOARD (#1173): "Recovery key found", "In iCloud Keychain".
-    let ios = held_phone(routes::restore_held());
-    let state = ios.enter();
+fn a_held_restore_says_the_key_was_found_on_this_phone_and_a_typed_one_says_neither() {
+    let held = held_phone(routes::restore_held());
+    let state = held.enter();
     assert_eq!(state.held_found, "Recovery key found");
-    assert_eq!(state.held_place, "In iCloud Keychain");
-
-    let mut android = phone(routes::restore_held(), "android");
-    android
-        .shell
-        .synced
-        .insert(secrets::SEED_KEY.to_owned(), "ab".repeat(64));
-    android.serve();
-    assert_eq!(android.enter().held_place, "In Google");
-
-    let mut here_only = phone(routes::restore_held(), "ios");
-    here_only
-        .shell
-        .device
-        .insert(secrets::LOCAL_SEED.to_owned(), "ab".repeat(64));
-    here_only.serve();
-    assert_eq!(here_only.enter().held_found, "Recovery key found");
-    assert_eq!(
-        here_only.enter().held_place,
-        "",
-        "a key kept only on this phone is in no account"
-    );
+    assert_eq!(state.held_place, "On this phone");
 
     // The grid a member types into has no such card.
     let state = open(routes::restore()).enter().clone();

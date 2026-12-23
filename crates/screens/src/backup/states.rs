@@ -15,6 +15,9 @@ use crate::strings::{Locale, backup as words, backup_check, backup_home, custody
 #[must_use]
 pub fn standing_words(locale: Locale, destination: &Destination) -> String {
     match destination.footing() {
+        Footing::Current | Footing::Behind if destination.newest_damaged => {
+            backup_home::row_damaged(locale)
+        }
         // A DEVICE THAT HAS NEVER ACKNOWLEDGED A BACKUP IS NOT "UP TO DATE": the row's second line says
         // "Not backed up yet", and the two must not disagree.
         Footing::Current if destination.last_ack_ms.is_none() => {
@@ -41,7 +44,8 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
 /// up to date or merely behind.
 #[must_use]
 pub fn standing_warns(destination: &Destination) -> bool {
-    !matches!(destination.footing(), Footing::Current | Footing::Behind)
+    destination.newest_damaged
+        || !matches!(destination.footing(), Footing::Current | Footing::Behind)
 }
 
 /// What a device that refuses what it is sent is still missing ("184 photos behind"), said in

@@ -616,16 +616,16 @@ pub const BURST: Read<PhotoTile> = read(
 pub const ALBUMS: Read<AlbumRow> = read(
     ReadDecl {
         name: "photos.albums",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.cover_photo_id AS cover, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'album' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'album' AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     AlbumRow::of,
 );
@@ -664,7 +664,7 @@ pub const SHELF_COUNTS: Read<Held> = read(
 pub const ALBUM_COUNTS: Read<AlbumTally> = read(
     ReadDecl {
         name: "photos.album_counts",
-        shape: Shape::Aggregate,
+        shape: Shape::PagedList,
         sql: "SELECT c.id AS album, count(*) AS count, \
                      coalesce(max(CASE WHEN e.id = c.cover_photo_id THEN e.id END), max(e.id)) AS cover \
               FROM grouping c INDEXED BY grouping_by_kind \
@@ -672,13 +672,13 @@ pub const ALBUM_COUNTS: Read<AlbumTally> = read(
               CROSS JOIN entity e ON e.id = x.to_id \
               CROSS JOIN photo p ON p.id = e.id \
               WHERE c.kind = 'album' AND e.kind = 'photo' \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              GROUP BY c.id",
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL AND c.id > :after_id \
+              GROUP BY c.id ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "edge", "entity", "photo"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("album", "after_id")],
     },
     AlbumTally::of,
 );
@@ -687,18 +687,18 @@ pub const ALBUM_COUNTS: Read<AlbumTally> = read(
 pub const PHOTO_ALBUMS: Read<Titled> = read(
     ReadDecl {
         name: "photos.photo_albums",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id AS id, e.title AS title \
               FROM edge x INDEXED BY edge_reverse \
               CROSS JOIN grouping c ON c.id = x.from_id CROSS JOIN entity e ON e.id = c.id \
               WHERE x.rel = 'contains' AND x.to_id = :id \
-                AND c.kind = 'album' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id LIMIT 21",
+                AND c.kind = 'album' AND e.deleted_at IS NULL AND x.from_id > :after_id \
+              ORDER BY x.from_id LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge", "grouping", "entity"],
         across: &[],
-        bound: 20,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     Titled::of,
 );

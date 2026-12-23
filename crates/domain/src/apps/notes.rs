@@ -2,7 +2,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int, param, read,
+    DEFAULT_PAGE, MAX_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int,
+    param, read,
 };
 
 use super::{Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
@@ -387,16 +388,16 @@ pub const MENTIONS: Read<MentionRow> = read(
 pub const NOTEBOOKS: Read<NotebookRow> = read(
     ReadDecl {
         name: "notes.notebooks",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, e.parent_id, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'notebook' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'notebook' AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     NotebookRow::of,
 );
@@ -404,37 +405,18 @@ pub const NOTEBOOKS: Read<NotebookRow> = read(
 pub const TAGS: Read<TagRow> = read(
     ReadDecl {
         name: "notes.tags",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.key, \
                      (SELECT COUNT(*) FROM edge x JOIN entity w ON w.id = x.from_id \
                        WHERE x.to_id = c.id AND x.rel = 'tagged' AND w.deleted_at IS NULL) AS uses \
               FROM grouping c JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'tag' AND e.deleted_at IS NULL \
-              ORDER BY c.key ASC LIMIT 201",
+              WHERE c.kind = 'tag' AND e.deleted_at IS NULL AND c.key > :after_key \
+              ORDER BY c.key ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity", "edge"],
         across: &[],
-        bound: 200,
-        cursor: &[],
-    },
-    TagRow::of,
-);
-
-/// A keyset-paged tag list for pickers whose lists must reach every tag.
-pub const TAGS_PAGE: Read<TagRow> = read(
-    ReadDecl {
-        name: "notes.tags_page",
-        shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.key, 0 AS uses \
-              FROM grouping c JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'tag' AND e.deleted_at IS NULL \
-                AND (c.key, c.id) > (:after_key, :after_id) \
-              ORDER BY c.key ASC LIMIT :n",
-        params: &[],
-        reads: &["grouping", "entity"],
-        across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("key", "after_key"), asc_id("id", "after_id")],
+        cursor: &[asc("key", "after_key")],
     },
     TagRow::of,
 );
@@ -459,16 +441,17 @@ pub const TAG_BY_ID: Read<TagRow> = read(
 pub const TAG_WEARERS: Read<WearerRow> = read(
     ReadDecl {
         name: "notes.tag_wearers",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT e.id \
               FROM edge x JOIN entity e ON e.id = x.from_id \
               WHERE x.to_id = :tag AND x.rel = 'tagged' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id ASC LIMIT 201",
+                AND x.from_id > :after_id \
+              ORDER BY x.from_id ASC LIMIT :n",
         params: &[param("tag", ParamTy::Id)],
         reads: &["edge", "entity"],
         across: &[],
-        bound: 200,
-        cursor: &[],
+        bound: MAX_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| Ok(WearerRow { id: id(row, "id")? }),
 );
@@ -589,7 +572,6 @@ pub const READS: &[ReadDecl] = &[
     MENTIONS.decl,
     NOTEBOOKS.decl,
     TAGS.decl,
-    TAGS_PAGE.decl,
     TAG_BY_ID.decl,
     TAG_WEARERS.decl,
     BY_TAG.decl,

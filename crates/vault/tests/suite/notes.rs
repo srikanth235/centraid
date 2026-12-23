@@ -1009,6 +1009,27 @@ fn an_asset_goes_with_its_note_and_its_bytes_are_released_when_the_note_is_purge
 }
 
 #[test]
+fn a_note_gets_the_title_of_the_version_back_in_one_step() {
+    let w = world("restore_title");
+    let id = note(&w, "Lisbon plan", "First words");
+    w.ok(
+        "note.edit",
+        json!({ "id": id, "title": "Porto plan", "body": "Second words" }),
+    );
+    let said = || {
+        w.one::<String>(
+            "SELECT e.title || ': ' || n.body FROM entity e JOIN note n ON n.id = e.id
+              WHERE e.id = ?1",
+            &[&id],
+        )
+    };
+    w.ok("note.restore_version", json!({ "id": id, "seq": 1 }));
+    assert_eq!(said(), "Lisbon plan: First words");
+    w.ok("history.undo", json!({ "id": id }));
+    assert_eq!(said(), "Porto plan: Second words");
+}
+
+#[test]
 fn an_earlier_version_gets_its_asset_back_on_restore() {
     let w = world("note_asset_restore");
     let id = note(&w, "Trip", "x");
@@ -1034,7 +1055,7 @@ fn an_earlier_version_gets_its_asset_back_on_restore() {
         "SELECT seq FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1",
         &[&id],
     );
-    // `note.restore_version` is the words alone; the shared restore puts the whole note back.
+    // `note.restore_version` is what the version's page shows; the shared restore puts the whole note back.
     w.ok("note.restore_version", json!({ "id": id, "seq": seq }));
     assert!(assets(&w, &id).is_empty());
     w.ok("history.restore_version", json!({ "id": id, "seq": seq }));

@@ -13,7 +13,6 @@ use super::reading::{Destination, Footing, Reading};
 use crate::strings::{Locale, backup as words, backup_home, fill};
 
 const HOUR_MS: i64 = 3_600_000;
-const DAY_MS: i64 = 24 * HOUR_MS;
 
 fn card(title: String, sentence: String, mark: &str, tone: Tone, action: Act) -> wire::BackupCard {
     wire::BackupCard {
@@ -42,14 +41,23 @@ pub fn action_label(locale: Locale, action: Act) -> String {
     }
 }
 
-/// The card for a reading. `running` is whether a "Back up now" holds the screen.
+/// Where a "Back up now" has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    None,
+    /// The backup device has not answered this run yet.
+    Connecting,
+    Going,
+}
+
+/// The card for a reading. `run` is whether a "Back up now" holds the screen.
 #[must_use]
 pub fn status(
     locale: Locale,
     zone: &str,
     reading: &Reading,
     frozen: bool,
-    running: bool,
+    run: Run,
     now_ms: i64,
 ) -> wire::BackupCard {
     let device = reading.destinations.first();
@@ -102,14 +110,34 @@ pub fn status(
             Act::PairAgain,
         );
     }
-    if running {
-        return run(locale, reading, &name);
-    }
     let when = reading.last_ack_ms.map(|at| line::ago(locale, at, now_ms));
+    if run == Run::Connecting {
+        return connecting(locale, &name, when.as_deref());
+    }
+    if run == Run::Going
+        && let Some(progress) = reading.checking
+    {
+        return checking(locale, &name, progress);
+    }
+    let problem = problem(locale, zone, reading, device, now_ms);
+    if run == Run::Going && problem.is_none() {
+        return going(locale, reading, &name);
+    }
+    if reading.newest_damaged() {
+        let sentence = match line::behind_reason(locale, zone, reading, now_ms) {
+            Some(reason) => format!("{}. {reason}", line::problem_title(locale, device)),
+            None => backup_home::card_newest_damaged_reason(locale),
+        };
+        return warning(
+            backup_home::card_newest_damaged(locale),
+            sentence,
+            Act::BackUpNow,
+        );
+    }
     if reading.pending_writes > 0 {
         return edits(locale, zone, reading, device, when.as_deref(), now_ms);
     }
-    if let Some(problem) = problem(locale, zone, reading, device, now_ms) {
+    if let Some(problem) = problem {
         return problem;
     }
     if reading.discovery_pending > 0 {
@@ -173,7 +201,30 @@ pub fn status(
     )
 }
 
-fn run(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
+fn checking(locale: Locale, name: &str, (done, total): (u64, u64)) -> wire::BackupCard {
+    let mut built = card(
+        backup_home::card_checking(locale),
+        fill(
+            &backup_home::card_checking_reason(locale),
+            &[("name", name)],
+        ),
+        "Refresh",
+        Tone::Working,
+        Act::None,
+    );
+    built.running = true;
+    built.progress_known = total > 0;
+    built.progress_fraction = fraction(done, total);
+    built
+}
+
+/// Whole thousandths, so the figure is the same on every phone.
+fn fraction(done: u64, total: u64) -> f32 {
+    let thousandths = u128::from(done.min(total)) * 1000 / u128::from(total.max(1));
+    u16::try_from(thousandths).map_or(1.0, |t| f32::from(t) / 1000.0)
+}
+
+fn going(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
     let sentence = if reading.pending_bytes == 0 {
         fill(&backup_home::card_running(locale), &[("name", name)])
     } else {
@@ -194,16 +245,30 @@ fn run(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
         Act::None,
     );
     built.running = true;
-    if reading.total_bytes > 0 {
-        let done = reading.confirmed_bytes.min(reading.total_bytes);
-        // Whole thousandths, so the figure is the same on every phone.
-        let thousandths = u128::from(done) * 1000 / u128::from(reading.total_bytes);
+    if reading.total_bytes > 0 && reading.pending_bytes > 0 {
         built.progress_known = true;
-        built.progress_fraction = u16::try_from(thousandths).map_or(1.0, |t| f32::from(t) / 1000.0);
+        built.progress_fraction = fraction(reading.confirmed_bytes, reading.total_bytes);
     }
     built
 }
 
+fn connecting(locale: Locale, name: &str, when: Option<&str>) -> wire::BackupCard {
+    let named = [("name", name)];
+    let mut built = card(
+        fill(&backup_home::card_connecting(locale), &named),
+        when.map_or_else(
+            || fill(&backup_home::card_never(locale), &named),
+            |when| fill(&backup_home::card_last(locale), &[("when", when)]),
+        ),
+        "Refresh",
+        Tone::Working,
+        Act::None,
+    );
+    built.running = true;
+    built
+}
+
+/// New edits wait, and that leads; what keeps them waiting is named first in the sentence.
 fn edits(
     locale: Locale,
     zone: &str,
@@ -212,39 +277,20 @@ fn edits(
     when: Option<&str>,
     now_ms: i64,
 ) -> wire::BackupCard {
-    let name = line::device_name(locale, device);
-    // A SILENT DEVICE IS ONE CLAUSE; any other problem is its own sentence.
-    let silent = (device.footing() == Footing::Behind && device.reach == R::Gateway as i32)
-        .then_some(device.last_seen_ms)
-        .flatten()
-        .map(|at| {
-            let day = line::since(locale, zone, at, now_ms);
-            let clause = fill(
-                &backup_home::card_edits_silent(locale),
-                &[("name", &name), ("day", &day)],
-            );
-            fill(
-                &backup_home::card_edits_and(locale),
-                &[("problem", &clause)],
-            )
-        });
-    let problem = silent.or_else(|| {
-        let quiet = device.footing() == Footing::Current
-            || (device.footing() == Footing::Behind && device.reach == 0);
-        (!quiet)
-            .then(|| line::behind_reason(locale, zone, reading, now_ms))
-            .flatten()
-            .map(|reason| {
-                fill(
-                    &backup_home::card_edits_then(locale),
-                    &[("problem", &reason)],
-                )
-            })
+    let problem = line::behind_reason(locale, zone, reading, now_ms).map(|reason| {
+        if device.footing() == Footing::RolledBack {
+            reason
+        } else {
+            format!("{}. {reason}", line::problem_title(locale, device))
+        }
     });
     let sentence = match (problem, when) {
         (Some(problem), _) => problem,
         (None, Some(when)) => fill(&backup_home::card_edits(locale), &[("when", when)]),
-        (None, None) => fill(&backup_home::card_never(locale), &[("name", &name)]),
+        (None, None) => fill(
+            &backup_home::card_never(locale),
+            &[("name", &line::device_name(locale, device))],
+        ),
     };
     warning(
         backup_home::card_not_fully(locale),
@@ -263,13 +309,12 @@ fn problem(
 ) -> Option<wire::BackupCard> {
     let name = line::device_name(locale, device);
     let named = [("name", name.as_str())];
+    let title = || line::problem_title(locale, device);
     let reason = || line::behind_reason(locale, zone, reading, now_ms).unwrap_or_default();
     Some(match device.footing() {
-        Footing::Full | Footing::TooLarge | Footing::Refusing | Footing::TooOld => warning(
-            fill(&backup_home::card_cannot_take(locale), &named),
-            reason(),
-            Act::BackUpNow,
-        ),
+        Footing::Full | Footing::TooLarge | Footing::Refusing | Footing::TooOld => {
+            warning(title(), reason(), Act::BackUpNow)
+        }
         Footing::Paused => warning(
             fill(&backup_home::card_paused(locale), &named),
             reason(),
@@ -285,25 +330,13 @@ fn problem(
             fill(&backup_home::card_unknown_reason(locale), &named),
             Act::PairAgain,
         ),
-        _ if device.reach == R::Untrusted as i32
+        _ if device.reach != 0
             || reading.waiting_for(R::Untrusted) > 0
-            || line::unreached(reading, now_ms)
-            || device.reach == R::Gateway as i32 =>
+            || line::unreached(reading, now_ms) =>
         {
-            let sentence = if device.reach == R::Gateway as i32 {
-                reason()
-            } else {
-                match device.last_seen_ms {
-                    Some(at) => fill(
-                        &backup_home::device_silent_since(locale),
-                        &[("day", &line::since(locale, zone, at, now_ms))],
-                    ),
-                    None => fill(&words::backup_unreachable(locale), &named),
-                }
-            };
             warning(
                 fill(&backup_home::card_unreachable(locale), &named),
-                sentence,
+                line::silence(locale, zone, device, now_ms),
                 Act::BackUpNow,
             )
         }
@@ -326,7 +359,7 @@ fn waiting(locale: Locale, reading: &Reading, when: &str, now_ms: i64) -> wire::
             .filter(|at| now_ms - at >= HOUR_MS)
         {
             Some(at) => {
-                let age = age(locale, now_ms - at);
+                let age = line::span(locale, now_ms - at);
                 fill(
                     &backup_home::card_wifi_oldest(locale, photos),
                     &[("count", &count), ("age", &age), ("when", when)],
@@ -360,18 +393,6 @@ fn waiting(locale: Locale, reading: &Reading, when: &str, now_ms: i64) -> wire::
         ("Clock", Tone::Quiet)
     };
     card(title, sentence, mark, tone, Act::BackUpNow)
-}
-
-fn age(locale: Locale, ms: i64) -> String {
-    let (days, hours) = (ms / DAY_MS, ms / HOUR_MS);
-    let (template, n) = if days > 0 {
-        let n = u64::try_from(days).unwrap_or(0);
-        (backup_home::card_age_days(locale, n), n)
-    } else {
-        let n = u64::try_from(hours).unwrap_or(0);
-        (backup_home::card_age_hours(locale, n), n)
-    };
-    fill(&template, &[("count", &line::grouped(n))])
 }
 
 fn finding(locale: Locale, reading: &Reading) -> String {

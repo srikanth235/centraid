@@ -77,6 +77,8 @@ pub struct Answer {
     pub restore_more: bool,
     /// Photos are still coming back and this pass did not go on with them.
     pub restore_waiting: bool,
+    /// How long until a gateway that did not answer is tried again; 0 when none is.
+    pub retry_after_ms: u64,
     /// When the gateway says the vault moved; set only with [`Stopped::Moved`].
     pub moved_at_ms: Option<i64>,
 }
@@ -164,6 +166,7 @@ impl Drained {
                         .collect(),
                     restore_more: response.restore_more,
                     restore_waiting: response.restore_waiting,
+                    retry_after_ms: response.retry_after_ms,
                     moved_at_ms: None,
                 })
             }
@@ -176,6 +179,7 @@ impl Drained {
                 need_bytes: Vec::new(),
                 restore_more: false,
                 restore_waiting: false,
+                retry_after_ms: 0,
                 moved_at_ms: Some(*at_ms),
             }),
             Self::Unavailable => Pass::Unavailable,
@@ -327,6 +331,8 @@ struct Cur {
     stage: Stage,
     /// The latest outcome of this vault's run: the one that is reported.
     outcome: Option<Pass>,
+    /// The network its latest request was made under.
+    link: Link,
 }
 
 #[derive(Debug)]
@@ -358,6 +364,8 @@ struct Inner {
     dirty_since: Option<u64>,
     last_link: Option<u64>,
     link_armed: bool,
+    /// The network changed since the last pass that a change of the link started.
+    link_moved: bool,
     streaming: Option<u64>,
     stream_queue: VecDeque<u64>,
     inbox: VecDeque<wire::pass_asked::Ask>,
@@ -411,6 +419,7 @@ impl Conductor {
                 dirty_since: None,
                 last_link: None,
                 link_armed: false,
+                link_moved: false,
                 streaming: None,
                 stream_queue: VecDeque::new(),
                 inbox: VecDeque::new(),
@@ -671,7 +680,8 @@ impl Conductor {
     #[must_use]
     pub fn link_changed(&self, fact: &wire::LinkChanged) -> Vec<Action> {
         let mut inner = self.lock();
-        inner.link = Link::of(fact);
+        let before = std::mem::replace(&mut inner.link, Link::of(fact));
+        inner.link_moved |= !before.online || before.metered != inner.link.metered;
         let mut out = vec![Action::Changed];
         if !fact.online {
             return out;
@@ -689,8 +699,9 @@ impl Conductor {
             return out;
         }
         inner.last_link = Some(now);
+        let reason = inner.link_reason();
         drop(inner);
-        out.extend(self.trigger(Reason::Connectivity, FOREGROUND_DEADLINE_MS));
+        out.extend(self.trigger(reason, FOREGROUND_DEADLINE_MS));
         out
     }
 
@@ -736,12 +747,13 @@ impl Conductor {
             LINK_TIMER => {
                 inner.link_armed = false;
                 inner.last_link = Some(inner.now());
+                let reason = inner.link_reason();
                 drop(inner);
-                self.trigger(Reason::Connectivity, FOREGROUND_DEADLINE_MS)
+                self.trigger(reason, FOREGROUND_DEADLINE_MS)
             }
-            RESTORE_TIMER => {
+            RESTORE_TIMER | REACH_TIMER => {
                 drop(inner);
-                self.trigger(Reason::Connectivity, FOREGROUND_DEADLINE_MS)
+                self.trigger(Reason::Retry, FOREGROUND_DEADLINE_MS)
             }
             _ => Vec::new(),
         }
@@ -815,6 +827,7 @@ impl Conductor {
 pub(crate) const COMMIT_TIMER: &str = "commit";
 pub(crate) const LINK_TIMER: &str = "link";
 pub(crate) const RESTORE_TIMER: &str = "restore-retry";
+pub(crate) const REACH_TIMER: &str = "reach-retry";
 /// How long photos that stopped coming back wait before the next pass tries them again.
 pub(crate) const RESTORE_RETRY_MS: u64 = 60_000;
 pub(crate) const MAX_STALENESS_TIMER: &str = "records-max-age";
@@ -846,6 +859,14 @@ impl Inner {
             .map(|held| held.vault_id)
             .take(1)
             .collect()
+    }
+
+    fn link_reason(&mut self) -> Reason {
+        if std::mem::take(&mut self.link_moved) {
+            Reason::Connectivity
+        } else {
+            Reason::Retry
+        }
     }
 
     fn conditions(&self) -> Conditions {
@@ -897,6 +918,7 @@ impl Inner {
                                 recent_asks: VecDeque::new(),
                                 stage: Stage::Start,
                                 outcome: None,
+                                link: conditions.link,
                             });
                             Step::Again
                         }
@@ -948,6 +970,7 @@ impl Inner {
     /// A pass answered inside run `id`.
     fn after_pass(&mut self, id: u64, pass: Pass, out: &mut Vec<Action>) {
         let now = self.now();
+        let link = self.link;
         let Some(run) = self.runs.get_mut(&id) else {
             return;
         };
@@ -971,8 +994,9 @@ impl Inner {
             })
             .collect();
         if ask.is_empty() || (answer.confirmed_parts == 0 && cur.recent_asks.contains(&ask)) {
-            if answer.restore_more
-                && answer.stopped == Stopped::Empty
+            // A change of the network during a pass starts no pass of its own.
+            let link_moved = link.online && link != cur.link && answer.stopped != Stopped::Moved;
+            if (link_moved || (answer.restore_more && answer.stopped == Stopped::Empty))
                 && (each == 0 || remaining(each, cur.started, now) > MIN_ROUND_MS)
             {
                 self.next_round(id, out);
@@ -1038,6 +1062,7 @@ impl Inner {
         cur.stage = Stage::Draining;
         let mut request = conditions.request(remaining(each, cur.started, now), reason);
         request.wants_snapshot = false;
+        request.reach_now = std::mem::replace(&mut cur.link, conditions.link) != conditions.link;
         self.busy.insert(vault.clone());
         out.push(Action::Drain { vault, request });
     }
@@ -1076,6 +1101,14 @@ impl Inner {
             out.push(Action::Timer {
                 name: RESTORE_TIMER.to_owned(),
                 after: Duration::from_millis(RESTORE_RETRY_MS),
+            });
+        }
+        if let Pass::Ran(answer) = &pass
+            && answer.retry_after_ms > 0
+        {
+            out.push(Action::Timer {
+                name: REACH_TIMER.to_owned(),
+                after: Duration::from_millis(answer.retry_after_ms),
             });
         }
         self.last.insert(cur.vault.clone(), pass);

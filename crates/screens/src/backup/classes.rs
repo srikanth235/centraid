@@ -71,8 +71,13 @@ fn row(
         Class::Thumbnails => (words::backup_class_previews(locale), "Grid", "previews"),
         _ => (words::backup_class_originals(locale), "Image", "originals"),
     };
-    let detail = if !media && fed.iter().any(|device| device.rolled_back) {
+    let rolled_back = fed.iter().any(|device| device.rolled_back);
+    let damaged = fed.iter().any(|device| device.newest_damaged);
+    let withdrawn = rolled_back || damaged;
+    let detail = if !media && rolled_back {
         backup_home::class_older_copy(locale)
+    } else if !media && damaged {
+        backup_home::row_damaged(locale)
     } else if !media {
         match reading.last_ack_ms {
             Some(at) => fill(
@@ -83,7 +88,7 @@ fn row(
         }
     } else if aggregate.total == 0 {
         String::new()
-    } else if all || aggregate.held == aggregate.total {
+    } else if all || withdrawn || aggregate.held == aggregate.total {
         counted(locale, class, aggregate.total)
     } else {
         // NO DEVICE HOLDS IT WHOLE: the most any holds.
@@ -108,7 +113,7 @@ fn row(
         )
     };
     let card_says_so = reading.discovery_pending > 0 && reading.pending_writes == 0;
-    let mut notes = if media && !all && !card_says_so {
+    let mut notes = if media && !all && !withdrawn && !card_says_so {
         waiting_notes(locale, &aggregate, fed)
     } else {
         Vec::new()
@@ -129,12 +134,13 @@ fn row(
             )
         });
     }
-    if class == Class::Records && reading.pending_writes > 0 {
+    if class == Class::Records && reading.pending_writes > 0 && !withdrawn {
         notes.push(words::backup_pending_edits_note(locale));
     }
-    let unconfirmed = fed
-        .iter()
-        .any(|device| device.rolled_back || (device.pair_again && class == Class::Records));
+    let unconfirmed = withdrawn
+        || fed
+            .iter()
+            .any(|device| device.pair_again && class == Class::Records);
     let (status, attention) = if unconfirmed {
         (backup_home::class_not_confirmed(locale), true)
     } else if all {

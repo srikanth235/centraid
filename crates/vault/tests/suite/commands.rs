@@ -205,17 +205,9 @@ fn a_command_executes_and_reports_the_tables_it_changed() {
         "{:?}",
         outcome.detail
     );
-    // The census names the model's tables, never the action keys, the write counter or the index.
-    assert!(outcome.tables.contains(&"entity".to_owned()));
-    assert!(outcome.tables.contains(&"grouping".to_owned()));
-    assert!(
-        !outcome
-            .tables
-            .iter()
-            .any(|table| table == "action_key" || table == "vault" || table.starts_with("search")),
-        "{:?}",
-        outcome.tables
-    );
+    // The census names the model's tables and the kind a search should look at again, never the
+    // action keys, the write counter or an index table.
+    assert_eq!(outcome.tables, ["entity", "grouping", "search:notebook"]);
     assert!(outcome.reason.is_none() && !outcome.replayed);
 }
 

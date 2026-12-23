@@ -251,6 +251,7 @@ fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
+        reach_now: true,
         records_only: false,
     }
 }

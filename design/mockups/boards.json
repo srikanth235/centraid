@@ -99,6 +99,7 @@
             {"name": "VaultSettingUpLong", "title": "0d · Setting up, taking longer"},
             {"name": "TrashPhotosConfirm", "title": "Photos trash, delete a photo that is not backed up (#1209)"},
             {"name": "BackupBehindFull", "title": "4 · The backup device is full (#1188)"},
+            {"name": "BackupDamaged", "title": "4 · The newest backup is damaged"},
             {"name": "TrashPhotosConfirmMany", "title": "Photos trash, delete several photos, some not backed up (#1209)"}
           ]
         },
@@ -128,10 +129,13 @@
             {"name": "PairDeviceMismatch", "title": "3b · Not paired, the safety numbers differ"},
             {"name": "PairSetupGuide", "title": "2b · Set up your computer"},
             {"name": "BackupRunning", "title": "4 · Backing up"},
+            {"name": "BackupConnecting", "title": "4b · Connecting before a backup"},
             {"name": "PairDeviceScan", "title": "2c · Pair by scanning a QR code instead"},
             {"name": "PairDeviceFailed", "title": "2d · Pair, and the code did not work"},
             {"name": "BackupCheckRunning", "title": "4 · Check my backup, running (#1188)"},
-            {"name": "HomeBackupPhotosWaiting", "title": "Home, backed up, photos waiting (#1209)"}
+            {"name": "BackupCheckRepair", "title": "4 · Check my backup, a fresh copy on its way"},
+            {"name": "HomeBackupPhotosWaiting", "title": "Home, backed up, photos waiting (#1209)"},
+            {"name": "HomeBackupDamaged", "title": "Home, the newest backup is damaged"}
           ]
         },
         {
@@ -163,6 +167,7 @@
             {"name": "EventOccurrenceEdit", "title": "13 · Edit one event day"},
             {"name": "EventMention", "title": "12 · Event description, the @ sheet"},
             {"name": "EventCancelConfirm", "title": "14 · Confirm cancelling an event or series"},
+            {"name": "EventTrashDays", "title": "14 · Move days of a repeating event to trash (#1301)"},
             {"name": "RemindersFilterMenu", "title": "2 · Reminders filter and sort menu"},
             {"name": "ListMenu", "title": "4 · A list's menu: sections, sort, completed"},
             {"name": "EventInvite", "title": "14 · Event invite, Reply in Calendar"},
@@ -193,6 +198,7 @@
             {"name": "PersonFromSearch", "title": "2 · A person from search"},
             {"name": "PersonMenu", "title": "2 · A person, its menu"},
             {"name": "PersonTouchKind", "title": "2 · Choose touch type"},
+            {"name": "PersonTouchEdit", "title": "2 · Edit a touch"},
             {"name": "MoneyAccountNew", "title": "2 · New account"},
             {"name": "RecoveryKeyPrompt", "title": "1 · Save your recovery key, after the first backup (#1188)"},
             {"name": "RestorePhotoOpen", "title": "Photos viewer, original still coming back (#1209)"}

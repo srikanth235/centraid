@@ -1419,17 +1419,20 @@ fn an_old_catalog_reply_cannot_replace_a_newer_phone_observation() {
     rig.snapshot(T0);
     finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
     let before = store.checkpoint();
-    let once = Cell::new(false);
+    let asked = Cell::new(0_u32);
+    let others = Cell::new(1_u32);
     let watched = Watching {
         inner: &store,
         bundle: Box::new(|_| {}),
         head: Box::new(|_| {}),
         catalog: Some(Box::new(|| {
-            if once.replace(true) {
+            asked.set(asked.get() + 1);
+            if asked.get() > others.get() {
                 return;
             }
             let next =
-                sealed::seal_blob_chunk(&rig.keys, b"a concurrent committed mutation").unwrap();
+                sealed::seal_blob_chunk(&rig.keys, format!("mutation {}", asked.get()).as_bytes())
+                    .unwrap();
             store
                 .bundle(&[Outgoing::of(next.name, next.object)])
                 .unwrap();
@@ -1439,6 +1442,14 @@ fn an_old_catalog_reply_cannot_replace_a_newer_phone_observation() {
                 .unwrap();
         })),
     };
+    assert!(
+        !rig.state
+            .observe_gateway_store(&watched, &store.incarnation().unwrap())
+            .unwrap()
+    );
+    assert_eq!(asked.get(), 2, "the old reply is dropped and asked again");
+    assert!(rig.state.blob_confirmed(&hash).unwrap());
+    others.set(u32::MAX);
     assert!(
         rig.state
             .observe_gateway_store(&watched, &store.incarnation().unwrap())

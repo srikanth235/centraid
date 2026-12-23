@@ -176,6 +176,14 @@ fn the_login_editor_lists_its_fields_in_the_boards_order() {
         ]
     );
     assert!(!format!("{room:?}").contains(SECRET));
+
+    super::room_support::change_text(&handle, editor.instance, "field/title", "GitLab");
+    let asked = first(tap(&handle, editor.instance, "form/cancel"));
+    assert!(
+        text(&asked).contains("Discard changes?"),
+        "{}",
+        text(&asked)
+    );
 }
 
 fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {

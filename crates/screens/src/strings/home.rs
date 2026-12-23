@@ -117,10 +117,10 @@ catalog! {
     plain tile_money_spent = ("{amount} spent", "{amount} spent");
     plain tile_quiet_money = ("Nothing spent", "Nothing spent");
     plain tile_empty_people = ("Connect your contacts", "Connect your contacts");
-    plain tile_photos_refused = ("Photo access is off · Open Settings", "Photo access is off · Open Settings");
-    plain tile_calendar_refused = ("Calendar access is off · Open Settings", "Calendar access is off · Open Settings");
-    plain tile_contacts_refused = ("Contacts off · Open Settings", "Contacts off · Open Settings");
-    plain tile_reminders_refused = ("Reminders access is off · Open Settings", "Reminders access is off · Open Settings");
+    plain tile_photos_refused = ("Photo access is off", "Photo access is off");
+    plain tile_calendar_refused = ("Calendar access is off", "Calendar access is off");
+    plain tile_contacts_refused = ("Contacts off", "Contacts off");
+    plain tile_reminders_refused = ("Reminders access is off", "Reminders access is off");
     plain tile_empty_photos = ("Connect your photos", "Connect your photos");
     plain open_app = ("Open {name}", "Open {name}");
     plain tile_agenda_finished_today = ("No more events today", "No more events today");

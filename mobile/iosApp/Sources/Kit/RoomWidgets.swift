@@ -122,7 +122,7 @@ private struct RoomWidgetCard: View {
                 if case .mosaic(let mosaic)? = widget.face, widget.state == .content {
                     RoomWidgetMosaic(widget: widget, mosaic: mosaic, callbacks: callbacks)
                 } else {
-                    RoomWidgetBody(widget: widget)
+                    RoomWidgetBody(widget: widget, onTap: callbacks.tap)
                         .padding(.horizontal, CentraidGeometry.widgetPad)
                         .padding(.vertical, CentraidGeometry.widgetPad)
                 }
@@ -135,11 +135,17 @@ private struct RoomWidgetCard: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(widget.selectorID)
         .accessibilityLabel(widget.a11YLabel)
+        .accessibilityActions {
+            if widget.hasSettings {
+                Button(widget.settings.label) { callbacks.tap(widget.settings.selectorID) }
+            }
+        }
     }
 }
 
 private struct RoomWidgetBody: View {
     let widget: Centraid_Core_V1_RoomWidget
+    let onTap: (String) -> Void
 
     @Environment(\.isLargestText) private var largestText
     @ScaledMetric(relativeTo: .footnote) private var glyphSide: CGFloat = 16
@@ -300,6 +306,7 @@ private struct RoomWidgetBody: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            settingsKey
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -344,9 +351,27 @@ private struct RoomWidgetBody: View {
                 Text(day.foot)
                     .centraidType("annotLabel")
                     .foregroundStyle(meta)
+            } else if widget.hasSettings {
+                Spacer(minLength: 0)
             }
+            settingsKey
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var settingsKey: some View {
+        if widget.hasSettings {
+            Button { onTap(widget.settings.selectorID) } label: {
+                Text(widget.settings.label)
+                    .centraidType("annotLabelOn")
+                    .foregroundStyle(AppAccent.shell.text)
+                    .frame(minHeight: 24)
+                    .hitArea()
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+        }
     }
 
     private var invitationText: some View {

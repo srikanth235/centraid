@@ -18,7 +18,8 @@
 # `CENTRAID_DEMO_SEED=<hex>`; the iOS launch environment `CENTRAID_DEV_SEED` and Android's
 # `dev.centraid.DEV_SEED` extra hand it to a DEBUG build, which never reads either in a release
 # build. The seeder seals every Locker secret under the key that seed derives, so the app opens
-# them.
+# them. The directory it is placed in is the one the app keeps a vault of those keys in, printed as
+# `CENTRAID_DEMO_HOME=<name>`: anywhere else, a restore of it would land beside it.
 #
 # CENTRAID_DEMO_DIR names the staging directory (default /tmp/centraid-demo).
 # CENTRAID_DEMO_WORLD names the world (default `demo`, the file above; `empty` is a vault with
@@ -55,6 +56,8 @@ mkdir -p -- "$demo"
 printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
 demo_seed="$(cd "$root" && cargo run -q -p centraid-demo --bin demo -- seed-hex)"
 echo "CENTRAID_DEMO_SEED=$demo_seed"
+home_name="$(cd "$root" && cargo run -q -p centraid-demo --bin demo -- home)"
+echo "CENTRAID_DEMO_HOME=$home_name"
 
 echo "==> seeding $staging/$stem/vault.db"
 # Health has no rows in the demo world: its Summary, Trends and metric pages compare days to the
@@ -113,7 +116,7 @@ place_ios() {
     echo "error: no booted simulator with the app installed" >&2
     return 1
   fi
-  local home="$container/Documents/$stem"
+  local home="$container/Documents/$home_name"
   echo "==> ios: $home"
   if [ -e "$home" ] || [ -L "$home" ]; then
     [ ! -L "$home" ] || { echo "error: refusing to replace a symlink at $home" >&2; return 1; }
@@ -136,7 +139,7 @@ place_android() {
     echo "error: no Android device is connected" >&2
     return 1
   fi
-  echo "==> android: files/$stem"
+  echo "==> android: files/$home_name"
   local scratch="/data/local/tmp/$stem"
   "$adb" shell "if [ -e $scratch ] || [ -L $scratch ]; then [ ! -L $scratch ] && [ -f $scratch/.centraid-demo-vault ] && [ \"\$(cat $scratch/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf $scratch; fi; mkdir -p $scratch && printf '%s\\n' $marker > $scratch/.centraid-demo-vault" \
     || { echo "error: refusing to replace unmarked temporary data at $scratch" >&2; return 1; }
@@ -144,9 +147,9 @@ place_android() {
   if [ -d "$staging/$stem/vault.bytes" ]; then
     "$adb" push "$staging/$stem/vault.bytes" "$scratch/vault.bytes" >/dev/null
   fi
-  "$adb" shell "run-as dev.centraid sh -c 'if [ -e files/$stem ] || [ -L files/$stem ]; then [ ! -L files/$stem ] && [ -f files/$stem/.centraid-demo-vault ] && [ \"\$(cat files/$stem/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf files/$stem; fi; mkdir -p files/$stem && cat $scratch/vault.db > files/$stem/vault.db && cp $scratch/.centraid-demo-vault files/$stem/.centraid-demo-vault && { [ ! -d $scratch/vault.bytes ] || cp -R $scratch/vault.bytes files/$stem/vault.bytes; }'" \
+  "$adb" shell "run-as dev.centraid sh -c 'if [ -e files/$home_name ] || [ -L files/$home_name ]; then [ ! -L files/$home_name ] && [ -f files/$home_name/.centraid-demo-vault ] && [ \"\$(cat files/$home_name/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf files/$home_name; fi; mkdir -p files/$home_name && cat $scratch/vault.db > files/$home_name/vault.db && cp $scratch/.centraid-demo-vault files/$home_name/.centraid-demo-vault && { [ ! -d $scratch/vault.bytes ] || cp -R $scratch/vault.bytes files/$home_name/vault.bytes; }'" \
     || { echo "error: vault was not placed; install the app and re-run" >&2; return 1; }
-  "$adb" shell "run-as dev.centraid test -f files/$stem/vault.db" \
+  "$adb" shell "run-as dev.centraid test -f files/$home_name/vault.db" \
     || { echo "error: vault is missing from the Android app container" >&2; return 1; }
   "$adb" shell am start -S -n dev.centraid/dev.centraid.android.MainActivity \
     --es dev.centraid.DEV_SEED "$demo_seed" >/dev/null 2>&1 \

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use rand::RngCore;
 
 /// What every vault's directory starts with.
-pub use centraid_core::phone::HOME_PREFIX as PREFIX;
+pub use centraid_identity::derive::HOME_PREFIX as PREFIX;
 
 /// What every vault file is called, one per directory — founded here or laid
 /// down by a restore. A shell that PLACES a vault (`mobile/scripts/demo-vault.sh`,

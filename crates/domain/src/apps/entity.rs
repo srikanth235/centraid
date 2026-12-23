@@ -243,6 +243,22 @@ pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
     Held::of,
 );
 
+/// How many items of one kind are not in Trash, wherever they are kept.
+pub const LIVE_OF_KIND: Read<i64> = read(
+    ReadDecl {
+        name: "entity.live_of_kind",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity INDEXED BY entity_live_kind \
+              WHERE kind = :kind AND deleted_at IS NULL",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 /// The latest import of each way in: one row for items that arrived from a file (a statement, a
 /// vCard, a calendar file, a Markdown note, an Apple Health export) and still live, one for statements
 /// followed into Money. `at` is empty where there is none.
@@ -477,16 +493,16 @@ pub const PEOPLE_ON: Read<(String, String)> = read(
 pub const LINKED: Read<String> = read(
     ReadDecl {
         name: "entity.linked",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT x.to_id AS id FROM edge x \
-              WHERE x.from_id = :id AND x.rel = 'linked' \
+              WHERE x.from_id = :id AND x.rel = 'linked' AND x.to_id > :after_id \
                 AND EXISTS (SELECT 1 FROM entity e WHERE e.id = x.to_id AND e.deleted_at IS NULL) \
-              ORDER BY x.to_id LIMIT 51",
+              ORDER BY x.to_id LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge"],
         across: &["entity"],
-        bound: 50,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| id(row, "id"),
 );
@@ -958,21 +974,35 @@ pub const AROUND_DOCUMENT: Read<SameDay> = around!(
     ""
 );
 
-pub const MENTIONED_IN: Read<Titled> = read(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mentioning {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+}
+
+pub const MENTIONED_IN: Read<Mentioning> = read(
     ReadDecl {
         name: "entity.mentioned_in",
-        shape: Shape::BoundedChild,
-        sql: "SELECT m.source_id AS id, e.title AS title \
+        shape: Shape::PagedList,
+        sql: "SELECT m.source_id AS id, e.kind AS kind, e.title AS title \
               FROM mention_match m INDEXED BY match_by_target CROSS JOIN mention t ON t.token_id=m.token_id CROSS JOIN entity e ON e.id = m.source_id \
               WHERE m.target_id = :id AND t.token_index IS NOT NULL AND e.deleted_at IS NULL \
-              ORDER BY m.source_id DESC LIMIT 21",
+                AND m.source_id < :before_id \
+              GROUP BY m.source_id ORDER BY m.source_id DESC LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["mention", "mention_match"],
         across: &["entity"],
         bound: 20,
-        cursor: &[],
+        cursor: &[desc_id("id", "before_id")],
     },
-    Titled::of,
+    |row| {
+        Ok(Mentioning {
+            id: id(row, "id")?,
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    },
 );
 
 /// The one live item `id` when its own words write `title` out plain, in a text that takes
@@ -1052,28 +1082,11 @@ pub const TITLES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
     EntitySearchRow::of,
 );
 
+/// One keyset page of the containers of a kind, for pickers that can continue past the first
+/// window without loading every container into a room.
 pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
     ReadDecl {
         name: "entity.containers_by_kind",
-        shape: Shape::BoundedChild,
-        sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
-              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = :kind AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
-        params: &[param("kind", ParamTy::Text)],
-        reads: &["grouping"],
-        across: &["entity"],
-        bound: 100,
-        cursor: &[],
-    },
-    ContainerRow::of,
-);
-
-/// One keyset page of the containers of a kind, for pickers that can continue past the first
-/// window without loading every container into a room.
-pub const CONTAINERS_BY_KIND_PAGE: Read<ContainerRow> = read(
-    ReadDecl {
-        name: "entity.containers_by_kind_page",
         shape: Shape::PagedList,
         sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
@@ -1478,6 +1491,7 @@ pub const READS: &[ReadDecl] = &[
     IN_HOME.decl,
     HELD_COUNTS.decl,
     LIVE_COUNTS_BY_KIND.decl,
+    LIVE_OF_KIND.decl,
     HAS_LIVE_MEMBER_ITEM.decl,
     LAST_IMPORTS.decl,
     HELD.decl,
@@ -1518,7 +1532,6 @@ pub const READS: &[ReadDecl] = &[
     AROUND_DOCUMENT.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
-    CONTAINERS_BY_KIND_PAGE.decl,
     TITLES_BY_KIND_PAGE.decl,
     FILES_FOLLOWED.decl,
     FOLLOWED_STORES.decl,

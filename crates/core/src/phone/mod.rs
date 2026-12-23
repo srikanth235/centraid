@@ -102,16 +102,12 @@ impl Keyring {
         hex::encode(self.vault.identity.public().to_bytes())
     }
 
-    /// What the directory holding this vault is called. A found and a restore both ask here, so a
-    /// vault taken back lands on the copy this phone already holds and not beside it.
+    /// The directory this vault is kept in.
     #[must_use]
     pub fn home_name(&self) -> String {
-        format!("{HOME_PREFIX}{}", &self.vault_hex()[..16])
+        self.vault.identity.home_name()
     }
 }
-
-/// What every vault's directory starts with.
-pub const HOME_PREFIX: &str = "centraid-vault-";
 
 #[derive(Debug)]
 pub struct Plane {
@@ -134,6 +130,9 @@ pub struct Plane {
     /// A snapshot something asked for that no pass has taken yet: the shell, or a library item
     /// whose chunks were just sealed (the tree lists them only in the next snapshot).
     snapshot_owed: std::sync::atomic::AtomicBool,
+    contact: std::sync::Arc<std::sync::Mutex<link::Contact>>,
+    /// The member asked for a damaged backup to be replaced.
+    repair_owed: std::sync::atomic::AtomicBool,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
@@ -156,6 +155,8 @@ impl Plane {
             tokens: std::sync::Mutex::new(link::Tokens::new()),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
+            contact: std::sync::Arc::default(),
+            repair_owed: std::sync::atomic::AtomicBool::new(false),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
             snapshot_wait: std::sync::Mutex::new(()),
             snapshot_ready: std::sync::Condvar::new(),
@@ -174,6 +175,27 @@ impl Plane {
     #[must_use]
     pub fn pkarr_relays(&self) -> Option<&[String]> {
         self.pkarr_relays.as_deref()
+    }
+
+    pub(crate) const fn contact(&self) -> &std::sync::Arc<std::sync::Mutex<link::Contact>> {
+        &self.contact
+    }
+
+    pub(crate) fn with_contact<T>(&self, read: impl FnOnce(&mut link::Contact) -> T) -> T {
+        read(
+            &mut self
+                .contact
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    pub(crate) const fn repair_owed(&self) -> &std::sync::atomic::AtomicBool {
+        &self.repair_owed
+    }
+
+    pub(crate) fn gateway_tries(&self) -> usize {
+        self.with_contact(|contact| contact.tries())
     }
 
     /// Remember what a drain request said (the rule and the link).
@@ -472,7 +494,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         reach: wire::WaitReason::Unspecified as i32,
         rolled_back: gateway.regressed,
         paired_at_ms: i64::try_from(gateway.paired_ms).unwrap_or(0),
-        refused_limit_bytes: 0,
         reach_state: wire::DestinationReach::Unspecified as i32,
         held_count: 0,
         held_purge_at_ms: 0,
@@ -482,6 +503,8 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         manifest_unreadable: false,
         classes: Vec::new(),
         relay_url: gateway.relay_url.clone().unwrap_or_default(),
+        checked_at_ms: i64::try_from(gateway.notes.verdict_ms).unwrap_or(0),
+        newest_damaged: gateway.notes.verdict_damaged,
     }
 }
 
@@ -664,16 +687,20 @@ pub(crate) fn publish_discovery_slot_for(
 }
 
 /// Retry publishing every active gateway whose `CD2` discovery slot is marked
-/// dirty.
+/// dirty. After one that failed, the next waits its turn.
 pub(crate) fn sync_dirty_discovery_slots(
     plane: &Plane,
     keyring: &Keyring,
     state: &DeviceState,
     runtime: &tokio::runtime::Handle,
 ) {
+    if !plane.with_contact(|contact| contact.address.due()) {
+        return;
+    }
     let Ok(paired) = state.paired_gateway() else {
         return;
     };
+    let mut failed = false;
     if let Some(row) = paired {
         let expired = row.discovery_published_ms.is_none_or(|stamp| {
             i64::try_from(now_ms())
@@ -682,7 +709,7 @@ pub(crate) fn sync_dirty_discovery_slots(
                 >= 24 * 60 * 60 * 1000
         });
         if (row.discovery_dirty || expired) && row.moved_epoch.is_none() {
-            let _ = publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
+            failed |= !publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
         }
     }
     for (slot, id) in state.discovery_removals().unwrap_or_default() {
@@ -698,8 +725,17 @@ pub(crate) fn sync_dirty_discovery_slots(
         row.discovery_slot = Some(slot);
         if publish_discovery_slot_for(plane, keyring, state, &row, false, runtime) {
             let _ = state.finish_discovery_removal(slot, &id);
+        } else {
+            failed = true;
         }
     }
+    plane.with_contact(|contact| {
+        if failed {
+            contact.address.missed();
+        } else {
+            contact.address = link::Retry::default();
+        }
+    });
 }
 
 pub(crate) fn moved_epoch(state: &DeviceState) -> Result<Option<u64>> {
@@ -996,6 +1032,7 @@ pub fn refresh_destination(
     renewed.addrs.clone_from(&addrs);
     if renewed.addrs != destination.addrs {
         renewed.discovery_dirty = true;
+        plane.with_contact(link::Contact::try_now);
     }
     // The row is written over, and what it confirmed stays (the epoch is the same): only where
     // to reach it changed, which the directory records, so it is marked stale.

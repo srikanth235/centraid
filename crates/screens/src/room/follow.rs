@@ -671,16 +671,14 @@ impl StopConfirm {
 
 fn folder_label(door: &dyn Door, external_ref: &str) -> Option<String> {
     let reader = door.reader().ok()?;
-    let answer = reader
-        .run(
+    reader
+        .all(
             &centraid_domain::apps::docs::FOLLOWED_FOLDERS,
             &centraid_domain::read::Args::new(),
         )
-        .ok()?;
-    answer
-        .rows
+        .ok()?
         .into_iter()
-        .find(|origin| origin.external_ref == external_ref && origin.retired_at.is_none())
+        .find(|origin| origin.external_ref == external_ref)
         .map(|origin| origin.label)
         .filter(|label| !label.is_empty())
 }

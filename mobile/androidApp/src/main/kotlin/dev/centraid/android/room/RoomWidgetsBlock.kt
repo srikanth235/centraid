@@ -214,7 +214,7 @@ private fun WidgetCard(widget: RoomWidget, onTap: (String) -> Unit) {
         if (content && mosaic != null) {
             MosaicFace(widget, mosaic)
         } else {
-            WidgetBody(widget, if (isGlance(widget)) Modifier.padding(horizontal = PAD_GLANCE, vertical = PAD_GLANCE) else Modifier.padding(horizontal = PAD_WIDE, vertical = PAD))
+            WidgetBody(widget, onTap, if (isGlance(widget)) Modifier.padding(horizontal = PAD_GLANCE, vertical = PAD_GLANCE) else Modifier.padding(horizontal = PAD_WIDE, vertical = PAD))
         }
     }
 }
@@ -247,7 +247,7 @@ private fun WText(
 }
 
 @Composable
-private fun WidgetBody(widget: RoomWidget, modifier: Modifier) {
+private fun WidgetBody(widget: RoomWidget, onTap: (String) -> Unit, modifier: Modifier) {
     when (widget.state) {
         RoomWidgetState.ROOM_WIDGET_STATE_CONTENT -> when {
             widget.day != null -> DayFace(widget, widget.day!!, modifier)
@@ -257,9 +257,9 @@ private fun WidgetBody(widget: RoomWidget, modifier: Modifier) {
         }
         RoomWidgetState.ROOM_WIDGET_STATE_EMPTY, RoomWidgetState.ROOM_WIDGET_STATE_UNKNOWN ->
             if (isGlance(widget)) {
-                GlanceFace(widget, "", widget.invite, modifier, invites = widget.state == RoomWidgetState.ROOM_WIDGET_STATE_EMPTY && !widget.holds)
+                GlanceFace(widget, "", widget.invite, modifier, invites = widget.state == RoomWidgetState.ROOM_WIDGET_STATE_EMPTY && !widget.holds, onTap = onTap)
             } else {
-                InvitationFace(widget, modifier)
+                InvitationFace(widget, onTap, modifier)
             }
         else -> Unit
     }
@@ -320,7 +320,7 @@ private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetC
 }
 
 @Composable
-private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modifier: Modifier, invites: Boolean = false) {
+private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modifier: Modifier, invites: Boolean = false, onTap: (String) -> Unit = {}) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         WidgetHeader(widget)
         if (figure.isNotEmpty()) {
@@ -339,6 +339,22 @@ private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modi
                 maxLines = 4,
             )
         }
+        Spacer(Modifier.weight(1f))
+        SettingsKey(widget, onTap)
+    }
+}
+
+@Composable
+private fun SettingsKey(widget: RoomWidget, onTap: (String) -> Unit) {
+    val settings = widget.settings ?: return
+    Box(
+        Modifier
+            .heightIn(min = 32.dp)
+            .clickable(role = Role.Button) { onTap(settings.selector_id) }
+            .testTag(settings.selector_id),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        WText(settings.label, appAccent("").text, strong = true)
     }
 }
 
@@ -353,16 +369,15 @@ private fun LineFace(widget: RoomWidget, title: String, line: String, modifier: 
 }
 
 @Composable
-private fun InvitationFace(widget: RoomWidget, modifier: Modifier) {
+private fun InvitationFace(widget: RoomWidget, onTap: (String) -> Unit, modifier: Modifier) {
     val quiet = widget.holds || widget.state == RoomWidgetState.ROOM_WIDGET_STATE_UNKNOWN
     val day = widget.day
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         WidgetHeader(widget)
         WText(widget.invite, if (quiet) Surface.body else Surface.ink, strong = !quiet, maxLines = 3)
-        if (day != null) {
-            Spacer(Modifier.weight(1f))
-            WText(day.foot, Surface.meta, maxLines = 2)
-        }
+        if (day != null || widget.settings != null) Spacer(Modifier.weight(1f))
+        if (day != null) WText(day.foot, Surface.meta, maxLines = 2)
+        SettingsKey(widget, onTap)
     }
 }
 

@@ -487,6 +487,30 @@ fn a_commit_a_moment_ago_does_not_swallow_the_move_to_wifi() {
 }
 
 #[test]
+fn a_network_named_while_the_first_pass_runs_is_used_when_that_pass_ends() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.hold = true;
+    let opened = sim.conductor.trigger(Reason::SessionOpened, 0);
+    sim.run(opened);
+    let wifi = sim
+        .conductor
+        .link_changed(&link(true, Some(false), Some(false)));
+    sim.run(wifi);
+    assert_eq!(sim.seen.len(), 1);
+    assert!(sim.seen[0].1.metered);
+    sim.release(&empty());
+    let asked: Vec<_> = sim
+        .requests()
+        .iter()
+        .map(|request| (request.metered, request.reach_now))
+        .collect();
+    assert_eq!(asked, [(true, false), (false, true)]);
+    sim.release(&empty());
+    assert_eq!(sim.seen.len(), 2);
+    assert!(!sim.conductor.facts().busy.contains("a"));
+}
+
+#[test]
 fn bytes_the_core_asked_for_are_streamed_in_and_the_pass_runs_again_without_a_second_snapshot() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let mut round = 0;
@@ -1044,6 +1068,7 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
             Reason::Connectivity,
             Box::new(|c| c.link_changed(&link(true, Some(false), Some(false)))),
         ),
+        (Reason::Retry, Box::new(|c| c.timer(REACH_TIMER))),
         (
             Reason::Scheduled,
             Box::new(|c| c.window_granted("centraid-sync-pass", 1_000)),
@@ -1141,4 +1166,40 @@ fn photos_that_stopped_coming_back_are_tried_again_when_the_timer_runs_out() {
         (3, 2),
         "nothing waiting: no more timers"
     );
+}
+
+#[test]
+fn a_backup_device_that_did_not_answer_is_tried_again_on_its_turn_or_when_the_network_changes() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.answer = Box::new(|_| {
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Unreachable as i32,
+            retry_after_ms: 30_000,
+            ..Default::default()
+        })
+    });
+    let home_wifi = link(true, Some(false), Some(false));
+    let changed = sim.conductor.link_changed(&home_wifi);
+    sim.run(changed);
+    assert!(
+        sim.timers
+            .contains(&(REACH_TIMER.to_owned(), Duration::from_secs(30)))
+    );
+    sim.set_clock(5_000);
+    let charger = sim
+        .conductor
+        .link_changed(&link(true, Some(false), Some(true)));
+    sim.run(charger);
+    sim.set_clock(35_000);
+    let turn = sim.conductor.timer(REACH_TIMER);
+    sim.run(turn);
+    let cellular = sim
+        .conductor
+        .link_changed(&link(true, Some(true), Some(true)));
+    sim.set_clock(40_000);
+    sim.run(cellular);
+    let tapped = sim.conductor.trigger(Reason::BackUpNow, 0);
+    sim.run(tapped);
+    let at_once: Vec<bool> = sim.seen.iter().map(|(_, asked)| asked.reach_now).collect();
+    assert_eq!(at_once, [true, false, false, true, true]);
 }

@@ -1,13 +1,14 @@
 //! demo seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]
 //! demo seed-hex
+//! demo home
 //!
 //! `seed` founds a vault from a demo world; `seed-hex` prints the 64-byte seed the public demo
-//! recovery words derive, as hex.
+//! recovery words derive, as hex; `home` prints the directory the app keeps that vault in.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use centraid_demo::{Options, demo_seed, seed_with};
+use centraid_demo::{Options, demo_home, demo_seed, seed_with};
 
 fn options(rest: &[String]) -> Result<Options, String> {
     let mut options = Options::default();
@@ -43,8 +44,12 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", hex::encode(demo_seed()?));
             Ok(())
         }
+        Some("home") if args.len() == 1 => {
+            println!("{}", demo_home()?);
+            Ok(())
+        }
         _ => Err(
-            "usage:\n  demo seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]\n  demo seed-hex"
+            "usage:\n  demo seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]\n  demo seed-hex\n  demo home"
                 .to_owned(),
         ),
     }

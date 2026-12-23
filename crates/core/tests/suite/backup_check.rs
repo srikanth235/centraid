@@ -642,3 +642,110 @@ fn an_interrupted_verdict_neither_authorizes_release_nor_advances_sampling() {
     assert_eq!(gateway().sample_counter, before + 1);
     assert!(gateway().checked_head.is_some());
 }
+
+/// The stored pieces of the newest backup's records, its root last.
+fn records_of(phone: &centraid_core::Handle) -> Vec<centraid_gateway::rules::ids::Name> {
+    use centraid_vault::backup::tree;
+    let ledger = state(phone.path());
+    let (newest, _) = ledger.paired_gateway().unwrap().unwrap().conf.unwrap();
+    let plain = ledger.get_node(&newest).unwrap().unwrap();
+    let root = centraid_media::sealed::records_ref(&keys().backup, &newest, &plain)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut names = Vec::new();
+    tree::visit_records(&ledger, &root, tree::WalkMode::Records, &mut |piece| {
+        names.push(centraid_gateway::rules::ids::Name::from_bytes(
+            *piece.name.as_bytes(),
+        ));
+        Ok(true)
+    })
+    .unwrap();
+    names.rotate_left(1);
+    names
+}
+
+#[test]
+fn a_damaged_newest_backup_is_said_until_a_fresh_copy_passes_its_check() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    let row = |phone: &centraid_core::Handle| status(phone).destinations[0].clone();
+    assert_eq!(row(&phone).checked_at_ms, 0);
+    check(&phone, at_home_check());
+    assert!(row(&phone).checked_at_ms > 0 && !row(&phone).newest_damaged);
+
+    let records = records_of(&phone);
+    for piece in [records.first().unwrap(), &records[records.len() / 2]] {
+        gateway.spawned.corrupt(&vault_id(), piece).expect("rots");
+    }
+    let found = check(&phone, at_home_check());
+    assert_eq!(only(&found).verdict, Verdict::WontOpen as i32, "{found:?}");
+    assert!(row(&phone).newest_damaged);
+    assert!(status(&phone).acked_at_ms.is_none(), "the claim is gone");
+
+    gateway.cable().cut();
+    check(&phone, at_home_check());
+    assert!(row(&phone).newest_damaged, "no answer proves nothing");
+    gateway.cable().mend();
+
+    let file = phone.path().to_owned();
+    phone.close();
+    let phone = reopen(&file);
+    assert!(
+        row(&phone).newest_damaged,
+        "it is still said after a restart"
+    );
+    drain(&phone, quietly());
+    assert!(
+        row(&phone).newest_damaged,
+        "a pass that sends the pieces again is not a check"
+    );
+
+    let answer = drain(
+        &phone,
+        wire::DrainRequest {
+            asked: true,
+            ..at_home()
+        },
+    );
+    assert_eq!(answer.stopped, wire::DrainStop::Empty as i32, "{answer:?}");
+    assert!(!row(&phone).newest_damaged);
+    assert!(status(&phone).acked_at_ms.is_some());
+    assert_eq!(
+        only(&check(&phone, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+}
+
+#[test]
+fn back_up_now_replaces_a_damaged_backup_by_itself() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    let held = photos(&phone, 2);
+    drain(&phone, at_home());
+    gateway
+        .spawned
+        .corrupt(&vault_id(), &chunk_of(&held[0], 0, Class::Originals))
+        .expect("a photo rots");
+    gateway
+        .spawned
+        .corrupt(&vault_id(), records_of(&phone).first().unwrap())
+        .expect("a record rots");
+    check(&phone, at_home_check());
+    assert!(status(&phone).destinations[0].newest_damaged);
+    drain(
+        &phone,
+        wire::DrainRequest {
+            asked: true,
+            ..at_home()
+        },
+    );
+    assert!(!status(&phone).destinations[0].newest_damaged);
+    assert!(originals_backed_up(&phone));
+}
