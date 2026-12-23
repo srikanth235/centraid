@@ -823,6 +823,7 @@ struct WordsHead: View {
                 KitQuotedSentence(text: lead, centered: centered && large)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
+                    .frame(maxWidth: centered && large ? .infinity : nil)
             }
         }
         .frame(maxWidth: centered ? .infinity : nil, alignment: .leading)
