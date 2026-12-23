@@ -15,7 +15,8 @@ struct CoveredPageReading: UIViewControllerRepresentable {
         var covered = false {
             didSet {
                 guard covered != oldValue else { return }
-                navigationController?.view.accessibilityElementsHidden = covered
+                navigationController?.navigationBar.accessibilityElementsHidden = covered
+                navigationController?.viewControllers.forEach { $0.view.accessibilityElementsHidden = covered }
             }
         }
     }
