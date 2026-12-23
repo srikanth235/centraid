@@ -380,7 +380,6 @@ struct RoomView: View {
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
-                .ignoresSafeArea(.container, edges: photoLibrary ? .bottom : [])
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {

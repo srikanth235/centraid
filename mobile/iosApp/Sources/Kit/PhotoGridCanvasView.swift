@@ -38,6 +38,7 @@ final class PhotoScrollState: ObservableObject {
 final class PhotoIndicatorModel: ObservableObject {
     @Published var topIndex = 0
     @Published var visible = 0
+    var foot: CGFloat?
 }
 
 private struct PhotoScrollStateKey: EnvironmentKey {
@@ -108,6 +109,7 @@ enum PhotoGridMath {
     static let minZoomScale: CGFloat = 1
     static let maxZoomScale: CGFloat = 4
     static let doubleTapZoomScale: CGFloat = 2.5
+    static let foot = "photo-grid-foot"
     static let dismissPull: CGFloat = 120
     /// The room left for the subtitle line the grid scrolls under at its first row.
     static let headerInset: CGFloat = 30
@@ -465,6 +467,7 @@ struct PhotoGridCanvasView: View {
                         }
                         Color.clear
                             .frame(height: 0)
+                            .id(PhotoGridMath.foot)
                             .background(GeometryReader { marker in
                                 Color.clear.preference(
                                     key: PhotoFootKey.self,
@@ -485,6 +488,7 @@ struct PhotoGridCanvasView: View {
                 .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset))
                 .onPreferenceChange(PhotoFootKey.self) { foot in
                     guard grid.library else { return }
+                    indicator.foot = foot
                     let away = foot.map { $0 > geo.size.height + 40 } ?? true
                     if scrollState?.away != away { scrollState?.away = away }
                 }
@@ -514,10 +518,15 @@ struct PhotoGridCanvasView: View {
                         onPosition: { index in scrub(to: index, proxy: proxy) }
                     )
                     .padding(.top, headerInset + 8)
-                    .padding(.bottom, 96)
+                    .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
 
+            }
+            .onChange(of: geo.size.height) { old, _ in
+                if grid.library, let foot = indicator.foot, foot <= old + 1 {
+                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
+                }
             }
             .onChange(of: sectionLayouts) { old, new in
                 if let target = pendingIndex, let id = sectionID(forLibraryIndex: target, in: new) {
@@ -539,7 +548,6 @@ struct PhotoGridCanvasView: View {
                 updateLayout(width: containerWidth > 0 ? containerWidth : geo.size.width)
             }
         }
-        .ignoresSafeArea(edges: grid.library ? .bottom : [])
     }
 
     private func followScroll(tops: [String: CGFloat], viewport: CGFloat) {

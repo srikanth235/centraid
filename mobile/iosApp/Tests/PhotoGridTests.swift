@@ -476,6 +476,33 @@ final class PhotosLibraryTests: XCTestCase {
         for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }
 
+    func testTheNewestRowStandsAboveTheBandWhenOpenedAndAfterScrolling() throws {
+        let shown = Centraid_Core_V1_RoomShown.with { shown in
+            shown.instance = 1
+            shown.room.key = "photos"
+            shown.room.kind = .appPlace
+            shown.room.header.title = "Photos"
+            shown.room.header.subtitle = "120 photos"
+            shown.room.state = .ready(.with { $0.blocks = [.with { $0.photoGrid = grid(photos: 120) }] })
+            shown.room.band.tabs = [.with { $0.label = "Library"; $0.selectorID = "band/library"; $0.selected = true }]
+        }
+        let (window, scroll) = try host(NavigationStack {
+            RoomView(shown: shown, store: RoomStore(core: PhotoContentPathTestCore(path: "")))
+        })
+        defer { window.isHidden = true }
+        func foot() -> CGFloat {
+            window.convert(CGPoint(x: 0, y: scroll.contentSize.height), from: scroll).y
+        }
+        let band = scroll.adjustedContentInset.bottom
+        XCTAssertGreaterThan(band, 40)
+        XCTAssertEqual(foot(), window.bounds.height - band, accuracy: 1, "when it opens")
+        scroll.contentOffset.y -= 600
+        settle()
+        scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        settle()
+        XCTAssertEqual(foot(), window.bounds.height - band, accuracy: 1, "after scrolling away and back")
+    }
+
     private func grid(photos: Int) -> Centraid_Core_V1_RoomPhotoGrid {
         .with { grid in
             grid.library = true
