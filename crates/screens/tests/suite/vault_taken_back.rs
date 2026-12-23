@@ -193,3 +193,131 @@ fn the_phone_that_made_a_vault_takes_it_back_in_place_and_goes_on_writing_to_it(
     let on_disk = Core::open(CoreConfig::new(path).opening_existing()).expect("opens");
     assert!(holds(&on_disk, "After taking it back"));
 }
+
+/// **#1301, 98 and 106.** A phone that holds the vault asks its own device: no code, what is
+/// replaced is said first, and after the yes the page says the vault is coming back.
+#[test]
+fn a_paired_phone_restores_from_its_own_device_without_a_code() {
+    use wire::words_enter_event::Kind as K;
+    let gateway = gateway();
+    let dir = scratch();
+    let mut phone = Phone::standard(&dir);
+    // A key no other test uses: the public directory lists every gateway a key was paired with.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_nanos();
+    phone.shell.synced.insert(
+        "recovery-seed".to_owned(),
+        format!("{:0128x}", nanos ^ (u128::from(std::process::id()) << 96)),
+    );
+    phone.launch();
+    let found = phone.shelf.found(None, "Mine");
+    assert!(matches!(found.value, Found::Made(_)), "{:?}", found.value);
+    phone.apply(&found.writes);
+    let id = phone.holdings().foreground;
+    let shell = phone.shell.clone();
+    drop(phone);
+    let mut phone = launched(&dir, &id, shell);
+    let core = phone.shelf.core_of(&id).expect("the vault is open");
+    note(&core, "Kept");
+    pair(&mut phone, &gateway.payload());
+    drain_when_free(&mut phone, &core);
+    let device = status(&core).destinations[0].label.clone();
+
+    let page = phone
+        .driver
+        .push("home", centraid_screens::custody::routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    let shown = |phone: &mut Phone| match &phone.driver.view(page).kind {
+        Some(wire::view_state::Kind::WordsEnter(state)) => state.clone(),
+        other => panic!("not the restore page: {other:?}"),
+    };
+    let send = |phone: &mut Phone, kind: K| {
+        phone.driver.send(
+            page,
+            wire::screen_event::Kind::WordsEnter(wire::WordsEnterEvent { kind: Some(kind) }),
+        );
+    };
+    let state = shown(&mut phone);
+    assert_eq!(
+        state.body,
+        format!(
+            "{device} has your backup, so you don’t need a code. The backup replaces the vault on this phone."
+        )
+    );
+    assert_eq!((state.code_slots, state.endpoint_label.as_str()), (0, ""));
+    assert_eq!(state.scan_label, "");
+    assert!(state.primary_enabled);
+
+    assert_eq!(state.another_label, "Use a code instead");
+    send(&mut phone, K::Another(wire::WordsAnother {}));
+    let coded = shown(&mut phone);
+    assert_eq!(
+        coded.body,
+        "You only need a code from your computer. The backup replaces the vault on this phone."
+    );
+    assert_eq!(coded.code_slots, 8);
+    assert!(!coded.primary_enabled);
+
+    let page = phone
+        .driver
+        .push("home", centraid_screens::custody::routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    let shown = |phone: &mut Phone| match &phone.driver.view(page).kind {
+        Some(wire::view_state::Kind::WordsEnter(state)) => state.clone(),
+        other => panic!("not the restore page: {other:?}"),
+    };
+    let primary = || {
+        wire::screen_event::Kind::WordsEnter(wire::WordsEnterEvent {
+            kind: Some(K::Primary(wire::WordsPrimary {})),
+        })
+    };
+    phone.driver.send(page, primary());
+    let asks_the_owner = |request: &wire::EffectRequest| {
+        matches!(
+            request.effect.as_ref().and_then(|effect| effect.kind.as_ref()),
+            Some(wire::effect::Kind::OwnerCheck(check)) if check.ask
+        )
+    };
+    phone.driver.effects.retain(asks_the_owner);
+    assert_eq!(phone.driver.effects.len(), 1);
+    phone
+        .driver
+        .answer_effect(crate::words_support::owner_checked(
+            wire::owner_checked::Outcome::Succeeded,
+        ));
+    let asked = until(&mut phone, |phone| {
+        let state = shown(phone);
+        if state.phase == wire::words_enter_state::Phase::Offer as i32 {
+            Look::Ready(state)
+        } else if state.phase == wire::words_enter_state::Phase::Working as i32 {
+            Look::Busy
+        } else {
+            Look::Idle(format!("looking: {:?} {}", state.title, state.notice))
+        }
+    });
+    assert_eq!(
+        asked.body,
+        format!(
+            "This is the newest backup on {device}. The backup replaces the vault on this phone."
+        )
+    );
+    phone.driver.send(page, primary());
+    assert_eq!(shown(&mut phone).title, "Bringing your vault back");
+    until(&mut phone, |phone| match &phone.driver.view(page).kind {
+        Some(wire::view_state::Kind::WordsEnter(state)) if !state.finished => {
+            if state.phase == wire::words_enter_state::Phase::Working as i32 {
+                Look::Busy
+            } else {
+                Look::Idle(format!("restoring: {:?} {}", state.title, state.notice))
+            }
+        }
+        _ => Look::Ready(()),
+    });
+    let core = phone
+        .shelf
+        .core_of(&phone.holdings().foreground)
+        .expect("the restored vault is in front");
+    assert!(holds(&core, "Kept"));
+}

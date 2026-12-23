@@ -86,6 +86,10 @@ pub enum Restored {
         missing: Vec<String>,
     },
     Unreachable,
+    /// No device goes by the code typed.
+    WrongCode,
+    /// This phone's copy holds changes the backup does not. Nothing replaced.
+    NewerHere,
     /// The gateway answered and holds nothing for these words. Nothing stored.
     NothingHeld,
     /// The gateway would not grant this phone the vault. Nothing stored.
@@ -116,6 +120,8 @@ impl fmt::Debug for Restored {
                 write!(f, "Done(added={added}, missing={})", missing.len())
             }
             Self::Unreachable => f.write_str("Unreachable"),
+            Self::WrongCode => f.write_str("WrongCode"),
+            Self::NewerHere => f.write_str("NewerHere"),
             Self::NothingHeld => f.write_str("NothingHeld"),
             Self::NotTaken => f.write_str("NotTaken"),
             Self::Unfinished(_) => f.write_str("Unfinished"),
@@ -198,6 +204,7 @@ fn clean_words(typed: &[String]) -> Option<Vec<String>> {
 fn stopped(because: RestoreRefusal) -> Restored {
     match because {
         RestoreRefusal::Unreachable => Restored::Unreachable,
+        RestoreRefusal::WrongCode => Restored::WrongCode,
         RestoreRefusal::NotTaken => Restored::NotTaken,
         RestoreRefusal::DidNotCheck => Restored::DidNotCheck,
         RestoreRefusal::CantOpen => Restored::CantOpen,
@@ -946,6 +953,11 @@ impl RestoreJob {
                     {
                         return done(Restored::Unfinished(answer.device));
                     }
+                    if answer.vaults.is_empty()
+                        && answer.unclaimed.iter().any(|vault| vault.newer_here)
+                    {
+                        return done(Restored::NewerHere);
+                    }
                     if answer.vaults.is_empty() {
                         return done(Restored::NothingHeld);
                     }
@@ -1156,6 +1168,9 @@ impl Held {
                         }
                         Ok(answer) if answer.unclaimed.iter().any(|vault| vault.claimed) => {
                             self.refuse_target(Restored::Unfinished(answer.device));
+                        }
+                        Ok(answer) if answer.unclaimed.iter().any(|vault| vault.newer_here) => {
+                            self.refuse_target(Restored::NewerHere);
                         }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {

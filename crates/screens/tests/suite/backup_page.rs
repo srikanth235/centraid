@@ -374,10 +374,17 @@ fn a_vault_damaged_at_launch_says_the_same_words_on_both_shells() {
 }
 
 #[test]
-fn the_restore_ask_names_the_date_and_the_device_and_does_not_claim() {
+fn the_restore_ask_speaks_of_a_newer_backup_only_when_another_device_is_known() {
     let fixture = fixture();
     for case in cases(&fixture, "restore_ask") {
-        let sentence = states::restore_ask(EN, &text(case, "date"), &text(case, "label"));
+        let elsewhere: Vec<_> = case["elsewhere"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|other| (text_of(&other[0]), text_of(&other[1])))
+            .collect();
+        let replaces = case["replaces"].as_bool().unwrap();
+        let sentence = states::restore_ask(EN, &text(case, "label"), replaces, &elsewhere);
         assert_eq!(sentence, text(case, "sentence"), "{}", text(case, "name"));
     }
 }

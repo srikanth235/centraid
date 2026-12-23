@@ -125,6 +125,8 @@ struct WordsEntryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var scheme
     @State private var focus: UInt32?
+    /// The last word was finished: the keyboard goes back to a word that is not on the list.
+    @State private var finishing = false
     @State private var scanning = false
     @State private var choosingPhoto = false
     @State private var photo: PhotosPickerItem?
@@ -144,7 +146,8 @@ struct WordsEntryView: View {
                 },
                 identifier: "words-enter",
                 dismissesKeyboard: true,
-                focusedID: focus.map { "words-cell-\($0)" }
+                focusedID: focus.map { "words-cell-\($0)" },
+                notice: state.notice
             ) {
                 if state.hasCourtyard {
                     CourtyardMark(state.courtyard, size: 120)
@@ -153,13 +156,14 @@ struct WordsEntryView: View {
                         .accessibilityHidden(true)
                 }
                 WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, hero: true, large: state.cells.isEmpty)
+                WordsNotice(notice: state.notice, revealsField: false)
 
                 if !state.steps.isEmpty {
                     WordsRestoreSteps(steps: state.steps)
                 }
                 // A HELD KEY IS ALREADY HERE: say so, and where it came from.
                 if held {
-                    WordsHeldCard(found: state.heldFound, place: state.heldPlace)
+                    WordsFoundCard(icon: "Key", found: state.heldFound, place: state.heldPlace, identifier: "words-held-found")
                 }
 
                 // OFFER: which backup opens and which does not, one card of rows.
@@ -182,13 +186,10 @@ struct WordsEntryView: View {
                                     // lands where the member is looking.
                                     if text.contains(where: \.isWhitespace) {
                                         let words = text.split(whereSeparator: \.isWhitespace).count
-                                        let next = Int(cell.position) + max(words, 1)
-                                        focus = next <= 24 ? UInt32(next) : nil
+                                        move(to: cell.position + UInt32(max(words, 1)))
                                     }
                                 },
-                                onReturn: {
-                                    focus = cell.position < 24 ? cell.position + 1 : nil
-                                }
+                                onReturn: { move(to: cell.position + 1) }
                             )
                             .id("words-cell-\(cell.position)")
                         }
@@ -207,7 +208,7 @@ struct WordsEntryView: View {
                                         identifier: "words-suggestion-\(cell.position)-\(word)"
                                     ) {
                                         send(Self.event { $0.picked = .with { $0.position = cell.position; $0.word = word } })
-                                        focus = cell.position < 24 ? cell.position + 1 : nil
+                                        move(to: cell.position + 1)
                                     }
                                 }
                             }
@@ -216,38 +217,36 @@ struct WordsEntryView: View {
                     }
                 }
 
-                WordsNotice(notice: state.notice)
-
                 if !state.endpointLabel.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(state.endpointLabel)
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                             .fixedSize(horizontal: false, vertical: true)
-                        // THE SCAN KEY STANDS AT THE FIELD'S TOP (#1202, S13): centred on a field that grows to
-                        // five lines it sat at the field's middle, and with the keyboard up the field is cut at
-                        // the foot of the scroller, so the key was cut with it.
-                        HStack(alignment: .top, spacing: 8) {
-                            // THE WHOLE CODE: it has no word breaks, so it wraps anywhere in a field that
-                            // grows (#1202, S2-6), as pairing's does.
-                            MachineTextEditor(value: state.endpoint, minHeight: 56, maxHeight: 140, placeholder: state.endpointPlaceholder) { text in
-                                send(Self.event { $0.endpoint = .with { $0.text = text } })
+                        let beside = !state.scanLabel.isEmpty && !held
+                        let layout = dynamicTypeSize >= Theme.reflowSize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                            : AnyLayout(HStackLayout(spacing: 8))
+                        layout {
+                            if state.codeSlots > 0 {
+                                PairCodeField(
+                                    value: state.endpoint,
+                                    slots: Int(state.codeSlots),
+                                    label: state.endpointPlaceholder,
+                                    autofocus: false,
+                                    identifier: "words-endpoint"
+                                ) { text in
+                                    send(Self.event { $0.endpoint = .with { $0.text = text } })
+                                }
+                                .wordsFocusTarget()
+                            } else {
+                                WordsFoundCard(icon: "Check", found: state.scannedLabel, place: state.scannedDevice, identifier: "words-scanned")
                             }
-                            .keyboardType(.asciiCapable)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .centraidType("mono")
-                            .wordsFieldBox()
-                            .accessibilityLabel(state.endpointLabel)
-                            .accessibilityIdentifier("words-endpoint")
-                            .wordsFocusTarget()
-
-                            // THE CODE IS SCANNED AS WELL AS PASTED, as pairing's is. Beside the
-                            // field while the words are typed; a held restore has the room for
-                            // a full-width one in the footer.
-                            if !state.scanLabel.isEmpty, !held {
+                            // THE CODE IS SCANNED AS WELL AS TYPED, as pairing's is. Beside the boxes while
+                            // the words are typed; a held restore has the room for a full-width one in the
+                            // footer.
+                            if beside {
                                 WordsScanSquare(label: state.scanLabel) { startScan() }
-                                    .disabled(working)
                             }
                         }
                     }
@@ -275,8 +274,14 @@ struct WordsEntryView: View {
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(AppAccent.shell.text)
                 }
+                if !state.anotherLabel.isEmpty, !answering {
+                    KitLink(label: state.anotherLabel, tint: AppAccent.shell.text, identifier: "words-another") {
+                        send(Self.event { $0.another = .init() })
+                    }
+                    .frame(maxWidth: .infinity)
+                }
                 // AN ANSWER TO WHAT THE RESTORE FOUND (RestoreOlder, RestoreNone, RestoreNewer,
-                // RestoreUnfinished): the verb tonal, another backup device outlined under it, and
+                // RestoreUnfinished): the verb in the ink, another backup device outlined under it, and
                 // the way out as a link.
                 if answering {
                     // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301):
@@ -288,17 +293,10 @@ struct WordsEntryView: View {
                         }
                     }
                     if !state.primaryLabel.isEmpty {
-                        if state.primaryDestructive {
-                            KitInkButton(label: state.primaryLabel, destructive: true, identifier: "words-enter-primary") {
-                                send(Self.event { $0.primary = .init() })
-                            }
-                            .disabled(!state.primaryEnabled)
-                        } else {
-                            WordsTonalButton(label: state.primaryLabel, identifier: "words-enter-primary") {
-                                send(Self.event { $0.primary = .init() })
-                            }
-                            .disabled(!state.primaryEnabled)
+                        KitInkButton(label: state.primaryLabel, destructive: state.primaryDestructive, identifier: "words-enter-primary") {
+                            send(Self.event { $0.primary = .init() })
                         }
+                        .disabled(!state.primaryEnabled)
                     }
                     if !state.anotherLabel.isEmpty {
                         KitOutlineButton(label: state.anotherLabel) {
@@ -373,6 +371,18 @@ struct WordsEntryView: View {
         }
         .onChange(of: state.finished) { _, finished in if finished { onDone() } }
         .onChange(of: state.phase) { _, phase in if phase != .entering { focus = nil } }
+        .onChange(of: focus) { _, position in if position != nil { finishing = false } }
+        .onChange(of: state.wrongPosition) { _, position in if finishing, position != 0 { focus = position } }
+    }
+
+    /// On to the next word, or after the last one back to a word that is not on the list.
+    private func move(to next: UInt32) {
+        if next <= 24 {
+            focus = next
+        } else {
+            finishing = state.wrongPosition == 0
+            focus = finishing ? nil : state.wrongPosition
+        }
     }
 
     /// The camera, or the photo picker where there is none (`scan_camera`).
@@ -414,14 +424,12 @@ private struct EntryCell: View {
                 .accessibilityHidden(true)
             WordField(
                 value: cell.typed,
-                placeholder: cell.prompt,
                 position: cell.position,
                 spoken: cell.accessibilityLabel,
                 identifier: "words-cell-\(cell.position)",
                 focus: focus,
                 font: Theme.uiFont("body", scheme, dynamicTypeSize),
                 color: UIColor(Surface.ink),
-                placeholderColor: UIColor(Surface.meta),
                 onEdit: onEdit,
                 onReturn: onReturn
             )
@@ -436,9 +444,11 @@ private struct EntryCell: View {
 }
 
 /// The card that says a recovery key is already on this phone, and where it came from.
-private struct WordsHeldCard: View {
+private struct WordsFoundCard: View {
+    let icon: String
     let found: String
     let place: String
+    let identifier: String
     @Environment(\.colorScheme) private var scheme
     @ScaledMetric private var tile: CGFloat = 44
 
@@ -446,7 +456,7 @@ private struct WordsHeldCard: View {
         let accent = AppAccent.shell
         let side = min(tile, 88)
         HStack(alignment: .top, spacing: 12) {
-            CentraidIconView(iconKey: "Key", tint: accent.text, size: (side * 20 / 44).rounded())
+            CentraidIconView(iconKey: icon, tint: accent.text, size: (side * 20 / 44).rounded())
                 .frame(width: side, height: side)
                 .wordsBox(fill: accent.wash(dark: scheme == .dark), border: nil)
                 .accessibilityHidden(true)
@@ -466,7 +476,7 @@ private struct WordsHeldCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .kitCard()
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("words-held-found")
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -536,20 +546,25 @@ private struct WordsOfferRows: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { at, row in
                 HStack(alignment: .top, spacing: 12) {
                     CentraidIconView(
-                        iconKey: row.opens ? "Check" : "X",
-                        tint: .white,
+                        iconKey: row.icon.isEmpty ? (row.opens ? "Check" : "X") : row.icon,
+                        tint: row.icon.isEmpty ? .white : Surface.ink,
                         size: (side * 18 / 32).rounded()
                     )
                     .frame(width: side, height: side)
-                    .wordsBox(fill: row.opens ? StateColor.green.fill : StateColor.red.fill, border: nil)
+                    .wordsBox(
+                        fill: row.icon.isEmpty ? (row.opens ? StateColor.green.fill : StateColor.red.fill) : Surface.fill,
+                        border: nil
+                    )
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.title)
                             .kitType(.row)
                             .foregroundStyle(Surface.ink)
-                        Text(row.detail)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
+                        if !row.detail.isEmpty {
+                            Text(row.detail)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -642,11 +657,15 @@ struct WordsFrame<Content: View, Footer: View>: View {
     let closeIdentifier: String
     let onClose: () -> Void
     let identifier: String
+    /// Off while the foot has the same key in words: a reader meets it once.
+    var closeSpoken = true
     var dismissesKeyboard = false
     /// THE FIELD THE MEMBER IS IN, when the page knows it (a restore's grid cell); the page scrolls
     /// it into view. A page with one text field marks it `wordsFocusTarget()` instead and the
     /// keyboard's arrival brings that one into view.
     var focusedID: String?
+    /// What was just said under the title: with no field in hand the page goes up to it.
+    var notice = ""
     @ViewBuilder let content: () -> Content
     @ViewBuilder let footer: () -> Footer
 
@@ -700,6 +719,7 @@ struct WordsFrame<Content: View, Footer: View>: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityLabel(closeLabel)
                         .accessibilityIdentifier(closeIdentifier)
+                        .accessibilityHidden(!closeSpoken)
                         Spacer()
                     }
                     .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -718,6 +738,11 @@ struct WordsFrame<Content: View, Footer: View>: View {
             }
             .onChange(of: focusedID) { _, id in
                 if id == nil { revealRequest = 0 } else { revealRequest &+= 1 }
+            }
+            .onChange(of: notice) { _, said in
+                if !said.isEmpty, focusedID == nil {
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(WordsNotice.id, anchor: .center) }
+                }
             }
             .task(id: revealRequest) {
                 guard revealRequest != 0 else { return }
@@ -831,14 +856,19 @@ struct WordsCallout: View {
 }
 
 struct WordsNotice: View {
+    static let id = "words-notice-shown"
+
     let notice: String
+    /// Bring the page's one field into view with it; off where the page goes to the notice instead.
+    var revealsField = true
 
     @Environment(\.wordsReveal) private var reveal
 
     var body: some View {
         if !notice.isEmpty {
             WordsCallout(text: notice, state: .red, identifier: "words-notice")
-                .onAppear { reveal() }
+                .id(Self.id)
+                .onAppear { if revealsField { reveal() } }
         }
     }
 }
@@ -886,22 +916,13 @@ private struct WordsScanSquare: View {
         let accent = AppAccent.shell
         Button(action: action) {
             CentraidIconView(iconKey: "Maximize", tint: accent.text, size: 20)
-                .frame(width: 52, height: 52)
+                .frame(width: 56, height: 56)
                 .wordsBox(fill: accent.wash(dark: scheme == .dark), border: nil)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier("words-scan")
-    }
-}
-
-private extension View {
-    /// A field's box: a white card with a hairline edge, the shape every words field wears.
-    func wordsFieldBox() -> some View {
-        padding(.horizontal, 12)
-            .frame(minHeight: 52)
-            .wordsBox()
     }
 }
 
@@ -1031,15 +1052,12 @@ private struct ShownWordGroups: View {
 ///
 struct WordField: UIViewRepresentable {
     let value: String
-    /// What the cell says while it is empty ("Word 19").
-    let placeholder: String
     let position: UInt32
     let spoken: String
     let identifier: String
     let focus: Binding<UInt32?>
     let font: UIFont
     let color: UIColor
-    let placeholderColor: UIColor
     let onEdit: (String) -> Void
     let onReturn: () -> Void
 
@@ -1070,10 +1088,6 @@ struct WordField: UIViewRepresentable {
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.attributedPlaceholder = NSAttributedString(
-            string: placeholder,
-            attributes: [.foregroundColor: placeholderColor, .font: font]
-        )
         field.text = value
         context.coordinator.sent = [value]
         return field
@@ -1100,12 +1114,6 @@ struct WordField: UIViewRepresentable {
         // THE FONT FOLLOWS THE SYSTEM TEXT SIZE: `makeUIView` set it once, and a
         // setting changed while the field is on screen arrives here.
         if field.font != font { field.font = font }
-        if field.placeholder != placeholder {
-            field.attributedPlaceholder = NSAttributedString(
-                string: placeholder,
-                attributes: [.foregroundColor: placeholderColor, .font: font]
-            )
-        }
         // FOCUS MOVES ON A CHANGE, NEVER ON A RE-RENDER. A cell that took the
         // keyboard back whenever `focus` still named it stole it from the
         // endpoint field on its first keystroke — that edit re-renders every
@@ -1152,6 +1160,12 @@ struct WordField: UIViewRepresentable {
         func textFieldDidBeginEditing(_ field: UITextField) {
             appliedFocus = parent.position
             if parent.focus.wrappedValue != parent.position { parent.focus.wrappedValue = parent.position }
+        }
+
+        /// A word left is sent once more as it stands: the machine judges it only then.
+        func textFieldDidEndEditing(_ field: UITextField) {
+            let text = field.text ?? ""
+            if !text.isEmpty, WordField.keptWord(of: text) == nil { parent.onEdit(text) }
         }
 
         func textFieldShouldReturn(_ field: UITextField) -> Bool {

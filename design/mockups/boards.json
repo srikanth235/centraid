@@ -110,6 +110,8 @@
             {"name": "RecoveryKey", "title": "1 · Your recovery key (key only on this phone)"},
             {"name": "RestoreWords", "title": "2 · Restore: typing the 24 words"},
             {"name": "RestoreHeld", "title": "3 · Restore: key came back with the account"},
+            {"name": "RestoreHeldNone", "title": "3 · Restore: no backup for the key found on this phone"},
+            {"name": "RestoreHere", "title": "3 · Restore: the vault and its computer are known here"},
             {"name": "FirstImports", "title": "5 · Home after the first imports"},
             {"name": "RecoveryKeyConfirm", "title": "1 · Recovery key, confirm it is you"},
             {"name": "RecoveryKeyRefused", "title": "1 · Recovery key, not confirmed"},

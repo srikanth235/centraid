@@ -3,6 +3,7 @@ package dev.centraid.android.a11y
 import centraid.core.v1.Room
 import dev.centraid.android.room.RoomView
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,11 +81,17 @@ class TraversalTest {
             "Pair with your backup device",
             "On your backup device, run:",
             "centraid-gateway pair",
-            "Pairing code, Payload",
             "Notice",
-            "Progress",
+            "Pairing code, Payload",
             "Pair",
         )
+    }
+
+    @Test
+    fun aRunningPairingReadsItsOneCancelAfterItsProgress() {
+        val order = read(scene("pair.laptop.working"))
+        assertReadsIn("pair.laptop.working", order, "Pair with your backup device", "Progress", "Cancel")
+        assertEquals(1, order.count { it == "Cancel" })
     }
 
     @Test

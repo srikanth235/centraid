@@ -193,6 +193,12 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [RestoreHeld]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[RestoreHeldNone]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreHere]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [FirstImports]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 

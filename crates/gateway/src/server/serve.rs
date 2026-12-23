@@ -649,6 +649,14 @@ pub struct LocalPkarrRelay {
 }
 
 #[cfg(feature = "test-harness")]
+#[derive(Clone, Copy)]
+enum Answers {
+    Records,
+    Refusal,
+    Nothing,
+}
+
+#[cfg(feature = "test-harness")]
 impl LocalPkarrRelay {
     /// Start an ephemeral loopback Pkarr HTTP relay (`GET /{id}`, `PUT /{id}`).
     ///
@@ -656,7 +664,7 @@ impl LocalPkarrRelay {
     /// If the test runtime or loopback listener cannot be created.
     #[must_use]
     pub fn spawn() -> Self {
-        Self::start(false)
+        Self::start(Answers::Records)
     }
 
     /// A relay that answers every call with an error.
@@ -665,7 +673,16 @@ impl LocalPkarrRelay {
     /// As [`Self::spawn`].
     #[must_use]
     pub fn refusing() -> Self {
-        Self::start(true)
+        Self::start(Answers::Refusal)
+    }
+
+    /// A relay that takes every call and never answers it.
+    ///
+    /// # Panics
+    /// As [`Self::spawn`].
+    #[must_use]
+    pub fn silent() -> Self {
+        Self::start(Answers::Nothing)
     }
 
     /// How many calls have reached this relay.
@@ -674,7 +691,7 @@ impl LocalPkarrRelay {
         self.calls.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    fn start(refuses: bool) -> Self {
+    fn start(answers: Answers) -> Self {
         use axum::Router;
         use axum::body::Bytes;
         use axum::extract::{Path as AxumPath, State};
@@ -719,10 +736,11 @@ impl LocalPkarrRelay {
                     move |request: axum::extract::Request, next: axum::middleware::Next| {
                         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         async move {
-                            if refuses {
-                                return Err(StatusCode::SERVICE_UNAVAILABLE);
+                            match answers {
+                                Answers::Records => Ok(next.run(request).await),
+                                Answers::Refusal => Err(StatusCode::SERVICE_UNAVAILABLE),
+                                Answers::Nothing => std::future::pending().await,
                             }
-                            Ok(next.run(request).await)
                         }
                     },
                 ));

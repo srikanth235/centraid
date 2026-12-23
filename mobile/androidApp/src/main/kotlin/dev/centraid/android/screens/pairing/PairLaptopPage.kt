@@ -98,6 +98,7 @@ internal fun PairLaptopPage(
         description = state.accessibility_label,
         closeLabel = state.secondary_label,
         closeTag = "pair-secondary",
+        closeSpoken = state.progress.isEmpty(),
         onClose = { onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary())) },
         footer = {
             if (state.progress.isNotEmpty()) {

@@ -130,12 +130,12 @@ message WordsEnterState {
   string body = 5;
   // 24 cells in order while the grid is drawn; empty otherwise.
   repeated WordEntry cells = 6;
-  // The pairing code of the gateway to restore from, and what it is for. Drawn
-  // wherever the primary restores; `primary_enabled` waits for it, because the
-  // core refuses a restore that names no gateway (#1080 A23).
+  // The pairing code of the gateway to restore from, as its boxes hold it, and what it is for.
+  // Drawn wherever the primary restores, unless this phone already knows the vault's gateway;
+  // `primary_enabled` waits for all of it.
   string endpoint_label = 7;
   string endpoint = 8;
-  // The phrase's verdict or the refusal, as a sentence; empty for none.
+  // The phrase's verdict or the refusal, as a sentence under the title; empty for none.
   string notice = 9;
   string primary_label = 10;
   bool primary_enabled = 11;
@@ -169,14 +169,16 @@ message WordsEnterState {
   // where the platform has no place to name).
   string held_found = 26;
   string held_place = 27;
-  // What the pairing-code field says while it is empty ("Pairing code"); the
-  // longer `endpoint_label` sits above it.
+  // What the code's boxes are called when read aloud ("Pairing code"); the longer
+  // `endpoint_label` sits above them.
   string endpoint_placeholder = 28;
   // OFFER: the newest backup would not open and an older one does (#1188, B5). Rows say which
   // backup device and what each backup came to; `primary_label` restores the older one,
   // `another_label` goes back to the scan step for a different backup device. Nothing is
   // claimed until the member picks the first.
   repeated WordsOfferRow offer_rows = 29;
+  // OFFER and STOPPED: type a code for a different backup device. ENTERING, when this phone knows
+  // the device: draw the code's boxes after all.
   string another_label = 30;
   // 31 was `restore_rows`: the working screen draws no form and no rows (BA-9, RestoreWorking).
   reserved 31;
@@ -195,6 +197,14 @@ message WordsEnterState {
   // The primary control destroys something and is drawn as the outlined `net` action: "Replace
   // anyway", on the stop before a restore replaces changes no backup holds (#1301).
   bool primary_destructive = 38;
+  // The code's boxes: 8 while the code is typed, 0 where none are drawn.
+  uint32 code_slots = 39;
+  // In place of the boxes once a QR code was read: "Code scanned" and the device it names.
+  string scanned_label = 40;
+  string scanned_device = 41;
+  // The first word that is not on the list (1-based), once it is no longer being typed; 0 for none.
+  // The keyboard goes back to it when the last word is done.
+  uint32 wrong_position = 42;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -241,17 +251,21 @@ message WordsOfferRow {
   string detail = 2;
   // Whether it opens: drawn with a check or a cross.
   bool opens = 3;
+  // Drawn in place of the check or the cross, in a neutral tile, when nothing was judged.
+  string icon = 4;
 }
 
 message WordEntry {
   uint32 position = 1;
-  // "Word 5".
-  string prompt = 2;
+  // 2 was `prompt`: a box shows its number and what is typed.
+  reserved 2;
+  reserved "prompt";
   string typed = 3;
   Mark mark = 4;
   // List words beginning with what is typed, when it is not yet one. A tap
   // sends `WordsSuggestionPicked`.
   repeated string suggestions = 5;
+  // "Word 5".
   string accessibility_label = 6;
 
   enum Mark {

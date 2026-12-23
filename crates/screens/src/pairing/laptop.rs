@@ -132,7 +132,7 @@ pub fn ticket_of(payload: &str) -> String {
 /// THE CODE AS THE CORE WILL READ IT: 8 letters and numbers, spaces and a hyphen dropped.
 /// Which 8 characters are a real code is the core's to judge; this only tells a code from
 /// something else a member pasted, so no sentence has to name the wrong form's contents.
-fn code_of(typed: &str) -> Option<String> {
+pub(crate) fn code_of(typed: &str) -> Option<String> {
     let kept: Vec<char> = typed
         .chars()
         .filter(|c| *c != '-' && !c.is_whitespace())
@@ -149,7 +149,7 @@ fn code_of(typed: &str) -> Option<String> {
 /// THE CODE AS IT IS TYPED: upper case, `O` read as `0` and `I`/`L` as `1`, anything outside the
 /// Crockford alphabet dropped, at most 8 characters, a hyphen after the fourth. The core reads the
 /// same forgiveness (`ShortCode::parse`); this only keeps the field looking like `XXXX-XXXX`.
-fn code_shown(typed: &str) -> String {
+pub(crate) fn code_shown(typed: &str) -> String {
     let mut shown = String::with_capacity(9);
     let mut count = 0;
     for c in typed.chars().map(|c| c.to_ascii_uppercase()) {
@@ -174,7 +174,7 @@ fn code_shown(typed: &str) -> String {
 }
 
 /// The full pairing text is a JSON object; a pasted one is paired at once.
-fn is_text(typed: &str) -> bool {
+pub(crate) fn is_text(typed: &str) -> bool {
     let text = ticket_of(typed);
     text.starts_with('{') && text.ends_with('}')
 }

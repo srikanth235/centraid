@@ -1949,6 +1949,22 @@ impl HandleState {
             .is_some()
     }
 
+    /// The folder that holds this phone's vaults, one folder each.
+    fn vaults_root(&self) -> std::path::PathBuf {
+        use std::path::Path;
+        let beside = |path: &Path| {
+            path.parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf()
+        };
+        if !self.holds_a_replica() && self.path.is_file() {
+            return beside(&beside(&self.path));
+        }
+        self.vaults()
+            .and_then(|vaults| vaults.recovery_directory().map(Path::to_path_buf))
+            .unwrap_or_else(|| beside(&self.path))
+    }
+
     /// The command catalogue this core serves.
     #[must_use]
     pub fn registry(&self) -> &Registry {
@@ -2221,12 +2237,8 @@ impl HandleState {
                         &mut |_| {},
                     )?
                 } else {
-                    let recovery = self
-                        .vaults()
-                        .and_then(|v| v.recovery_directory())
-                        .map(|dir| dir.join(crate::config::FRONT_FILE));
                     crate::phone::restore::run_cancellable(
-                        recovery.as_deref().unwrap_or(&self.path),
+                        &self.vaults_root().join(crate::config::FRONT_FILE),
                         request,
                         &runtime,
                         cancellation,
@@ -2250,7 +2262,7 @@ impl HandleState {
                 crate::assist::answer(self, request)?,
             ))),
             K::Phrase(request) => Ok(response(wire::response::Kind::Phrase(
-                crate::phone::phrase::answer(request)?,
+                crate::phone::phrase::answer(request, &self.vaults_root())?,
             ))),
             // THE KEEP LIST AND THE CENSUS (#1029, the photos port). Through
             // `with_vault` for every arm, because the vault lock is what

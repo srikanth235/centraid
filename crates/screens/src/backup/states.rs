@@ -117,13 +117,34 @@ pub fn can_undo(destination: &Destination) -> bool {
         && !matches!(destination.footing(), Footing::Paused | Footing::Moved)
 }
 
-/// The ask a restore makes before it claims anything, when it cannot prove it holds the newest
-/// backup: one backup device, or one that listed another it could not reach. `date` is the
-/// backup's own date, `label` the device that holds it.
+/// What a restore found before it claims anything: `label` holds the backup, `replaces` a vault on
+/// this phone goes, and `elsewhere` are the other known devices, with the date of a newer backup or
+/// empty for one that was silent. A newer backup is never spoken of without one of those.
 #[must_use]
-pub fn restore_ask(locale: Locale, date: &str, label: &str) -> String {
-    fill(
-        &custody::ask_body(locale),
-        &[("date", date), ("label", label)],
-    )
+pub fn restore_ask(
+    locale: Locale,
+    label: &str,
+    replaces: bool,
+    elsewhere: &[(String, String)],
+) -> String {
+    let mut said = vec![fill(&custody::ask_body(locale), &[("label", label)])];
+    if replaces {
+        said.push(custody::restore_replaces(locale));
+    }
+    for (name, newer) in elsewhere {
+        let name = if name.is_empty() {
+            custody::ask_other(locale)
+        } else {
+            name.clone()
+        };
+        said.push(if newer.is_empty() {
+            fill(&custody::ask_silent(locale), &[("name", &name)])
+        } else {
+            fill(
+                &custody::ask_newer(locale),
+                &[("name", &name), ("date", newer)],
+            )
+        });
+    }
+    said.join(" ")
 }

@@ -606,6 +606,21 @@ message UnprovenNewest {
   // A short label for the backup (its snapshot's name as the member sees it).
   string label = 4;
   RestoreConsent consent = 5;
+  // The records and every file this backup names, in bytes; 0 when it could not be read.
+  uint64 bytes = 6;
+  // The other backup devices this vault is known to use that did not answer, or that hold a newer
+  // backup. Empty when this one is the only one known.
+  repeated BackupElsewhere elsewhere = 7;
+  // This phone holds this vault, and the restore replaces it.
+  bool replaces = 8;
+}
+
+message BackupElsewhere {
+  // The device's name; empty when only its address is known.
+  string name = 1;
+  // When its newest backup was set, when that is later than the one offered; 0 when it did not
+  // answer.
+  int64 newer_ms = 2;
 }
 
 // The newest older backup that passes, for one vault whose newest does not (`RestoreResponse.older_offers`).
@@ -638,6 +653,8 @@ message UnclaimedVault {
   // finished by restoring again naming this index. False when the claim did not land and the
   // old phone is still the writer.
   bool claimed = 4;
+  // Nothing was asked of the gateway: this phone's copy holds changes the backup does not.
+  bool newer_here = 5;
 }
 
 // ----------------------------------------------------------------- status --
@@ -1178,10 +1195,17 @@ message PhraseRequest {
     PhraseMint mint = 1;
     PhraseCheck check = 2;
     PhraseSeed seed = 3;
+    PhraseHere here = 4;
   }
 }
 
 message PhraseMint {}
+
+// What this phone already has for a recovery key: the 24 words, or the seed they derive.
+message PhraseHere {
+  repeated string words = 1;
+  optional bytes seed = 2;
+}
 
 // The cells as typed, in order. Each is trimmed and lowercased here, because
 // a keyboard's capital or a trailing space is not a wrong word.
@@ -1198,7 +1222,16 @@ message PhraseResponse {
     PhraseMinted minted = 1;
     PhraseChecked checked = 2;
     PhraseSeeded seeded = 3;
+    PhraseFound found = 4;
   }
+}
+
+message PhraseFound {
+  // The key's vault is on this phone, so a restore replaces it.
+  bool vault = 1;
+  // The backup device that vault is paired with; a restore reaches it without a code. Absent when
+  // none is known.
+  optional string device = 2;
 }
 
 // 24 lowercase English words, in order. Shown once and held by the shell only

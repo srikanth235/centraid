@@ -1620,11 +1620,10 @@ fn an_address_that_cannot_be_published_is_not_tried_again_on_every_pass() {
 
 #[test]
 fn a_stopped_pairing_ends_and_leaves_no_gateway() {
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let relay = format!("http://{}", silent.local_addr().expect("an address"));
+    let relay = LocalPkarrRelay::silent();
     let dir = tempfile::tempdir().expect("a directory");
     let phone = phone_with(dir.path(), |config| {
-        config.with_pkarr_relays(vec![relay.clone()])
+        config.with_pkarr_relays(vec![relay.url.clone()])
     });
     let attempt = |attempt: u64, stop: bool| {
         try_ask(
@@ -1639,7 +1638,10 @@ fn a_stopped_pairing_ends_and_leaves_no_gateway() {
     };
     std::thread::scope(|scope| {
         let pairing = scope.spawn(|| attempt(7, false));
-        let _held = silent.accept().expect("the lookup reaches the relay");
+        while relay.calls() == 0 {
+            assert!(!pairing.is_finished(), "the lookup reaches the relay");
+            std::thread::yield_now();
+        }
         attempt(7, true).expect("a stop answers");
         assert!(matches!(
             pairing.join().expect("the attempt ends"),

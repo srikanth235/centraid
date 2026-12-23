@@ -99,7 +99,7 @@ internal object Scenes {
         ),
     )
 
-    private val pairWaiting = PairLaptopState(
+    private val pairWorking = PairLaptopState(
         phase = PairLaptopState.Phase.PHASE_WAITING,
         title = "Pair with your backup device",
         body = "On your backup device, run:",
@@ -113,10 +113,13 @@ internal object Scenes {
         secondary_label = "Cancel",
     ).labelled(PairLaptopState::class.java)
 
+    private val pairWaiting = pairWorking.copy(progress = "")
+
     val all: List<Scene> = listOf(
         Scene("home", "home") { RoomView(homeRoom, {}, {}) },
         Scene("settings", "home") { RoomView(settingsRoom, {}, {}) },
         Scene("backup", "backup") { RoomView(backupRoom, {}, {}) },
         Scene("pair.laptop", "backup") { PairLaptopPage(pairWaiting, {}, {}) },
+        Scene("pair.laptop.working", "backup") { PairLaptopPage(pairWorking, {}, {}) },
     )
 }

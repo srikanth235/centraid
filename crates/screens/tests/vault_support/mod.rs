@@ -187,11 +187,13 @@ impl Phone {
         }
     }
 
-    /// The member's seed is on this phone (the synchronised store holds it).
+    /// The member's seed is on this phone (the synchronised store holds it): [`SEED`], unless the
+    /// test put one there.
     pub fn keep_seed(&mut self) {
         self.shell
             .synced
-            .insert("recovery-seed".to_owned(), SEED.to_owned());
+            .entry("recovery-seed".to_owned())
+            .or_insert_with(|| SEED.to_owned());
     }
 
     /// The device store holds `vault_id` at `index`, and the mark is past it.

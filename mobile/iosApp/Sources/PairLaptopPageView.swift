@@ -69,6 +69,7 @@ struct PairLaptopPageView: View {
             closeIdentifier: "pair-secondary",
             onClose: { send(PairLaptopEvents.make { $0.secondary = .init() }) },
             identifier: "pair-laptop",
+            closeSpoken: state.progress.isEmpty,
             dismissesKeyboard: true
         ) {
             VStack(alignment: .leading, spacing: 12) {

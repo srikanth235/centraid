@@ -466,10 +466,25 @@
   ],
   "restore_ask": [
     {
-      "name": "one_gateway_cannot_prove_it_holds_the_newest",
-      "date": "Sunday 8 November",
+      "name": "the_only_known_device",
       "label": "Home computer",
-      "sentence": "The newest backup found is from Sunday 8 November, on Home computer. A newer one may be on a backup device that didn’t answer. Restore this one?"
+      "replaces": false,
+      "elsewhere": [],
+      "sentence": "This is the newest backup on Home computer."
+    },
+    {
+      "name": "it_replaces_the_vault_here_and_another_device_was_silent",
+      "label": "Home computer",
+      "replaces": true,
+      "elsewhere": [["Study computer", ""]],
+      "sentence": "This is the newest backup on Home computer. The backup replaces the vault on this phone. Study computer didn’t answer, and may have a newer one."
+    },
+    {
+      "name": "a_device_known_only_by_its_address_holds_a_newer_one",
+      "label": "Home computer",
+      "replaces": false,
+      "elsewhere": [["", "Sunday 8 November · 21:40"]],
+      "sentence": "This is the newest backup on Home computer. Another computer has a newer one, from Sunday 8 November · 21:40."
     }
   ],
   "classes": [

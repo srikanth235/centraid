@@ -69,6 +69,7 @@ fn unclaimed(index: u32) -> UnclaimedVaultAt {
         vault_id: "ef".repeat(32),
         own: None,
         claimed: false,
+        newer_here: false,
     }
 }
 
@@ -807,6 +808,7 @@ fn an_unproven_newest_is_an_ask_and_the_yes_goes_ahead() {
             index: 0,
             taken_at_ms: 1_000,
             label: "Office Mac".to_owned(),
+            ..Default::default()
         }],
         ..RestoreAnswer::default()
     });
@@ -943,6 +945,7 @@ fn a_held_restore_offers_an_older_or_unproven_backup_and_the_yes_asks_for_it() {
             index: 0,
             taken_at_ms: 1_000,
             label: "Office Mac".to_owned(),
+            ..Default::default()
         }],
         ..RestoreAnswer::default()
     });
