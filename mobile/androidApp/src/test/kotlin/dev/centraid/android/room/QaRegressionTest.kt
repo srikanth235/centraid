@@ -57,6 +57,7 @@ import centraid.core.v1.RoomNoteEditor
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoInfo
 import centraid.core.v1.RoomPhotoViewer
+import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomPlace
 import centraid.core.v1.RoomSection
@@ -448,5 +449,19 @@ class QaRegressionTest {
             "selection/done",
             appRoomBackSelector(root.copy(selection = RoomSelection(on = true, done_selector_id = "selection/done"))),
         )
+    }
+
+    @Test
+    fun backClosesWhatIsOpenOnThePageBeforeItLeavesThePage() {
+        val page = Room(header_ = RoomHeader(back = RoomBack(selector_id = "back")))
+        val searching = page.copy(search = RoomSearch(open_ = true, close_selector_id = "search/close"))
+        assertEquals("search/close", appRoomBackSelector(searching))
+        assertEquals("back", appRoomBackSelector(page.copy(search = RoomSearch(close_selector_id = "search/close"))))
+
+        val viewer = RoomPhotoViewer(details_open = true, info = RoomPhotoInfo(), current = RoomMedia(selector_id = "photo/one"))
+        fun photo(viewer: RoomPhotoViewer) =
+            page.copy(ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = RoomPhotoGrid(viewer = viewer)))))
+        assertEquals("photo/one", appRoomBackSelector(photo(viewer)))
+        assertEquals("back", appRoomBackSelector(photo(viewer.copy(details_open = false))))
     }
 }

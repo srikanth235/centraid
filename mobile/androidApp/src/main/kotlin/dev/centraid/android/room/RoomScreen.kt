@@ -286,9 +286,15 @@ internal fun RoomView(
 
 internal fun appRoomBackSelector(room: Room): String? =
     room.selection?.takeIf { it.on }?.done_selector_id?.takeIf { it.isNotEmpty() }
+        ?: room.search?.takeIf { it.open_ }?.close_selector_id?.takeIf { it.isNotEmpty() }
+        ?: openPhotoDetails(room)
         ?: visibleWayOut(room)
         ?: room.band?.home_selector_id?.takeIf { it.isNotEmpty() }
         ?: room.band?.tabs?.firstOrNull()?.takeIf { room.kind == RoomKind.ROOM_KIND_CHAT && !it.selected }?.selector_id
+
+private fun openPhotoDetails(room: Room): String? =
+    room.ready?.blocks?.firstNotNullOfOrNull { it.photo_grid?.viewer }
+        ?.takeIf { it.details_open && it.info != null }?.current?.selector_id?.takeIf { it.isNotEmpty() }
 
 private fun visibleWayOut(room: Room): String? {
     val back = room.header_?.back?.selector_id?.takeIf { it.isNotEmpty() }
