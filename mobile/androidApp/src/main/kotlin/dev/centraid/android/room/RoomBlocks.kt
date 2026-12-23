@@ -1543,21 +1543,17 @@ internal fun RoomChoiceBlock(
                                     Surface.ink,
                                     Modifier.weight(1f).testTag("${choice.selector_id}-current"),
                                 )
-                                CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
+                                CentraidIcon("ChevronsUpDown", tint = Surface.meta, size = 14.dp)
                             }
                         }
                     } else {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .then(
-                                    if (choice.mark != null) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.fill)
-                                    else if (LocalFlatFields.current) Modifier
-                                    else Modifier.kitCard(),
-                                )
+                                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .heightIn(min = KitGeometry.ROW_MIN)
                                 .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else if (choice.mark != null) 12.dp else 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
                                 .semantics { role = Role.Button },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1567,7 +1563,7 @@ internal fun RoomChoiceBlock(
                             }
                             KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
                             KitText(current, KitType.Row, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
-                            CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
+                            CentraidIcon("ChevronsUpDown", tint = Surface.meta, size = 14.dp)
                         }
                     }
                     KitMenu(

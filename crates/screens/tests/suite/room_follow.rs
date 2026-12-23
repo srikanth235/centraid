@@ -288,7 +288,7 @@ fn contacts(names: &[(&str, &str)]) -> serde_json::Value {
 
 fn people_enrolled(shell: &mut Shell<'_>) {
     shell.open("people");
-    shell.tap("Connect Contacts");
+    shell.tap("Connect iPhone Contacts");
     let asks = shell.pump();
     assert_eq!(asks.len(), 1);
     shell.answer(
@@ -305,9 +305,13 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("people");
-    assert!(shell.labels().contains(&"Connect Contacts".to_owned()));
+    assert!(
+        shell
+            .labels()
+            .contains(&"Connect iPhone Contacts".to_owned())
+    );
 
-    shell.tap("Connect Contacts");
+    shell.tap("Connect iPhone Contacts");
     let asks = shell.pump();
     assert_eq!(asks.len(), 1, "one tap, one ask");
     assert!(
@@ -326,19 +330,23 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     assert_eq!(shell.watches, [("contacts".to_owned(), true)]);
 
     assert!(
-        shell.labels().contains(&"Contacts".to_owned()),
+        shell.labels().contains(&"iPhone Contacts".to_owned()),
         "a connected store is one row named for it: {:?}",
         shell.labels()
     );
-    assert!(!shell.labels().contains(&"Disconnect Contacts".to_owned()));
-    shell.tap("Contacts");
+    assert!(
+        !shell
+            .labels()
+            .contains(&"Disconnect iPhone Contacts".to_owned())
+    );
+    shell.tap("iPhone Contacts");
     let page = shell.rendered();
     assert!(
         page.contains("fact \"Contacts\" \"2\"")
             && page.contains("fact \"Last read\" \"Today · ")
-            && !page.contains("Status")
+            && page.contains("title=\"iPhone Contacts\" subtitle=\"Connected\"")
             && page.contains("Nothing is sent back")
-            && page.contains("Disconnect Contacts"),
+            && page.contains("Disconnect iPhone Contacts"),
         "the row opens the store's page: what the vault holds, when it was read, the disconnect:\n{page}"
     );
     let status = shell
@@ -654,6 +662,12 @@ fn the_line_stays_above_what_the_app_already_holds() {
         page.find("Ada Lindell").expect("the person"),
     );
     assert!(line < ada, "{page}");
+    let store = open_text(&handle, "follow/store/contacts");
+    assert!(store.contains("subtitle=\"Not connected\""), "{store}");
+    assert!(
+        store.contains("fact \"Contacts\"") && !store.contains("come in"),
+        "what is here stays listed, and nothing is said to come in: {store}"
+    );
     observe(&shell, "contacts", wire::FollowGrant::Restricted);
     let page = open_text(&handle, "people");
     assert!(
@@ -697,7 +711,7 @@ fn an_empty_followed_reminders_list_offers_writing_and_recovers_revoked_access()
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("reminders");
-    shell.tap("Connect Reminders");
+    shell.tap("Connect iPhone Reminders");
     let asks = shell.pump();
     shell.answer(
         &asks[0],
@@ -720,7 +734,7 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     let handle = &handle;
     let mut shell = Shell::new(handle);
     shell.open("people");
-    shell.tap("Connect Contacts");
+    shell.tap("Connect iPhone Contacts");
     let asks = shell.pump();
     shell.answer(
         &asks[0],
@@ -730,13 +744,16 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     shell.pump();
 
     let labels = shell.labels();
-    assert!(labels.contains(&"Contacts is off".to_owned()), "{labels:?}");
+    assert!(
+        labels.contains(&"iPhone Contacts is off".to_owned()),
+        "{labels:?}"
+    );
     assert!(
         labels.contains(&"Open Settings".to_owned()),
         "a refusal is undone in Settings: {labels:?}"
     );
     assert!(
-        !labels.contains(&"Connect Contacts".to_owned()),
+        !labels.contains(&"Connect iPhone Contacts".to_owned()),
         "the phone will not ask again, so nothing offers to: {labels:?}"
     );
     let reads = shell.reads;
@@ -980,11 +997,11 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
     let mut shell = Shell::new(&handle);
     people_enrolled(&mut shell);
 
-    shell.tap("Contacts");
+    shell.tap("iPhone Contacts");
     shell.tap_id("store/stop");
     let sheet = shell.rendered();
     assert!(
-        sheet.contains("Disconnect Contacts?") && sheet.contains("What’s here stays"),
+        sheet.contains("Disconnect iPhone Contacts?") && sheet.contains("What’s here stays"),
         "a stop asks first, in words that say nothing is deleted:\n{sheet}"
     );
     assert!(
@@ -1014,7 +1031,9 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
     );
     shell.open("people");
     assert!(
-        shell.labels().contains(&"Connect Contacts".to_owned()),
+        shell
+            .labels()
+            .contains(&"Connect iPhone Contacts".to_owned()),
         "{:?}",
         shell.labels()
     );
@@ -1142,7 +1161,7 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("reminders");
-    shell.tap("Connect Reminders");
+    shell.tap("Connect iPhone Reminders");
     let asks = shell.pump();
     shell.answer(
         &asks[0],
@@ -1153,7 +1172,7 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
     assert!(
         shell
             .labels()
-            .contains(&"Reminders isn’t on this phone".to_owned()),
+            .contains(&"iPhone Reminders isn’t on this phone".to_owned()),
         "{:?}",
         shell.labels()
     );
@@ -1166,12 +1185,12 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     for (key, row) in [
-        ("people", "Connect Contacts"),
-        ("calendar", "Connect Calendar"),
-        ("reminders", "Connect Reminders"),
+        ("people", "Connect iPhone Contacts"),
+        ("calendar", "Connect iPhone Calendar"),
+        ("reminders", "Connect iPhone Reminders"),
         ("docs", "Connect a folder"),
         ("health", "Connect Apple Health"),
-        ("photos/collections", "Connect Photos"),
+        ("photos/collections", "Connect iPhone Photos"),
     ] {
         shell.open(key);
         assert!(
@@ -1369,7 +1388,7 @@ fn settings_gives_the_app_icon_its_own_section_and_locker_an_apple_style_row() {
     );
     assert!(text.contains("choice menu \"Lock Locker\""), "{text}");
     assert!(
-        text.contains("Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks."),
+        text.contains("Locker locks when you leave the app, and after 5 minutes without use. Revealed values hide when it locks."),
         "{text}"
     );
     assert!(
@@ -1430,7 +1449,7 @@ fn a_followed_contact_offers_add_back_for_a_number_the_phone_still_has_and_only_
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("people");
-    shell.tap("Connect Contacts");
+    shell.tap("Connect iPhone Contacts");
     let asks = shell.pump();
     shell.answer(
         &asks[0],
@@ -1606,11 +1625,12 @@ fn a_store_not_connected_says_what_comes_in_and_offers_one_key() {
     let drawn = shell.rendered();
     assert!(
         drawn.contains("Bring in your phone’s calendars.")
-            && drawn.contains("New and changed events keep coming in. Nothing is sent back."),
+            && drawn
+                .contains("Once connected, new and changed events come in. Nothing is sent back."),
         "{drawn}"
     );
-    assert_eq!(drawn.matches("Connect").count(), 1, "{drawn}");
-    assert!(!drawn.contains("Not connected"), "{drawn}");
+    assert_eq!(drawn.matches("\"Connect\"").count(), 1, "{drawn}");
+    assert!(drawn.contains("subtitle=\"Not connected\""), "{drawn}");
     shell.tap_id("store/enrol");
     assert_eq!(shell.pump().len(), 1, "the one key asks the phone");
 }
@@ -1620,19 +1640,19 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
     for (root, row, page, title) in [
         (
             "photos/collections",
-            "Connect Photos",
+            "Connect iPhone Photos",
             "photos",
             "Centraid can’t see your photos.",
         ),
         (
             "people",
-            "Connect Contacts",
+            "Connect iPhone Contacts",
             "follow/store/contacts",
             "Centraid can’t see your contacts.",
         ),
         (
             "calendar",
-            "Connect Calendar",
+            "Connect iPhone Calendar",
             "follow/store/calendar",
             "Centraid can’t see your calendar.",
         ),

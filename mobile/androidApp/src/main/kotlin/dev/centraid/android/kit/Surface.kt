@@ -53,6 +53,7 @@ public object Surface {
     public val card: Color @Composable get() = centraidResource(R.color.centraid_surface_card)
     public val sheet: Color @Composable get() = centraidResource(R.color.centraid_surface_sheet)
     public val sheetCard: Color @Composable get() = centraidResource(R.color.centraid_surface_sheet_card)
+    public val chosen: Color @Composable get() = centraidResource(R.color.centraid_surface_chosen)
     /** The hairline between rows on a sheet's card. */
     public val sheetLine: Color @Composable get() = Surface.line
     public val fill: Color @Composable get() = centraidResource(R.color.centraid_surface_fill)

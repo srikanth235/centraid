@@ -12,14 +12,7 @@ struct BackupCheckView: View {
     private var shown: [String] { BackupCheckControls.shown(state) }
 
     var body: some View {
-        PushedPage(
-            title: state.title,
-            parentTitle: state.backLabel,
-            onBack: onBack,
-            meta: ""
-        ) {
-            EmptyView()
-        } content: {
+        PushedPage(title: state.title, parentTitle: state.backLabel, onBack: onBack) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(state.intro)

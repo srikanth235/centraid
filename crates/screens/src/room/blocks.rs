@@ -103,19 +103,9 @@ pub fn round_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
 
 /// A notification drawn as the phone shows it: the app's tile, its source, title and body.
 #[must_use]
-pub fn notice(
-    sel: &mut Sel,
-    id: &str,
-    app_id: &str,
-    icon: &str,
-    source: &str,
-    title: &str,
-    body: &str,
-) -> wire::RoomBlock {
+pub fn notice(sel: &mut Sel, id: &str, source: &str, title: &str, body: &str) -> wire::RoomBlock {
     block(B::Notice(wire::RoomNotice {
         selector_id: sel.anchor(id),
-        app_id: app_id.to_owned(),
-        icon: icon.to_owned(),
         source: source.to_owned(),
         title: title.to_owned(),
         body: body.to_owned(),

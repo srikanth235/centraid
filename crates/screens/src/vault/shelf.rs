@@ -704,7 +704,9 @@ impl Shelf {
             }
         };
         if first {
-            let _ = core.device_core_write(crate::room::first::WELCOME_SEEN, Some("1"));
+            use crate::room::{first::WELCOME_SEEN, setup};
+            let _ = core.device_core_write(WELCOME_SEEN, Some("1"));
+            let _ = core.device_core_write(setup::ASKED, Some(setup::UNDER_WAY));
         }
         self.pump(&vault_id, &core);
         inner.holdings.push(Holding {
@@ -1004,7 +1006,7 @@ impl Shelf {
                 keyed,
                 marker: None,
             });
-            if inner.foreground.is_none() {
+            if added == 0 && front_is_unused(&inner) {
                 resume = self.set_foreground(&mut inner, Some(vault_id));
             }
             added += 1;
@@ -1522,6 +1524,29 @@ fn ordered(inner: &Inner) -> Vec<&Holding> {
 /// Ask an open core which vault it holds: its id and its name. An unnamed,
 /// unidentified file is not a vault, and a roster row for it would be a blank
 /// the member could tap.
+/// Whether the vault in front may step back for a restored one: none is in front, its setup is not
+/// finished, or the member never put anything in it. One vault is on screen, and nothing switches it,
+/// so a vault the member uses stays there.
+fn front_is_unused(inner: &Inner) -> bool {
+    let Some(core) = inner
+        .foreground
+        .as_ref()
+        .and_then(|front| inner.holdings.iter().find(|h| &h.vault_id == front))
+        .and_then(|holding| holding.core.as_ref())
+    else {
+        return inner.foreground.is_none();
+    };
+    let setting_up = core.device().is_ok_and(|store| {
+        store
+            .get(crate::room::setup::ASKED)
+            .is_ok_and(|asked| asked.as_deref() == Some(crate::room::setup::UNDER_WAY))
+    });
+    setting_up
+        || core
+            .with_vault(|vault| Ok(centraid_vault::first_item::first_item_at(vault).is_none()))
+            .unwrap_or(false)
+}
+
 fn identify(core: &Handle) -> Option<(String, String)> {
     let (id, name) = core
         .with_vault(|vault| Ok((vault.self_id()?, vault.display_name()?)))

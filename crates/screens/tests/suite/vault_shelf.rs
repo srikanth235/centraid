@@ -803,6 +803,51 @@ fn a_restored_vault_this_phone_already_holds_is_not_added_twice() {
 }
 
 #[test]
+fn a_restored_vault_comes_to_the_front_of_one_the_member_never_used() {
+    for (used, setting_up, restored_in_front) in [
+        (false, false, true),
+        (true, true, true),
+        (true, false, false),
+    ] {
+        let dir = scratch();
+        let here = lay_down(&dir, "here", "Here");
+        let mut phone = Phone::on(&dir, None);
+        phone.keep_seed();
+        phone.record_index(&here, 0);
+        phone.launch();
+        let core = phone.shelf.core_of(&here).expect("open");
+        if used {
+            core.command("person.add", &serde_json::json!({ "title": "Ada" }), "ada")
+                .expect("added");
+        }
+        if setting_up {
+            use centraid_core::rooms::RoomCtx as _;
+            core.device_core_write("setup.asked", Some("0"))
+                .expect("noted");
+        }
+        let restored = lay_down(&dir, "restored", "Restored");
+        let record = Restored {
+            path: dir
+                .join("restored")
+                .join(files::VAULT_FILE)
+                .to_string_lossy()
+                .into_owned(),
+            index: 1,
+            own: None,
+        };
+        let pending = phone.adopt_restored(std::slice::from_ref(&record));
+        phone.apply(&pending.writes);
+        phone.adopt_restored(&[record]);
+        assert_eq!(
+            phone.holdings().foreground,
+            if restored_in_front { &restored } else { &here }.as_str(),
+            "used {used}, setting up {setting_up}"
+        );
+        assert_eq!(phone.ids().len(), 2, "nothing is deleted");
+    }
+}
+
+#[test]
 fn handing_the_words_back_reopens_what_has_an_index_and_guesses_none_for_the_rest() {
     let dir = scratch();
     let a = lay_down(&dir, "a", "A");

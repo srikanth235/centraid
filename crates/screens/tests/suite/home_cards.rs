@@ -312,3 +312,27 @@ fn money_with_an_account_and_no_payment_does_not_ask_for_a_statement() {
     );
     assert_eq!(card(&home(&handle), "money").invite, "Nothing spent");
 }
+
+#[test]
+fn an_empty_app_wears_the_icon_of_its_home_card() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "cards-icons");
+    let shown = home(&handle);
+    for (app, front) in [
+        ("reminders", "reminders"),
+        ("health", "health"),
+        ("people", "people"),
+    ] {
+        let on_home = card(&shown, app).glyph.expect("an icon").icon;
+        let page = open(&handle, front, true);
+        let inside = blocks(page.room.as_ref().expect("room"))
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::Empty(empty)) => empty.glyph.clone(),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{app} is not empty"))
+            .icon;
+        assert_eq!(inside, on_home, "{app}");
+    }
+}

@@ -23,7 +23,8 @@ catalog! {
     plain open_failed = ("Couldn’t open Locker. Try again.", "Couldn’t open Locker. Try again.");
     plain wall_title = ("Locker is locked", "Locker is locked");
     plain wall_body = ("Items stay hidden until you unlock with your face.", "Items stay hidden until you unlock with your face.");
-    plain wall_relock = ("Locker relocks when you leave the app.", "Locker relocks when you leave the app.");
+    plain wall_relock = ("Locker locks when you leave the app.", "Locker locks when you leave the app.");
+    plain wall_relock_minute = ("Locker locks 1 minute after you leave the app.", "Locker locks 1 minute after you leave the app.");
     plain shared_passwords = ("{n} logins share a password", "{n} logins share a password");
     plain shared_passwords_title = ("Shared passwords", "Shared passwords");
     plain gen_make = ("Generate a password", "Generate a password");

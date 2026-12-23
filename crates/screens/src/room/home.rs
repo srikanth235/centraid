@@ -1056,10 +1056,11 @@ impl RoomScreen for Home {
             .ok()
             .and_then(|a| a.rows.into_iter().next());
         let day_one = first::day_one(info.as_ref().map(|v| v.started), live_counts.as_ref());
-        if !b.ui.search_open() && !first::welcomed(b.door) && day_one {
+        let setting_up = setup::under_way(b.door);
+        if !b.ui.search_open() && !first::welcomed(b.door) && (day_one || setting_up) {
             return first::welcome(b);
         }
-        if !b.ui.search_open() && setup::owes_connect(b.door, day_one) {
+        if !b.ui.search_open() && setting_up {
             return setup::connect(b);
         }
         let vault_title = info
@@ -1187,6 +1188,7 @@ impl RoomScreen for Home {
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
             first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
             setup::CONNECTED_TAG => setup::connected(e.door),
+            setup::WELCOME_TAG => setup::back_to_welcome(e.door),
             setup::LANDED_TAG => {
                 setup::land(e.door);
                 Outcome::default()

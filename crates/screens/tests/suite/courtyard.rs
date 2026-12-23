@@ -155,23 +155,28 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
         "Apps",
         "Backups",
         "Chat",
-        "Data",
-        "Not connected yet",
+        "iPhone Calendar",
+        "iPhone Photos",
+        "iPhone Contacts",
+        "iPhone Reminders",
+        "Apple Health",
+        "Not connected",
         "Not backed up yet",
         "Pair",
         "Not downloaded",
         "Download",
         "Import a file",
-        "Bring in what other apps hold, from a file.",
         "Ask about your vault, on this phone.",
-        "Import a statement",
-        "Import a calendar file",
-        "Import contacts",
-        "Import notes",
+        "Bank statement",
+        "Calendar file",
         "Not now",
     ] {
         assert!(rendered.contains(said), "{said}: {rendered}");
     }
+    assert_eq!(rendered.matches("Import").count(), 1, "{rendered}");
+    assert_eq!(rendered.matches("Not connected").count(), 5, "{rendered}");
+    assert!(!rendered.contains("indent"), "one column: {rendered}");
+    assert!(!rendered.contains("of 5"), "{rendered}");
     let header = sheet
         .room
         .as_ref()
@@ -209,6 +214,7 @@ fn not_now_sets_a_room_aside_and_the_card_moves_to_the_next_step() {
     let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/0/later"));
     let rendered = text(&sheet);
     assert!(rendered.contains("Set up"), "{rendered}");
+    assert!(rendered.contains("Skipped"), "{rendered}");
     let home = open(&handle, "home", true);
     let card = setup_of(&home).expect("card");
     assert_eq!(card.body, "Next: Download the assistant");
@@ -222,7 +228,7 @@ fn not_now_sets_a_room_aside_and_the_card_moves_to_the_next_step() {
         "a room set aside is unlit, not dashed"
     );
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
-    tap(&handle, sheet.instance, "courtyard/0/later");
+    tap(&handle, sheet.instance, "courtyard/0/go");
     let card = setup_of(&open(&handle, "home", true)).expect("card");
     assert_eq!(
         card.body, "Next: Connect your apps",
@@ -257,10 +263,7 @@ fn a_vault_with_imported_contacts_has_no_card_and_its_mark_agrees_with_the_tiles
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
     let rendered = text(&sheet);
     assert!(rendered.contains("Last import: contacts.vcf"), "{rendered}");
-    assert!(
-        rendered.contains("Not connected yet") && rendered.contains("0 of"),
-        "{rendered}"
-    );
+    assert!(rendered.contains("Not connected"), "{rendered}");
     assert!(
         !rendered.contains("Partly"),
         "nothing is connected, so no app reads Partly: {rendered}"
@@ -360,5 +363,103 @@ fn the_app_icon_row_is_ios_only_and_sends_the_choice_to_the_shell() {
     assert!(
         again.contains("Mono") && again.contains("selected"),
         "{again}"
+    );
+}
+
+#[test]
+fn a_skipped_step_keeps_its_name_says_skipped_and_has_one_key() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "courtyard-skipped");
+    let home = welcomed_home(&handle);
+    let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
+    let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/2/later"));
+    let rendered = text(&sheet);
+    let row = rendered
+        .lines()
+        .find(|line| line.contains("Not downloaded"))
+        .unwrap_or_else(|| panic!("{rendered}"));
+    assert!(row.contains("Skipped"), "{row}");
+    assert!(row.contains("Download"), "one key, its own: {row}");
+    assert!(!rendered.contains("courtyard/2/later"), "{rendered}");
+    tap(&handle, sheet.instance, "courtyard/2/go");
+    let home = open(&handle, "home", true);
+    let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
+    assert!(
+        !text(&sheet).contains("Skipped"),
+        "taking the step ends the skip"
+    );
+}
+
+#[test]
+fn back_from_connect_your_apps_returns_to_welcome_and_keeps_what_came_in() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "courtyard-back");
+    let welcome = open(&handle, "home", true);
+    tap(&handle, welcome.instance, "welcome/start");
+    super::room_support::command(
+        &handle,
+        "person.add",
+        json!({ "title": "Grace Hopper" }),
+        "courtyard-back-person",
+    );
+    let again = open(&handle, "home", true);
+    assert_eq!(
+        super::room_support::key_of(&again),
+        "connect",
+        "contacts coming in from the store just switched on do not close the page"
+    );
+    let back = super::room_support::first(tap(&handle, again.instance, "back"));
+    assert_eq!(super::room_support::key_of(&back), "welcome");
+    assert!(text(&back).contains("Restore backup"));
+    let connect = super::room_support::first(tap(&handle, back.instance, "welcome/start"));
+    assert_eq!(super::room_support::key_of(&connect), "connect");
+    let home = super::room_support::first(tap(&handle, connect.instance, "connect/continue"));
+    assert_eq!(super::room_support::key_of(&home), "home");
+}
+
+#[test]
+fn settings_lists_the_connected_apps_and_offers_a_restore() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "courtyard-settings-apps");
+    let (settings, said) = settings_text(&handle, "ios");
+    for line in ["\"Connected apps\"", "\"Restore from a backup\""] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    let restore = tap(&handle, settings.instance, "row/restore");
+    let Some(wire::shell_effect::Kind::OpenScreen(open)) = restore
+        .effects
+        .first()
+        .and_then(|effect| effect.kind.clone())
+    else {
+        panic!("{restore:?}");
+    };
+    assert_eq!(
+        open.route.expect("a route").screen,
+        centraid_screens::custody::routes::restore().screen
+    );
+    let apps = super::room_support::first(tap(&handle, settings.instance, "row/apps"));
+    let said = text(&apps);
+    assert!(said.contains("title=\"Connected apps\""), "{said}");
+    assert_eq!(said.matches("Not connected").count(), 5, "{said}");
+    assert!(
+        said.contains("iPhone Contacts") && said.contains("Nothing is sent back"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_sentence_under_lock_locker_follows_the_choice() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "settings-locker-words");
+    let (settings, said) = settings_text(&handle, "ios");
+    assert!(
+        said.contains("Locker locks when you leave the app, and"),
+        "{said}"
+    );
+    super::room_support::change_option(&handle, settings.instance, "choice/locker-lock", "minute");
+    let (_, said) = settings_text(&handle, "ios");
+    assert!(
+        said.contains("Locker locks 1 minute after you leave the app, and"),
+        "{said}"
     );
 }

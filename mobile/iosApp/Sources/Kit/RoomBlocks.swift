@@ -70,7 +70,7 @@ struct RoomBlockView: View {
             if choice.style == .menu {
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
                     .environment(\.roomCardField, true)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, choice.hasMark ? 14 : 16)
                     .kitCard()
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             } else {
@@ -262,10 +262,7 @@ struct RoomMarkView: View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            if glyph.hasMark, glyph.mark.bar {
-                CourtyardBar(glyph.mark)
-                    .frame(width: size, height: size)
-            } else if glyph.hasMark {
+            if glyph.hasMark {
                 CourtyardMark(glyph.mark, size: size)
             } else if glyph.tinted, let fill {
                 let side = size * min(scaleBase, 2)
@@ -1868,9 +1865,9 @@ struct RoomChoiceBlock: View {
                                 .kitType(.row)
                                 .foregroundStyle(Surface.meta)
                         }
-                        CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                        CentraidIconView(iconKey: "ChevronsUpDown", tint: Surface.meta, size: 14)
                     }
-                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 12 : 16))
+                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 14 : 16))
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .background(inCard ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
                     .padding(.horizontal, inCard ? 0 : 16)

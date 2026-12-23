@@ -3,8 +3,6 @@ package dev.centraid.android.screens
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -15,7 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import centraid.core.v1.CourtyardMark
 import centraid.core.v1.PairLaptopEvent
 import centraid.core.v1.PairLaptopState
-import centraid.core.v1.TransferRow
+import centraid.core.v1.TransferEvent
 import centraid.core.v1.TransferView
 import centraid.core.v1.WordsMakeState
 import centraid.core.v1.WordCell
@@ -193,28 +191,28 @@ class CourtyardScreensTest {
     }
 
     @Test
-    fun exportRowIsDisabledWhileBusyAndKeepsItsAction() {
+    fun exportIsOneKeyThatWaitsWhileTheFileIsMade() {
         val busy = mutableStateOf(true)
-        val keys = mutableListOf<String>()
+        val taps = mutableListOf<TransferEvent>()
         rule.setContent {
             CentraidTheme(dark = false) {
                 TransferScreen(
                     view = TransferView(
-                        title = "Export",
+                        title = "Export everything",
                         back_label = "Settings",
+                        lede = "One zip file.",
+                        action_label = "Export",
                         busy = busy.value,
-                        rows = listOf(TransferRow(key = "all", label = "All", tappable = true, accessibility_label = "All")),
                     ),
-                    onEvent = { keys.add(it.key) },
+                    onEvent = { taps.add(it) },
                     onBack = {},
                 )
             }
         }
-        val row = rule.onNodeWithTag("transfer-row-all")
-        row.assertIsNotEnabled()
-        assertEquals(Role.Button, row.fetchSemanticsNode().config[SemanticsProperties.Role])
+        val key = rule.onNodeWithTag("transfer-export")
+        key.assertIsNotEnabled()
         rule.runOnIdle { busy.value = false }
-        row.assertIsEnabled().performClick()
-        rule.runOnIdle { assertEquals(listOf("all"), keys) }
+        key.assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(1, taps.size) }
     }
 }

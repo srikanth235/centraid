@@ -280,7 +280,7 @@ struct KitSegmented<Key: Hashable>: View {
                     minHeight: CentraidGeometry.targetMinCoarse,
                     maxHeight: fills && !stacked ? .infinity : nil
                 )
-                .background(active ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(active ? Surface.chosen : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

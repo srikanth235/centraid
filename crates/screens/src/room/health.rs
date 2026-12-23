@@ -242,7 +242,7 @@ fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wir
         b,
         first::FirstOpen {
             app: "health",
-            icon: "Activity",
+            icon: "Heart",
             hue: "app.health",
             sentence,
             action: (Handler::Open(CONNECT.to_owned()), label, "Download"),
@@ -3394,7 +3394,7 @@ impl RoomScreen for VitalsRoom {
         let mlabel = metric_label(&metric);
         if page.rows.is_empty() {
             blocks_out.push(blocks::empty(
-                glyph("Activity", "app.health"),
+                glyph("Heart", "app.health"),
                 &words::vitals_empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -3420,7 +3420,7 @@ impl RoomScreen for VitalsRoom {
         }
         if shown.is_empty() && !page.rows.is_empty() {
             blocks_out.push(blocks::empty(
-                glyph("Activity", "app.health"),
+                glyph("Heart", "app.health"),
                 &words::period_empty(EN),
                 None,
             ));
@@ -4031,7 +4031,7 @@ impl RoomScreen for WorkoutKindsRoom {
         };
         let blocks_out = if kinds.is_empty() {
             vec![blocks::empty(
-                glyph("Activity", "app.health"),
+                glyph("Heart", "app.health"),
                 &words::kinds_empty_body(EN),
                 None,
             )]

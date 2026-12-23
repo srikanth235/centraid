@@ -15,11 +15,11 @@ room app_place key="people"
           item "Starred" #filter/starred
           item "Overdue" #filter/overdue
   band home=#band/home search=#band/search more=#band/more
-    tab "People" sym="Users" selected #tab/people
+    tab "People" sym="User" selected #tab/people
     tab "Touch" sym="Activity" #tab/touch
     menu title="People" sheet #band/more/menu
       section
-        item "Connect Contacts" secondary="Changes on your phone come in. Nothing is sent back." sym="Refresh" chevron #more/follow-contacts
+        item "Connect iPhone Contacts" secondary="Changes on your phone come in. Nothing is sent back." sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
         item "Import" secondary="A contact file or CSV" sym="Download" chevron #more/import
         item "Export" secondary="People as a contact file" sym="Upload" chevron #more/export

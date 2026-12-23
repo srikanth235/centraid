@@ -3618,7 +3618,7 @@ impl RoomScreen for PlaceDetail {
                     .map(|t| {
                         blocks::still_row(&mut b.sel, &format!("touch/{}", t.id), &t.title)
                             .meta(&super::said::day(EN, b.door, &t.at))
-                            .mark(blocks::glyph_mark("Users", "people"))
+                            .mark(blocks::glyph_mark("User", "people"))
                             .into_block()
                     })
                     .collect();

@@ -458,7 +458,7 @@ impl RoomScreen for Picker {
                     .into_block(),
             );
         } else if term.is_empty() {
-            content.push(blocks::empty(glyph("Users", ""), &self.tie.none(), None));
+            content.push(blocks::empty(glyph("User", ""), &self.tie.none(), None));
         }
         sheet.ready(content).build()
     }

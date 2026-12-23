@@ -11,8 +11,6 @@ struct SettingsView: View {
 
     var body: some View {
         PushedPage(title: state.title, parentTitle: state.backLabel, onBack: onBack) {
-            EmptyView()
-        } content: {
             PageReadStateView(page: state.page, onRetry: nil) {
                 if case let .data(data)? = state.content {
                     ScrollView {

@@ -95,6 +95,7 @@ pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
     let route = match tag {
         START if door.founded() => {
             mark_welcomed(door);
+            super::setup::begin(door);
             return Some(Outcome::replace(super::shell::HOME));
         }
         START => crate::custody::routes::make(),

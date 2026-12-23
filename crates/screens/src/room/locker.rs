@@ -555,7 +555,11 @@ impl RoomScreen for LockerItemsRoom {
                 blocks::wall(
                     &words::wall_title(EN),
                     &wall_body,
-                    &words::wall_relock(EN),
+                    &if super::shell::locker_lock_delay_ms(b.door) == 0 {
+                        words::wall_relock(EN)
+                    } else {
+                        words::wall_relock_minute(EN)
+                    },
                     unlock,
                     &failure,
                 )

@@ -323,9 +323,8 @@ message RoomSteps {
 // the source line ("Centraid · now"), the title in bold and the body.
 message RoomNotice {
   string selector_id = 1;
-  // The app whose tile it wears (its hue), and the tile's icon.
-  string app_id = 2;
-  string icon = 3;
+  reserved 2, 3;
+  reserved "app_id", "icon";
   string source = 4;
   string title = 5;
   string body = 6;

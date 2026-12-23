@@ -405,7 +405,6 @@ catalog! {
     plain around_reminders = ("{n} reminders", "{n} reminders");
     plain show_all = ("Show all", "Show all");
     plain link_unavailable = ("Couldn’t add this link.", "Couldn’t add this link.");
-    plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");
     plain share_failed = ("Couldn’t share", "Couldn’t share");
     plain share_in_failed_one = ("Couldn’t add 1 shared item.", "Couldn’t add 1 shared item.");

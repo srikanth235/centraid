@@ -10,6 +10,7 @@
   --surface-sheet: #F4F2EE;
   --surface-sheet-card: #FFFFFF;
   --surface-fill: #E9E5DE;
+  --surface-chosen: #FFFFFF;
   --surface-line: #EEEBE5;
   --surface-border: #E4E0D8;
   --surface-stroke: #8E897F;
@@ -177,6 +178,7 @@
   --surface-sheet: #1A1918;
   --surface-sheet-card: #2B2927;
   --surface-fill: #2A2826;
+  --surface-chosen: #4A4641;
   --surface-line: #2C2A27;
   --surface-border: #3A3733;
   --surface-stroke: #5C5852;

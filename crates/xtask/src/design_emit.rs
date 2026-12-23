@@ -931,6 +931,7 @@ fn color_assets(tokens: &Tokens) -> Vec<ColorAsset> {
         ("sheet", &ls.sheet, &ds.sheet),
         ("sheet_card", &ls.sheet_card, &ds.sheet_card),
         ("fill", &ls.fill, &ds.fill),
+        ("chosen", &ls.chosen, &ds.chosen),
         ("line", &ls.line, &ds.line),
         ("border", &ls.border, &ds.border),
         ("stroke", &ls.stroke, &ds.stroke),

@@ -215,16 +215,18 @@ impl RoomScreen for Settings {
         );
         let launcher_section = if on_ios(b.door) {
             let chosen = stored(b, LAUNCHER_KEY, LAUNCHERS[0]);
-            let labels = [
-                settings_words::settings_appearance_light(EN),
-                settings_words::settings_appearance_dark(EN),
-                settings_words::settings_launcher_mono(EN),
-            ];
-            let options = LAUNCHERS
-                .iter()
-                .zip(labels)
-                .map(|(value, text)| blocks::option(value, &text, *value == chosen))
-                .collect();
+            let row = choice_row(
+                b,
+                LAUNCHER_TAG,
+                &settings_words::settings_launcher(EN),
+                None,
+                &[
+                    (LAUNCHERS[0], settings_words::settings_appearance_light(EN)),
+                    (LAUNCHERS[1], settings_words::settings_appearance_dark(EN)),
+                    (LAUNCHERS[2], settings_words::settings_launcher_mono(EN)),
+                ],
+                &chosen,
+            );
             Some(
                 blocks::section(
                     &mut b.sel,
@@ -232,15 +234,7 @@ impl RoomScreen for Settings {
                     &settings_words::settings_launcher(EN),
                 )
                 .style(wire::RoomSectionStyle::Eyebrow)
-                .block(blocks::choice_block(blocks::choice(
-                    &mut b.sel,
-                    "choice/launcher",
-                    "",
-                    wire::RoomChoiceStyle::Segmented,
-                    false,
-                    options,
-                    LAUNCHER_TAG,
-                )))
+                .block(row)
                 .block(blocks::quiet(&settings_words::settings_launcher_note(EN)))
                 .into_block(),
             )
@@ -300,6 +294,24 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
+        let restore_row = blocks::row(
+            &mut b.sel,
+            "row/restore",
+            &settings_words::settings_restore(EN),
+            Handler::Tag(OPEN_RESTORE.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Download", "graphite"))
+        .chevron()
+        .into_block();
+        let apps_row = blocks::row(
+            &mut b.sel,
+            "row/apps",
+            &settings_words::settings_apps(EN),
+            Handler::Open(super::setup::CONNECTED_APPS.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Smartphone", "graphite"))
+        .chevron()
+        .into_block();
         let export_row = blocks::row(
             &mut b.sel,
             "row/export",
@@ -348,14 +360,24 @@ impl RoomScreen for Settings {
             .into_block(),
             blocks::section(
                 &mut b.sel,
+                "section/apps",
+                &settings_words::settings_apps_section(EN),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .block(apps_row)
+            .into_block(),
+            blocks::section(
+                &mut b.sel,
                 "section/locker",
                 &settings_words::settings_locker(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(locker_lock_block)
-            .block(blocks::quiet(&settings_words::settings_locker_lock_note(
-                EN,
-            )))
+            .block(blocks::quiet(&if locker_lock == "minute" {
+                settings_words::settings_locker_lock_note_minute(EN)
+            } else {
+                settings_words::settings_locker_lock_note(EN)
+            }))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -373,6 +395,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(backup_row)
+            .block(restore_row)
             .block(export_row)
             .into_block(),
             blocks::section(
@@ -414,6 +437,14 @@ impl RoomScreen for Settings {
         }
         if tag == OPEN_BACKUP {
             return open_backup_page(crate::backup::routes::from_settings());
+        }
+        if tag == OPEN_RESTORE {
+            return Outcome::effect(
+                "restore:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::restore()),
+                }),
+            );
         }
         if tag == OPEN_EXPORT {
             return Outcome::effect(
@@ -487,8 +518,6 @@ impl ShowDetails {
                 blocks::notice(
                     &mut b.sel,
                     &format!("{id}/{n}"),
-                    "calendar",
-                    "",
                     &settings_words::settings_details_source(EN),
                     &title,
                     &body,
@@ -591,6 +620,7 @@ impl RoomScreen for ShowDetails {
 /// status line select it, and Settings' Backup row opens it inside Settings.
 pub const OPEN_BACKUP: &str = "backup:open";
 const OPEN_EXPORT: &str = "settings:export";
+const OPEN_RESTORE: &str = "settings:restore";
 
 #[must_use]
 pub fn open_backup() -> Outcome {

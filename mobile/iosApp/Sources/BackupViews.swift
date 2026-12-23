@@ -172,7 +172,7 @@ struct BackupHomeView: View {
         .hardTopScrollEdge()
         .background(Surface.page.ignoresSafeArea())
         .accessibilityIdentifier("backup-screen")
-        .modifier(BackupPageBack(label: model.backLabel, onBack: onBack))
+        .modifier(NamedBack(label: model.backLabel, onBack: onBack))
         .overlay(alignment: .bottom) {
             StatusLineView(status: model.status, identifier: "backup-status")
                 .padding(.bottom, standsOnBand(model) ? BandMetrics.topGap + BandMetrics.height : 0)
@@ -615,7 +615,7 @@ struct BackupHomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Surface.page.ignoresSafeArea())
-        .modifier(BackupPageBack(label: model.title, onBack: onBack))
+        .modifier(NamedBack(label: model.title, onBack: onBack))
         .overlay(alignment: .bottom) { StatusLineView(status: model.status, identifier: "backup-status") }
         .sheet(isPresented: $confirmingForget) {
             ConfirmSheet(
@@ -775,37 +775,6 @@ private enum BackupEdge {
     static let text: CGFloat = 16
     static let row: CGFloat = 12
     static let afterTile: CGFloat = row + 32 + 12
-}
-
-/// The way back to the page this one was opened from, named; nothing on the Backup place itself.
-private struct BackupPageBack: ViewModifier {
-    let label: String
-    let onBack: () -> Void
-
-    func body(content: Content) -> some View {
-        if label.isEmpty {
-            content
-        } else {
-            content
-                .navigationBarBackButtonHidden(true)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onBack) {
-                            HStack(spacing: 4) {
-                                CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                                Text(label).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
-                            }
-                            .headerKeyPlate(words: true)
-                            .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(KitWords.backTo(parent: label))
-                        .accessibilityIdentifier("kit-pushed-back")
-                    }
-                    .withoutSharedGlass()
-                }
-        }
-    }
 }
 
 /// THE RULE'S CHOICE MARK (BackupOptions): a hairline ring, and for the one picked an ink disc

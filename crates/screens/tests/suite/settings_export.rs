@@ -1,5 +1,5 @@
-//! Export everything (`home.export`, #1185): Settings carries the row, the page has one row,
-//! "Everything on this phone", the owner check comes first, and then a STREAMED file: the core
+//! Export everything (`home.export`, #1185): Settings carries the row, the page has one key,
+//! "Export", the owner check comes first, and then a STREAMED file: the core
 //! stages one zip on disk and the OS save sheet is offered its path (`SaveFilePath`). Locker's
 //! contents are not in it. Every test goes through `Driver`.
 
@@ -72,13 +72,7 @@ fn open(d: &mut Driver, settings: u64) -> u64 {
 
 fn tap(d: &mut Driver, i: u64) {
     d.effects.clear();
-    d.send(
-        i,
-        E::Transfer(wire::TransferEvent {
-            key: "all".to_owned(),
-            ..Default::default()
-        }),
-    );
+    d.send(i, E::Transfer(wire::TransferEvent {}));
 }
 
 fn first_kind(d: &Driver) -> Option<wire::effect::Kind> {
@@ -150,7 +144,7 @@ fn finish_archive(d: &mut Driver, instance: u64) {
 }
 
 #[test]
-fn settings_has_an_export_row_that_opens_a_page_with_one_row() {
+fn settings_has_an_export_row_that_opens_a_page_with_one_key() {
     let (mut d, settings) = started();
     let row = settings_row(&d, settings);
     assert_eq!(row.title, "Export everything");
@@ -161,9 +155,8 @@ fn settings_has_an_export_row_that_opens_a_page_with_one_row() {
     assert_eq!(page.title, "Export everything");
     assert_eq!(page.back_label, "Settings");
     assert!(page.lede.contains("Locker"));
-    assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0].label, "Everything on this phone");
-    assert_eq!(page.rows[0].value, "8 apps; Locker exports on its own");
+    assert_eq!(page.action_label, "Export");
+    assert_eq!(page.lede.matches("Locker isn’t in it").count(), 1);
 }
 
 #[test]

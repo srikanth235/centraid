@@ -999,14 +999,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Notice(notice) => {
-            let glyph = q(&notice.icon);
             out.line(
                 depth,
                 "notice",
                 &[
                     ("", sel(&notice.selector_id)),
-                    ("app", q(&notice.app_id)),
-                    ("sym", glyph),
                     ("source", q(&notice.source)),
                     ("", q(&notice.title)),
                     ("body", q(&notice.body)),
