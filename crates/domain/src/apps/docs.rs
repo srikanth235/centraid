@@ -461,6 +461,22 @@ pub const FOLDERS: Read<FolderRow> = read(
     FolderRow::of,
 );
 
+pub const FOLDERS_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "docs.folders_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) \
+              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
+              WHERE c.kind = 'folder' AND e.parent_id IS NULL AND e.deleted_at IS NULL",
+        params: &[],
+        reads: &["grouping", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const SUBFOLDERS: Read<FolderRow> = read(
     ReadDecl {
         name: "docs.subfolders",
@@ -554,6 +570,7 @@ pub const READS: &[ReadDecl] = &[
     IN_FOLDER.decl,
     STARRED.decl,
     FOLDERS.decl,
+    FOLDERS_COUNT.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,
     EXPIRING.decl,
