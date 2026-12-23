@@ -640,44 +640,11 @@ pub(crate) fn reminders_take(
 // ---------------------------------------------------------------------------
 
 /// One calendar of the vault per phone calendar, with the phone's colour (a key of the palette).
-/// The first pass founds it, titled as the phone calls it; later passes keep it: the colour follows
-/// the phone's, and so does the name unless the member renamed it (its title is no longer what the
-/// phone last called it).
 pub(crate) fn follow_home(
     ctx: &CommandCtx<'_, '_>,
     home: &super::super::follow::Home<'_>,
 ) -> Result<String> {
-    let connection = ctx.connection();
-    if let Some(calendar) = home.fills {
-        let cal_bytes = crate::id::parse_id_bytes(calendar)?;
-        if let Some(color) = home.color {
-            connection.execute(
-                "UPDATE grouping SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
-                rusqlite::params![cal_bytes, color],
-            )?;
-        }
-        if let Some(was) = home.was
-            && was != home.label
-        {
-            let title: Option<String> = connection
-                .query_row(
-                    "SELECT title FROM entity WHERE id = ?1",
-                    [cal_bytes],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if title.as_deref() == Some(was) {
-                crate::commands::entity::rename(ctx, calendar, home.label)?;
-            }
-        }
-        return Ok(calendar.to_owned());
-    }
-    let id = ctx.insert_entity(crate::model::Kind::Calendar, home.label)?;
-    connection.execute(
-        "INSERT INTO grouping (id, kind, color) VALUES (?1, 'calendar', ?2)",
-        rusqlite::params![crate::id::parse_id_bytes(&id)?, home.color],
-    )?;
-    Ok(id)
+    super::super::follow::keep_home(ctx, crate::model::Kind::Calendar, home, str::to_owned)
 }
 
 // ---------------------------------------------------------------------------
