@@ -24,9 +24,9 @@ room pushed_page key="reminders/smart/today"
             item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000203/menu/star
             item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000203/menu/tag
             item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000203/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000203/menu/move
             item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000203/menu/done
             item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000203/menu/snooze
-            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000203/menu/move
             item "History" sym="History" #task/01900000-0000-7000-8000-000000000203/menu/versions
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000203/menu/select
           section
@@ -39,9 +39,9 @@ room pushed_page key="reminders/smart/today"
             item "Unstar" sym="Star" #task/01900000-0000-7000-8000-000000000202/menu/star
             item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000202/menu/tag
             item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000202/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000202/menu/move
             item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000202/menu/done
             item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000202/menu/snooze
-            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000202/menu/move
             item "History" sym="History" #task/01900000-0000-7000-8000-000000000202/menu/versions
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000202/menu/select
           section
@@ -53,9 +53,9 @@ room pushed_page key="reminders/smart/today"
             item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000204/menu/star
             item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000204/menu/tag
             item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000204/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000204/menu/move
             item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000204/menu/done
             item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000204/menu/snooze
-            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000204/menu/move
             item "History" sym="History" #task/01900000-0000-7000-8000-000000000204/menu/versions
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000204/menu/select
           section
@@ -67,9 +67,9 @@ room pushed_page key="reminders/smart/today"
             item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000205/menu/star
             item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000205/menu/tag
             item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000205/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000205/menu/move
             item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000205/menu/done
             item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000205/menu/snooze
-            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000205/menu/move
             item "History" sym="History" #task/01900000-0000-7000-8000-000000000205/menu/versions
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000205/menu/select
           section
@@ -81,8 +81,8 @@ room pushed_page key="reminders/smart/today"
             item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000206/menu/star
             item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000206/menu/tag
             item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000206/menu/link-to
-            item "Reopen" sym="Reset" #task/01900000-0000-7000-8000-000000000206/menu/done
             item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000206/menu/move
+            item "Reopen" sym="Reset" #task/01900000-0000-7000-8000-000000000206/menu/done
             item "History" sym="History" #task/01900000-0000-7000-8000-000000000206/menu/versions
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000206/menu/select
           section

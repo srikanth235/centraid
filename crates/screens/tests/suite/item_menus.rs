@@ -72,7 +72,7 @@ fn well_formed(what: &str, menu: &wire::RoomMenu) {
     assert!(last.items[0].destructive, "{what}: {labels:?}");
     assert_eq!(last.items[0].label, "Move to trash", "{what}");
     assert!(first.items.iter().all(|item| !item.destructive), "{what}");
-    let shared: Vec<usize> = ["Share", "Star", "Tag", "Link to…"]
+    let shared: Vec<usize> = ["Share", "Star", "Tag", "Link to…", "Move to…"]
         .iter()
         .filter_map(|name| labels.iter().position(|label| label == name))
         .collect();

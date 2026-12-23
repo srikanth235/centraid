@@ -118,6 +118,7 @@ pub struct ItemMenu<'a> {
     star: Vec<wire::RoomMenuItem>,
     tag: Vec<wire::RoomMenuItem>,
     link: Vec<wire::RoomMenuItem>,
+    moves: Vec<wire::RoomMenuItem>,
     own: Vec<wire::RoomMenuItem>,
     history: Vec<wire::RoomMenuItem>,
     select: Vec<wire::RoomMenuItem>,
@@ -134,6 +135,7 @@ impl<'a> ItemMenu<'a> {
             star: Vec::new(),
             tag: Vec::new(),
             link: Vec::new(),
+            moves: Vec::new(),
             own: Vec::new(),
             history: Vec::new(),
             select: Vec::new(),
@@ -191,8 +193,7 @@ impl<'a> ItemMenu<'a> {
 
     #[must_use]
     pub fn moves(mut self) -> Self {
-        self.own
-            .push(organize::move_one(self.sel, &self.at, &self.id));
+        self.moves = vec![organize::move_one(self.sel, &self.at, &self.id)];
         self
     }
 
@@ -242,12 +243,13 @@ impl<'a> ItemMenu<'a> {
             star,
             tag,
             link,
+            moves,
             own,
             history,
             select,
             trash,
         } = self;
-        let items = [share, star, tag, link, own, history, select].concat();
+        let items = [share, star, tag, link, moves, own, history, select].concat();
         let sections = [items, trash]
             .into_iter()
             .filter(|items| !items.is_empty())
