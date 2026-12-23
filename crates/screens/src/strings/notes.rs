@@ -56,14 +56,11 @@ catalog! {
     plain empty_tags_title = ("No tags yet", "No tags yet");
     plain empty_tags_body = ("Open a note and choose Tags in its … menu, or select notes and choose Tag.", "Open a note and choose Tags in its … menu, or select notes and choose Tag.");
     plain empty_tags_action = ("Select notes to tag", "Select notes to tag");
-    plain empty_tag_notes_title = ("No notes with this tag", "No notes with this tag");
-    plain empty_tag_notes_body = ("Tag a note to see it here.", "Tag a note to see it here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No note matches “{term}”.", "No note matches “{term}”.");
 
     plain not_found = ("This note isn’t here.", "This note isn’t here.");
     plain notebook_not_found = ("This notebook isn’t here", "This notebook isn’t here");
-    plain tag_not_found = ("This tag isn’t here.", "This tag isn’t here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
 
@@ -94,7 +91,6 @@ catalog! {
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_rename = ("Rename", "Rename");
-    plain menu_merge = ("Merge", "Merge");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("History", "History");
@@ -102,7 +98,6 @@ catalog! {
     plain menu_linked = ("Linked", "Linked");
     plain menu_tags = ("Tags", "Tags");
     plain menu_properties = ("Properties", "Properties");
-    plain menu_delete_tag = ("Delete tag", "Delete tag");
     plain properties_empty_title = ("No properties", "No properties");
     plain properties_empty_body = ("Add properties to keep metadata with this note.", "Add properties to keep metadata with this note.");
     plain field_property_key = ("Name", "Name");
@@ -132,9 +127,6 @@ catalog! {
     plain format_hide_keyboard = ("Hide keyboard", "Hide keyboard");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
-    plain search_edited = ("Edited {date}", "Edited {date}");
-    plain search_tagged = ("Tagged {tag}", "Tagged {tag}");
-    plain search_in_book = ("In {title}", "In {title}");
     plain field_mood = ("Mood (required)", "Mood (required)");
     plain field_entry = ("Entry (required)", "Entry (required)");
     plain entry_saved = ("Entry saved", "Entry saved");
@@ -144,9 +136,7 @@ catalog! {
     plain note_created = ("Note created", "Note created");
     plain notebook_created = ("Notebook created", "Notebook created");
     plain tag_renamed = ("Tag renamed", "Tag renamed");
-    plain tag_deleted = ("Tag deleted", "Tag deleted");
     plain notebook_renamed = ("Notebook renamed", "Notebook renamed");
-    plain tag_merged = ("Tags merged", "Tags merged");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
     counted import_done = ("Imported 1 note.", "Imported {n} notes.");
@@ -175,8 +165,7 @@ catalog! {
     plain merge_empty_title = ("No other tags", "No other tags");
     plain merge_empty_body = ("Add another tag before merging.", "Add another tag before merging.");
     plain merge_confirm_title = ("Merge tags?", "Merge tags?");
-    plain merge_confirm_body = ("#{into} already exists. Merge {notes} into #{into}?", "#{into} already exists. Merge {notes} into #{into}?");
-    plain tag_too_widely_worn = ("This tag is on too many things to delete at once.", "This tag is on too many things to delete at once.");
+    plain merge_confirm_body = ("#{into} already exists. Merge {items} into #{into}?", "#{into} already exists. Merge {items} into #{into}?");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
 }

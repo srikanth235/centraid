@@ -463,8 +463,40 @@ fn build_doc_row(
     } else {
         Handler::Open(format!("docs/doc/{id}"))
     };
-    let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &doc.title, tap).selected(selected);
-    row = match style {
+    let mut row =
+        doc_look(door, sel, &format!("{prefix}/{id}"), doc, style, tap).selected(selected);
+    if !selecting {
+        let menu = doc_row_menu(sel, prefix, doc);
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("{prefix}/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    row.into_block()
+}
+
+pub(super) fn library_look(
+    door: &dyn Door,
+    sel: &mut Sel,
+    key: &str,
+    doc: &reads::DocRow,
+    tap: Handler,
+) -> blocks::Row {
+    doc_look(door, sel, key, doc, RowStyle::Library, tap)
+}
+
+fn doc_look(
+    door: &dyn Door,
+    sel: &mut Sel,
+    key: &str,
+    doc: &reads::DocRow,
+    style: RowStyle,
+    tap: Handler,
+) -> blocks::Row {
+    let row = blocks::row(sel, key, &doc.title, tap);
+    match style {
         RowStyle::Library => {
             let glyph = kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title));
             let kind_and_size = kind_size(&doc.media_type, &doc.title, doc.size);
@@ -483,17 +515,7 @@ fn build_doc_row(
                 kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
                 "docs",
             )),
-    };
-    if !selecting {
-        let menu = doc_row_menu(sel, prefix, doc);
-        row = row.menu(menu).swipe(
-            sel,
-            &format!("{prefix}/{id}/swipe"),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-        );
     }
-    row.into_block()
 }
 
 fn build_doc_card(
@@ -871,7 +893,7 @@ impl RoomScreen for DocsList {
 
         let mut content = Vec::new();
         if !term.is_empty() {
-            content = search_view::rows(&mut b.sel, b.ui, selecting);
+            content = search_view::rows(b, selecting);
             if content.is_empty() {
                 let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
                 content.push(blocks::empty(
@@ -996,7 +1018,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             no_match: &words::empty_search_body(EN),
         },
         docs_band,
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 

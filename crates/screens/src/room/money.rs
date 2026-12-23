@@ -308,6 +308,48 @@ fn activity_row(
     } else {
         Handler::Open(format!("money/txn/{}", txn.id))
     };
+    let menu = txn_row_menu(sel, txn);
+    txn_look(sel, &format!("row/{}", txn.id), txn, tap)
+        .selected(ui.is_picked(&txn.id))
+        .menu(menu)
+        .swipe(
+            sel,
+            &format!("row/{}/trash", txn.id),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
+        )
+        .into_block()
+}
+
+fn txn_words(txn: &reads::TxnSummary) -> String {
+    if txn.transfer {
+        return words::transfer_meta(EN);
+    }
+    match txn.category_title.as_deref() {
+        Some(category) => format!("{category} · {}", txn.account_title),
+        None => txn.account_title.clone(),
+    }
+}
+
+/// A payment's row on a page that has no day headings: its day leads the line.
+pub(super) fn dated_look(
+    sel: &mut Sel,
+    key: &str,
+    txn: &reads::TxnSummary,
+    tap: Handler,
+) -> blocks::Row {
+    let day = crate::kit::civil::day_month(EN, &txn.posted_on);
+    let meta = format!("{day} · {}", txn_words(txn));
+    txn_look(sel, key, txn, tap).meta(&meta)
+}
+
+/// What a payment's row says, without its menu and swipe.
+pub(super) fn txn_look(
+    sel: &mut Sel,
+    key: &str,
+    txn: &reads::TxnSummary,
+    tap: Handler,
+) -> blocks::Row {
     let amount = if txn.transfer {
         fmt_minor(txn.amount_minor.saturating_abs(), &txn.currency)
     } else if txn.amount_minor > 0 {
@@ -320,14 +362,6 @@ fn activity_row(
     } else {
         wire::RoomTone::Neutral
     };
-    let meta = if txn.transfer {
-        words::transfer_meta(EN)
-    } else {
-        match txn.category_title.as_deref() {
-            Some(category) => format!("{category} · {}", txn.account_title),
-            None => txn.account_title.clone(),
-        }
-    };
     let mark = if txn.transfer {
         blocks::tinted_glyph_mark("Transfer", "app.money")
     } else if let Some(category) = txn.category_id.as_deref() {
@@ -335,20 +369,11 @@ fn activity_row(
     } else {
         blocks::initials_mark(&merchant_initial(&txn.title), "", true)
     };
-    let menu = txn_row_menu(sel, txn);
-    let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
-        .meta(&meta)
+    let mut row = blocks::row(sel, key, &txn.title, tap)
+        .meta(&txn_words(txn))
         .mark(mark)
         .amount(&amount, tone)
-        .selected(ui.is_picked(&txn.id))
-        .menu(menu)
-        .swipe(
-            sel,
-            &format!("row/{}/trash", txn.id),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
-        );
-    row = row.chips_inline();
+        .chips_inline();
     if txn.transfer {
         row = row.dimmed();
     } else if txn.category_id.is_none() {
@@ -363,7 +388,7 @@ fn activity_row(
             wire::RoomTone::Warning,
         ));
     }
-    row.into_block()
+    row
 }
 
 /// A category's mark on Activity: the stock categories by their key, and a member's own a tag.
@@ -1121,7 +1146,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             no_match: &words::empty_search_body(EN),
         },
         |b, key| money_band(&mut b.sel, key),
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 

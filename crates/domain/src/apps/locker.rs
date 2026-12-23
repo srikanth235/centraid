@@ -198,6 +198,31 @@ pub const ITEMS: Read<LockerItemSummary> = read(
     LockerItemSummary::of,
 );
 
+/// The rows of a few items, for the search inside Locker while it is open.
+pub const CARDS: Read<LockerItemSummary> = read(
+    ReadDecl {
+        name: "locker.cards",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
+                     e.starred_at, e.updated_at AS at, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
+                     EXISTS (SELECT 1 FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
+              FROM entity e CROSS JOIN locker_item l ON l.id = e.id \
+              WHERE e.id IN (:h1, :h2, :h3, :h4, :h5, :h6, :h7, :h8, :h9, :h10) \
+                AND e.deleted_at IS NULL LIMIT 11",
+        params: super::cards::IDS,
+        reads: &["locker_item"],
+        across: &["entity", "locker_item_field"],
+        bound: super::cards::BATCH,
+        cursor: &[],
+    },
+    LockerItemSummary::of,
+);
+
 pub const ITEMS_BY_TYPE: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.items_by_type",
@@ -448,6 +473,7 @@ pub const ITEM_TAGS: Read<LockerTag> = read(
 
 pub const READS: &[ReadDecl] = &[
     ITEMS.decl,
+    CARDS.decl,
     ITEMS_BY_TYPE.decl,
     STARRED.decl,
     ITEM_BY_ID.decl,

@@ -15,6 +15,7 @@ An item's page has two sections and no more (#1301, 2026-12-23).
 - A picked mention follows the item through renames and duplicate titles. Handwritten `[[title]]` can resolve to all live matches. Export readable titles. Purge leaves plain text. An exact, case-sensitive whole name that is not linked counts as Around this ("Names this"). Require a tap to connect.
 - Use `@` for items only. The mention sheet omits Locker. Manual links and typed titles can point to plain Locker titles. Manage Locker’s own links behind its wall. No secret in a label or mention. See [link cases](../../../../crates/vault/tests/suite/links.rs).
 - Merge equivalent tags and named categories without dangling references. Tag edits update written tags too. Keep one name across differences in case, accents, spacing and hyphens.
+- A tag chip anywhere opens the tag's page: everything that wears it, from every app, grouped as search is, each row as its own list draws it. Rename, Merge and Remove tag work from there. One Undo puts a removed tag back on every item. Locker's items are never on it and never counted (#1301, 2026-12-23).
 
 ## Why did this match?
 
@@ -23,6 +24,9 @@ Use one vault search everywhere, including Money (2026-11-19). Stay in place and
 [Search rulings #1244](https://github.com/srikanth235/centraid/issues/1244) govern relevance and coverage.
 
 - Keep all matches reachable. Recency breaks ties. Opening a result adds no ranking signal. Correct sparse results only to words the vault holds and disclose corrections that add matches. Use consistent normalization across scripts, accents, dates and amounts. Say when indexing is incomplete.
-- Home gives each app room after Top hits. A leading or trailing app name can narrow the query visibly. Fall back to the literal query on no results. Inside apps treat it literally. No facet chips. Keep the last ten opened terms on this device with Clear. Never keep Locker terms, including a scoped Home search.
+- One best match, not said again below, then each app's own (#1301, 2026-12-23). "See all" shows only where there is more. A result is the row its own list draws, plus the line that matched. A kind is said only where no heading says it, and names follow in order after the best match.
+- One letter lists the titles and names that start with it, in order, through the title index. Nothing is the best match then (#1301, 2026-12-23).
+- A leading `#` finds only what wears that tag, in every app.
+- Home gives each app its own room. A leading or trailing app name can narrow the query visibly. Fall back to the literal query on no results. Inside apps treat it literally. No facet chips. Keep the last ten opened terms on this device with Clear. Never keep Locker terms, including a scoped Home search.
 - Include depicted people, dates, amounts and statement wording. Attachments match as themselves with the containing item’s name. Leave relative dates to Ask about.
 - Search Chat titles and member words only. Health finds metric names and workouts, excluding individual readings. Locker exposes plain fields only, even in history. Opening requires unlock. Never offer Ask about in Locker or index secret material.

@@ -654,6 +654,9 @@ world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[TagPage]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [NotesTagMenu]
 reach = "manual: needs an item id, typed text or a staged state"
 

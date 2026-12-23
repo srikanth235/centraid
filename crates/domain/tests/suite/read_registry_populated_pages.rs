@@ -286,7 +286,7 @@ fn parameter_value(
                 )
             {
                 Bound::Text(ids.reading_person.clone())
-            } else if name == "tag" && decl.name == "notes.by_tag" {
+            } else if name == "tag" && decl.name == "tags.wearers" {
                 Bound::Text(
                     world
                         .vault
@@ -348,6 +348,7 @@ fn parameter_value(
                 "now_text" => "2026-06-15T12:00:00.000Z".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
+                "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
                 "kind" if decl.name == "chat.concepts_by_kind" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
@@ -1042,7 +1043,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.list",
                 "notes.list_by_title",
                 "notes.in_notebook",
-                "notes.by_tag",
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",

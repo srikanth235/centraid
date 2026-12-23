@@ -2144,7 +2144,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             no_match: &words::empty_search_body(EN),
         },
         calendar_band,
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 

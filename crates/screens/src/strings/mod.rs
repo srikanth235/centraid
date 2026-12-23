@@ -145,6 +145,7 @@ pub mod reminders;
 pub mod room;
 pub mod settings;
 pub mod shared;
+pub mod tags;
 pub mod vault;
 
 /// A sentence with holes (`{name}`) filled in, once, by name. A hole the

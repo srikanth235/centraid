@@ -678,7 +678,7 @@ pub(super) fn link_input(source: &str, targets: &str) -> serde_json::Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use centraid_search::Target;
@@ -689,9 +689,45 @@ mod tests {
     use super::super::ui::Ui;
     use super::*;
 
-    struct Reading {
-        path: std::path::PathBuf,
-        naming: Vec<String>,
+    pub(in crate::room) struct Reading {
+        pub path: std::path::PathBuf,
+        pub naming: Vec<String>,
+    }
+
+    pub(in crate::room) fn vault(dir: &std::path::Path, ids: &str) -> centraid_core::Handle {
+        use centraid_core::{Core, CoreConfig};
+        use centraid_vault::clock::{FixedClock, SeededIds};
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon art";
+        let now = centraid_vault::clock::parse_iso_ms("2026-11-26T00:00:00.000Z").unwrap();
+        let seed = centraid_identity::RecoveryPhrase::parse(words)
+            .expect("phrase")
+            .seed();
+        let handle = Core::open(
+            CoreConfig::new(dir.join("vault.db"))
+                .for_fast_test()
+                .with_seed(seed, 0)
+                .with_clock(Arc::new(FixedClock::at(now)), Arc::new(SeededIds::new(ids))),
+        )
+        .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+            .expect("founded");
+        handle
+    }
+
+    pub(in crate::room) fn made(
+        handle: &centraid_core::Handle,
+        name: &str,
+        input: serde_json::Value,
+    ) -> String {
+        let key = format!("{name}-{input}");
+        let outcome = handle.command(name, &input, &key).expect(name);
+        outcome.output["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: {outcome:?}"))
+            .to_owned()
     }
 
     impl Door for Reading {
@@ -736,37 +772,9 @@ mod tests {
 
     #[test]
     fn a_full_day_costs_nine_statements_and_so_does_a_day_of_hundreds() {
-        use centraid_core::{Core, CoreConfig};
-        use centraid_vault::clock::{FixedClock, SeededIds};
         let dir = tempfile::tempdir().expect("tempdir");
-        let words = "abandon abandon abandon abandon abandon abandon abandon abandon \
-                     abandon abandon abandon abandon abandon abandon abandon abandon \
-                     abandon abandon abandon abandon abandon abandon abandon art";
-        let now = centraid_vault::clock::parse_iso_ms("2026-11-26T00:00:00.000Z").unwrap();
-        let seed = centraid_identity::RecoveryPhrase::parse(words)
-            .expect("phrase")
-            .seed();
-        let handle = Core::open(
-            CoreConfig::new(dir.path().join("vault.db"))
-                .for_fast_test()
-                .with_seed(seed, 0)
-                .with_clock(
-                    Arc::new(FixedClock::at(now)),
-                    Arc::new(SeededIds::new("around-bounds")),
-                ),
-        )
-        .expect("core opens");
-        handle
-            .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
-            .expect("founded");
-        let made = |name: &str, input: serde_json::Value| {
-            let key = format!("{name}-{input}");
-            let output = handle.command(name, &input, &key).expect(name).output;
-            output["id"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{name}: {output}"))
-                .to_owned()
-        };
+        let handle = vault(dir.path(), "around-bounds");
+        let made = |name: &str, input: serde_json::Value| made(&handle, name, input);
         let ana = made("person.add", json!({ "title": "Ana" }));
         let here = made(
             "event.propose",

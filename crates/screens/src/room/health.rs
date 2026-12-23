@@ -12,7 +12,7 @@ use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
-use super::selector::{Act, Handler};
+use super::selector::{Act, Handler, Sel};
 use super::shell::UNITS_KEY;
 use crate::strings::{
     Locale, fill, health as words, home as home_words, quantity as quantity_words,
@@ -123,12 +123,12 @@ pub fn registry() -> Registry {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Units {
+pub(super) enum Units {
     Metric,
     Imperial,
 }
 
-fn member_units(door: &dyn Door) -> Units {
+pub(super) fn member_units(door: &dyn Door) -> Units {
     let raw = door
         .device_get(UNITS_KEY)
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -605,7 +605,7 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
     if let Err(sentence) = search_view::load(b.ui, b.door, &["workout", "metric"], query) {
         return summary_failed(b, &sentence);
     }
-    let rows = search_view::rows(&mut b.sel, b.ui, false);
+    let rows = search_view::rows(b, false);
     let content = if rows.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
         vec![blocks::empty(
             glyph("Search", "app.health"),
@@ -837,13 +837,35 @@ fn reading_parts(units: Units, row: &reads::ReadingRow) -> (String, String) {
 }
 
 fn workout_meta(door: &dyn Door, units: Units, workout: &reads::WorkoutSummary) -> String {
+    let local = workout_local(door, &workout.starts, workout.offset_min);
     let mut parts = vec![crate::kit::civil::day_month(
         EN,
-        &door.local_day(&workout.starts),
+        local.get(..10).unwrap_or(&local),
     )];
     parts.extend(workout.distance_m.map(|metres| fmt_distance(units, metres)));
     parts.extend(workout.moving_s.map(crate::kit::quantity::stopwatch));
     parts.join(" · ")
+}
+
+/// What a workout's row says, without its menu and swipe.
+pub(super) fn workout_look(
+    door: &dyn Door,
+    sel: &mut Sel,
+    key: &str,
+    units: Units,
+    workout: &reads::WorkoutSummary,
+    tap: Handler,
+) -> blocks::Row {
+    let title = workout_name(
+        door,
+        &workout.title,
+        &workout.type_title,
+        &workout.starts,
+        workout.offset_min,
+    );
+    blocks::row(sel, key, &title, tap)
+        .meta(&workout_meta(door, units, workout))
+        .mark(kind_badge(&workout.type_title))
 }
 
 fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
@@ -853,20 +875,14 @@ fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
         .rows
         .into_iter()
         .next()?;
-    let row = blocks::row(
+    let row = workout_look(
+        b.door,
         &mut b.sel,
         &format!("row/{}", workout.id),
-        &workout_name(
-            b.door,
-            &workout.title,
-            &workout.type_title,
-            &workout.starts,
-            workout.offset_min,
-        ),
+        units,
+        &workout,
         Handler::Open(format!("health/workout/{}", workout.id)),
     )
-    .meta(&workout_meta(b.door, units, &workout))
-    .mark(kind_badge(&workout.type_title))
     .chevron()
     .into_block();
     Some(
@@ -2168,7 +2184,7 @@ impl RoomScreen for WorkoutsRoom {
                     .build();
             }
             let selecting = b.ui.selecting();
-            let mut content = search_view::rows(&mut b.sel, b.ui, selecting);
+            let mut content = search_view::rows(b, selecting);
             if content.is_empty() {
                 content.push(blocks::empty(
                     glyph("Search", "app.health"),
@@ -2249,9 +2265,6 @@ impl RoomScreen for WorkoutsRoom {
                 .rows
                 .iter()
                 .map(|w| {
-                    let title =
-                        workout_name(b.door, &w.title, &w.type_title, &w.starts, w.offset_min);
-                    let title = title.as_str();
                     let id = &w.id;
                     let starred = w.starred_at.is_some();
                     let star_act = if starred {
@@ -2324,18 +2337,13 @@ impl RoomScreen for WorkoutsRoom {
                         vec![blocks::menu_section("", menu_items)],
                         &mut b.sel,
                     );
-                    let mut row = blocks::row(
-                        &mut b.sel,
-                        &format!("row/{id}"),
-                        title,
-                        if selecting {
-                            Handler::Pick(id.clone())
-                        } else {
-                            Handler::Open(format!("health/workout/{id}"))
-                        },
-                    )
-                    .meta(&workout_meta(b.door, units, w))
-                    .mark(kind_badge(&w.type_title));
+                    let tap = if selecting {
+                        Handler::Pick(id.clone())
+                    } else {
+                        Handler::Open(format!("health/workout/{id}"))
+                    };
+                    let mut row =
+                        workout_look(b.door, &mut b.sel, &format!("row/{id}"), units, w, tap);
                     if !selecting {
                         row = row.chevron();
                     }
@@ -2445,6 +2453,14 @@ fn kind_mark(kind: &str) -> &'static str {
 /// A workout's name: the member's title, or the kind named by the time of day where it was done
 /// ("Morning run").
 /// The vault titles an unnamed workout with its kind, as a phone store's workouts carry no name.
+fn workout_local(door: &dyn Door, starts: &str, offset_min: Option<i64>) -> String {
+    offset_min
+        .zip(centraid_vault::time::recurrence::parse_instant_ms(starts))
+        .map(|(offset, ms)| centraid_vault::clock::format_iso_ms(ms + offset * 60_000))
+        .or_else(|| door.wall_time(starts))
+        .unwrap_or_else(|| starts.to_owned())
+}
+
 fn workout_name(
     door: &dyn Door,
     title: &str,
@@ -2455,11 +2471,7 @@ fn workout_name(
     if !title.is_empty() && !title.eq_ignore_ascii_case(kind) {
         return title.to_owned();
     }
-    let local = offset_min
-        .zip(centraid_vault::time::recurrence::parse_instant_ms(starts))
-        .map(|(offset, ms)| centraid_vault::clock::format_iso_ms(ms + offset * 60_000))
-        .or_else(|| door.wall_time(starts))
-        .unwrap_or_else(|| starts.to_owned());
+    let local = workout_local(door, starts, offset_min);
     let hour: u32 = local.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(12);
     centraid_ontology::strings::search::workout_name(kind, hour)
 }

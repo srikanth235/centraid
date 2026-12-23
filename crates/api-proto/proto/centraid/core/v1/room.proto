@@ -714,7 +714,8 @@ message RoomChip {
   RoomTone tone = 2;
   string remove_selector_id = 3;
   // A glyph the chat thread draws before the label when the chip is a message's status line
-  // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
+  // ("Stop" for Stopped, "AlertCircle" for Did not finish), and "Plus" on a tag that a tap would
+  // add; empty for a plain chip.
   string icon = 4;
   // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
   string selector_id = 5;

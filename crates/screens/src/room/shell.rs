@@ -68,6 +68,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::calendar::registry())
         .merge(super::reminders::registry())
         .merge(super::notes::registry())
+        .merge(super::tags::registry())
         .merge(super::docs::registry())
         .merge(super::photos::registry())
         .merge(super::health::registry())

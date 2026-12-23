@@ -208,10 +208,11 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
         Text(
             chip.label,
             style = kitTextStyle(KitType.Meta),
-            color = Surface.ink,
+            color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

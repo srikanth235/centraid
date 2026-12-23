@@ -1056,7 +1056,7 @@ impl RoomScreen for Home {
             if let Err(sentence) = super::search_view::load_home(b.ui, b.door, &term) {
                 search_failure = Some(sentence);
             }
-            let content = super::search_view::everywhere(&mut b.sel, b.ui);
+            let content = super::search_view::everywhere(b);
             if content.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
                 vec![blocks::empty(
                     glyph("Search", ""),

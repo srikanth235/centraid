@@ -2352,7 +2352,7 @@ mod hue_tests {
                     page: centraid_search::Page {
                         rows: vec![centraid_search::Target {
                             id: format!("found-{}", job.run),
-                            entity: "note".to_owned(),
+                            entity: "photo".to_owned(),
                             title: "Lisbon".to_owned(),
                             ..Default::default()
                         }],
@@ -2375,11 +2375,11 @@ mod hue_tests {
 
         fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
             b.ui.set_term("lisbon");
-            crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon")
+            crate::room::search_view::load(b.ui, b.door, &["photo"], "lisbon")
                 .expect("the search is pending");
             crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
                 .search(&mut b.sel, b.ui, "Search")
-                .ready(crate::room::search_view::rows(&mut b.sel, b.ui, false))
+                .ready(crate::room::search_view::rows(b, false))
                 .build()
         }
     }
@@ -2422,7 +2422,7 @@ mod hue_tests {
                         page: centraid_search::Page {
                             rows: vec![centraid_search::Target {
                                 id: page.to_owned(),
-                                entity: "note".to_owned(),
+                                entity: "photo".to_owned(),
                                 title: page.to_owned(),
                                 ..Default::default()
                             }],
@@ -2450,9 +2450,9 @@ mod hue_tests {
         fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
             b.ui.set_term("lisbon");
             let built = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key());
-            match crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon") {
+            match crate::room::search_view::load(b.ui, b.door, &["photo"], "lisbon") {
                 Ok(()) => {
-                    let rows = crate::room::search_view::rows(&mut b.sel, b.ui, false);
+                    let rows = crate::room::search_view::rows(b, false);
                     built.ready(rows).build()
                 }
                 Err(error) => built.failed(&mut b.sel, &error, "Try again").build(),
@@ -2570,13 +2570,13 @@ mod hue_tests {
         assert_eq!(rooms.changed(&door, [&*done]).len(), 1);
         let first = door.runs(channel);
 
-        for table in ["photo", "entity", "search:photo", "backup"] {
+        for table in ["note", "entity", "search:note", "backup"] {
             assert!(rooms.changed(&door, [table]).is_empty(), "{table}");
         }
         assert_eq!(door.runs(channel), first, "nothing it covers was written");
 
         for _ in 0..20 {
-            assert!(rooms.changed(&door, ["note", "search:note"]).is_empty());
+            assert!(rooms.changed(&door, ["photo", "search:photo"]).is_empty());
         }
         assert_eq!(door.runs(channel), first + 1);
         let entry = &rooms.stacks["main"][0];

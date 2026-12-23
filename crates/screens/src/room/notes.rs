@@ -1,7 +1,9 @@
 use super::mint_uuid_v7;
 use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{connected as connected_reads, entity as entity_reads, notes as reads};
+use centraid_domain::apps::{
+    connected as connected_reads, entity as entity_reads, notes as reads, tags as tag_reads,
+};
 use centraid_domain::read::Args;
 use centraid_vault::model::fold_label;
 use serde_json::json;
@@ -16,7 +18,7 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::rich_text;
-use crate::strings::{Locale, fill, home as home_words, notes as words, shared};
+use crate::strings::{Locale, fill, home as home_words, notes as words, shared, tags as tag_words};
 
 pub const NOTES: &str = "notes";
 pub const NOTEBOOKS: &str = "notes/notebooks";
@@ -138,10 +140,6 @@ pub fn registry() -> Registry {
                         loaded: 50,
                     }));
                 }
-                return Some(Box::new(TagDetail {
-                    id: rest.to_owned(),
-                    loaded: 50,
-                }));
             }
             None
         }))
@@ -329,6 +327,36 @@ fn build_note_row(
     } else {
         Handler::Open(format!("notes/note/{id}"))
     };
+    let book = note
+        .parent_id
+        .as_ref()
+        .and_then(|id| notebooks.get(id))
+        .map(String::as_str);
+    let mut row =
+        note_look(door, sel, &format!("{prefix}/{id}"), note, book, tap).selected(selected);
+    if selecting {
+        row = row.picking(selected);
+    } else {
+        let menu = note_row_menu(sel, prefix, note);
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("{prefix}/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    row.into_block()
+}
+
+/// What a note's row says, without its menu and swipe.
+pub(super) fn note_look(
+    door: &dyn super::door::Door,
+    sel: &mut Sel,
+    key: &str,
+    note: &reads::NoteRow,
+    book: Option<&str>,
+    tap: Handler,
+) -> blocks::Row {
     let title = note.title.clone();
     let mut meta = match note.journal_on.as_deref() {
         Some(day) => match note.mood.as_deref().map(str::trim) {
@@ -340,13 +368,12 @@ fn build_note_row(
             &[("day", &super::said::day_in_line(EN, door, &note.at))],
         ),
     };
-    if let Some(book) = note.parent_id.as_ref().and_then(|id| notebooks.get(id)) {
+    if let Some(book) = book {
         meta = format!("{meta} · {book}");
     }
-    let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &title, tap)
+    let mut row = blocks::row(sel, key, &title, tap)
         .snippet(&snippet_of(&note.head, &title))
-        .meta(&meta)
-        .selected(selected);
+        .meta(&meta);
     if let Some(about) = &note.about_title {
         row = row
             .chip(blocks::chip(
@@ -364,19 +391,7 @@ fn build_note_row(
             wire::RoomTone::Accent,
         );
     }
-    if selecting {
-        row = row.picking(selected);
-    }
-    if !selecting {
-        let menu = note_row_menu(sel, prefix, note);
-        row = row.menu(menu).swipe(
-            sel,
-            &format!("{prefix}/{id}/swipe"),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-        );
-    }
-    row.into_block()
+    row
 }
 
 /// The body read into lines, each `[[title]]` resolved through the note's mention rows: a person
@@ -516,95 +531,6 @@ fn snippet_of(head: &str, title: &str) -> String {
         .find(|line| line != title.trim())
         .map(|line| line.chars().take(120).collect())
         .unwrap_or_default()
-}
-
-/// A note's search row says why it matched (nothing for its title, which shows it), then when it
-/// was edited and where it is filed.
-fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
-    let hits: Vec<centraid_search::Target> = b.ui.search_hits().to_vec();
-    let books = notebook_titles(b);
-    let wanted = term.trim().trim_start_matches('#').to_lowercase();
-    let by_tag = term.trim().starts_with('#');
-    let folded = centraid_vault::model::fold_label(&wanted);
-    for block in content {
-        let Some(wire::room_block::Kind::Section(section)) = block.kind.as_mut() else {
-            continue;
-        };
-        if by_tag {
-            let kept: Vec<_> = std::mem::take(&mut section.blocks)
-                .into_iter()
-                .filter(|row| {
-                    let Some(wire::room_block::Kind::Row(row)) = row.kind.as_ref() else {
-                        return true;
-                    };
-                    hits.iter()
-                        .find(|hit| hit.entity == "note" && row.selector_id.ends_with(&hit.id))
-                        .is_none_or(|hit| {
-                            b.run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
-                                .is_ok_and(|answer| {
-                                    answer.rows.iter().any(|tag| {
-                                        centraid_vault::model::fold_label(&tag.title)
-                                            .starts_with(&folded)
-                                    })
-                                })
-                        })
-                })
-                .collect();
-            section.blocks = kept;
-        }
-        for row in &mut section.blocks {
-            let Some(wire::room_block::Kind::Row(row)) = row.kind.as_mut() else {
-                continue;
-            };
-            let Some(hit) = hits
-                .iter()
-                .find(|hit| hit.entity == "note" && row.selector_id.ends_with(&hit.id))
-            else {
-                continue;
-            };
-            let Some(note) = b
-                .run(&reads::BY_ID, &Args::new().text("id", &hit.id))
-                .ok()
-                .and_then(|answer| answer.rows.into_iter().next())
-            else {
-                continue;
-            };
-            let book = note.parent_id.as_ref().and_then(|id| books.get(id));
-            row.mark = None;
-            if hit.in_earlier_version {
-                row.snippet = shared::search_in_earlier_version(EN);
-                row.snippet_highlights.clear();
-            } else if !hit.title_highlights.is_empty() {
-                row.snippet.clear();
-                row.snippet_highlights.clear();
-            } else if by_tag || row.snippet.is_empty() {
-                let tag = b
-                    .run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
-                    .ok()
-                    .and_then(|answer| {
-                        answer
-                            .rows
-                            .into_iter()
-                            .find(|tag| tag.title.to_lowercase().contains(&wanted))
-                    });
-                row.snippet = match (tag, book) {
-                    (Some(tag), _) => fill(&words::search_tagged(EN), &[("tag", &tag.title)]),
-                    (None, Some(book)) if book.to_lowercase().contains(&wanted) => {
-                        fill(&words::search_in_book(EN), &[("title", book)])
-                    }
-                    _ => String::new(),
-                };
-            }
-            let edited = fill(
-                &words::search_edited(EN),
-                &[("date", &short_day(b.door, &note.updated_at))],
-            );
-            row.meta = match book {
-                Some(book) => format!("{edited} · {book}"),
-                None => edited,
-            };
-        }
-    }
 }
 
 /// The line without a heading's hashes: `# Heading` loses them, `#tag` keeps its own.
@@ -1079,8 +1005,7 @@ impl RoomScreen for NotesList {
 
         let mut content = Vec::new();
         if !term.is_empty() {
-            content = search_view::rows(&mut b.sel, b.ui, selecting);
-            say_why(b, &mut content, &term);
+            content = search_view::rows(b, selecting);
             if content.is_empty() {
                 let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
                 content.push(blocks::empty(
@@ -1231,11 +1156,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             no_match: &words::empty_search_body(EN),
         },
         |b, key| notes_band(&mut b.sel, key),
-        |b, term| {
-            let mut found = search_view::rows(&mut b.sel, b.ui, false);
-            say_why(b, &mut found, term);
-            found
-        },
+        |b, _| search_view::rows(b, false),
     )
 }
 
@@ -2992,39 +2913,15 @@ impl RoomScreen for TagsList {
                 .iter()
                 .map(|tag| {
                     let id = &tag.id;
-                    let menu = with_glyphs(
-                        blocks::menu(
-                            &format!("tag/{id}/menu"),
-                            vec![blocks::menu_section(
-                                "",
-                                vec![
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("tag/{id}/menu/rename"),
-                                        &words::menu_rename(EN),
-                                        Handler::Open(format!("notes/tag/{id}/rename")),
-                                    ),
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("tag/{id}/menu/merge"),
-                                        &words::menu_merge(EN),
-                                        Handler::Open(format!("notes/tag/{id}/merge")),
-                                    ),
-                                    delete_tag(&mut b.sel, &format!("tag/{id}/menu/delete"), id),
-                                ],
-                            )],
-                            &mut b.sel,
-                        ),
-                        &["Pencil", "GitBranch", "Trash"],
-                    );
+                    let menu = super::tags::menu(&mut b.sel, &format!("tag/{id}/menu"), id);
                     blocks::row(
                         &mut b.sel,
                         &format!("tag/{id}"),
                         &format!("#{}", tag.title),
-                        Handler::Open(format!("notes/tag/{id}")),
+                        Handler::Open(super::tags::route(id)),
                     )
                     .trailing(
-                        &words::notes_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
+                        &tag_words::items_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
                         wire::RoomTone::Neutral,
                     )
                     .mark(blocks::glyph_mark("Tag", "graphite"))
@@ -3055,185 +2952,8 @@ impl RoomScreen for TagsList {
         if tag == "select-notes" {
             return Outcome::replace(SELECT_NOTES);
         }
-        if let Some(id) = tag.strip_prefix("tag-delete:") {
-            return delete_tag_now(e, id, false);
-        }
-        Outcome::default()
-    }
-}
-
-fn delete_tag(sel: &mut Sel, key: &str, id: &str) -> wire::RoomMenuItem {
-    let mut item = blocks::menu_item(
-        sel,
-        key,
-        &words::menu_delete_tag(EN),
-        Handler::Tag(format!("tag-delete:{id}")),
-    );
-    item.destructive = true;
-    item
-}
-
-/// Deleting a tag acts at once: it comes off everything that wears it, and off the notes' words,
-/// and Undo puts it all back in one step. The notes stay.
-fn delete_tag_now(e: &mut Event<'_>, id: &str, leave: bool) -> Outcome {
-    let reader = match e.door.reader() {
-        Ok(reader) => reader,
-        Err(refused) => return Outcome::refuse(&refused.0),
-    };
-    let Some(title) = reader
-        .run(&reads::TAG_BY_ID, &Args::new().text("id", id))
-        .ok()
-        .and_then(|answer| answer.rows.into_iter().next())
-        .map(|tag| tag.title)
-    else {
-        return Outcome::refuse(&words::tag_not_found(EN));
-    };
-    let Ok(worn) = reader.all(&reads::TAG_WEARERS, &Args::new().text("tag", id)) else {
-        return Outcome::refuse(&shared::read_failed(EN));
-    };
-    let ids: Vec<String> = worn.into_iter().map(|row| row.id).collect();
-    if ids.len() > 200 {
-        return Outcome::refuse(&words::tag_too_widely_worn(EN));
-    }
-    let act = if ids.is_empty() {
-        Act::new("entity.purge", json!({ "id": id }))
-    } else {
-        Act::new("tag.remove", json!({ "ids": ids, "label": title }))
-    };
-    match e.door.act(&act) {
-        Ok(done) => {
-            let mut out = Outcome::done(&words::tag_deleted(EN), done.undo);
-            if leave {
-                out.nav = super::screen::Nav::Pop;
-            }
-            out
-        }
-        Err(refused) => Outcome::refuse(&refused.0),
-    }
-}
-
-struct TagDetail {
-    id: String,
-    loaded: usize,
-}
-
-impl RoomScreen for TagDetail {
-    fn key(&self) -> String {
-        format!("notes/tag/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let notebooks = notebook_titles(b);
-        let tag = match b.run(&reads::TAG_BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::tags_title(EN))
-                    .back_from(b, &words::tags_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let Some(tag) = tag else {
-            return room(wire::RoomKind::PushedPage, &self.key())
-                .title(&words::tags_title(EN))
-                .back_from(b, &words::tags_title(EN))
-                .ready(vec![blocks::empty(
-                    glyph("Tag", "notes"),
-                    &words::tag_not_found(EN),
-                    "",
-                    None,
-                )])
-                .build();
-        };
-        let notes = match b.pages(
-            &reads::BY_TAG,
-            &Args::new().text("tag", &self.id),
-            self.loaded,
-            LastPage::Trim,
-        ) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&tag.title)
-                    .back_from(b, &words::tags_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        b.ui.list(notes.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
-        let selecting = b.ui.selecting();
-        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let count_str = words::notes_count(EN, notes.rows.len() as u64);
-        let mut content = Vec::new();
-        if notes.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Tag", "notes"),
-                &words::empty_tag_notes_title(EN),
-                &words::empty_tag_notes_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = notes
-                .rows
-                .iter()
-                .map(|row| {
-                    let on = b.ui.is_picked(&row.id);
-                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, selecting, on)
-                })
-                .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
-            if notes.next.is_some() {
-                sec = sec.next_page(&mut b.sel, "section/notes/more");
-            }
-            content.push(sec.into_block());
-        }
-        let menu = with_glyphs(
-            blocks::menu(
-                "header/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/rename",
-                            &words::menu_rename(EN),
-                            Handler::Open(format!("notes/tag/{}/rename", self.id)),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/merge",
-                            &words::menu_merge(EN),
-                            Handler::Open(format!("notes/tag/{}/merge", self.id)),
-                        ),
-                        delete_tag(&mut b.sel, "header/menu/delete", &self.id),
-                    ],
-                )],
-                &mut b.sel,
-            ),
-            &["Pencil", "GitBranch", "Trash"],
-        );
-        let sel_actions = selection_actions(&mut b.sel, &picked);
-        let sel_label = words::selected_count(EN, picked.len() as u64);
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&tag.title)
-            .subtitle(&count_str)
-            .back_from(b, &words::tags_title(EN))
-            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
-            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("tag-delete:") {
-            return delete_tag_now(e, id, true);
-        }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_note(e, id);
-        }
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
+        if let Some(outcome) = super::tags::remove(e, tag) {
+            return outcome;
         }
         Outcome::default()
     }
@@ -3465,8 +3185,10 @@ impl RoomScreen for MergeTagConfirm {
             .map(|t| t.title)
             .unwrap_or_default();
         let uses = b
-            .all(&reads::TAG_WEARERS, &Args::new().text("tag", &self.from))
-            .map_or(0, |worn| worn.len() as u64);
+            .run(&tag_reads::WORN, &Args::new().text("tag", &self.from))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map_or(0, |worn| super::tags::worn_total(&worn));
         let into_title = b
             .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.into))
             .ok()
@@ -3478,7 +3200,7 @@ impl RoomScreen for MergeTagConfirm {
             &[
                 ("from", &from_title),
                 ("into", &into_title),
-                ("notes", &words::notes_count(EN, uses)),
+                ("items", &tag_words::items_count(EN, uses)),
             ],
         );
         let block = blocks::confirm(
@@ -3508,8 +3230,21 @@ impl RoomScreen for MergeTagConfirm {
             );
             return match e.door.act(&act) {
                 Ok(_) => {
-                    let mut out = Outcome::done(&words::tag_merged(EN), false);
-                    out.nav = super::screen::Nav::Replace(TAGS.to_owned());
+                    let into = e
+                        .door
+                        .reader()
+                        .ok()
+                        .and_then(|reader| {
+                            reader
+                                .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.into))
+                                .ok()
+                        })
+                        .and_then(|answer| answer.rows.into_iter().next())
+                        .map(|tag| tag.title)
+                        .unwrap_or_default();
+                    let said = fill(&tag_words::merged(EN), &[("into", &into)]);
+                    let mut out = Outcome::done(&said, false);
+                    out.nav = super::screen::Nav::Leave(self.from.clone());
                     out
                 }
                 Err(refused) => Outcome::refuse(&refused.0),

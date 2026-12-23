@@ -83,7 +83,7 @@ catalog! {
     plain search_kind_photo = ("Photo", "Photo");
     plain search_kind_transaction = ("Payment", "Payment");
     plain search_kind_workout = ("Workout", "Workout");
-    plain search_kind_task = ("Task", "Task");
+    plain search_kind_task = ("Reminder", "Reminder");
 
     // ---- the apps' names ----
     plain search_scope_all = ("All apps", "All apps");

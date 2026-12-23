@@ -423,28 +423,7 @@ fn item_row(
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
-    let expires = item
-        .card_expiry
-        .as_deref()
-        .map(|date| fill(&words::card_expires(EN), &[("date", &stored_date(date))]));
-    let meta = match item
-        .username
-        .as_deref()
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .or(expires)
-    {
-        Some(detail) => format!("{} · {detail}", type_label(&item.item_type)),
-        None => type_label(&item.item_type),
-    };
-    let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
-        .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
-        .meta(&meta)
-        .selected(selected)
-        .chevron();
-    if item.has_code {
-        row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
-    }
+    let mut row = item_look(sel, &format!("row/{id}"), item, tap).selected(selected);
     if !selecting {
         row = row.menu(menu).swipe(
             sel,
@@ -460,6 +439,37 @@ fn item_row(
         ));
     }
     row.into_block()
+}
+
+/// What a Locker row says, without its menu and swipe. Only Locker's own pages draw it.
+pub(super) fn item_look(
+    sel: &mut Sel,
+    key: &str,
+    item: &reads::LockerItemSummary,
+    tap: Handler,
+) -> blocks::Row {
+    let expires = item
+        .card_expiry
+        .as_deref()
+        .map(|date| fill(&words::card_expires(EN), &[("date", &stored_date(date))]));
+    let meta = match item
+        .username
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or(expires)
+    {
+        Some(detail) => format!("{} · {detail}", type_label(&item.item_type)),
+        None => type_label(&item.item_type),
+    };
+    let mut row = blocks::row(sel, key, &item.title, tap)
+        .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
+        .meta(&meta)
+        .chevron();
+    if item.has_code {
+        row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
+    }
+    row
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
@@ -684,7 +694,7 @@ impl RoomScreen for LockerItemsRoom {
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {
-            let found = super::search_view::rows(&mut b.sel, b.ui, selecting);
+            let found = super::search_view::rows(b, selecting);
             if found.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
                 vec![blocks::empty(
                     glyph("Search", "app.locker"),

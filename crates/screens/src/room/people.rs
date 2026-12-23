@@ -929,7 +929,7 @@ impl RoomScreen for TouchPage {
                 no_match: &words::empty_search_body(EN),
             },
             people_band,
-            |b, _| search_view::rows(&mut b.sel, b.ui, false),
+            |b, _| search_view::rows(b, false),
         ) {
             return found;
         }
@@ -1525,7 +1525,10 @@ impl RoomScreen for PeopleList {
         }
 
         let blocks_out = if !term.is_empty() {
-            let results = search_view::rows(&mut b.sel, b.ui, b.ui.selecting());
+            let results = {
+                let selecting = b.ui.selecting();
+                search_view::rows(b, selecting)
+            };
             if results.is_empty()
                 && b.ui.search_hits().is_empty()
                 && !b.ui.search_pending

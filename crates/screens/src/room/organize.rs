@@ -118,32 +118,6 @@ const TAG_FIELD: &str = "tag-field";
 const TAG_OPEN: &str = "tag-open";
 const TAG_PICK: &str = "tag-field:add:";
 
-/// A card row for an item's tags, `Tags` leading and the tags trailing; a tap opens the inline editor. An untagged item, or one whose editor is open, shows the editor's own block.
-pub fn tag_row(b: &mut Build<'_>, id: &str, label: &str) -> Result<wire::RoomBlock, String> {
-    let open = b.ui.fields.value(TAG_OPEN) == Some("1");
-    let rows = b
-        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
-        .map_err(|error| error.0)?
-        .rows;
-    if open || rows.is_empty() {
-        return tag_block(b, std::slice::from_ref(&id.to_owned()), false);
-    }
-    let titles = rows
-        .iter()
-        .map(|tag| format!("#{}", tag.title))
-        .collect::<Vec<_>>()
-        .join(" ");
-    Ok(blocks::row(
-        &mut b.sel,
-        "tag-field/row",
-        label,
-        Handler::Tag("tag-field:open".to_owned()),
-    )
-    .trailing(&titles, wire::RoomTone::Neutral)
-    .mark(blocks::glyph_mark("Hash", "graphite"))
-    .into_block())
-}
-
 /// The tags `ids` all wear as chips, then either the dashed add chip or, while the member is adding,
 /// the inline field with its suggestion list. `always_open` keeps the field up (a page that exists
 /// to organise); otherwise the add chip opens it and a blur closes it.
@@ -180,6 +154,10 @@ pub fn tag_block(
         .iter()
         .map(|(tag, title)| {
             let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
+            chip.selector_id = b.sel.on(
+                format!("tag-field/{tag}"),
+                Handler::Open(super::tags::route(tag)),
+            );
             chip.remove_selector_id = b.sel.on(
                 format!("tag-field/{tag}/remove"),
                 Handler::Tag(format!("tag-field:remove:{title}")),
@@ -193,6 +171,7 @@ pub fn tag_block(
             format!("tag-field/{tag}/all"),
             Handler::Tag(format!("tag-field:add:{title}")),
         );
+        chip.icon = "Plus".to_owned();
         chips.push(chip);
     }
     let open = always_open || b.ui.fields.value(TAG_OPEN) == Some("1");
@@ -245,6 +224,35 @@ pub fn tag_block(
         field.build(),
         if always_open { "" } else { &close },
         &shared::add_tag(EN),
+    ))
+}
+
+/// The tags an item wears, each opening its page, for a page that only reads; none when it has none.
+pub(super) fn worn_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
+    let worn = b
+        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
+        .ok()?
+        .rows;
+    if worn.is_empty() {
+        return None;
+    }
+    let chips = worn
+        .iter()
+        .map(|tag| {
+            let mut chip = blocks::chip(&format!("#{}", tag.title), wire::RoomTone::Neutral);
+            chip.selector_id = b.sel.on(
+                format!("tag-field/{}", tag.id),
+                Handler::Open(super::tags::route(&tag.id)),
+            );
+            chip
+        })
+        .collect();
+    Some(blocks::tags(
+        &mut b.sel,
+        "tag-field",
+        chips,
+        None,
+        &crate::strings::tags::title(EN),
     ))
 }
 

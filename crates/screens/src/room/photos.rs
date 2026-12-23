@@ -868,7 +868,31 @@ pub(super) fn plain_grid(
     photos: &[(String, String)],
     next_page_selector_id: String,
 ) -> wire::RoomBlock {
-    let tiles = photos
+    blocks::photo_grid(wire::RoomPhotoGrid {
+        sections: vec![wire::RoomPhotoSection {
+            tiles: plain_tiles(b, photos),
+            ..Default::default()
+        }],
+        next_page_selector_id,
+        ..Default::default()
+    })
+}
+
+/// One line of a few photos inside a page of other things.
+pub(super) fn strip(b: &mut Build<'_>, photos: &[(String, String)]) -> wire::RoomBlock {
+    blocks::photo_grid(wire::RoomPhotoGrid {
+        zoom: wire::RoomPhotoZoom::Months as i32,
+        sections: vec![wire::RoomPhotoSection {
+            tiles: plain_tiles(b, photos),
+            ..Default::default()
+        }],
+        in_page: true,
+        ..Default::default()
+    })
+}
+
+fn plain_tiles(b: &mut Build<'_>, photos: &[(String, String)]) -> Vec<wire::RoomPhotoTile> {
+    photos
         .iter()
         .map(|(id, title)| wire::RoomPhotoTile {
             selector_id: b.sel.on(
@@ -884,15 +908,7 @@ pub(super) fn plain_grid(
             a11y_label: title.clone(),
             ..Default::default()
         })
-        .collect();
-    blocks::photo_grid(wire::RoomPhotoGrid {
-        sections: vec![wire::RoomPhotoSection {
-            tiles,
-            ..Default::default()
-        }],
-        next_page_selector_id,
-        ..Default::default()
-    })
+        .collect()
 }
 
 /// One grid tile for a photo read by id.
@@ -1040,19 +1056,14 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             .then(|| match_reason(b, hit, term))
             .flatten();
         if let Some(reason) = reason {
-            let mut row = search_view::result_row(
+            let mut row = search_view::plain_row(
                 &mut b.sel,
                 hit,
                 &format!("search/hit/{}", hit.id),
                 Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
             );
             let highlights = reason_highlights(&reason, term);
-            search_view::reasoned(
-                &mut row,
-                &super::home::kind_label("photo"),
-                &reason,
-                highlights,
-            );
+            search_view::reasoned(&mut row, "", &reason, highlights);
             rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
             continue;
         }
@@ -1078,7 +1089,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             super::home::route_for_entity(&hit.entity, &hit.id)
         };
         if !search_view::is_container(&hit.entity) {
-            let mut row = search_view::result_row(
+            let mut row = search_view::plain_row(
                 &mut b.sel,
                 hit,
                 &format!("search/hit/{}", hit.id),

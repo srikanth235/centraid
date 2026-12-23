@@ -71,46 +71,63 @@ struct RoomTagsBlock: View {
     }
 }
 
-/// A tag on its capsule, with its remove key; a chip that is itself a key ("Add a tag") is pressed.
+/// A tag on its capsule: its word opens the tag, its X takes it off. A chip with a glyph is an offer to add.
 struct RoomTagChip: View {
     let chip: Centraid_Core_V1_RoomChip
     let onTap: (String) -> Void
 
+    private var opens: Bool { !chip.selectorID.isEmpty }
+    private var comesOff: Bool { !chip.removeSelectorID.isEmpty }
+    private var offered: Bool { !chip.icon.isEmpty }
+
     var body: some View {
-        if chip.selectorID.isEmpty {
-            capsule
-        } else {
-            Button { onTap(chip.selectorID) } label: { capsule }
+        HStack(spacing: 0) {
+            if opens {
+                Button { onTap(chip.selectorID) } label: {
+                    word.frame(minHeight: CentraidGeometry.targetMinCoarse).contentShape(Rectangle())
+                }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(chip.selectorID)
-        }
-    }
-
-    private var capsule: some View {
-        HStack(spacing: 4) {
-            Text(chip.label)
-                .kitType(.meta)
-                .foregroundStyle(chip.selectorID.isEmpty ? Surface.ink : Surface.meta)
-                .lineLimit(1)
-            if !chip.removeSelectorID.isEmpty {
+            } else {
+                word
+            }
+            if comesOff {
                 Button { onTap(chip.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 10)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 28)
+                        .frame(minHeight: opens ? CentraidGeometry.targetMinCoarse : 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(KitWords.removeChip(label: chip.label))
                 .accessibilityIdentifier(chip.removeSelectorID)
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, chip.removeSelectorID.isEmpty ? 12 : 4)
-        .frame(minHeight: 32)
-        .background { if chip.selectorID.isEmpty { Capsule().fill(Surface.fill) } }
-        .overlay {
-            if !chip.selectorID.isEmpty {
-                Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        .background {
+            Group {
+                if offered {
+                    Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                } else {
+                    Capsule().fill(Surface.fill)
+                }
             }
+            .padding(.vertical, opens ? (CentraidGeometry.targetMinCoarse - 32) / 2 : 0)
         }
+    }
+
+    private var word: some View {
+        HStack(spacing: 4) {
+            if offered {
+                CentraidIconView(iconKey: chip.icon, tint: Surface.meta, size: 12)
+            }
+            Text(chip.label)
+                .kitType(.meta)
+                .foregroundStyle(offered ? Surface.meta : Surface.ink)
+                .lineLimit(1)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, comesOff ? 4 : 12)
+        .frame(minHeight: 32)
     }
 }
 
