@@ -699,8 +699,7 @@ internal fun RoomSectionBlock(
         val allRows = section.blocks.isNotEmpty() && rowBlocks.all { it.row != null }
         if (allRows) {
             val rows = rowBlocks.mapNotNull { it.row }
-            val inboxRows = section.selector_id == "section/inbox"
-            val flatRows = inboxRows || (section.hue_key.isNotEmpty() && !section.grouped)
+            val flatRows = section.hue_key.isNotEmpty() && !section.grouped
             val closed = addRow == null && tailTags == null
             CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
             Column(Modifier.fillMaxWidth()) {
@@ -708,11 +707,11 @@ internal fun RoomSectionBlock(
                     if (rows[index].box_hue.isNotEmpty()) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
                     } else if (flatRows) {
-                        CompositionLocalProvider(LocalMarkInset provides if (inboxRows) 12.dp else KitGeometry.GUTTER) {
+                        CompositionLocalProvider(LocalMarkInset provides KitGeometry.GUTTER) {
                             RoomRowBlock(
                                 row = rows[index],
                                 onTap = onTap,
-                                modifier = if (inboxRows) Modifier else Modifier.bleedPageMargin(),
+                                modifier = Modifier.bleedPageMargin(),
                                 hairline = index < rows.lastIndex || addRow != null,
                                 lift = lift,
                             )
@@ -731,12 +730,8 @@ internal fun RoomSectionBlock(
                     val form = @Composable {
                         RoomFormBlock(form = addRow, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset)
                     }
-                    if (inboxRows || rows.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().background(Surface.card)) { form() }
-                    } else {
-                        Spacer(Modifier.height(GROUP_GAP))
-                        GroupedRow(first = false, last = true) { form() }
-                    }
+                    if (rows.isNotEmpty()) Spacer(Modifier.height(GROUP_GAP))
+                    GroupedRow(first = rows.isEmpty(), last = true) { form() }
                 }
             }
             }

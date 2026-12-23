@@ -163,7 +163,7 @@ internal fun RoomFormBlock(
                     field = field,
                     onTap = onTap,
                     onChange = onChange,
-                    modifier = if (isNotes) Modifier.padding(start = 44.dp, bottom = 12.dp).onSizeChanged { notesHeight = it.height } else Modifier,
+                    modifier = if (isNotes) Modifier.padding(start = CAPTURE_WORDS, bottom = 12.dp).onSizeChanged { notesHeight = it.height } else Modifier,
                     bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
                 )
             }
@@ -172,7 +172,7 @@ internal fun RoomFormBlock(
         val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
         val split = rememberLargestText()
         val carded: @Composable (List<Int>) -> Unit = { indices ->
-            formRuns(form.fields, indices, split).forEach { run ->
+            formRuns(form.fields, indices, split, bare = capture).forEach { run ->
                 if (run.carded) {
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
@@ -1041,7 +1041,8 @@ internal class FormRun(val carded: Boolean, val indices: List<Int>)
  * hairline between them; a control with a track of its own (segments, colours, icons) stands bare
  * between cards. At the largest text each field is its own card, so no row is cut to fit.
  */
-internal fun formRuns(fields: List<RoomField>, lines: List<Int>, split: Boolean): List<FormRun> {
+internal fun formRuns(fields: List<RoomField>, lines: List<Int>, split: Boolean, bare: Boolean = false): List<FormRun> {
+    if (bare) return listOf(FormRun(carded = false, lines))
     val runs = mutableListOf<Pair<Boolean, MutableList<Int>>>()
     lines.forEach { index ->
         val carded = isCardable(fields[index])

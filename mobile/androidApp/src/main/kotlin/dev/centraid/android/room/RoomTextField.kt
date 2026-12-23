@@ -159,6 +159,9 @@ internal fun rememberRoomText(selectorId: String, value: String, acceptedSeq: Lo
     return state
 }
 
+private val CAPTURE_CIRCLE = 32.dp
+internal val CAPTURE_WORDS = CAPTURE_CIRCLE + 18.dp
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomTextField(
@@ -277,13 +280,13 @@ internal fun RoomTextField(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) CAPTURE_WORDS - CAPTURE_CIRCLE else 8.dp),
         ) {
         if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         if (unit) Spacer(Modifier.weight(1f))
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(CAPTURE_CIRCLE), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
                 }
             } else {
