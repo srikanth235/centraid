@@ -882,10 +882,10 @@ impl Home {
             total.to_string(),
             &format!("{total} {noun}"),
             wire::room_widget::Face::Line(wire::RoomWidgetLine {
-                title: first.title,
+                title: super::doc_kind::name_of(&first.title).to_owned(),
                 meta: fill(
-                    &home_words::tile_docs_added(EN),
-                    &[("date", &super::said::day_in_line(EN, b.door, &first.at))],
+                    &crate::strings::docs::fact_changed(EN),
+                    &[("day", &super::said::day_in_line(EN, b.door, &first.at))],
                 ),
             }),
         )

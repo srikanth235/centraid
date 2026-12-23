@@ -892,11 +892,9 @@ struct CalendarGridCanvasView: View {
                     RoundedRectangle(cornerRadius: 1)
                         .fill(CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent))
                         .frame(width: 2, height: 11)
-                    Text(item.title)
+                    CalendarShortTitle(title: item.title)
                         .kitType(.cell)
                         .foregroundStyle(day.inScope ? Surface.ink : Theme.color("textFaint", scheme))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
                 }
             }
             if !day.moreLabel.isEmpty {

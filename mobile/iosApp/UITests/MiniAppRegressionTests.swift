@@ -530,17 +530,12 @@ final class MiniAppRegressionTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label ENDSWITH 'overdue reminders'")).firstMatch
     }
 
-    @MainActor func testCalendarFoldsAllDayAndOpensOverdueInReminders() {
+    @MainActor func testCalendarShowsThreeAllDayItemsAndOpensOverdueInReminders() {
         launch()
         openCalendarDay()
-        let more = app.buttons["calendar-all-day-more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
-        guard more.exists else { return }
-        let folded = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Ana Díaz’s birthday'")).firstMatch
-        XCTAssertFalse(folded.exists, "The lane shows two items")
-        more.tap()
-        XCTAssertTrue(more.waitForNonExistence(timeout: 5), "The folded items are all shown")
-        XCTAssertTrue(folded.exists)
+        let third = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Ana Díaz’s birthday'")).firstMatch
+        XCTAssertTrue(third.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["calendar-all-day-more"].exists, "Three items are not folded")
         overdueLine.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task/'")).firstMatch.waitForExistence(timeout: 10))
         capture("calendar-overdue-in-reminders")

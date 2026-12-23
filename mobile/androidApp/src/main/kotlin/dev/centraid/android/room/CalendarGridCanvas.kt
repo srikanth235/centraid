@@ -1391,11 +1391,10 @@ private fun MonthCellLines(day: RoomCalendarDay) {
                         .clip(RoundedCornerShape(1.dp))
                         .background(resolveCalendarItemColor(item)),
                 )
-                KitText(
+                CalendarShortTitle(
                     item.title,
-                    KitType.Cell,
+                    kitTextStyle(KitType.Cell),
                     if (day.in_scope) Surface.ink else Surface.meta.copy(alpha = 0.65f),
-                    maxLines = 1,
                 )
             }
         }

@@ -340,7 +340,7 @@ fn an_event_page_says_nothing_twice() {
 }
 
 #[test]
-fn overdue_is_one_line_and_the_third_all_day_item_is_counted() {
+fn overdue_is_one_line_and_all_day_items_fold_from_the_fourth() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "calendar-fold");
     lunch(&handle);
@@ -360,8 +360,16 @@ fn overdue_is_one_line_and_the_third_all_day_item_is_counted() {
     }
     let page = open(&handle, "calendar", true);
     assert_eq!(grid(&page).overdue_label, "2 overdue reminders");
-    assert_eq!(grid(&page).days[0].more_label, "Show 1 more");
+    assert_eq!(grid(&page).days[0].more_label, "");
     assert!(!titles(&page).contains(&"Pay rent".to_owned()));
+    command(
+        &handle,
+        "task.add",
+        json!({ "title": "Sweep", "due": "2026-11-26" }),
+        "Sweep",
+    );
+    let page = open(&handle, "calendar", true);
+    assert_eq!(grid(&page).days[0].more_label, "Show 2 more");
 }
 
 #[test]

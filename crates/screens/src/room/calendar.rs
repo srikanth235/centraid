@@ -47,9 +47,9 @@ fn month_lines(items: usize, beyond: u32) -> (u32, String) {
     )
 }
 
-fn all_day_more_label(items: &[wire::RoomCalendarItem], words: &str) -> String {
+fn all_day_beyond_two(items: &[wire::RoomCalendarItem]) -> usize {
     let all_day = items.iter().filter(|item| item.all_day).count();
-    more_label(all_day.saturating_sub(2), words)
+    all_day.saturating_sub(2)
 }
 
 fn more_label(hidden: usize, words: &str) -> String {
@@ -1729,9 +1729,15 @@ impl RoomScreen for CalendarRoot {
             let (month_shown, more_label) = if lens == "month" {
                 month_lines(items.len(), more_count)
             } else if lens == "week" {
-                (0, all_day_more_label(&items, &words::month_more(EN)))
+                (
+                    0,
+                    more_label(all_day_beyond_two(&items), &words::month_more(EN)),
+                )
             } else if lens == "day" {
-                (0, all_day_more_label(&items, &words::day_more(EN)))
+                {
+                    let hidden = Some(all_day_beyond_two(&items)).filter(|hidden| *hidden > 1);
+                    (0, more_label(hidden.unwrap_or(0), &words::day_more(EN)))
+                }
             } else {
                 (0, String::new())
             };
@@ -6936,7 +6942,7 @@ mod occurrence_time_tests {
 
     #[test]
     fn week_overflow_counts_only_hidden_all_day_items() {
-        use super::{all_day_more_label, wire};
+        use super::{all_day_beyond_two, wire};
         let all_day = wire::RoomCalendarItem {
             all_day: true,
             ..Default::default()
@@ -6946,9 +6952,9 @@ mod occurrence_time_tests {
             wire::RoomCalendarItem::default(),
             all_day.clone(),
         ];
-        assert_eq!(all_day_more_label(&items, "+{n}"), "");
+        assert_eq!(all_day_beyond_two(&items), 0);
         items.push(all_day);
-        assert_eq!(all_day_more_label(&items, "+{n}"), "+1");
+        assert_eq!(all_day_beyond_two(&items), 1);
     }
 
     #[test]
