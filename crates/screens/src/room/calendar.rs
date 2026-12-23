@@ -806,7 +806,7 @@ fn recurrence_semantics(timing: &str) -> centraid_vault::time::recurrence::Seman
     }
 }
 
-fn calendar_hue_key(id: &str, color: Option<&str>) -> String {
+pub(super) fn calendar_hue_key(id: &str, color: Option<&str>) -> String {
     match color {
         Some(color) if ListColor::parse(color).is_some() => color.to_owned(),
         _ => centraid_design::identity_hue_key(id).to_owned(),

@@ -69,6 +69,77 @@ pub fn judged(
     (field, false)
 }
 
+/// The form of a sheet that only asks for a name. Save sends `save`, and a name that is taken
+/// keeps it off.
+pub fn name_form(
+    b: &mut Build<'_>,
+    kind: &str,
+    own: Option<&str>,
+    was: &str,
+    cancel: Handler,
+) -> wire::RoomBlock {
+    let field = form::text(
+        &mut b.sel,
+        &mut b.ui.fields,
+        NAME,
+        &words::field_name(EN),
+        wire::RoomTextKind::Line,
+        was,
+        MAX_NAME_CHARS,
+    )
+    .required()
+    .focused();
+    let typed = b.ui.fields.value(NAME).unwrap_or_default().to_owned();
+    let (field, free) = judged(b, kind, &typed, own, field);
+    let save = form::explicit(
+        &mut b.sel,
+        Explicit {
+            save_label: &shared::kit_save(EN),
+            save: Handler::Tag("save".to_owned()),
+            cancel_label: &shared::kit_cancel(EN),
+            cancel,
+            save_enabled: !typed.trim().is_empty() && free,
+            dirty: typed != was,
+            drafted: false,
+        },
+    );
+    form::form(vec![field.build()], Vec::new(), Save::Explicit(save))
+}
+
+/// The name typed in [`name_form`], or nothing after saying that one is needed.
+pub fn typed_name(e: &mut Event<'_>) -> Option<String> {
+    let name =
+        e.ui.fields
+            .value(NAME)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+    if name.is_empty() {
+        e.ui.fields.refuse(NAME, &words::name_required(EN));
+        return None;
+    }
+    Some(name)
+}
+
+/// Empty the name field, for a sheet that asks for a name more than once.
+pub fn forget(e: &mut Event<'_>) {
+    e.ui.fields.reset(NAME, "");
+}
+
+/// What the live item `id` is called.
+pub fn title_of(e: &Event<'_>, id: &str) -> String {
+    e.door
+        .reader()
+        .ok()
+        .and_then(|reader| {
+            reader
+                .run(&entity::META_BY_ID, &Args::new().text("id", id))
+                .ok()
+        })
+        .and_then(|answer| answer.rows.into_iter().next())
+        .map_or_else(String::new, |meta| meta.title)
+}
+
 #[must_use]
 pub fn rename_route(id: &str) -> String {
     format!("rename/{id}")
@@ -141,39 +212,12 @@ impl RoomScreen for Rename {
                     .build();
             }
         };
-        let field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            NAME,
-            &words::field_name(EN),
-            wire::RoomTextKind::Line,
-            &was.title,
-            MAX_NAME_CHARS,
-        )
-        .required();
-        let typed = b.ui.fields.value(NAME).unwrap_or_default().to_owned();
-        let (field, free) = judged(b, &was.kind, &typed, Some(&self.id), field);
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: !typed.trim().is_empty() && free,
-                dirty: typed != was.title,
-                drafted: false,
-            },
-        );
+        let form = name_form(b, &was.kind, Some(&self.id), &was.title, Handler::Back);
         let title = rename_title(&was.kind);
         self.was = Some(was);
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
-            .ready(vec![form::form(
-                vec![field.build()],
-                Vec::new(),
-                Save::Explicit(save),
-            )])
+            .ready(vec![form])
             .build()
     }
 
@@ -181,16 +225,9 @@ impl RoomScreen for Rename {
         if tag != "save" {
             return Outcome::default();
         }
-        let name =
-            e.ui.fields
-                .value(NAME)
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if name.is_empty() {
-            e.ui.fields.refuse(NAME, &words::name_required(EN));
+        let Some(name) = typed_name(e) else {
             return Outcome::default();
-        }
+        };
         let retitle = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
         match e.door.act(&retitle) {
             Ok(done) if done.supersedes_undo => Outcome {
@@ -254,17 +291,7 @@ impl RoomScreen for Merge {
         } else {
             "concept.merge"
         };
-        let into = e
-            .door
-            .reader()
-            .ok()
-            .and_then(|reader| {
-                reader
-                    .run(&entity::META_BY_ID, &Args::new().text("id", &self.into))
-                    .ok()
-            })
-            .and_then(|answer| answer.rows.into_iter().next())
-            .map_or_else(String::new, |meta| meta.title);
+        let into = title_of(e, &self.into);
         let merge = Act::new(command, json!({ "from": self.from, "into": self.into }));
         match e.door.act(&merge) {
             Ok(_) => Outcome {

@@ -350,6 +350,7 @@ fn parameter_value(
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
                 "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
+                "member" => "document".to_owned(),
                 "kind" if decl.name == "chat.concepts_by_kind" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),

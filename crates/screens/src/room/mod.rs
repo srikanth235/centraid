@@ -37,6 +37,7 @@ pub mod mention;
 pub mod money;
 pub(crate) mod money_metrics;
 pub(crate) mod more;
+mod moving;
 mod naming;
 pub mod notes;
 pub mod notify_words;

@@ -16,5 +16,5 @@ catalog! {
     plain rename_relation = ("Rename relation", "Rename relation");
     plain merge_title = ("Merge “{from}” into “{into}”?", "Merge “{from}” into “{into}”?");
     plain merge_body = ("Everything in “{from}” moves to “{into}”, and “{from}” is gone. This can’t be undone.", "Everything in “{from}” moves to “{into}”, and “{from}” is gone. This can’t be undone.");
-    plain merged = ("Merged into “{into}”", "Merged into “{into}”");
+    plain merged = ("Merged into {into}", "Merged into {into}");
 }

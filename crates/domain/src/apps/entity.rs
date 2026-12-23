@@ -129,20 +129,24 @@ impl EntitySearchRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerRow {
     pub id: String,
-    pub kind: String,
     pub title: String,
     pub color: Option<String>,
     pub icon: Option<String>,
+    /// The name of what it sits in itself.
+    pub home: Option<String>,
+    /// How many live items of the asked kind it holds.
+    pub held: i64,
 }
 
 impl ContainerRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
-            kind: row.get("kind")?,
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
+            home: row.get("home")?,
+            held: row.get("held")?,
         })
     }
 }
@@ -441,6 +445,24 @@ pub const META_BY_ID: Read<EntityMeta> = read(
     EntityMeta::of,
 );
 
+/// What a few chosen items are and where they sit.
+pub const METAS: Read<EntityMeta> = read(
+    ReadDecl {
+        name: "entity.metas",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, kind, title, parent_id, starred_at, arrived_via, arrived_label, created_at \
+              FROM entity \
+              WHERE id IN (:h1, :h2, :h3, :h4, :h5, :h6, :h7, :h8, :h9, :h10) \
+                AND deleted_at IS NULL LIMIT 11",
+        params: super::cards::IDS,
+        reads: &["entity"],
+        across: &[],
+        bound: super::cards::BATCH,
+        cursor: &[],
+    },
+    EntityMeta::of,
+);
+
 /// An item by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
@@ -621,11 +643,14 @@ pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
     ReadDecl {
         name: "entity.containers_by_kind",
         shape: Shape::PagedList,
-        sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
+        sql: "SELECT c.id, e.title, c.color, c.icon, \
+                     (SELECT h.title FROM entity h WHERE h.id = e.parent_id) AS home, \
+                     (SELECT COUNT(*) FROM entity i WHERE i.kind = :member \
+                         AND i.parent_id = c.id AND i.deleted_at IS NULL) AS held \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.id > :after_id \
               ORDER BY c.id ASC LIMIT :n",
-        params: &[param("kind", ParamTy::Text)],
+        params: &[param("kind", ParamTy::Text), param("member", ParamTy::Text)],
         reads: &["grouping"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
@@ -1042,6 +1067,7 @@ pub const READS: &[ReadDecl] = &[
     MOMENT.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
+    METAS.decl,
     TITLES_BY_KIND_PAGE.decl,
     FILES_FOLLOWED.decl,
     FOLLOWED_STORES.decl,

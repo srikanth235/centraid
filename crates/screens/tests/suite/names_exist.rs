@@ -141,7 +141,7 @@ fn renaming_to_a_name_that_exists_offers_to_merge_the_two() {
     let text = rendered(&sure);
     assert!(text.contains("Merge “Trips” into “Travel”?"), "{text}");
     let done = rendered(&last(send(&handle, &sure, tap("confirm/yes"))));
-    assert!(done.contains("Merged into “Travel”"), "{done}");
+    assert!(done.contains("Merged into Travel"), "{done}");
     assert!(named(&handle, "notebook", "Trips").is_empty());
     let moved = read(&handle, &reads::META_BY_ID, &Args::new().text("id", &note));
     assert_eq!(moved[0].parent_id.as_deref(), Some(travel.as_str()));

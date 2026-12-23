@@ -637,6 +637,9 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[MoveTo]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [NotesNotebooks]
 snapshot = "notes_list"
 room = "notes"

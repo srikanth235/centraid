@@ -276,6 +276,7 @@
             {"name": "NoteMention", "title": "2 · A note, the @ sheet"},
             {"name": "NotesSearch", "title": "1 · Notes search, the matching line"},
             {"name": "NotesSelection", "title": "1 · Notes, two selected"},
+            {"name": "MoveTo", "title": "1 · Move to, a new notebook first and the present one marked"},
             {"name": "NotesNotebooks", "title": "3 · Notebooks, each with its count"},
             {"name": "NotebookMenu", "title": "3 · A notebook, its menu with Rename"},
             {"name": "SameName", "title": "3 · New notebook, a name that already exists"},

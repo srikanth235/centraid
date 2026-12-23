@@ -2198,6 +2198,7 @@ fn doc_menu(
             Handler::Open(super::organize::route(&[id])),
         ),
         super::link_picker::menu_item(sel, "header/menu", id),
+        super::organize::move_one(sel, "header/menu", id),
         blocks::menu_item(
             sel,
             "header/menu/download",

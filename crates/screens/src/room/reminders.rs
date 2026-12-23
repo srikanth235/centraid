@@ -2730,6 +2730,7 @@ impl RoomScreen for TaskDetailRoom {
                 "Star",
             ),
             super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
+            super::organize::move_one(&mut b.sel, "menu", &self.id),
         ];
         if !is_done && task.due.is_some() {
             menu_items.push(blocks::menu_item(

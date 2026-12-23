@@ -2400,6 +2400,7 @@ impl RoomScreen for NoteEditor {
                                 counts.linked,
                             ),
                             super::link_picker::menu_item(&mut b.sel, "header/menu", id),
+                            super::organize::move_one(&mut b.sel, "header/menu", id),
                             counted(
                                 blocks::menu_item(
                                     &mut b.sel,

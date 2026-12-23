@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{entity, notes};
+use centraid_domain::apps::{cards, entity, notes};
 use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
 use super::form;
 use super::frame::room;
-use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, shared};
 use centraid_vault::model::fold_label;
@@ -22,17 +22,22 @@ fn is_container(kind: &str) -> bool {
     centraid_vault::model::Kind::parse(kind).is_some_and(centraid_vault::model::Kind::is_container)
 }
 
-/// Whether the Move page has anywhere to offer this kind: a container home, or the top level of a
-/// home.
-#[must_use]
-pub fn can_move(kind: &str) -> bool {
+/// The one kind of container `kind` is filed in.
+pub(super) fn container_of(kind: &str) -> Option<&'static str> {
     centraid_domain::KINDS
         .iter()
-        .find(|decl| decl.id == kind)
-        .is_some_and(|decl| {
-            decl.home.sits_in.iter().any(|home| is_container(home))
-                || (decl.home.top && !decl.home.sits_in.is_empty())
-        })
+        .find(|decl| decl.id == kind)?
+        .home
+        .sits_in
+        .iter()
+        .copied()
+        .find(|home| is_container(home))
+}
+
+/// Whether the Move to sheet has anywhere to offer this kind.
+#[must_use]
+pub fn can_move(kind: &str) -> bool {
+    container_of(kind).is_some()
 }
 
 /// Whether this kind can wear a tag under the current `tagged('*', 'tag')` edge shape.
@@ -59,7 +64,7 @@ pub fn route(ids: &[impl AsRef<str>]) -> String {
     )
 }
 
-/// The page that moves the selected items into a container.
+/// The sheet that puts the selected items in another container.
 #[must_use]
 pub fn move_route(ids: &[impl AsRef<str>]) -> String {
     format!(
@@ -79,17 +84,31 @@ pub fn move_item(
     kind: &str,
     ids: &[impl AsRef<str>],
 ) -> Option<wire::RoomMenuItem> {
-    if !can_move(kind) {
-        return None;
-    }
-    let mut item = blocks::menu_item(
-        sel,
-        key,
-        &shared::move_to_menu(EN),
-        Handler::Open(move_route(ids)),
-    );
-    item.icon = "Folder".to_owned();
-    Some(item)
+    can_move(kind).then(|| {
+        blocks::iconed_item(
+            blocks::menu_item(
+                sel,
+                key,
+                &shared::move_to_menu(EN),
+                Handler::Open(move_route(ids)),
+            ),
+            "Folder",
+        )
+    })
+}
+
+/// The "Move to…" item of one item's own menu.
+#[must_use]
+pub fn move_one(sel: &mut Sel, menu: &str, id: &str) -> wire::RoomMenuItem {
+    blocks::iconed_item(
+        blocks::menu_item(
+            sel,
+            &format!("{menu}/move"),
+            &shared::move_to_menu(EN),
+            Handler::Open(move_route(&[id])),
+        ),
+        "Folder",
+    )
 }
 
 pub(super) fn parse_ids(path: &str) -> Option<Vec<String>> {
@@ -112,6 +131,37 @@ pub(super) fn parse_ids(path: &str) -> Option<Vec<String>> {
         }
     }
     (!ids.is_empty()).then_some(ids)
+}
+
+/// What the live ones among `ids` are and where they sit.
+pub(super) fn metas(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<entity::EntityMeta>, String> {
+    let mut found = Vec::with_capacity(ids.len());
+    for batch in ids.chunks(cards::BATCH) {
+        let answer = b
+            .run(&entity::METAS, &cards::args(batch))
+            .map_err(|error| error.0)?;
+        found.extend(answer.rows);
+    }
+    Ok(found)
+}
+
+/// "1 note" or "3 items", for `n` items that `metas` tells the kinds of.
+pub(super) fn counted(metas: &[entity::EntityMeta], n: usize) -> String {
+    let one = metas
+        .first()
+        .filter(|first| metas.iter().all(|meta| meta.kind == first.kind));
+    let decl = one.and_then(|meta| {
+        centraid_domain::KINDS
+            .iter()
+            .find(|decl| decl.id == meta.kind)
+    });
+    let noun = match (decl, n) {
+        (Some(decl), 1) => decl.noun,
+        (Some(decl), _) => decl.plural,
+        (None, 1) => "item",
+        (None, _) => "items",
+    };
+    format!("{n} {noun}")
 }
 
 const TAG_FIELD: &str = "tag-field";
@@ -322,18 +372,8 @@ pub fn registry() -> Registry {
         }))
         .with(Box::new(|key| {
             let route = key.strip_prefix("move-to/")?;
-            Some(Box::new(MoveTo {
-                ids: parse_ids(route)?,
-                loaded: PAGE,
-                expanded: false,
-            }))
+            Some(Box::new(super::moving::MoveTo::new(parse_ids(route)?)))
         }))
-}
-
-struct MoveTo {
-    ids: Vec<String>,
-    loaded: usize,
-    expanded: bool,
 }
 
 struct TagSheet {
@@ -348,26 +388,7 @@ impl RoomScreen for TagSheet {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut nouns = BTreeSet::new();
-        for id in &self.ids {
-            if let Ok(answer) = b.run(&entity::META_BY_ID, &Args::new().text("id", id))
-                && let Some(meta) = answer.rows.into_iter().next()
-            {
-                nouns.insert(meta.kind);
-            }
-        }
-        let n = u64::try_from(self.ids.len()).unwrap_or(u64::MAX);
-        let plural = match nouns.iter().next() {
-            Some(kind) if nouns.len() == 1 => centraid_domain::KINDS
-                .iter()
-                .find(|decl| decl.id == kind)
-                .map(|decl| if n == 1 { decl.noun } else { decl.plural }),
-            _ => None,
-        };
-        self.what = format!(
-            "{n} {}",
-            plural.unwrap_or(if n == 1 { "item" } else { "items" })
-        );
+        self.what = counted(&metas(b, &self.ids).unwrap_or_default(), self.ids.len());
         let title = crate::strings::fill(&shared::tag_sheet_title(EN), &[("what", &self.what)]);
         let mut content = Vec::new();
         match tag_block(b, &self.ids, true) {
@@ -431,165 +452,6 @@ impl RoomScreen for TagSheet {
 
     fn quiet_status(&self) -> bool {
         true
-    }
-}
-
-const FIRST_SHOWN: usize = 2;
-const PAGE: usize = entity::CONTAINERS_BY_KIND.decl.bound;
-const CONTAINERS: &str = "organize/move";
-
-impl RoomScreen for MoveTo {
-    fn key(&self) -> String {
-        move_route(&self.ids)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut kinds = Vec::with_capacity(self.ids.len());
-        for id in &self.ids {
-            let meta = match b.run(&entity::META_BY_ID, &Args::new().text("id", id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(error) => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&shared::organize(EN))
-                        .back_from(b, &shared::back(EN))
-                        .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            };
-            let Some(meta) = meta else {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&shared::organize(EN))
-                    .back_from(b, &shared::back(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            kinds.push(meta.kind);
-        }
-
-        let declarations: Vec<_> = kinds
-            .iter()
-            .filter_map(|kind| centraid_domain::KINDS.iter().find(|decl| decl.id == kind))
-            .collect();
-        let mut content = Vec::new();
-
-        if declarations.len() == self.ids.len() {
-            let mut common_homes: BTreeSet<&str> =
-                declarations[0].home.sits_in.iter().copied().collect();
-            for declaration in declarations.iter().skip(1) {
-                common_homes.retain(|home| declaration.home.sits_in.contains(home));
-            }
-
-            let mut move_rows = Vec::new();
-            // Only containers are destinations; a record that sits under another record (a photo
-            // on a note, a subtask) is attached from that record, never moved to it from here.
-            let container = common_homes.into_iter().find(|home| is_container(home));
-            if declarations
-                .iter()
-                .all(|declaration| declaration.home.top && !declaration.home.sits_in.is_empty())
-            {
-                move_rows.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "organize/move/top",
-                        &shared::move_to_top(EN),
-                        Handler::Act(Act::new("entity.move", json!({ "ids": &self.ids }))),
-                    )
-                    .chevron()
-                    .into_block(),
-                );
-            }
-            let mut more = false;
-            if let Some(kind) = container {
-                let args = Args::new().text("kind", kind);
-                let answer = match b.pages(
-                    &entity::CONTAINERS_BY_KIND,
-                    &args,
-                    self.loaded,
-                    LastPage::Keep,
-                ) {
-                    Ok(answer) => answer,
-                    Err(error) => {
-                        return room(wire::RoomKind::PushedPage, &self.key())
-                            .title(&shared::organize(EN))
-                            .back_from(b, &shared::back(EN))
-                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                            .build();
-                    }
-                };
-                let mut containers = answer.rows;
-                containers.retain(|container| !self.ids.contains(&container.id));
-                let folded =
-                    !self.expanded && (containers.len() > FIRST_SHOWN || answer.next.is_some());
-                if folded {
-                    containers.truncate(FIRST_SHOWN);
-                }
-                more = answer.next.is_some() && !folded;
-                move_rows.extend(containers.into_iter().map(|container| {
-                    let initial: String = container
-                        .title
-                        .chars()
-                        .take(1)
-                        .flat_map(char::to_uppercase)
-                        .collect();
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("organize/move/{}", container.id),
-                        &container.title,
-                        Handler::Act(Act::new(
-                            "entity.move",
-                            json!({ "ids": &self.ids, "parent": container.id }),
-                        )),
-                    )
-                    .mark(blocks::initials_mark(
-                        &initial,
-                        centraid_design::identity_hue_key(&container.id),
-                        false,
-                    ))
-                    .chevron()
-                    .into_block()
-                }));
-                if folded {
-                    move_rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            "organize/show-all",
-                            &shared::show_all(EN),
-                            Handler::Tag("show-all".to_owned()),
-                        )
-                        .into_block(),
-                    );
-                }
-            }
-            if !move_rows.is_empty() {
-                let mut section = blocks::section(&mut b.sel, CONTAINERS, &shared::move_to(EN))
-                    .style(wire::RoomSectionStyle::Eyebrow)
-                    .blocks(move_rows);
-                if more {
-                    section = section.next_page(&mut b.sel, "organize/more");
-                }
-                content.push(section.into_block());
-            }
-        }
-
-        let title = if self.ids.len() == 1 {
-            shared::move_to_menu(EN)
-        } else {
-            shared::selected_count(EN, u64::try_from(self.ids.len()).unwrap_or(u64::MAX))
-        };
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&title)
-            .back_from(b, &shared::back(EN))
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "show-all" {
-            self.expanded = true;
-        } else if tag.strip_prefix("next:") == Some(CONTAINERS) {
-            self.loaded = self.loaded.saturating_add(PAGE);
-        }
-        Outcome::default()
     }
 }
 
