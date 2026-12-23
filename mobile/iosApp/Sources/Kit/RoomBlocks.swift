@@ -1712,6 +1712,7 @@ private extension Centraid_Core_V1_RoomFact {
 struct RoomFactsBlock: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.blockInCard) private var blockInCard
+    @Environment(\.isLargestText) private var largestText
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
 
@@ -1799,7 +1800,7 @@ struct RoomFactsBlock: View {
 
     @ViewBuilder
     private func factRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if facts.inline {
+        if facts.inline, !largestText || fact.isLinkAction {
             inlineFactRow(fact)
         } else if fact.isLinkAction {
             HStack {
@@ -1836,26 +1837,43 @@ struct RoomFactsBlock: View {
             .accessibilityIdentifier(fact.openSelectorID)
         } else {
             HStack(spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(fact.label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                    Spacer(minLength: 8)
-                    Text(fact.value)
-                        .kitType(.meta)
-                        .foregroundStyle(
-                            RoomToneStyle.color(fact.tone, scheme: scheme, accent: accent, neutral: Surface.meta)
-                        )
-                        .monospacedDigit()
-                        .multilineTextAlignment(.trailing)
-                        .privacySensitive(fact.kind == .secret || fact.sealed)
+                if fact.openSelectorID.isEmpty {
+                    inlineLabelAndValue(fact)
+                        .accessibilityElement(children: .combine)
+                } else {
+                    Button { onTap(fact.openSelectorID) } label: {
+                        inlineLabelAndValue(fact).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isLink)
+                    .accessibilityIdentifier(fact.openSelectorID)
                 }
-                .accessibilityElement(children: .combine)
                 factKeys(fact)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+        }
+    }
+
+    private func inlineLabelAndValue(_ fact: Centraid_Core_V1_RoomFact) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(fact.label)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
+            Spacer(minLength: 8)
+            Text(fact.value)
+                .kitType(.meta)
+                .fontWeight(fact.openSelectorID.isEmpty ? nil : .semibold)
+                .foregroundStyle(
+                    RoomToneStyle.color(
+                        fact.tone, scheme: scheme, accent: accent,
+                        neutral: fact.openSelectorID.isEmpty ? Surface.meta : Surface.ink
+                    )
+                )
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .privacySensitive(fact.kind == .secret || fact.sealed)
         }
     }
 
