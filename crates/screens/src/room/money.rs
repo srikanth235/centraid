@@ -195,6 +195,9 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TxnForm::edit_txn(id.to_owned())));
                 }
+                if let Some(id) = rest.strip_suffix("/transfer") {
+                    return Some(Box::new(TransferSheet { id: id.to_owned() }));
+                }
                 if let Some(id) = rest.strip_suffix("/category") {
                     return Some(Box::new(TxnCategorySheet {
                         ids: vec![id.to_owned()],
@@ -1006,6 +1009,24 @@ pub(super) fn handle_band_nav(tag: &str) -> Option<Outcome> {
     }
 }
 
+fn transfer_item(sel: &mut Sel, at: &str, id: &str, linked: bool) -> wire::RoomMenuItem {
+    if linked {
+        blocks::menu_item(
+            sel,
+            at,
+            &words::menu_unlink_transfer(EN),
+            Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": id }))),
+        )
+    } else {
+        blocks::menu_item(
+            sel,
+            at,
+            &words::menu_link_transfer(EN),
+            Handler::Open(format!("money/txn/{id}/transfer")),
+        )
+    }
+}
+
 fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
     let id = &txn.id;
     let starred = txn.starred_at.is_some();
@@ -1059,17 +1080,10 @@ fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
         trash,
     ];
     let mut items = items;
-    if txn.transfer {
-        items.insert(
-            items.len() - 1,
-            blocks::menu_item(
-                sel,
-                &format!("row/{id}/menu/unlink"),
-                &words::menu_unlink_transfer(EN),
-                Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": id }))),
-            ),
-        );
-    }
+    items.insert(
+        items.len() - 1,
+        transfer_item(sel, &format!("row/{id}/menu/transfer"), id, txn.transfer),
+    );
     blocks::menu(
         &format!("row/{id}/menu"),
         vec![blocks::menu_section("", items)],
@@ -2584,14 +2598,10 @@ impl RoomScreen for TxnDetailRoom {
             ),
             "Tag",
         ));
-        if !transfers.is_empty() {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "menu/unlink_transfer",
-                &words::menu_unlink_transfer(EN),
-                Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": self.id }))),
-            ));
-        }
+        menu_items.push(blocks::iconed_item(
+            transfer_item(&mut b.sel, "menu/transfer", &self.id, !transfers.is_empty()),
+            "Link",
+        ));
         let mut trash_item = blocks::iconed_item(
             blocks::menu_item(&mut b.sel, "menu/trash", &shared::trash_move(EN), trash_act),
             "Trash",
@@ -2763,18 +2773,33 @@ impl RoomScreen for TxnDetailRoom {
         }
 
         if let Some(tr) = transfers.first() {
-            let (other_id, other_title, other_minor, other_cur, other_day) = if tr.a_id == self.id {
-                (&tr.b_id, &tr.b_title, tr.b_minor, &tr.b_currency, &tr.b_day)
-            } else {
-                (&tr.a_id, &tr.a_title, tr.a_minor, &tr.a_currency, &tr.a_day)
-            };
+            let (other_id, other_title, account, other_minor, other_cur, other_day) =
+                if tr.a_id == self.id {
+                    (
+                        &tr.b_id,
+                        &tr.b_title,
+                        &tr.b_account,
+                        tr.b_minor,
+                        &tr.b_currency,
+                        &tr.b_day,
+                    )
+                } else {
+                    (
+                        &tr.a_id,
+                        &tr.a_title,
+                        &tr.a_account,
+                        tr.a_minor,
+                        &tr.a_currency,
+                        &tr.a_day,
+                    )
+                };
             let tr_row = blocks::row(
                 &mut b.sel,
                 &format!("transfer/{other_id}"),
                 other_title,
                 Handler::Open(format!("money/txn/{other_id}")),
             )
-            .meta(&day_words(other_day))
+            .meta(&format!("{account} · {}", day_words(other_day)))
             .amount(&fmt_minor(other_minor, other_cur), wire::RoomTone::Neutral)
             .into_block();
             blocks_out.push(
@@ -2975,6 +3000,100 @@ impl RoomScreen for TxnDetailRoom {
 }
 
 /// The category for one transaction or a selection: No category, then each group's categories.
+/// The other side of a transfer, chosen from the same money the other way in the other accounts.
+struct TransferSheet {
+    id: String,
+}
+
+impl TransferSheet {
+    fn sides(&self, b: &mut Build<'_>) -> Result<Vec<reads::TransferSide>, super::door::Refused> {
+        let own = b
+            .run(&reads::TXN_BY_ID, &Args::new().text("id", &self.id))?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))?;
+        let mut sides =
+            read_all_pages(b, &reads::TRANSFER_SIDES, Args::new().text("txn", &self.id))?;
+        let day = |day: &str| crate::kit::civil::epoch_day_of(day).unwrap_or_default();
+        let from = day(&own.posted_on);
+        sides.sort_by_key(|side| day(&side.posted_on).abs_diff(from));
+        Ok(sides)
+    }
+}
+
+impl RoomScreen for TransferSheet {
+    fn key(&self) -> String {
+        format!("money/txn/{}/transfer", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let sheet = room(wire::RoomKind::Sheet, &self.key()).title(&words::transfer_title(EN));
+        let sides = match self.sides(b) {
+            Ok(sides) => sides,
+            Err(refused) => {
+                return sheet
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        if sides.is_empty() {
+            return sheet
+                .ready(vec![blocks::empty(
+                    glyph("Link", "app.money"),
+                    &words::transfer_none(EN),
+                    "",
+                    None,
+                )])
+                .build();
+        }
+        let rows: Vec<wire::RoomBlock> = sides
+            .iter()
+            .map(|side| {
+                blocks::row(
+                    &mut b.sel,
+                    &format!("side/{}", side.id),
+                    &side.title,
+                    Handler::Tag(format!("link:{}", side.id)),
+                )
+                .meta(&format!(
+                    "{} · {}",
+                    side.account_title,
+                    day_words(&side.posted_on)
+                ))
+                .amount(
+                    &fmt_minor_signed(side.amount_minor, &side.currency),
+                    wire::RoomTone::Neutral,
+                )
+                .into_block()
+            })
+            .collect();
+        sheet
+            .ready(vec![
+                blocks::section(&mut b.sel, "section/sides", "")
+                    .blocks(rows)
+                    .into_block(),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let Some(other) = tag.strip_prefix("link:") else {
+            return Outcome::default();
+        };
+        match e.door.act(&Act::new(
+            "txn.link_transfer",
+            json!({ "id": self.id, "other_id": other }),
+        )) {
+            Ok(done) => Outcome {
+                nav: super::screen::Nav::Pop,
+                ..Outcome::done(&words::transfer_linked(EN), done.undo)
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
 struct TxnCategorySheet {
     ids: Vec<String>,
 }

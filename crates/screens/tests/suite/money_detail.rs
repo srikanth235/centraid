@@ -60,7 +60,11 @@ fn a_transaction_wears_more_and_edit_with_its_verbs_inside() {
         .filter_map(|line| line.split("#menu/").nth(1))
         .filter_map(|id| id.split_whitespace().next())
         .collect();
-    assert_eq!(menu, ["share", "star", "tag", "trash"], "{rendered}");
+    assert_eq!(
+        menu,
+        ["share", "star", "tag", "transfer", "trash"],
+        "{rendered}"
+    );
 }
 
 #[test]

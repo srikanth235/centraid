@@ -444,6 +444,8 @@ pub struct TransferPair {
     pub b_id: String,
     pub a_title: String,
     pub b_title: String,
+    pub a_account: String,
+    pub b_account: String,
     pub a_minor: i64,
     pub b_minor: i64,
     pub a_currency: String,
@@ -459,6 +461,8 @@ impl TransferPair {
             b_id: id(row, "b_id")?,
             a_title: row.get("a_title")?,
             b_title: row.get("b_title")?,
+            a_account: row.get("a_account")?,
+            b_account: row.get("b_account")?,
             a_minor: row.get("a_minor")?,
             b_minor: row.get("b_minor")?,
             a_currency: row.get("a_currency")?,
@@ -1455,6 +1459,7 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT ta.id AS a_id, tb.id AS b_id, \
                      ea.title AS a_title, eb.title AS b_title, \
+                     na.title AS a_account, nb.title AS b_account, \
                      ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
                      aa.currency AS a_currency, ab.currency AS b_currency, \
                      ta.posted_on AS a_day, tb.posted_on AS b_day \
@@ -1467,6 +1472,7 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
               CROSS JOIN txn tb ON tb.id = tr.inflow_id \
               CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
               CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
+              CROSS JOIN entity na ON na.id = aa.id CROSS JOIN entity nb ON nb.id = ab.id \
               WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
               LIMIT 3",
         params: TXN_PARAM,
@@ -1476,6 +1482,59 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
         cursor: &[],
     },
     TransferPair::of,
+);
+
+/// A line that could be the other side of a transfer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferSide {
+    pub id: String,
+    pub title: String,
+    pub account_title: String,
+    pub posted_on: String,
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+impl TransferSide {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            account_title: row.get("account_title")?,
+            posted_on: row.get("posted_on")?,
+            amount_minor: row.get("amount_minor")?,
+            currency: row.get("currency")?,
+        })
+    }
+}
+
+/// The same money the other way in the member's other accounts, not yet part of a transfer.
+pub const TRANSFER_SIDES: Read<TransferSide> = read(
+    ReadDecl {
+        name: "money.transfer_sides",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, e.title AS title, ae.title AS account_title, \
+                     t.posted_on AS posted_on, t.amount_minor AS amount_minor, a.currency AS currency \
+              FROM txn own \
+              CROSS JOIN account oa ON oa.id = own.account_id \
+              CROSS JOIN txn t INDEXED BY txn_by_day \
+                ON t.amount_minor = -own.amount_minor AND t.account_id <> own.account_id \
+              CROSS JOIN account a ON a.id = t.account_id AND a.currency = oa.currency \
+              CROSS JOIN entity ae ON ae.id = a.id \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE own.id = :txn AND own.amount_minor <> 0 \
+                AND (t.posted_on, t.id) > (:after_day, :after_id) \
+                AND e.deleted_at IS NULL AND ae.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id) \
+              ORDER BY t.posted_on ASC, t.id ASC LIMIT :n",
+        params: TXN_PARAM,
+        reads: &["txn", "account", "transfer"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("posted_on", "after_day"), asc_id("id", "after_id")],
+    },
+    TransferSide::of,
 );
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1932,6 +1991,7 @@ pub const READS: &[ReadDecl] = &[
     TXN_SPLITS.decl,
     TXN_SOURCES.decl,
     TXN_TRANSFER.decl,
+    TRANSFER_SIDES.decl,
     SPENDING_BY_CATEGORY.decl,
     CATEGORY_AMOUNTS.decl,
     MONTHLY_CATEGORY.decl,

@@ -81,6 +81,7 @@ room app_place key="money"
             item "Edit" #row/01900000-0000-7000-8000-000000000301/menu/edit
             item "Star" #row/01900000-0000-7000-8000-000000000301/menu/star
             item "Select" #row/01900000-0000-7000-8000-000000000301/menu/select
+            item "Link transfer" #row/01900000-0000-7000-8000-000000000301/menu/transfer
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000301/menu/trash
     section #section/activity/2026-11-20 "Fri 20 November" count="-$24.00" style=day
       row #row/01900000-0000-7000-8000-000000000303 "Corner Cafe" meta="Checking" trailing="-$24.00" chips="No category":warning,"Pending":warning mark=initials:C/round chips_inline pending swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
@@ -90,6 +91,7 @@ room app_place key="money"
             item "Edit" #row/01900000-0000-7000-8000-000000000303/menu/edit
             item "Star" #row/01900000-0000-7000-8000-000000000303/menu/star
             item "Select" #row/01900000-0000-7000-8000-000000000303/menu/select
+            item "Link transfer" #row/01900000-0000-7000-8000-000000000303/menu/transfer
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000303/menu/trash
     section #section/activity/2026-11-15 "Sun 15 November" count="+$4,200.00" style=day
       row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P/round chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
@@ -99,6 +101,7 @@ room app_place key="money"
             item "Edit" #row/01900000-0000-7000-8000-000000000302/menu/edit
             item "Star" #row/01900000-0000-7000-8000-000000000302/menu/star
             item "Select" #row/01900000-0000-7000-8000-000000000302/menu/select
+            item "Link transfer" #row/01900000-0000-7000-8000-000000000302/menu/transfer
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000302/menu/trash
     section #section/activity/2026-11-10 "Tue 10 November" style=day
       row #row/01900000-0000-7000-8000-000000000305 "Transfer from Checking" meta="Transfer · not counted as spending" trailing="$500.00" mark=glyph:Transfer/tinted dimmed chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000305/trash
@@ -108,7 +111,7 @@ room app_place key="money"
             item "Edit" #row/01900000-0000-7000-8000-000000000305/menu/edit
             item "Star" #row/01900000-0000-7000-8000-000000000305/menu/star
             item "Select" #row/01900000-0000-7000-8000-000000000305/menu/select
-            item "Unlink transfer" #row/01900000-0000-7000-8000-000000000305/menu/unlink
+            item "Unlink transfer" #row/01900000-0000-7000-8000-000000000305/menu/transfer
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000305/menu/trash
       row #row/01900000-0000-7000-8000-000000000304 "Transfer to Savings" meta="Transfer · not counted as spending" trailing="$500.00" mark=glyph:Transfer/tinted dimmed chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000304/trash
         menu #row/01900000-0000-7000-8000-000000000304/menu
@@ -117,6 +120,6 @@ room app_place key="money"
             item "Edit" #row/01900000-0000-7000-8000-000000000304/menu/edit
             item "Star" #row/01900000-0000-7000-8000-000000000304/menu/star
             item "Select" #row/01900000-0000-7000-8000-000000000304/menu/select
-            item "Unlink transfer" #row/01900000-0000-7000-8000-000000000304/menu/unlink
+            item "Unlink transfer" #row/01900000-0000-7000-8000-000000000304/menu/transfer
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000304/menu/trash
   search placeholder="Search transactions" #search

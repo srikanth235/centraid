@@ -99,7 +99,9 @@ catalog! {
     plain shared = ("Ready to share", "Ready to share");
     plain txn_saved = ("Transaction saved", "Transaction saved");
     plain tagged = ("Tag added", "Tag added");
-    plain transfer_unlinked = ("Transfer unlinked", "Transfer unlinked");
+    plain transfer_linked = ("Transfer linked", "Transfer linked");
+    plain transfer_title = ("Link to which transaction?", "Link to which transaction?");
+    plain transfer_none = ("No matching transaction in another account.", "No matching transaction in another account.");
     plain statement_taken = ("Statement value kept", "Statement value kept");
 
     plain field_amount = ("Amount", "Amount");

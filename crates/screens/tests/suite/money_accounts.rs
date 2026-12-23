@@ -289,3 +289,82 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
     assert!(at("INR") < at("EUR"), "{spending}");
     assert!(!spending.contains("section/currency/USD"), "{spending}");
 }
+
+#[test]
+fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-transfer");
+    let (wallet, savings) = (account(&handle, "Wallet"), account(&handle, "Savings"));
+    let line = |account: &str, day: &str, amount: i64, title: &str| {
+        added(
+            &handle,
+            "txn.add",
+            json!({ "account_id": account, "posted_on": day, "amount_minor": amount, "title": title }),
+            title,
+        )
+    };
+    let out = line(&wallet, "2026-11-20", -50_000, "To savings");
+    let far = line(&savings, "2026-11-02", 50_000, "Older deposit");
+    let near = line(&savings, "2026-11-21", 50_000, "Deposit");
+    let same_account = line(&wallet, "2026-11-20", 50_000, "Refund");
+    let other_amount = line(&savings, "2026-11-20", 49_000, "Interest");
+
+    let page = format!("money/txn/{out}");
+    let detail = open(&handle, &page, false);
+    let picker = first(tap(&handle, detail.instance, "menu/transfer"));
+    let shown = text(&picker);
+    assert!(shown.contains("Link to which transaction?"), "{shown}");
+    let at = |id: &str| shown.find(&format!("#side/{id}"));
+    assert!(at(&near).expect("the nearest") < at(&far).expect("the other"));
+    assert_eq!((at(&same_account), at(&other_amount)), (None, None));
+    assert!(shown.contains("Savings · Sat 21 Nov"), "{shown}");
+
+    let linked = shown_at(
+        &tap(&handle, picker.instance, &format!("side/{near}")),
+        &page,
+    );
+    assert!(
+        text(&linked).contains("Savings · Sat 21 Nov"),
+        "{}",
+        text(&linked)
+    );
+    let spent = || {
+        reader(&handle)
+            .run(
+                &centraid_domain::apps::money::CASHFLOW_WINDOW,
+                &centraid_domain::read::Args::new()
+                    .text("from_day", "2026-11-01")
+                    .text("to_day", "2026-11-30"),
+            )
+            .expect("the month")
+            .rows[0]
+            .outflow_minor
+    };
+    assert_eq!(spent(), 0);
+    let undo = status_of(&linked)
+        .expect("the link is said")
+        .action_selector_id
+        .clone();
+    tap(&handle, linked.instance, &undo);
+    assert_eq!(spent(), 50_000);
+
+    command(
+        &handle,
+        "txn.link_transfer",
+        json!({ "id": out, "other_id": near }),
+        "again",
+    );
+    let other = text(&open(&handle, &format!("money/txn/{near}"), false));
+    assert!(other.contains("Wallet · Fri 20 Nov"), "{other}");
+
+    let none = open(
+        &handle,
+        &format!("money/txn/{other_amount}/transfer"),
+        false,
+    );
+    assert!(
+        text(&none).contains("No matching transaction in another account."),
+        "{}",
+        text(&none)
+    );
+}

@@ -277,6 +277,7 @@ fn parameter_value(
                 "task_id" => Some("task"),
                 "series_id" => Some("event"),
                 "account" => Some("account"),
+                "txn" => Some("txn"),
                 "album" => Some("album"),
                 "place" => Some("place"),
                 "tag" => Some("tag"),
@@ -685,6 +686,21 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok(
         "txn.link_transfer",
         json!({ "id": transfer_out, "other_id": transfer_in }),
+    );
+    let (owner, minor): (String, i64) = world
+        .vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT t.account_id, t.amount_minor FROM txn t WHERE t.id = ?1",
+                [centraid_vault::id::parse_id_bytes(&id_for(&world, "txn"))?.as_slice()],
+                |row| Ok((centraid_vault::id::get_id(row, 0)?, row.get(1)?)),
+            )?)
+        })
+        .expect("the transaction every read asks about");
+    world.made(
+        "txn.add",
+        json!({ "account_id": if owner == account { &second_account } else { &account },
+                "posted_on": "2026-06-14", "amount_minor": -minor, "title": "Audit other side" }),
     );
     let audit_thread = ids.first_thread.clone();
     world.ok("entity.trash", json!({ "id": audit_thread }));
