@@ -597,7 +597,6 @@ internal fun PhotoGridCanvas(
 
 internal val LocalPhotoScrollDate = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String>?> { null }
 
-/** The height of the header the library scrolls beneath. */
 internal val LocalPhotoHeaderInset = androidx.compose.runtime.compositionLocalOf { PHOTO_HEADER_INSET }
 
 internal val PHOTO_HEADER_INSET = 84.dp
@@ -614,7 +613,6 @@ internal fun LazyListLayoutInfo.itemAt(y: Float): Int? {
     return visibleItemsInfo.firstOrNull { fromStart >= it.offset && fromStart < it.offset + it.size }?.index
 }
 
-/** Whether a list laid out from its foot has a row under a header of this height. */
 internal fun LazyListLayoutInfo.reachesUnder(headerInset: Float): Boolean {
     val top = visibleItemsInfo.lastOrNull() ?: return false
     return viewportEndOffset - top.offset - top.size < headerInset - 1

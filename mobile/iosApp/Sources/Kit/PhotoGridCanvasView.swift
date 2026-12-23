@@ -29,7 +29,6 @@ final class PhotoScrollState: ObservableObject {
     @Published var away = false
     @Published var date = ""
     @Published var dragging = false
-    /// Photographs are under the header, not the page.
     @Published var underBar = false
 }
 

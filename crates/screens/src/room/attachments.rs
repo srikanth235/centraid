@@ -128,8 +128,6 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     }
 }
 
-/// A file goes inside an item that holds files, and is attached to any other (a photo, a document),
-/// staying in the library or in Docs.
 fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
     let file = command.trim_end_matches(".add");
     let homes = centraid_domain::KINDS

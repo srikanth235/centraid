@@ -47,7 +47,6 @@ final class PhotoTilePlaces {
     fileprivate weak var ground: UIView?
     fileprivate let tiles = NSHashTable<PhotoPlaceView>.weakObjects()
 
-    /// `point` is in the grid's own frame.
     func photo(at point: CGPoint) -> String? {
         guard let ground else { return nil }
         return tiles.allObjects.first {

@@ -15,7 +15,6 @@ enum NoteCaret {
         return b.count - suffix
     }
 
-    /// The `index`th line of the text, without its line break.
     static func line(_ index: Int, in text: NSString) -> NSRange? {
         var start = 0
         for _ in 0 ..< index {
@@ -47,7 +46,6 @@ enum NoteMissingLink {
     }
 }
 
-/// The words the page shows, all of them sent, against the core's answers.
 struct NoteEditorSync: Equatable, Sendable {
     private var lastSentSeq: UInt64
     private var rev: UInt64
@@ -61,7 +59,6 @@ struct NoteEditorSync: Equatable, Sendable {
         body = editor.body
     }
 
-    /// The edit to send, or nil when the words are the ones the core has.
     mutating func edit(title: String, body: String, selection: NSRange) -> Centraid_Core_V1_RoomNoteEdited? {
         guard title != self.title || body != self.body else { return nil }
         self.title = title
@@ -695,7 +692,6 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             }
         }
 
-        /// Puts the cursor where the drawn line was tapped, and that line where it was on the screen.
         private func place(_ tap: ProseTap, in view: UITextView) {
             view.layoutIfNeeded()
             let text = view.text as NSString

@@ -62,7 +62,6 @@ import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.design.CentraidCatalog
 
-/** Where a drawn note was tapped: a place in its source, where that line's words start, and their height on the screen. */
 internal class ProseTap(val offset: Int, val lead: Int, val top: Float)
 
 /** The drawn lines and the text the member edits are two views of the same text; this carries a place from one to the other. */
@@ -77,7 +76,6 @@ internal class ProsePlaces {
 
     fun placed(line: Int, at: LayoutCoordinates) { places[line] = at }
 
-    /** The tapped point of [part] on the screen. */
     fun point(part: LayoutCoordinates?, at: Offset): Offset? = part?.takeIf { it.isAttached }?.localToRoot(at)
 
     fun isBelow(point: Offset): Boolean = prose?.takeIf { it.isAttached }?.let { point.y > it.positionInRoot().y + it.size.height } == true

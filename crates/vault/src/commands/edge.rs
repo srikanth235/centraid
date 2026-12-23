@@ -245,7 +245,6 @@ pub(crate) fn put(
     Ok(true)
 }
 
-/// A sentence when the item named by `attach_to` cannot have a new `kind` attached.
 pub(crate) fn attach_refusal(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<String>> {
     let Some(item) = ctx.optional_str("attach_to") else {
         return Ok(None);

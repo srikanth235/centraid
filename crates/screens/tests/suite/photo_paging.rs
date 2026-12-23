@@ -1,5 +1,3 @@
-//! Moving from one photo to the next keeps the way back.
-
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 use serde_json::json;

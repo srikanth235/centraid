@@ -864,7 +864,6 @@ internal fun RoomSheetBody(
 
 private val PHOTO_HEADER_GROUND = listOf(0.8f, 0.55f, 0.2f, 0f)
 
-/** What lies behind a header: the room's page, or in the photo library the page until photographs scroll under it. */
 internal enum class HeaderGround { Page, LibraryPage, Photos }
 
 internal val LocalHeaderGround = androidx.compose.runtime.compositionLocalOf { HeaderGround.Page }

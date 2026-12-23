@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Laid behind an open field or an open swipe: a tap anywhere outside its frame closes it.
 struct DismissOnTapOutside: UIViewRepresentable {
     let armed: Bool
     let onClose: () -> Void

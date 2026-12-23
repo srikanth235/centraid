@@ -17,7 +17,6 @@ final class ProsePlaces {
     var frame = CGRect.zero
     var tap: ProseTap?
 
-    /// The line under `point`, or nil below the last one.
     func hit(_ point: CGPoint, _ lines: [Centraid_Core_V1_RoomRichLine]) -> ProseTap? {
         let drawn = frames.filter { lines.indices.contains($0.key) }
         func distance(_ frame: CGRect) -> CGFloat { max(frame.minY - point.y, point.y - frame.maxY, 0) }

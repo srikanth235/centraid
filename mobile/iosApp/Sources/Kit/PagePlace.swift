@@ -60,7 +60,6 @@ private struct PlaceKeeper: UIViewRepresentable {
         var part = ""
         private weak var scroll: UIScrollView?
         private var watches: [NSKeyValueObservation] = []
-        /// Where the page was left, until its content is tall enough to stand there.
         private var returning: CGFloat?
 
         override func didMoveToWindow() {
