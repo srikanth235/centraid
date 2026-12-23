@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBlock
@@ -67,7 +68,8 @@ class RoomMessageTest {
 
         room = page.copy(status_line = RoomStatusLine(sentence = "Note added", action_label = "Undo", action_selector_id = "undo"))
         rule.onNodeWithTag("room-status-line").assertIsDisplayed()
-        assertTrue(rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot().bottom <= bar)
+        val message = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
+        assertTrue("above the bar and next to it", message.bottom <= bar && message.bottom >= bar - 24.dp)
         assertEquals(row, top("note/29"))
         assertEquals(bar, top("room-glass-footer"))
 
@@ -76,5 +78,22 @@ class RoomMessageTest {
         rule.onNodeWithTag("room-status-line").assertIsDisplayed()
         assertEquals(row, top("note/29"))
         assertEquals(bar, top("room-glass-footer"))
+    }
+
+    @Test
+    fun aMessageOnAPageWithoutABarStandsAtTheFoot() {
+        val pushed = page.copy(kind = RoomKind.ROOM_KIND_PUSHED_PAGE, band = null)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(
+                    room = pushed.copy(status_line = RoomStatusLine(sentence = "Done", action_label = "Undo", action_selector_id = "undo")),
+                    onTap = {},
+                    onChange = {},
+                )
+            }
+        }
+        val foot = rule.onNodeWithTag("room-scroll-content").getUnclippedBoundsInRoot().bottom
+        val message = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
+        assertTrue(message.bottom <= foot && message.bottom >= foot - 48.dp)
     }
 }

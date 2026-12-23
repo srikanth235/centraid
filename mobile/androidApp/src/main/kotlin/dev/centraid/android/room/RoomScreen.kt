@@ -52,6 +52,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import dev.centraid.android.theme.centraidDark
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.DisposableEffect
@@ -602,12 +604,7 @@ private fun RoomStandardLayout(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .drawBehind {
-                            drawRect(
-                                Brush.verticalGradient(PHOTO_HEADER_GROUND.map { Color.Black.copy(alpha = it * scrim) }),
-                            )
-                        }
-                        .padding(bottom = 48.dp),
+                        .photoHeaderShade { scrim },
                 ) {
                     Column(
                         Modifier
@@ -867,7 +864,20 @@ internal fun RoomSheetBody(
 /** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp
 
-private val PHOTO_HEADER_GROUND = listOf(0.8f, 0.55f, 0.2f, 0f)
+/** Even behind the words, and fading only below them. */
+internal fun Modifier.photoHeaderShade(strength: () -> Float): Modifier = drawBehind {
+    val shade = Color.Black.copy(alpha = PHOTO_HEADER_SHADE * strength())
+    val words = size.height - PHOTO_HEADER_FADE.toPx()
+    drawRect(shade, size = Size(size.width, words))
+    drawRect(
+        Brush.verticalGradient(listOf(shade, Color.Transparent), startY = words, endY = size.height),
+        topLeft = Offset(0f, words),
+    )
+}.padding(bottom = PHOTO_HEADER_FADE)
+
+private const val PHOTO_HEADER_SHADE = 0.7f
+
+internal val PHOTO_HEADER_FADE = 80.dp
 
 internal enum class HeaderGround { Page, LibraryPage, Photos }
 
@@ -902,7 +912,7 @@ internal fun RoomHeaderSlot(
     val pageLine = titleRung == KitType.AppTitle && !inLibrary
     var titleWraps by remember(header.title) { mutableStateOf(false) }
     var lineWraps by remember(header.subtitle, header.crumbs_caption) { mutableStateOf(false) }
-    val titleLines = if (inLibrary) 1 else if (rememberLargestText()) Int.MAX_VALUE else TITLE_MAX_LINES
+    val titleLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else TITLE_MAX_LINES
     // AT THE LARGEST TEXT a worded key stands under the title's lines, so the title keeps its width.
     val wordsBelow = kind == RoomKind.ROOM_KIND_APP_PLACE && rememberLargestText()
     Row(

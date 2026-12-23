@@ -310,9 +310,9 @@ internal fun RoomMarkView(
             val state = StateColor.entries.firstOrNull { initials.hue_key == "state.${it.name.lowercase()}" }
             val solid = state != null
             val hue = if (initials.hue_key.isEmpty() || solid) null else hueColor(initials.hue_key, initials = true)
-            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
+            val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: Surface.fill
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
-            val letter = if (solid) Color.White else appInk ?: hue ?: if (initials.round) Surface.body else Color.White
+            val letter = if (solid) Color.White else appInk ?: hue ?: Surface.body
             val shape = if (initials.round) CircleShape else RoundedCornerShape((side.value * 0.28f).dp)
             Box(
                 modifier

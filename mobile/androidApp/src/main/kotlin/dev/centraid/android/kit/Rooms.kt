@@ -783,8 +783,8 @@ public fun StatusLine(
     if (line == null || line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     var dismissed by remember(line.sentence, line.action_label, line.kind, line.seq) { mutableStateOf(false) }
-    AnimatedVisibility(visible = shown && !dismissed, exit = fadeOut()) {
-    Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
+    AnimatedVisibility(visible = shown && !dismissed, modifier = modifier, exit = fadeOut()) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
         Modifier
             .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null, refused = line.refused)
@@ -974,7 +974,11 @@ public fun HeaderKey(
     onPress: () -> Unit,
 ) {
     val dark = centraidDark()
-    val plate = if (active) Surface.ink else Surface.card.copy(alpha = KEY_GLASS_ALPHA)
+    val plate = when {
+        active -> Surface.ink
+        LocalBandOpaqueFallback.current -> Surface.card
+        else -> Surface.card.copy(alpha = KEY_GLASS_ALPHA)
+    }
     val ink = when {
         !enabled -> Surface.meta
         active -> Surface.page

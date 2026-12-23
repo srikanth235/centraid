@@ -1,7 +1,16 @@
 package dev.centraid.android.room
 
+import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.unit.Density
@@ -13,14 +22,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.core.view.drawToBitmap
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomHeader
+import centraid.core.v1.RoomKey
+import centraid.core.v1.RoomKeyRole
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomReady
+import dev.centraid.android.kit.HeaderKey
+import dev.centraid.android.kit.LocalBandOpaqueFallback
 import dev.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -104,6 +118,57 @@ class RoomHeaderTest {
         }
         val title = rule.onNodeWithText(long.title).getUnclippedBoundsInRoot()
         assertTrue(title.height <= 36.dp * 3 + 1.dp)
+    }
+
+    @Test
+    fun thePhotosTitleWrapsAtTheLargestText() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                    LocalHeaderGround provides HeaderGround.Photos,
+                ) {
+                    RoomHeaderSlot(
+                        kind = RoomKind.ROOM_KIND_APP_PLACE,
+                        header = RoomHeader(title = "Select items from this album", keys = listOf(RoomKey(selector_id = "done", label = "Done", role = RoomKeyRole.ROOM_KEY_ROLE_WORD))),
+                        onTap = {},
+                    )
+                }
+            }
+        }
+        assertTrue(rule.onNodeWithText("Select items from this album").getUnclippedBoundsInRoot().height > 36.dp * 2)
+    }
+
+    @Test
+    fun aKeyOverPhotographsIsSolid() {
+        lateinit var drawn: View
+        rule.setContent {
+            drawn = LocalView.current
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalBandOpaqueFallback provides true) {
+                    Box(Modifier.background(Color.Black)) { HeaderKey("SortFilter", "Filter", "key") {} }
+                }
+            }
+        }
+        val key = rule.onNodeWithTag("key").fetchSemanticsNode().boundsInRoot
+        val image = rule.runOnIdle { drawn.drawToBitmap() }
+        assertEquals(Color.White, Color(image.getPixel(key.center.x.toInt(), (key.top + key.height / 8).toInt())))
+    }
+
+    @Test
+    fun theLastWordOfThePhotosHeaderReadsOnAWhitePhotograph() {
+        lateinit var drawn: View
+        rule.setContent {
+            drawn = LocalView.current
+            Box(Modifier.background(Color.White)) {
+                Box(Modifier.testTag("shade").size(100.dp, 180.dp).photoHeaderShade { 1f })
+            }
+        }
+        val shade = rule.onNodeWithTag("shade").fetchSemanticsNode().boundsInRoot
+        val lastWord = shade.bottom - with(rule.density) { PHOTO_HEADER_FADE.toPx() } - 2f
+        val image = rule.runOnIdle { drawn.drawToBitmap() }
+        val behindTheLastWord = Color(image.getPixel(shade.center.x.toInt(), lastWord.toInt()))
+        assertTrue(1.05f / (behindTheLastWord.luminance() + 0.05f) >= 4.5f)
     }
 
     @Test
