@@ -613,7 +613,10 @@ private fun RoomStandardLayout(
                         onChange,
                         hintsBelow = room.kind == RoomKind.ROOM_KIND_HOME,
                     )
-                    room.foot != null -> RoomFoot(room, onTap)
+                    room.foot != null -> {
+                        val worded = room.foot_caption.isNotEmpty() || room.foot_note.isNotEmpty()
+                        RoomFoot(room, onTap, if (worded) Modifier.background(roomGround(room)) else Modifier)
+                    }
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
@@ -723,9 +726,9 @@ internal fun RoomSheetModal(
 }
 
 @Composable
-internal fun RoomFoot(room: Room, onTap: (String) -> Unit) {
+internal fun RoomFoot(room: Room, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
     val foot = room.foot ?: return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (room.foot_caption.isNotEmpty()) {
             KitText(
                 room.foot_caption,
