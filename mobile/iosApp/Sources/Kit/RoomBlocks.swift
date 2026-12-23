@@ -1514,11 +1514,16 @@ private struct RoomContextMenuModifier: ViewModifier {
     let menu: Centraid_Core_V1_RoomMenu?
     let onTap: (String) -> Void
 
+    @Environment(\.rowInCard) private var inCard
+
     func body(content: Content) -> some View {
         if let menu, !menu.sections.isEmpty {
-            content.contextMenu {
-                RoomMenuContent(menu: menu, onTap: onTap)
-            }
+            content
+                .background(inCard == .no ? Color.clear : Surface.card)
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                .contextMenu {
+                    RoomMenuContent(menu: menu, onTap: onTap)
+                }
         } else {
             content
         }
