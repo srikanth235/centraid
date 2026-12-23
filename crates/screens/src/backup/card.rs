@@ -114,9 +114,25 @@ pub fn status(
     if run == Run::Connecting {
         return connecting(locale, &name, when.as_deref());
     }
+    if run == Run::Going
+        && let Some(progress) = reading.checking
+    {
+        return checking(locale, &name, progress);
+    }
     let problem = problem(locale, zone, reading, device, now_ms);
     if run == Run::Going && problem.is_none() {
         return going(locale, reading, &name);
+    }
+    if reading.newest_damaged() {
+        let sentence = match line::behind_reason(locale, zone, reading, now_ms) {
+            Some(reason) => format!("{}. {reason}", line::problem_title(locale, device)),
+            None => backup_home::card_newest_damaged_reason(locale),
+        };
+        return warning(
+            backup_home::card_newest_damaged(locale),
+            sentence,
+            Act::BackUpNow,
+        );
     }
     if reading.pending_writes > 0 {
         return edits(locale, zone, reading, device, when.as_deref(), now_ms);
@@ -185,6 +201,29 @@ pub fn status(
     )
 }
 
+fn checking(locale: Locale, name: &str, (done, total): (u64, u64)) -> wire::BackupCard {
+    let mut built = card(
+        backup_home::card_checking(locale),
+        fill(
+            &backup_home::card_checking_reason(locale),
+            &[("name", name)],
+        ),
+        "Refresh",
+        Tone::Working,
+        Act::None,
+    );
+    built.running = true;
+    built.progress_known = total > 0;
+    built.progress_fraction = fraction(done, total);
+    built
+}
+
+/// Whole thousandths, so the figure is the same on every phone.
+fn fraction(done: u64, total: u64) -> f32 {
+    let thousandths = u128::from(done.min(total)) * 1000 / u128::from(total.max(1));
+    u16::try_from(thousandths).map_or(1.0, |t| f32::from(t) / 1000.0)
+}
+
 fn going(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
     let sentence = if reading.pending_bytes == 0 {
         fill(&backup_home::card_running(locale), &[("name", name)])
@@ -207,11 +246,8 @@ fn going(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
     );
     built.running = true;
     if reading.total_bytes > 0 && reading.pending_bytes > 0 {
-        let done = reading.confirmed_bytes.min(reading.total_bytes);
-        // Whole thousandths, so the figure is the same on every phone.
-        let thousandths = u128::from(done) * 1000 / u128::from(reading.total_bytes);
         built.progress_known = true;
-        built.progress_fraction = u16::try_from(thousandths).map_or(1.0, |t| f32::from(t) / 1000.0);
+        built.progress_fraction = fraction(reading.confirmed_bytes, reading.total_bytes);
     }
     built
 }

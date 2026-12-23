@@ -1926,6 +1926,7 @@ impl HandleState {
                 status.restoring =
                     crate::phone::restore_progress(&self.plane, vault, door.store())?;
             }
+            status.checking = Some(self.check_progress.read()).filter(|check| check.running);
             Ok(status)
         })
     }
@@ -3028,6 +3029,34 @@ impl HandleState {
     #[doc(hidden)]
     pub fn pretend_free_bytes(&self, bytes: Option<u64>) {
         self.plane.pretend_free_bytes(bytes);
+    }
+
+    /// The check a pass runs over the fresh copy it just sent. A member's own check goes first.
+    pub(crate) fn check_fresh_copy(
+        &self,
+        keyring: &crate::phone::Keyring,
+        request: &wire::CheckBackupRequest,
+        runtime: &tokio::runtime::Handle,
+        cancellation: &Cancellation,
+    ) -> Result<()> {
+        if self
+            .checking
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Ok(());
+        }
+        self.check_progress.reset();
+        let checked = crate::phone::check::run(
+            self,
+            keyring,
+            request,
+            runtime,
+            cancellation,
+            &self.check_progress,
+        );
+        self.checking.store(false, Ordering::SeqCst);
+        checked.map(|_| ())
     }
 
     /// Record one walk of the vault that sealed `ranges` ranges.

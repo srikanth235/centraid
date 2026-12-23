@@ -718,6 +718,8 @@ message BackupStatusResponse {
   // How many times this process has asked the gateway and learned whether it answers. A run that
   // has not raised it is still connecting.
   uint64 gateway_tries = 23;
+  // The check in hand, while one runs.
+  optional CheckProgress checking = 24;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).
@@ -860,6 +862,11 @@ message Destination {
   repeated ClassStatus classes = 25;
   // Optional iroh home relay URL for this gateway (empty for `--relay off`).
   string relay_url = 26;
+  // THE LAST CHECK THAT OPENED THE BACKUP HERE, OR FAILED TO: when it ended (this phone's clock, 0
+  // when none has) and whether it found the newest backup damaged. A check that did not finish
+  // changes neither. Damage stands until a later check opens the backup.
+  int64 checked_at_ms = 27;
+  bool newest_damaged = 28;
 }
 
 // How a gateway last answered this phone (`Destination.reach_state`).

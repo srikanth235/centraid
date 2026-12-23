@@ -132,9 +132,11 @@ fn row(
     if class == Class::Records && reading.pending_writes > 0 {
         notes.push(words::backup_pending_edits_note(locale));
     }
-    let unconfirmed = fed
-        .iter()
-        .any(|device| device.rolled_back || (device.pair_again && class == Class::Records));
+    let unconfirmed = fed.iter().any(|device| {
+        device.rolled_back
+            || device.newest_damaged
+            || (device.pair_again && class == Class::Records)
+    });
     let (status, attention) = if unconfirmed {
         (backup_home::class_not_confirmed(locale), true)
     } else if all {

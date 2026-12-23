@@ -374,6 +374,7 @@ impl BackupHealth {
                 .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
             discovery_pending: counts.discovery_pending,
             gateway_tries: 0,
+            checking: None,
         }
     }
 }

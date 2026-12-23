@@ -70,8 +70,6 @@ enum Job {
     Prompt,
     /// The notification ask was dismissed with Not now: remember it.
     NotifyDismissed,
-    /// What the last check found, read again after the check page closes.
-    CheckKept,
     /// The device-store delete of a forgotten gateway's token (#1191 E12).
     Forget(Vec<wire::SecretOp>),
     /// Moving the recovery key into the keychain, or out of it: the first batch,
@@ -181,7 +179,11 @@ impl Backup {
     // ---- reading ----------------------------------------------------------
 
     fn read(&mut self, ctx: &Ctx) {
-        self.run_over(ctx);
+        let going = self.secrets.conductor().back_up_now_going();
+        if self.backing_up_now && !going {
+            self.backing_up_now = false;
+            ctx.cancel_timer(PROGRESS_TIMER);
+        }
         match reading::load(ctx) {
             Reading::Data(standing) => {
                 self.standing = Some(standing);
@@ -194,6 +196,9 @@ impl Backup {
                 self.failed = self.standing.is_none();
                 self.refresh_failed = self.standing.is_some();
             }
+        }
+        if going && !self.backing_up_now {
+            self.run_began(ctx);
         }
     }
 
@@ -269,7 +274,6 @@ impl Backup {
             Job::Videos => vec![rule::write_include_videos(self.include_videos)],
             Job::Prompt => vec![rule::write_key_prompt_answered()],
             Job::NotifyDismissed => vec![rule::write_notify_ask_dismissed()],
-            Job::CheckKept => vec![rule::read_check()],
             Job::Forget(ops) => ops.clone(),
             Job::Seed { write, stage, .. } => match stage {
                 Stage::First => write.first(),
@@ -309,7 +313,6 @@ impl Backup {
                     rule::notify_ask_dismissed(answers.get(2..).unwrap_or_default());
                 self.settled = true;
             }
-            Job::CheckKept => self.secrets.absorb(&ops, answers),
             Job::Prompt | Job::NotifyDismissed => {}
             Job::Forget(_) => self.secrets.absorb(&ops, answers),
             Job::Rule(_) | Job::Videos => {
@@ -417,10 +420,8 @@ impl Backup {
         if !self.can_back_up_now() {
             return Vec::new();
         }
-        self.backing_up_now = true;
-        self.tries_before = self.reading().map_or(0, |reading| reading.gateway_tries);
+        self.run_began(ctx);
         self.notice = Notice::None;
-        ctx.start_timer(PROGRESS_TIMER, PROGRESS_EVERY);
         // THE PASS CONDUCTOR RUNS IT, as it runs every pass: the camera-roll walk first, the
         // long run the platform keeps alive (iOS's keep-awake and background session, Android's
         // foreground job), and the drain under the member's rule and the link the platform
@@ -431,13 +432,12 @@ impl Backup {
         Vec::new()
     }
 
-    /// The run is the conductor's: when it no longer holds a "Back up now" (it ended, however it
-    /// ended), the screen stops drawing one and reads what the run moved.
-    fn run_over(&mut self, ctx: &Ctx) {
-        if self.backing_up_now && !self.secrets.conductor().back_up_now_going() {
-            self.backing_up_now = false;
-            ctx.cancel_timer(PROGRESS_TIMER);
-        }
+    /// The run is the conductor's, whichever page asked for it: this one draws it for as long as the
+    /// conductor holds it.
+    fn run_began(&mut self, ctx: &Ctx) {
+        self.backing_up_now = true;
+        self.tries_before = self.reading().map_or(0, |reading| reading.gateway_tries);
+        ctx.start_timer(PROGRESS_TIMER, PROGRESS_EVERY);
     }
 
     fn forget(&mut self, gateway_id: &str, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -788,6 +788,7 @@ impl Backup {
     fn standing_of(&self, locale: Locale, destination: &Destination) -> String {
         if destination.footing() == Footing::Current
             && destination.last_ack_ms.is_some()
+            && !destination.newest_damaged
             && self
                 .reading()
                 .is_some_and(|reading| reading.discovery_pending > 0)
@@ -1096,9 +1097,7 @@ impl Backup {
                 .and_then(|reading| reading.sample)
                 .and_then(|(read, stored)| states::rate_sentence(locale, read, stored))
                 .unwrap_or_default(),
-            check_warning: self
-                .check_kept()
-                .is_some_and(|kept| kept.kind == rule::CheckKind::Problem),
+            check_warning: self.reading().is_some_and(reading::Reading::newest_damaged),
             posture: if frozen {
                 String::new()
             } else {
@@ -1134,34 +1133,12 @@ impl Backup {
         }
     }
 
-    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Opens a copy to prove it restores", from the verdict
-    /// this phone kept.
+    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Opens a copy to prove it restores".
     fn check_status(&self, locale: Locale, now_ms: i64) -> String {
-        use crate::strings::backup_check as check;
-        let Some(kept) = self.check_kept() else {
-            return check::check_row_never(locale);
-        };
-        let when = line::ago(locale, kept.at_ms, now_ms).to_lowercase();
-        let sentence = match kept.kind {
-            rule::CheckKind::Opens => check::check_foot_done(locale),
-            rule::CheckKind::Problem => check::check_foot_problem(locale),
-        };
-        fill(&sentence, &[("when", &when)])
-    }
-
-    /// THE VERDICT "Check my backup" kept, from the cache the check page writes into, so this row
-    /// and that page read one value. A verdict from before the newest pairing is about devices
-    /// that are not all the ones paired now, so it is none.
-    fn check_kept(&self) -> Option<rule::KeptCheck> {
-        let kept = rule::kept_check_of(&self.secrets.device_value(rule::CHECK_KEY)?)?;
-        let newest_pairing = self
-            .destinations()
-            .iter()
-            .filter_map(|d| d.paired_at_ms)
-            .max();
-        newest_pairing
-            .is_none_or(|paired| kept.at_ms >= paired)
-            .then_some(kept)
+        self.destinations()
+            .first()
+            .and_then(|device| super::check::last_checked(locale, device, now_ms))
+            .unwrap_or_else(|| crate::strings::backup_check::check_row_never(locale))
     }
 
     /// HOW BACKUP RUNS on this platform, never as continuous: what the OS keeps going after the
@@ -1228,15 +1205,9 @@ impl Screen for Backup {
             Some(E::BackupHome(event)) => self.on_event(event, ctx),
             // The ledger or the vault's files moved, or a run that goes on is due
             // another look: read again.
-            Some(E::DataChanged(changed)) => {
+            Some(E::DataChanged(_)) => {
                 self.read(ctx);
-                let mut effects = self.rediscover();
-                // THE PAGE ABOVE WAS POPPED (a change with no tables): the check page may have
-                // kept a new verdict, so the "Check my backup" row reads it again.
-                if changed.tables.is_empty() && self.settled {
-                    effects.extend(self.run(Job::CheckKept));
-                }
-                effects
+                self.rediscover()
             }
             Some(E::TimerFired(fired)) if fired.timer == PROGRESS_TIMER => {
                 if self.backing_up_now {

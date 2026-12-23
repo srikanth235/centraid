@@ -81,6 +81,7 @@ catalog! {
     plain row_moved = ("Another phone took over", "Another phone took over");
     plain row_paused = ("Paused by whoever runs it", "Paused by whoever runs it");
     plain row_too_old = ("Needs an update", "Needs an update");
+    plain row_damaged = ("Newest backup is damaged", "Newest backup is damaged");
     plain row_unreadable = ("One old backup can’t be read", "One old backup can’t be read");
     plain row_damage_resent = ("Part of a backup was damaged. Sending it again.", "Part of a backup was damaged. Sending it again.");
     counted row_held = ("{count} old file is removed on {date}", "{count} old files are removed on {date}");
@@ -97,6 +98,8 @@ catalog! {
     plain card_backed_up = ("Backed up", "Backed up");
     plain card_backing_up = ("Backing up", "Backing up");
     plain card_connecting = ("Connecting to {name}", "Connecting to {name}");
+    plain card_checking = ("Checking the new backup", "Checking the new backup");
+    plain card_checking_reason = ("Making sure the copy on {name} opens.", "Making sure the copy on {name} opens.");
     plain card_waiting_wifi = ("Waiting for Wi-Fi", "Waiting for Wi-Fi");
     plain card_not_fully = ("Not fully backed up", "Not fully backed up");
     plain card_unreachable = ("Can’t reach {name}", "Can’t reach {name}");
@@ -105,6 +108,8 @@ catalog! {
     plain card_moved = ("Moved to another phone", "Moved to another phone");
     plain card_restoring = ("Restoring", "Restoring");
     plain card_damaged = ("Your vault needs restoring", "Your vault needs restoring");
+    plain card_newest_damaged = ("Your newest backup is damaged", "Your newest backup is damaged");
+    plain card_newest_damaged_reason = ("Your vault isn’t affected. Back up again to replace it.", "Your vault isn’t affected. Back up again to replace it.");
     plain card_unknown_reason = ("{name} doesn’t recognize this phone any more.", "{name} doesn’t recognize this phone any more.");
     plain card_never = ("Nothing has reached {name} yet.", "Nothing has reached {name} yet.");
     plain card_all = ("All {total} was backed up {when}.", "All {total} was backed up {when}.");
@@ -127,6 +132,7 @@ catalog! {
     plain card_finding_unread = ("{count} can’t be read", "{count} can’t be read");
     plain card_and = ("{a} and {b}", "{a} and {b}");
     plain card_resending = ("Sending {name} a damaged part of the backup again.", "Sending {name} a damaged part of the backup again.");
+    plain line_needs_attention = ("Backup needs attention", "Backup needs attention");
 
     // THE REST OF THE PAGE: the setup row before pairing, and Backup options.
     plain setup_row = ("Set up your computer", "Set up your computer");

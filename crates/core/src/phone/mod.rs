@@ -135,6 +135,8 @@ pub struct Plane {
     /// whose chunks were just sealed (the tree lists them only in the next snapshot).
     snapshot_owed: std::sync::atomic::AtomicBool,
     contact: std::sync::Arc<std::sync::Mutex<link::Contact>>,
+    /// The member asked for a damaged backup to be replaced.
+    repair_owed: std::sync::atomic::AtomicBool,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
@@ -158,6 +160,7 @@ impl Plane {
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
             contact: std::sync::Arc::default(),
+            repair_owed: std::sync::atomic::AtomicBool::new(false),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
             snapshot_wait: std::sync::Mutex::new(()),
             snapshot_ready: std::sync::Condvar::new(),
@@ -189,6 +192,10 @@ impl Plane {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
+    }
+
+    pub(crate) const fn repair_owed(&self) -> &std::sync::atomic::AtomicBool {
+        &self.repair_owed
     }
 
     pub(crate) fn gateway_tries(&self) -> usize {
@@ -500,6 +507,8 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         manifest_unreadable: false,
         classes: Vec::new(),
         relay_url: gateway.relay_url.clone().unwrap_or_default(),
+        checked_at_ms: i64::try_from(gateway.notes.verdict_ms).unwrap_or(0),
+        newest_damaged: gateway.notes.verdict_damaged,
     }
 }
 

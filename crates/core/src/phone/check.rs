@@ -7,10 +7,11 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash};
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
+use centraid_vault::backup::content;
 use centraid_vault::backup::restore::{Restore, RestoreError};
 use centraid_vault::backup::state::{DeviceState, Gateway as Destination};
 use centraid_vault::backup::store::{NAMES_PER_CALL, Store, StoreError};
-use centraid_vault::backup::tree::BlobSetItem;
+use centraid_vault::backup::tree::{self, BlobSetItem};
 
 use super::drive::Conditions;
 use super::link::GatewayStore;
@@ -215,7 +216,10 @@ pub(crate) fn run(
                 .map_err(plane_error)?;
         }
         match checked {
-            Ok(device) => device,
+            Ok(device) => {
+                keep_verdict(&ledger, &device, checked_at_ms)?;
+                device
+            }
             Err(CoreError::Cancelled { .. }) => not_run(&destination, NotRun::Stopped),
             Err(error) => return Err(error),
         }
@@ -224,6 +228,23 @@ pub(crate) fn run(
         devices: vec![device],
         progress: None,
     })
+}
+
+/// What the check found, unless it could not say: a gateway that did not answer proves nothing about
+/// the backup it holds, so the verdict before it stands.
+fn keep_verdict(ledger: &DeviceState, device: &wire::DeviceCheck, at_ms: i64) -> Result<()> {
+    if matches!(
+        Verdict::try_from(device.verdict),
+        Ok(Verdict::NotRun | Verdict::Unspecified) | Err(_)
+    ) {
+        return Ok(());
+    }
+    ledger
+        .update_gateway_notes(&device.gateway_id, |notes| {
+            notes.verdict_ms = u64::try_from(at_ms).unwrap_or(0);
+            notes.verdict_damaged = device.verdict != Verdict::Opens as i32;
+        })
+        .map_err(plane_error)
 }
 
 /// The scratch copy's directory, removed when it goes out of scope.
@@ -362,6 +383,9 @@ impl Checking<'_> {
                 }
                 Err(CheckFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
                 Err(CheckFailed::Wont(why)) => {
+                    if at == 0 {
+                        self.free_damaged_records(destination, &store, &name)?;
+                    }
                     let why = why.replace(&scratch.0.display().to_string(), "<scratch>");
                     tracing::warn!(error = %why, newest = at == 0, "a backup would not open in the check");
                 }
@@ -375,6 +399,44 @@ impl Checking<'_> {
             snapshot_ms: newest_ms,
             ..Default::default()
         })
+    }
+}
+
+impl Checking<'_> {
+    /// THE NEWEST BACKUP DOES NOT OPEN: every stored piece of its records that does not is freed at
+    /// the gateway and what the gateway acknowledged is withdrawn, so the pieces are sent again.
+    fn free_damaged_records(
+        &self,
+        destination: &Destination,
+        store: &GatewayStore,
+        newest: &Name,
+    ) -> Result<()> {
+        let keys = &self.keyring.backup;
+        if let Some(root) = super::status::node_ref(self.ledger, keys, newest) {
+            let walked = tree::visit_records(
+                self.ledger,
+                &root,
+                tree::WalkMode::Records,
+                &mut |reference| {
+                    let _memory = content::MemoryBudget::acquire(content::SEAL_RESERVATION_BYTES)?;
+                    let opens = match store.get_owned(&reference.name) {
+                        Ok(object) => sealed::open_records(keys, reference, &object).is_ok(),
+                        Err(error) if unreachable(&error) => return Err(error.into()),
+                        Err(_) => false,
+                    };
+                    if !opens {
+                        mark_damaged(store, Some(reference.name));
+                    }
+                    Ok(true)
+                },
+            );
+            if let Err(error) = walked {
+                tracing::warn!(%error, "not every damaged record could be freed");
+            }
+        }
+        self.ledger
+            .withdraw(&destination.gateway_id)
+            .map_err(plane_error)
     }
 }
 
@@ -480,7 +542,7 @@ struct Listed {
     missing: bool,
     damaged: bool,
     // Field order releases the chunk list before its reservation.
-    _manifest_memory: Option<centraid_vault::backup::content::MemoryBudget>,
+    _manifest_memory: Option<content::MemoryBudget>,
 }
 
 impl Listed {
@@ -587,17 +649,14 @@ impl Samples {
     fn keep_whole(&mut self, entry: &BlobSetItem) {
         self.whole.insert(entry.h);
         self.remaining -= entry.size;
-        self.planned += centraid_vault::backup::content::chunk_count(entry.size).max(1);
+        self.planned += content::chunk_count(entry.size).max(1);
     }
 
     fn chunks(&mut self, file: &Listed, at: usize) -> Vec<usize> {
         if file.entry.size <= SAMPLE_FILE_MAX_BYTES || self.whole.contains(&file.entry.h) {
             return Vec::new();
         }
-        let count = usize::try_from(centraid_vault::backup::content::chunk_count(
-            file.entry.size,
-        ))
-        .unwrap_or(usize::MAX);
+        let count = usize::try_from(content::chunk_count(file.entry.size)).unwrap_or(usize::MAX);
         let want = LARGE_CHUNKS_PER_FILE.min(count);
         let mut indices = Vec::with_capacity(want);
         for k in 0..want {
@@ -693,10 +752,9 @@ impl Checking<'_> {
                     if file.entry.size <= sealed::CHUNK_BYTES as u64 {
                         file.chunks.push(file.entry.h);
                     } else {
-                        let mut memory = centraid_vault::backup::content::MemoryBudget::acquire(
-                            centraid_vault::backup::content::SEAL_RESERVATION_BYTES,
-                        )
-                        .map_err(plane_error)?;
+                        let mut memory =
+                            content::MemoryBudget::acquire(content::SEAL_RESERVATION_BYTES)
+                                .map_err(plane_error)?;
                         let name = blob_name(keys, &file.entry);
                         match store.get_owned(&name) {
                             Ok(object) => match sealed::open_blob_manifest_owned(
@@ -880,10 +938,8 @@ fn read_chunk(
     progress: &Progress,
     consume: impl FnOnce(&[u8]),
 ) -> std::result::Result<u64, OpenFailed> {
-    let _memory = centraid_vault::backup::content::MemoryBudget::acquire(
-        centraid_vault::backup::content::SEAL_RESERVATION_BYTES,
-    )
-    .map_err(OpenFailed::Resource)?;
+    let _memory = content::MemoryBudget::acquire(content::SEAL_RESERVATION_BYTES)
+        .map_err(OpenFailed::Resource)?;
     let name = sealed::chunk_name(keys, hash);
     let object = match store.get_owned(&name) {
         Ok(object) => object,

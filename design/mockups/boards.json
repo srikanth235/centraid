@@ -99,6 +99,7 @@
             {"name": "VaultSettingUpLong", "title": "0d · Setting up, taking longer"},
             {"name": "TrashPhotosConfirm", "title": "Photos trash, delete a photo that is not backed up (#1209)"},
             {"name": "BackupBehindFull", "title": "4 · The backup device is full (#1188)"},
+            {"name": "BackupDamaged", "title": "4 · The newest backup is damaged"},
             {"name": "TrashPhotosConfirmMany", "title": "Photos trash, delete several photos, some not backed up (#1209)"}
           ]
         },
@@ -132,7 +133,9 @@
             {"name": "PairDeviceScan", "title": "2c · Pair by scanning a QR code instead"},
             {"name": "PairDeviceFailed", "title": "2d · Pair, and the code did not work"},
             {"name": "BackupCheckRunning", "title": "4 · Check my backup, running (#1188)"},
-            {"name": "HomeBackupPhotosWaiting", "title": "Home, backed up, photos waiting (#1209)"}
+            {"name": "BackupCheckRepair", "title": "4 · Check my backup, a fresh copy on its way"},
+            {"name": "HomeBackupPhotosWaiting", "title": "Home, backed up, photos waiting (#1209)"},
+            {"name": "HomeBackupDamaged", "title": "Home, the newest backup is damaged"}
           ]
         },
         {

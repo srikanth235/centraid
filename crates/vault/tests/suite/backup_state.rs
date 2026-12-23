@@ -575,6 +575,8 @@ fn gateway_notes_and_dirty_ranges_round_trip() {
         sample_checked: 64,
         sample_of: 120,
         manifest_unreadable: true,
+        verdict_ms: 456_000,
+        verdict_damaged: true,
     };
     state
         .update_gateway_notes(GATEWAY, |current| *current = notes)

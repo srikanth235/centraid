@@ -10,6 +10,7 @@ catalog! {
     plain check_intro = ("Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched.", "Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched.");
     plain check_heading_result = ("Result", "Result");
     plain check_heading_running = ("Checking", "Checking");
+    plain check_heading_repair = ("Backing up", "Backing up");
     // HOW THE BACKUP IS CHECKED, at a stated rate (#1191, E10): what was read and what opened,
     // never "verified", and only the average (a random draw promises no coverage). `{s}` is the pieces the last check read, `{n}` the pieces stored and `{m}`
     // how many checks it takes to read each about once.
@@ -18,12 +19,12 @@ catalog! {
 
     // WHAT A BACKUP THAT WAS CHECKED SAYS. `{when}` is the backup's own date, in the member's
     // zone: "Tuesday 10 November, 21:40".
-    plain check_opens = ("{when} opens.", "{when} opens.");
-    plain check_wont_open = ("{when} won’t open.", "{when} won’t open.");
-    plain check_missing_one = ("{when} is missing 1 file.", "{when} is missing 1 file.");
-    plain check_missing_many = ("{when} is missing {n} files.", "{when} is missing {n} files.");
-    plain check_damaged = ("{when} has a damaged file.", "{when} has a damaged file.");
-    plain check_older_opens = ("Its backup from {when} opens.", "Its backup from {when} opens.");
+    plain check_opens = ("The backup from {when} opens.", "The backup from {when} opens.");
+    plain check_wont_open = ("The newest backup is damaged.", "The newest backup is damaged.");
+    plain check_missing_one = ("The backup from {when} is missing 1 file.", "The backup from {when} is missing 1 file.");
+    plain check_missing_many = ("The backup from {when} is missing {n} files.", "The backup from {when} is missing {n} files.");
+    plain check_damaged = ("The backup from {when} has a damaged file.", "The backup from {when} has a damaged file.");
+    plain check_older_opens = ("The one from {when} is fine.", "The one from {when} is fine.");
     plain check_original_bytes = ("{bytes} read back. Additional files sampled: {sampled}.", "{bytes} read back. Additional files sampled: {sampled}.");
     plain check_held_one = ("1 file held, {opened} opened to check.", "1 file held, {opened} opened to check.");
     plain check_held_many = ("{held} files held, {opened} opened to check.", "{held} files held, {opened} opened to check.");
@@ -41,6 +42,7 @@ catalog! {
     // WHILE IT RUNS: the bar's words and the foot's.
     plain check_parts = ("{done} of {total} parts", "{done} of {total} parts");
     plain check_running_foot = ("Checking {name}", "Checking {name}");
+    plain check_repair_foot = ("Sending a fresh copy, then checking it.", "Sending a fresh copy, then checking it.");
     plain check_foot_done = ("Checked {when}", "Checked {when}");
     plain check_foot_never = ("Not checked", "Not checked");
     plain check_foot_nothing = ("Nothing was checked.", "Nothing was checked.");

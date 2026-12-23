@@ -87,6 +87,7 @@ pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
 #[must_use]
 pub fn needs_the_member(reading: &Reading, now_ms: i64, running: bool) -> bool {
     if reading.damaged
+        || reading.newest_damaged()
         || reading.destinations.is_empty()
         || reading.destinations.iter().all(|d| d.pair_again)
     {
@@ -208,6 +209,17 @@ pub fn line(
             // NO "ALL 901 KB IS BACKED UP" BESIDE "PAIR IT AGAIN": a device that does not know this
             // phone confirms nothing, so the line says only when it last did.
             detail: last_backup(locale, reading.last_ack_ms, now_ms),
+            tone: Tone::Attention as i32,
+            ..Default::default()
+        });
+    }
+    // DAMAGE WITHDRAWS THE CLAIM: no time and no "Backed up" until a later check opens the backup.
+    if reading.newest_damaged() {
+        let sentence = words_home::line_needs_attention(locale);
+        return finish(wire::BackupLine {
+            status: sentence.clone(),
+            sentence,
+            detail: words_home::card_newest_damaged(locale),
             tone: Tone::Attention as i32,
             ..Default::default()
         });

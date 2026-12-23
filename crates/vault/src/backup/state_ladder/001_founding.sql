@@ -39,6 +39,8 @@ CREATE TABLE gateway (
   checked_head        BLOB CHECK (checked_head IS NULL OR length(checked_head) = 32),
   checked_bytes       INTEGER NOT NULL DEFAULT 0 CHECK (checked_bytes >= 0),
   readback_ms INTEGER NOT NULL DEFAULT 0 CHECK(readback_ms>=0),
+  verdict_ms          INTEGER NOT NULL DEFAULT 0 CHECK (verdict_ms >= 0),
+  verdict_damaged     INTEGER NOT NULL DEFAULT 0 CHECK (verdict_damaged IN (0, 1)),
   CHECK ((conf IS NULL) = (conf_ms IS NULL))
 ) STRICT;
 CREATE UNIQUE INDEX gateway_singleton ON gateway((1));

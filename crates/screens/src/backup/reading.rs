@@ -96,6 +96,10 @@ pub struct Destination {
     pub held_until_ms: Option<i64>,
     /// How many of those the member may undo (every hold is signed by the vault key, so all).
     pub held_undoable: u64,
+    /// When a check last opened the backup there or failed to; `None` before one did.
+    pub checked_at_ms: Option<i64>,
+    /// That check found the newest backup damaged. It stands until a later check opens it.
+    pub newest_damaged: bool,
 }
 
 /// Where one backup device stands, best first: the order is the ranking, so the greatest is the worst (#1188, NB1).
@@ -183,6 +187,8 @@ pub struct Reading {
     pub classes: Vec<ClassRow>,
     /// How many times the backup device has been asked and the outcome learned.
     pub gateway_tries: u64,
+    /// The check in hand: parts read, and parts to read.
+    pub checking: Option<(u64, u64)>,
     /// WHAT A RESTORE STILL HAS TO BRING BACK (#1209, R3), while one is owed.
     pub restoring: Option<wire::RestoreProgress>,
     /// Every app's bytes, the videos left out not among them, and of those
@@ -209,14 +215,21 @@ impl Reading {
             .saturating_add(self.discovery_pending)
     }
 
-    /// Whether every paired device holds the vault's records as of the newest snapshot. A core
-    /// that names no classes says nothing against it.
+    /// Whether every paired device holds the vault's records as of the newest snapshot, in a copy
+    /// no check found damaged. A core that names no classes says nothing against it.
     #[must_use]
     pub fn records_held(&self) -> bool {
         self.pending_writes == 0
+            && !self.newest_damaged()
             && self
                 .class(wire::BackupClass::Records)
                 .is_none_or(|class| class.backed_up)
+    }
+
+    /// Whether the last check found the newest backup damaged.
+    #[must_use]
+    pub fn newest_damaged(&self) -> bool {
+        self.destinations.iter().any(|d| d.newest_damaged)
     }
 
     /// One class's aggregate row, when the core sent it.
@@ -276,6 +289,8 @@ impl Reading {
                     held_files: u64::from(destination.held_count),
                     held_until_ms: Some(destination.held_purge_at_ms).filter(|at| *at > 0),
                     held_undoable: u64::from(destination.held_undoable),
+                    checked_at_ms: Some(destination.checked_at_ms).filter(|at| *at > 0),
+                    newest_damaged: destination.newest_damaged,
                 })
                 .collect(),
             last_snapshot_ms: status.last_snapshot_ms,
@@ -293,6 +308,10 @@ impl Reading {
             frozen: status.frozen,
             classes: status.classes.iter().map(ClassRow::from_wire).collect(),
             gateway_tries: status.gateway_tries,
+            checking: status
+                .checking
+                .as_ref()
+                .map(|check| (check.done, check.total)),
             restoring: status.restoring,
             total_bytes: status.total_bytes,
             confirmed_bytes: status.confirmed_bytes,

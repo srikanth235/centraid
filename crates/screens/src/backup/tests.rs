@@ -2431,7 +2431,10 @@ mod check_my_backup {
         opens.files_held = 91_204;
         opens.files_opened = 40;
         let state = drawn(&Check::resting(true, Some((vec![opens], Check::now_ms()))));
-        assert_eq!(state.rows[0].line, "Tuesday 10 November, 21:40 opens.");
+        assert_eq!(
+            state.rows[0].line,
+            "The backup from Tuesday 10 November, 21:40 opens."
+        );
         assert_eq!(
             state.rows[0].detail,
             "91,204 files held, 40 opened to check."
@@ -2458,14 +2461,14 @@ mod check_my_backup {
         assert_eq!(
             lines,
             [
-                "Tuesday 10 November, 21:40 won’t open.",
-                "Tuesday 10 November, 21:40 is missing 3 files.",
-                "Tuesday 10 November, 21:40 has a damaged file.",
+                "The newest backup is damaged.",
+                "The backup from Tuesday 10 November, 21:40 is missing 3 files.",
+                "The backup from Tuesday 10 November, 21:40 has a damaged file.",
             ]
         );
         assert_eq!(
             state.rows[0].detail,
-            "Its backup from Sunday 8 November, 21:40 opens."
+            "The one from Sunday 8 November, 21:40 is fine."
         );
         assert!(
             state
@@ -3152,7 +3155,6 @@ mod notification_ask {
 mod what_a_member_reads {
 
     use super::*;
-    use crate::backup::rule::{self, CheckKind, KeptCheck};
     use crate::backup::{alerts, reading, stale};
 
     /// A reading, one device, in a state a test bends.
@@ -3419,50 +3421,71 @@ mod what_a_member_reads {
         let paired = Page::open(steady()).data();
         assert_eq!(paired.check_status, "Opens a copy to prove it restores");
         assert!(!paired.check_warning);
-        let mut kept = Page::over(steady());
-        kept.shell.device.insert(
-            "backup.check".to_owned(),
-            format!("opens:{}", NOW - 2 * DAY),
-        );
-        kept.send(E::Appeared(wire::Appeared {}));
-        kept.serve();
-        let data = kept.data();
-        assert_eq!(data.check_status, "Checked 2 days ago");
-        let mut problem = Page::over(steady());
-        problem
-            .shell
-            .device
-            .insert("backup.check".to_owned(), format!("problem:{}", NOW - HOUR));
-        problem.send(E::Appeared(wire::Appeared {}));
-        problem.serve();
-        let data = problem.data();
-        assert_eq!(data.check_status, "Found a problem 1 hour ago");
-        assert!(data.check_warning);
-        // A value this build cannot read is no verdict.
-        let mut odd = Page::over(steady());
-        odd.shell
-            .device
-            .insert("backup.check".to_owned(), "later-build".to_owned());
-        odd.send(E::Appeared(wire::Appeared {}));
-        odd.serve();
-        assert_eq!(odd.data().check_status, "Opens a copy to prove it restores");
+        let checked = |at: i64, damaged: bool| {
+            Page::open(one(|r| {
+                r.destinations[0].checked_at_ms = at;
+                r.destinations[0].newest_damaged = damaged;
+            }))
+            .data()
+        };
+        let sound = checked(NOW - 2 * DAY, false);
+        assert_eq!(sound.check_status, "Checked 2 days ago");
+        assert!(!sound.check_warning);
+        let damaged = checked(NOW - HOUR, true);
+        assert_eq!(damaged.check_status, "Found a problem 1 hour ago");
+        assert!(damaged.check_warning);
     }
 
     #[test]
-    fn a_kept_verdict_round_trips_and_a_check_that_opened_nothing_keeps_none() {
-        let kept = KeptCheck {
-            kind: CheckKind::Problem,
-            at_ms: NOW,
+    fn a_damaged_newest_backup_is_said_everywhere_until_a_later_check_opens_it() {
+        let told = |damaged: bool, more: fn(&mut wire::BackupStatusResponse)| {
+            Page::open(one(|r| {
+                r.destinations[0].checked_at_ms = NOW - HOUR;
+                r.destinations[0].newest_damaged = damaged;
+                more(r);
+            }))
         };
-        let op = rule::write_check(kept);
-        let answer = wire::SecretAnswer {
-            ok: true,
-            found: true,
-            value: op.value,
-            entries: Vec::new(),
-        };
-        assert_eq!(rule::kept_check(Some(&answer)), Some(kept));
-        assert_eq!(rule::kept_check(None), None);
+        let mut page = told(true, |_| {});
+        let card = page.card();
+        assert_eq!(card.title, "Your newest backup is damaged");
+        assert_eq!(
+            card.sentence,
+            "Your vault isn’t affected. Back up again to replace it."
+        );
+        assert_eq!(card.action_label, "Back up now");
+        assert_eq!(card.tone(), wire::BackupMarkTone::Attention);
+        assert_eq!(page.line().status, "Backup needs attention");
+        assert_eq!(page.line().tone(), Tone::Attention);
+        let data = page.data();
+        assert!(data.destinations[0].standing_warns);
+        let device = &reading(&one(|r| r.destinations[0].newest_damaged = true)).destinations[0];
+        assert_eq!(
+            crate::backup::states::standing_words(EN, device),
+            "Newest backup is damaged"
+        );
+        assert!(
+            data.apps.iter().all(|row| row.status == "Not confirmed"),
+            "{:?}",
+            data.apps
+        );
+        page.say(wire::backup_home_event::Kind::BackUpNow(
+            wire::backup_home_event::BackUpNow {},
+        ));
+        page.answered();
+        assert_eq!(page.card().title, "Backing up", "the tap shows");
+
+        // A device that cannot be reached is why the tap did not help.
+        let silent = told(true, |r| {
+            r.destinations[0].reach = wire::WaitReason::Gateway as i32;
+            r.pending_writes = 1;
+        });
+        assert_eq!(silent.card().title, "Your newest backup is damaged");
+        assert!(silent.card().sentence.starts_with("Can’t reach "));
+        assert_eq!(silent.line().status, "Backup needs attention");
+
+        let mended = told(false, |_| {});
+        assert_eq!(mended.card().title, "Backed up");
+        assert!(mended.line().status.starts_with("Backed up"));
     }
 
     mod the_check_page {
@@ -3476,11 +3499,17 @@ mod what_a_member_reads {
 
         #[test]
         fn a_verdict_kept_earlier_is_the_foot_until_the_member_checks_again() {
-            let kept = KeptCheck {
-                kind: CheckKind::Opens,
-                at_ms: Check::now_ms() - 2 * DAY,
+            let last = |damaged: bool| {
+                reading(&one(|r| {
+                    r.destinations[0].checked_at_ms = Check::now_ms() - 2 * DAY;
+                    r.destinations[0].newest_damaged = damaged;
+                }))
             };
-            let state = drawn(&Check::resting(true, None).kept(Some(kept)));
+            let bad = drawn(&Check::resting(true, None).told(last(true)));
+            assert_eq!(bad.status.unwrap().sentence, "Found a problem 2 days ago");
+            assert_eq!(bad.rows[0].line, "The newest backup is damaged.");
+            assert_eq!(bad.back_up_now_label, "Back up now");
+            let state = drawn(&Check::resting(true, None).told(last(false)));
             assert_eq!(state.status.unwrap().sentence, "Checked 2 days ago");
             assert_eq!(state.action_label, "Check again");
             let never = drawn(&Check::resting(true, None));
@@ -3504,66 +3533,69 @@ mod what_a_member_reads {
         }
 
         #[test]
-        fn an_unanswered_check_fails_and_a_real_verdict_is_kept() {
+        fn a_check_with_no_answer_fails_and_any_answer_is_told_to_the_backup_page() {
             let shell = Page::over(steady());
-            let ctx = Ctx::new(&shell.fake, &shell.env);
             let done = |called: wire::VaultCalled| wire::ScreenEvent {
                 kind: Some(E::OffThreadDone(wire::OffThreadDone {
                     tag: super::super::super::check::JOB.to_owned(),
                     bytes: called.encode_to_vec(),
                 })),
             };
-            // No answer: a failure, nothing kept.
-            let mut page = Check::resting(true, None);
-            let effects = page.update(done(wire::VaultCalled::default()), &ctx);
-            assert!(effects.is_empty());
-            assert_eq!(page.drawn(&ctx).action_label, "Try again");
-            // A backup that opened: kept.
             let answer = wire::Response {
                 kind: Some(wire::response::Kind::CheckBackup(
-                    wire::CheckBackupResponse {
-                        devices: vec![wire::DeviceCheck {
-                            verdict: wire::device_check::Verdict::Opens as i32,
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
+                    wire::CheckBackupResponse::default(),
                 )),
             };
-            let mut page = Check::resting(true, None);
-            let effects = page.update(
-                done(wire::VaultCalled {
-                    response: answer.encode_to_vec(),
-                    error: None,
-                }),
+            for (called, told) in [
+                (wire::VaultCalled::default(), false),
+                (
+                    wire::VaultCalled {
+                        response: answer.encode_to_vec(),
+                        error: None,
+                    },
+                    true,
+                ),
+            ] {
+                let ctx = Ctx::new(&shell.fake, &shell.env);
+                let mut page = Check::resting(true, None);
+                page.update(done(called), &ctx);
+                assert_eq!(page.drawn(&ctx).action_label == "Try again", !told);
+                // A pop alone sends the page beneath nothing.
+                let posts = ctx.finish().posts;
+                assert_eq!(
+                    posts
+                        .iter()
+                        .any(|(screen, _)| screen == super::super::super::HOME),
+                    told
+                );
+            }
+        }
+
+        #[test]
+        fn back_up_now_shows_that_it_runs() {
+            let shell = Page::over(steady());
+            let ctx = Ctx::new(&shell.fake, &shell.env);
+            let mut page = Check::resting(true, None).told(reading(&one(|r| {
+                r.destinations[0].checked_at_ms = NOW;
+                r.destinations[0].newest_damaged = true;
+            })));
+            page.update(
+                wire::ScreenEvent {
+                    kind: Some(E::BackupCheck(wire::BackupCheckEvent {
+                        kind: Some(wire::backup_check_event::Kind::BackUpNow(
+                            wire::backup_check_event::BackUpNow {},
+                        )),
+                    })),
+                },
                 &ctx,
             );
+            let state = page.drawn(&ctx);
+            assert!(state.running && state.back_up_now_label.is_empty());
+            assert_eq!(state.heading, "Backing up");
             assert_eq!(
-                effects.len(),
-                1,
-                "the verdict is written to the device store"
+                state.status.unwrap().sentence,
+                "Sending a fresh copy, then checking it."
             );
-            // A device that did not answer opened nothing: no verdict is kept.
-            let nothing = wire::Response {
-                kind: Some(wire::response::Kind::CheckBackup(
-                    wire::CheckBackupResponse {
-                        devices: vec![wire::DeviceCheck {
-                            verdict: wire::device_check::Verdict::NotRun as i32,
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
-                )),
-            };
-            let mut page = Check::resting(true, None);
-            let effects = page.update(
-                done(wire::VaultCalled {
-                    response: nothing.encode_to_vec(),
-                    error: None,
-                }),
-                &ctx,
-            );
-            assert!(effects.is_empty());
         }
     }
 
@@ -3702,7 +3734,6 @@ mod what_a_member_reads {
 
 mod one_state_one_sentence {
     use super::*;
-    use crate::backup::rule::{self, CheckKind, KeptCheck};
     use wire::BackupClass as C;
     use wire::WaitReason as W;
 
@@ -3864,111 +3895,10 @@ mod one_state_one_sentence {
             );
         }
     }
-
-    #[test]
-    fn a_verdict_the_check_page_keeps_is_the_rows_without_another_read() {
-        let mut page = Page::open(paired_device(office(|_| {})));
-        assert_eq!(
-            page.data().check_status,
-            "Opens a copy to prove it restores"
-        );
-        let write = rule::write_check(KeptCheck {
-            kind: CheckKind::Opens,
-            at_ms: NOW - MINUTE,
-        });
-        page.secrets.absorb(
-            &[write],
-            &[wire::SecretAnswer {
-                ok: true,
-                ..Default::default()
-            }],
-        );
-        assert_eq!(page.data().check_status, "Checked 1 minute ago");
-        page.serve();
-    }
-
-    #[test]
-    fn a_verdict_older_than_the_newest_pairing_is_not_about_the_devices_now_paired() {
-        let fresh = paired_device(office(|d| d.paired_at_ms = NOW - 2 * MINUTE));
-        let mut page = Page::over(fresh);
-        page.shell.device.insert(
-            "backup.check".to_owned(),
-            format!("opens:{}", NOW - 11 * MINUTE),
-        );
-        page.send(E::Appeared(wire::Appeared {}));
-        page.serve();
-        assert_eq!(
-            page.data().check_status,
-            "Opens a copy to prove it restores"
-        );
-    }
-
-    #[test]
-    fn the_check_page_puts_its_verdict_where_the_backup_page_reads_it() {
-        let shared = VaultSecrets::new();
-        let page = Page::over(steady());
-        let ctx = Ctx::new(&page.fake, &page.env);
-        let mut check = Check::sharing(shared.clone());
-        let answer = wire::Response {
-            kind: Some(wire::response::Kind::CheckBackup(
-                wire::CheckBackupResponse {
-                    devices: vec![wire::DeviceCheck {
-                        verdict: wire::device_check::Verdict::Opens as i32,
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                },
-            )),
-        };
-        let effects = check.update(
-            wire::ScreenEvent {
-                kind: Some(E::OffThreadDone(wire::OffThreadDone {
-                    tag: super::super::check::JOB.to_owned(),
-                    bytes: wire::VaultCalled {
-                        response: answer.encode_to_vec(),
-                        error: None,
-                    }
-                    .encode_to_vec(),
-                })),
-            },
-            &ctx,
-        );
-        assert_eq!(effects.len(), 1);
-        check.update(
-            wire::ScreenEvent {
-                kind: Some(E::EffectResult(wire::EffectResult {
-                    effect_id: 0,
-                    outcome: Some(wire::effect_result::Outcome::Secrets(wire::SecretBatched {
-                        answers: vec![wire::SecretAnswer {
-                            ok: true,
-                            ..Default::default()
-                        }],
-                    })),
-                })),
-            },
-            &ctx,
-        );
-        let kept = shared
-            .device_value(rule::CHECK_KEY)
-            .expect("the verdict is in the shared cache");
-        assert!(
-            rule::kept_check_of(&kept).is_some_and(|kept| kept.kind == rule::CheckKind::Opens),
-            "{kept}"
-        );
-        // THE PAGE BENEATH HEARS IT: a pop alone sends Backup nothing, so it would keep drawing
-        // the never-checked line until something else made it read again.
-        let posts = ctx.finish().posts;
-        assert!(
-            posts.iter().any(|(screen, event)| screen == super::super::HOME
-                && matches!(&event.kind, Some(E::DataChanged(changed)) if changed.tables.is_empty())),
-            "{posts:?}"
-        );
-    }
 }
 
 mod moving_the_key {
     use super::*;
-    use crate::backup::rule::{CheckKind, KeptCheck};
 
     fn set(on: bool) -> wire::backup_home_event::Kind {
         wire::backup_home_event::Kind::SetKeySync(wire::backup_home_event::SetKeySync { on })
@@ -4027,23 +3957,6 @@ mod moving_the_key {
             asked.body,
             "Your recovery key goes to iCloud Keychain, so a new phone signed in to your account can restore your vault."
         );
-    }
-
-    #[test]
-    fn the_check_page_footer_ignores_a_verdict_from_before_the_newest_pairing() {
-        let now = Check::now_ms();
-        let kept = KeptCheck {
-            kind: CheckKind::Opens,
-            at_ms: now - 11 * MINUTE,
-        };
-        let page = Check::resting(true, None)
-            .kept(Some(kept))
-            .paired_since(Some(now - 2 * MINUTE));
-        let shell = Page::over(steady());
-        let ctx = Ctx::new(&shell.fake, &shell.env);
-        let state = page.drawn(&ctx);
-        assert_eq!(state.status.unwrap().sentence, "Not checked");
-        assert_eq!(state.action_label, "Check my backup");
     }
 }
 

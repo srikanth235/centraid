@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
@@ -686,6 +687,7 @@ pub(crate) fn flush_now(
     if request.reach_now {
         handle.plane().with_contact(link::Contact::try_now);
     }
+    note_repair(handle.plane(), request)?;
     let state = handle.plane().state()?;
     if let Some(cancellation) = &cancellation {
         cancellation.check()?;
@@ -762,6 +764,7 @@ pub(crate) fn run_cancellable(
     if request.reach_now {
         plane.with_contact(link::Contact::try_now);
     }
+    note_repair(plane, request)?;
     let photos_first = !plane.with_contact(|contact| contact.answers())
         && !plane
             .state()?
@@ -781,7 +784,105 @@ pub(crate) fn run_cancellable(
             return Ok(answer);
         }
     }
-    pass(handle, keyring, request, runtime, cancellation, true)
+    let answer = pass(
+        handle,
+        keyring,
+        request,
+        runtime,
+        cancellation.clone(),
+        true,
+    )?;
+    let sent = answer.stopped == wire::DrainStop::Empty as i32
+        && answer.need_bytes.is_empty()
+        && !answer.restore_more;
+    if sent && plane.repair_owed().swap(false, Ordering::SeqCst) {
+        // The check stops at records that do not open, and only a later one reads the files.
+        for _ in 0..REPAIR_ROUNDS {
+            repair(handle, keyring, request, runtime, cancellation.as_ref())?;
+            if !newest_damaged(plane)? {
+                break;
+            }
+            pass(
+                handle,
+                keyring,
+                request,
+                runtime,
+                cancellation.clone(),
+                true,
+            )?;
+        }
+    }
+    Ok(answer)
+}
+
+const REPAIR_ROUNDS: usize = 3;
+
+fn newest_damaged(plane: &Plane) -> Result<bool> {
+    Ok(plane
+        .state()?
+        .paired_gateway()
+        .map_err(plane_error)?
+        .is_some_and(|gateway| gateway.notes.verdict_damaged))
+}
+
+fn note_repair(plane: &Plane, request: &wire::DrainRequest) -> Result<()> {
+    if request.asked && request.reach_now && newest_damaged(plane)? {
+        plane.repair_owed().store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+/// Replaces a backup a check found damaged: every record is sealed again, what the gateway no
+/// longer holds is sent, and the new copy is checked. Only that check says the damage is gone.
+fn repair(
+    handle: &Handle,
+    keyring: &Keyring,
+    request: &wire::DrainRequest,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<&Cancellation>,
+) -> Result<()> {
+    let state = handle.plane().state()?;
+    let now_ms =
+        handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
+    let Ok(reached) = connect(
+        handle.plane(),
+        &state,
+        keyring,
+        runtime,
+        cancellation,
+        now_ms,
+    )?
+    else {
+        return Ok(());
+    };
+    if let Err(error) = flush_records_force(
+        handle,
+        keyring,
+        &state,
+        &reached.store,
+        Options {
+            exclude_videos: request.exclude_videos,
+            force_full: true,
+            ..Options::at(now_ms)
+        },
+        cancellation,
+    ) {
+        return flush_stop(error).map(|_| ());
+    }
+    let Some(cancellation) = cancellation else {
+        return Ok(());
+    };
+    handle.check_fresh_copy(
+        keyring,
+        &wire::CheckBackupRequest {
+            rule: request.rule,
+            metered: request.metered,
+            exclude_videos: request.exclude_videos,
+            ..Default::default()
+        },
+        runtime,
+        cancellation,
+    )
 }
 
 fn pass(
