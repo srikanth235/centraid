@@ -2907,15 +2907,17 @@ impl RoomScreen for TrashDays {
             "Trash",
             Handler::Tag("every".to_owned()),
         ));
-        keys.push(blocks::action(
+        let mut cancel = blocks::action(
             &mut b.sel,
             "days/cancel",
             &shared::kit_cancel(EN),
             "",
             Handler::Back,
-        ));
+        );
+        cancel.link = true;
+        keys.push(cancel);
         room(wire::RoomKind::Sheet, &self.key())
-            .ready(vec![head.block(), blocks::action_stack(keys)])
+            .ready(vec![head.leading().block(), blocks::action_stack(keys)])
             .build()
     }
 
