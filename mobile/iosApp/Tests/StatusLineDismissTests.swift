@@ -10,6 +10,13 @@ final class StatusLineDismissTests: XCTestCase {
         XCTAssertTrue(StatusLineDismiss.dismisses(CGSize(width: 60, height: 0)))
     }
 
+    func testAKeyOfAFewWordsStandsUnderTheSentence() {
+        XCTAssertFalse(StatusLineVerb.standsBelow("Undo", largest: false))
+        XCTAssertFalse(StatusLineVerb.standsBelow("Try again", largest: false))
+        XCTAssertTrue(StatusLineVerb.standsBelow("Do the same for all Corner Grocer", largest: false))
+        XCTAssertTrue(StatusLineVerb.standsBelow("Undo", largest: true))
+    }
+
     func testANudgeOrAnUpwardDragDoesNot() {
         XCTAssertFalse(StatusLineDismiss.dismisses(CGSize(width: 10, height: 12)))
         XCTAssertFalse(StatusLineDismiss.dismisses(CGSize(width: 0, height: -60)))

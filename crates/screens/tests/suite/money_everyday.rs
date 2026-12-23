@@ -193,7 +193,7 @@ fn filing_one_payment_offers_the_payees_others_and_one_undo_takes_all_back() {
     let said = status_of(&page).expect("the offer is said").clone();
     assert_eq!(said.sentence, "All Corner Grocer filed under Market food");
     for txn in &corner {
-        assert_eq!(filed_under(&handle, txn), [groceries.clone()]);
+        assert_eq!(filed_under(&handle, txn), std::slice::from_ref(&groceries));
     }
     assert!(filed_under(&handle, &other).is_empty());
 

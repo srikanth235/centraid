@@ -84,7 +84,8 @@ struct StatusLineView: View {
             // AT ACCESSIBILITY SIZES THE VERB DROPS UNDER THE SENTENCE (#1202), and a line taller
             // than a third of the screen scrolls inside its pill, so it never covers the page:
             // it had grown to three lines over a card, with the page unreachable behind it.
-            let layout = dynamicTypeSize.isAccessibilitySize
+            let stacked = StatusLineVerb.standsBelow(status.actionLabel, largest: dynamicTypeSize.isAccessibilitySize)
+            let layout = stacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(spacing: 8))
             let line = layout {
@@ -98,10 +99,12 @@ struct StatusLineView: View {
                     Button(action: onAct) {
                         Text(status.actionLabel)
                             .kitType(.action)
-                            .lineLimit(1)
-                            .fixedSize()
+                            .lineLimit(stacked ? nil : 1)
+                            .fixedSize(horizontal: !stacked, vertical: true)
+                            .multilineTextAlignment(.leading)
                             .foregroundStyle(Theme.adaptive("onAccent"))
                             .padding(.horizontal, 12)
+                            .padding(.vertical, stacked ? 4 : 0)
                             .frame(minHeight: 28)
                             .background(Surface.ink, in: KitPillShape())
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -133,6 +136,11 @@ struct StatusLineView: View {
             .accessibilityAction(named: Text(KitWords.DISMISS)) { dismiss() }
         }
     }
+}
+
+enum StatusLineVerb {
+    /// A key of a few words has no room beside the sentence.
+    static func standsBelow(_ label: String, largest: Bool) -> Bool { largest || label.count > 14 }
 }
 
 /// A solid capsule sized to its words, or a card for a refusal, over the page and above its bar.

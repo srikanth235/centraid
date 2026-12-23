@@ -2571,6 +2571,17 @@ impl RoomScreen for WorkoutsRoom {
         let frame = room(wire::RoomKind::AppPlace, WORKOUTS)
             .title(&title)
             .subtitle(&subtitle);
+        let frame = if bare || selecting || (page.rows.is_empty() && !filtering) {
+            frame
+        } else {
+            let funnel = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
+            let more = super::money::select_menu(&mut b.sel);
+            let filters = workout_filters(b, &kinds);
+            frame
+                .filter(&mut b.sel, funnel, filters, b.ui)
+                .filter_count(page.rows.len(), page.next.is_some())
+                .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more)
+        };
         let frame = if bare {
             frame
         } else {
@@ -2582,17 +2593,6 @@ impl RoomScreen for WorkoutsRoom {
                 &words::workout_new(EN),
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
-        };
-        let frame = if bare || selecting || (page.rows.is_empty() && !filtering) {
-            frame
-        } else {
-            let funnel = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
-            let more = super::money::select_menu(&mut b.sel);
-            let filters = workout_filters(b, &kinds);
-            frame
-                .filter(&mut b.sel, funnel, filters, b.ui)
-                .filter_count(page.rows.len(), page.next.is_some())
-                .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more)
         };
         frame
             .band(health_band(b, WORKOUTS))
