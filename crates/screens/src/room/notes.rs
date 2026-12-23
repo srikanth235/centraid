@@ -12,6 +12,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -224,66 +225,61 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
     }
 }
 
-fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::RoomMenu {
-    let id = &note.id;
-    let star_act = if note.starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
+fn note_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemMenu<'a> {
+    let page = format!("notes/note/{id}");
+    ItemMenu::new(sel, at, id)
+        .star(starred)
+        .link()
+        .moves("note")
+        .own(
+            "attachments",
+            &words::menu_attachments(EN),
+            "Paperclip",
+            Handler::Open(format!("{page}/attachments")),
         )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
+        .own(
+            "linked",
+            &words::menu_linked(EN),
+            "Layers",
+            Handler::Open(format!("{page}/linked")),
         )
-    };
-    let mut trash = blocks::menu_item(
-        sel,
-        &format!("{prefix}/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let star_label = if note.starred {
-        words::menu_unstar(EN)
-    } else {
-        words::menu_star(EN)
-    };
-    let items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/open"),
-            &words::menu_open(EN),
-            Handler::Open(format!("notes/note/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/star"),
-            &star_label,
-            Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/share"),
-            &words::menu_share(EN),
-            Handler::Tag(format!("share:{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/select"),
-            &words::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ),
-        trash,
-    ];
-    blocks::menu(
-        &format!("{prefix}/{id}/menu"),
-        vec![blocks::menu_section("", items)],
-        sel,
-    )
+        .own(
+            "properties",
+            &words::menu_properties(EN),
+            "List",
+            Handler::Open(format!("{page}/properties")),
+        )
+        .history(&page)
 }
 
-fn share_note(e: &mut Event<'_>, id: &str) -> Outcome {
+fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::RoomMenu {
+    let id = &note.id;
+    note_menu(sel, &format!("{prefix}/{id}/menu"), id, note.starred)
+        .share()
+        .tag()
+        .select(id)
+        .trash(item_menu::to_trash(id, false))
+        .build()
+}
+
+fn book_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
+    ItemMenu::new(sel, at, id)
+        .own(
+            "add",
+            &words::add_note(EN),
+            "Plus",
+            Handler::Open(format!("notes/new/in/{id}")),
+        )
+        .own(
+            "rename",
+            &words::menu_rename(EN),
+            "Pencil",
+            Handler::Open(format!("notes/notebook/{id}/rename")),
+        )
+        .trash(super::trash::move_question("notes", id))
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
     let Ok(reader) = e.door.reader() else {
         return Outcome::refuse(&shared::read_failed(EN));
     };
@@ -823,9 +819,6 @@ impl ImportHold {
         if tag == "import:notes:result" {
             return Some(self.picked(e, input));
         }
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return Some(out);
-        }
         handle_more_or_nav(tag)
     }
 
@@ -1199,9 +1192,6 @@ impl RoomScreen for NotesList {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_note(e, id);
-        }
         Outcome::default()
     }
 }
@@ -1278,38 +1268,7 @@ impl RoomScreen for NotebooksList {
                 .iter()
                 .map(|book| {
                     let id = &book.id;
-                    let mut trash = blocks::menu_item(
-                        &mut b.sel,
-                        &format!("book/{id}/menu/trash"),
-                        &shared::trash_move(EN),
-                        super::trash::move_question("notes", id),
-                    );
-                    trash.destructive = true;
-                    let menu = with_glyphs(
-                        blocks::menu(
-                            &format!("book/{id}/menu"),
-                            vec![blocks::menu_section(
-                                "",
-                                vec![
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("book/{id}/menu/open"),
-                                        &words::menu_open(EN),
-                                        Handler::Open(format!("notes/notebook/{id}")),
-                                    ),
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("book/{id}/menu/rename"),
-                                        &words::menu_rename(EN),
-                                        Handler::Open(format!("notes/notebook/{id}/rename")),
-                                    ),
-                                    trash,
-                                ],
-                            )],
-                            &mut b.sel,
-                        ),
-                        &["ArrowRight", "Pencil", "Trash"],
-                    );
+                    let menu = book_menu(&mut b.sel, &format!("book/{id}/menu"), id).build();
                     let held = held_notes(b, id);
                     blocks::row(
                         &mut b.sel,
@@ -1460,38 +1419,7 @@ impl RoomScreen for NotebookDetail {
             content.push(sec.into_block());
         }
 
-        let mut trash = blocks::menu_item(
-            &mut b.sel,
-            "header/menu/trash",
-            &shared::trash_move(EN),
-            super::trash::move_question("notes", &self.id),
-        );
-        trash.destructive = true;
-        let menu = with_glyphs(
-            blocks::menu(
-                "header/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/add",
-                            &words::add_note(EN),
-                            Handler::Open(new_in_book),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/rename",
-                            &words::menu_rename(EN),
-                            Handler::Open(format!("notes/notebook/{}/rename", self.id)),
-                        ),
-                        trash,
-                    ],
-                )],
-                &mut b.sel,
-            ),
-            &["Plus", "Pencil", "Trash"],
-        );
+        let menu = book_menu(&mut b.sel, "header/menu", &self.id).build();
         let sel_actions = selection_actions(&mut b.sel, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
 
@@ -1505,10 +1433,7 @@ impl RoomScreen for NotebookDetail {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_note(e, id);
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -1735,9 +1660,6 @@ impl RoomScreen for JournalList {
         if let Some(out) = self.import.on(e, tag, input) {
             return out;
         }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_note(e, id);
-        }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -1957,16 +1879,6 @@ fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     })
 }
 
-/// What the note's menu counts beside Attachments, Linked to, Tags, Properties and History.
-#[derive(Default)]
-struct MenuCounts {
-    attachments: u64,
-    linked: u64,
-    tags: u64,
-    properties: u64,
-    versions: u64,
-}
-
 struct NoteEditor {
     id: Option<String>,
     notebook_id: Option<String>,
@@ -2071,7 +1983,6 @@ impl RoomScreen for NoteEditor {
                 .build();
         }
         let mut starred = false;
-        let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
         let mut chips = Vec::new();
         let mut tags: Option<Box<wire::RoomTags>> = None;
@@ -2147,7 +2058,6 @@ impl RoomScreen for NoteEditor {
                     self.typed_over_rev = self.expected_rev.replace(row.seq);
                     self.rev += 1;
                 }
-                counts.versions = u64::try_from(row.count).unwrap_or_default();
             }
 
             if let Ok(assets) = b.run(&reads::ASSETS, &Args::new().text("id", &id)) {
@@ -2176,26 +2086,7 @@ impl RoomScreen for NoteEditor {
                 }
             }
 
-            counts.attachments = b
-                .run(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id))
-                .map_or(0, |att| att.rows.len() as u64)
-                + assets_blocks.len() as u64;
-            counts.linked = b
-                .all(&entity_reads::LINKED, &Args::new().text("id", &id))
-                .map_or(0, |links| links.len() as u64)
-                + outgoing_links(b, &id).len() as u64;
-            counts.tags = b
-                .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
-                .map_or(0, |tags| {
-                    tags.rows
-                        .iter()
-                        .filter(|tag| {
-                            Some(fold_label(&tag.title)) != typing.as_deref().map(fold_label)
-                        })
-                        .count() as u64
-                });
             let props = parse_properties(note.properties.as_deref());
-            counts.properties = props.len() as u64;
             if !props.is_empty() {
                 let facts: Vec<_> = props
                     .iter()
@@ -2303,8 +2194,6 @@ impl RoomScreen for NoteEditor {
         let mut blocks_out = vec![editor_block];
         blocks_out.extend(footer_blocks);
 
-        let page_title = note_display_title(&self.title, &self.body);
-
         let mut frame = if self.holds_unsaved_text() {
             let label = b.parent_or(&words::title(EN));
             room(wire::RoomKind::Editor, &self.key()).back_to(
@@ -2321,129 +2210,11 @@ impl RoomScreen for NoteEditor {
         }
 
         if let Some(id) = &self.id {
-            let star_act = if starred {
-                Act::new(
-                    "flag.clear/starred",
-                    json!({ "flag": "starred", "ids": [id] }),
-                )
-            } else {
-                Act::new(
-                    "flag.set/starred",
-                    json!({ "flag": "starred", "ids": [id] }),
-                )
-            };
-            let mut trash = blocks::menu_item(
-                &mut b.sel,
-                "header/menu/trash",
-                &shared::trash_move(EN),
-                Handler::Tag("trash".to_owned()),
-            );
-            trash.destructive = true;
-            let star_label = if starred {
-                words::menu_unstar(EN)
-            } else {
-                words::menu_star(EN)
-            };
-            trash.icon = "Trash".to_owned();
-            let icon = |mut item: wire::RoomMenuItem, icon: &str| {
-                item.icon = icon.to_owned();
-                item
-            };
-            let counted = |mut item: wire::RoomMenuItem, icon: &str, count: u64| {
-                item.icon = icon.to_owned();
-                item.chevron = true;
-                if count > 0 {
-                    item.value = count.to_string();
-                }
-                item
-            };
-            let mut menu = blocks::menu(
-                "header/menu",
-                vec![
-                    blocks::menu_section(
-                        "",
-                        vec![
-                            icon(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/star",
-                                    &star_label,
-                                    Handler::Act(star_act),
-                                ),
-                                "Star",
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/attachments",
-                                    &words::menu_attachments(EN),
-                                    Handler::Open(format!("notes/note/{id}/attachments")),
-                                ),
-                                "Paperclip",
-                                counts.attachments,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/linked",
-                                    &words::menu_linked(EN),
-                                    Handler::Open(format!("notes/note/{id}/linked")),
-                                ),
-                                "Link",
-                                counts.linked,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/tags",
-                                    &words::menu_tags(EN),
-                                    Handler::Tag("tag-field:open".to_owned()),
-                                ),
-                                "Tag",
-                                counts.tags,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/properties",
-                                    &words::menu_properties(EN),
-                                    Handler::Open(format!("notes/note/{id}/properties")),
-                                ),
-                                "List",
-                                counts.properties,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/versions",
-                                    &words::menu_versions(EN),
-                                    Handler::Open(format!("notes/note/{id}/versions")),
-                                ),
-                                "History",
-                                counts.versions,
-                            ),
-                        ],
-                    ),
-                    blocks::menu_section(
-                        "",
-                        vec![
-                            icon(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/share",
-                                    &words::menu_share(EN),
-                                    Handler::Tag("share".to_owned()),
-                                ),
-                                "Share",
-                            ),
-                            trash,
-                        ],
-                    ),
-                ],
-                &mut b.sel,
-            );
-            menu.title.clone_from(&page_title);
-            menu.sheet = true;
+            let menu = note_menu(&mut b.sel, "header/menu", id, starred)
+                .share_by(Handler::Tag("share".to_owned()))
+                .tag_by(Handler::Tag("tag-field:open".to_owned()))
+                .trash(Handler::Tag("trash".to_owned()))
+                .build();
             frame = frame.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu);
         }
 
@@ -2451,9 +2222,6 @@ impl RoomScreen for NoteEditor {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(id) = self.id.clone()
             && let Some(outcome) = super::organize::tag_on(e, &[id], tag)
         {
@@ -3183,9 +2951,6 @@ impl RoomScreen for TagDetail {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("tag-delete:") {
             return delete_tag_now(e, id, true);
-        }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_note(e, id);
         }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);

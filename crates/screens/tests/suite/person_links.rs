@@ -141,7 +141,7 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
     let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
     let drawn = text(&detail);
     assert!(
-        drawn.contains("Linked to") && drawn.contains("Add link"),
+        drawn.contains("Linked to") && drawn.contains("Link to…"),
         "{drawn}"
     );
 

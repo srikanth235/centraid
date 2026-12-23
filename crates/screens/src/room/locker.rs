@@ -10,6 +10,7 @@ use super::blocks::{self, glyph};
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, calendar, fill, home as home_words, locker as words, people, shared};
@@ -319,6 +320,32 @@ fn lock_outcome(e: &Event<'_>) -> Outcome {
     Outcome::replace(LOCKER).and_effect("locker:clipboard_clear", clipboard_clear(e.door))
 }
 
+/// Neither tags nor links: a Locker item never shows in another app.
+fn locker_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemMenu<'a> {
+    let page = format!("locker/item/{id}");
+    ItemMenu::new(sel, at, id)
+        .star(starred)
+        .own(
+            "field_add",
+            &words::item_field_add(EN),
+            "Plus",
+            Handler::Open(format!("{page}/field/new")),
+        )
+        .own(
+            "fields",
+            &words::item_field_manage(EN),
+            "Rows",
+            Handler::Open(format!("{page}/fields")),
+        )
+        .own(
+            "type",
+            &words::item_change_type(EN),
+            "SwitchVert",
+            Handler::Open(format!("{page}/type")),
+        )
+        .history(&page)
+}
+
 fn item_row(
     sel: &mut Sel,
     item: &reads::LockerItemSummary,
@@ -327,69 +354,15 @@ fn item_row(
     today: &str,
 ) -> wire::RoomBlock {
     let id = &item.id;
-    let starred = item.starred_at.is_some();
-    let star_act = if starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    };
-    let mut trash_item = blocks::menu_item(
+    let menu = locker_menu(
         sel,
-        &format!("row/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash_item.destructive = true;
-    let menu = blocks::menu(
         &format!("row/{id}/menu"),
-        vec![blocks::menu_section(
-            "",
-            vec![
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/open"),
-                    &shared::kit_open(EN),
-                    Handler::Open(format!("locker/item/{id}")),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/edit"),
-                    &words::item_menu_edit(EN),
-                    Handler::Open(format!("locker/item/{id}/edit")),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/type"),
-                    &words::item_change_type(EN),
-                    Handler::Open(format!("locker/item/{id}/type")),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/star"),
-                    &if starred {
-                        words::item_menu_unstar(EN)
-                    } else {
-                        words::item_menu_star(EN)
-                    },
-                    Handler::Act(star_act),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/select"),
-                    &words::menu_select(EN),
-                    Handler::SelectWith(id.to_owned()),
-                ),
-                trash_item,
-            ],
-        )],
-        sel,
-    );
+        id,
+        item.starred_at.is_some(),
+    )
+    .select(id)
+    .trash(item_menu::to_trash(id, false))
+    .build();
     let tap = if selecting {
         Handler::Pick(id.clone())
     } else {
@@ -793,9 +766,6 @@ impl RoomScreen for LockerItemsRoom {
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
         }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if tag == "more:export" {
             return Outcome::push(EXPORT);
         }
@@ -1180,9 +1150,12 @@ impl RoomScreen for LockerDetailRoom {
                     &words::item_passkey_rename(EN),
                     Handler::Open(format!("locker/item/{}/passkey/{}/rename", self.id, pk.id)),
                 );
-                blocks::submenu(
-                    &fill(&words::item_passkey_for(EN), &[("site", &pk.rp_id)]),
-                    vec![rename, remove],
+                blocks::iconed_item(
+                    blocks::submenu(
+                        &fill(&words::item_passkey_for(EN), &[("site", &pk.rp_id)]),
+                        vec![rename, remove],
+                    ),
+                    "Key",
                 )
             })
             .collect();
@@ -1329,72 +1302,16 @@ impl RoomScreen for LockerDetailRoom {
         };
         blocks_out.push(blocks::prose(&footer));
 
-        let starred = item.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
+        let menu = locker_menu(&mut b.sel, "menu", &self.id, item.starred_at.is_some())
+            .own_items(passkey_menus)
+            .own(
+                "lock",
+                &words::lock_action(EN),
+                "Lock",
+                Handler::Tag("locker:lock".to_owned()),
             )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let mut trash_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/trash",
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-        );
-        trash_item.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/field_add",
-                        &words::item_field_add(EN),
-                        Handler::Open(format!("locker/item/{}/field/new", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/fields",
-                        &words::item_field_manage(EN),
-                        Handler::Open(format!("locker/item/{}/fields", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/type",
-                        &words::item_change_type(EN),
-                        Handler::Open(format!("locker/item/{}/type", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/star",
-                        &if starred {
-                            words::item_menu_unstar(EN)
-                        } else {
-                            words::item_menu_star(EN)
-                        },
-                        Handler::Act(star_act),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/lock",
-                        &words::lock_action(EN),
-                        Handler::Tag("locker:lock".to_owned()),
-                    ),
-                ]
-                .into_iter()
-                .chain(passkey_menus)
-                .chain([trash_item])
-                .collect(),
-            )],
-            &mut b.sel,
-        );
+            .trash(item_menu::to_trash(&self.id, true))
+            .build();
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&item.title)
@@ -3377,10 +3294,7 @@ impl RoomScreen for LockerExport {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "export:write" {
             return super::export::ask(
                 "locker.export",

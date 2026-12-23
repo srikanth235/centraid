@@ -158,9 +158,6 @@ catalog! {
     plain fact_status = ("Status", "Status");
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
     plain action_edit = ("Edit", "Edit");
-    plain action_star = ("Star", "Star");
-    plain action_unstar = ("Unstar", "Unstar");
-    plain action_share = ("Share", "Share");
     plain event_shared = ("Event shared", "Event shared");
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("Edit this and later days", "Edit this and later days");
@@ -174,7 +171,6 @@ catalog! {
     plain status_days_removed = ("Removed from {day} on", "Removed from {day} on");
     plain action_uncancel_event = ("Bring event back", "Bring event back");
     plain action_uncancel_series = ("Bring series back", "Bring series back");
-    plain status_event_uncanceled = ("Event brought back", "Event brought back");
     plain action_cancel_event = ("Cancel event", "Cancel event");
     plain action_cancel_series = ("Cancel series", "Cancel series");
     plain keep_event = ("Keep event", "Keep event");

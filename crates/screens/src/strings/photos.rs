@@ -97,7 +97,6 @@ catalog! {
     plain menu_remove_from_album = ("Remove from album", "Remove from album");
     plain menu_set_place = ("Adjust location", "Adjust location");
     plain menu_download = ("Download original", "Download original");
-    plain menu_select = ("Select", "Select");
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");
     plain menu_details = ("Details", "Details");

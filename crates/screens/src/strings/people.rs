@@ -81,14 +81,10 @@ catalog! {
     plain catch_up_logged = ("Touch logged · {kind}", "Touch logged · {kind}");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
-    plain menu_unstar = ("Unstar", "Unstar");
-    plain menu_share = ("Share", "Share");
     plain menu_merge = ("Merge", "Merge");
-    plain menu_select = ("Select", "Select");
     plain menu_rename = ("Rename", "Rename");
     plain menu_add_member = ("Add person", "Add person");
     plain menu_remove_member = ("Remove from list", "Remove from list");
-    plain menu_delete_list = ("Move to trash", "Move to trash");
 
     plain here_note = ("New note", "New note");
     plain here_event = ("New event", "New event");

@@ -851,10 +851,7 @@ impl RoomScreen for VersionPage {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         match (tag, self.which) {
             ("copy", _) => export::copy(&self.text, &words::version_copied(EN)),
             ("restore", Which::Seq(seq)) => {

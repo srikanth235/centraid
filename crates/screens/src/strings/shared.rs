@@ -19,6 +19,8 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
     plain selection_limit = ("Select no more than 500 items at once.", "Select no more than 500 items at once.");
     plain menu_select = ("Select", "Select");
+    plain menu_star = ("Star", "Star");
+    plain menu_unstar = ("Unstar", "Unstar");
     plain organize = ("Tag", "Tag");
     plain move_to_menu = ("Move to…", "Move to…");
     plain tag_sheet_title = ("Tag {what}", "Tag {what}");
@@ -33,7 +35,6 @@ catalog! {
 
     // How fetching one original back ended (`SharedCopy.FETCH_*`).
 
-    plain download_original = ("Download original", "Download original");
     plain original_downloading = ("Downloading the original…", "Downloading the original…");
 
     plain weekday_full_fri = ("Friday", "Friday");
@@ -334,7 +335,7 @@ catalog! {
     plain people_search = ("Search people", "Search people");
     plain link_picker_title = ("Link to", "Link to");
     plain link_picker_search = ("Search accounts, places and people", "Search accounts, places and people");
-    plain link_add_row = ("Add link", "Add link");
+    plain link_add_row = ("Link to…", "Link to…");
     plain link_none = ("Nothing to link to yet.", "Nothing to link to yet.");
     plain with_label = ("With", "With");
     plain with_no_one = ("No one", "No one");
@@ -382,7 +383,6 @@ catalog! {
     plain share_in_failed_one = ("Couldn’t add 1 shared item.", "Couldn’t add 1 shared item.");
     plain share_in_failed_many = ("Couldn’t add {n} shared items.", "Couldn’t add {n} shared items.");
     plain copy_failed = ("Couldn’t copy.", "Couldn’t copy.");
-    plain share_title = ("Share a copy", "Share a copy");
     plain undo_label = ("Undo", "Undo");
     plain versions_title = ("History", "History");
     plain empty_versions_body = ("Changes appear here.", "Changes appear here.");

@@ -12,6 +12,7 @@ use super::chat_stored::{self, Parts};
 use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::{Frame, room};
+use super::item_menu::ItemMenu;
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -346,7 +347,6 @@ fn chat_frame(
     frame
 }
 
-/// Rename, Pin or Unpin, and Delete for one saved chat. Deleting the chat on screen leaves it for a new one.
 fn thread_menu(
     sel: &mut Sel,
     id: &str,
@@ -354,48 +354,33 @@ fn thread_menu(
     pinned: bool,
     leaves: bool,
 ) -> wire::RoomMenu {
-    let mut rename = blocks::menu_item(
-        sel,
-        &format!("{id}/rename"),
-        &words::rename_action(EN),
-        Handler::Open(format!("chat/{thread}/rename")),
-    );
-    rename.icon = "Pencil".to_owned();
-    let mut pin = blocks::menu_item(
-        sel,
-        &format!("{id}/pin"),
-        &if pinned {
-            words::unpin(EN)
-        } else {
-            words::pin(EN)
-        },
-        Handler::Act(Act::new(
-            if pinned {
-                "flag.clear/starred"
-            } else {
-                "flag.set/starred"
-            },
-            json!({"ids":[thread],"flag":"starred"}),
-        )),
-    );
-    pin.icon = "Pin".to_owned();
+    let pin = if pinned {
+        ("flag.clear/starred", words::unpin(EN))
+    } else {
+        ("flag.set/starred", words::pin(EN))
+    };
     let mut trash = Act::new("entity.trash", json!({ "ids": [thread] }));
     if leaves {
         trash = trash.then_replace(CHAT);
     }
-    let mut delete = blocks::menu_item(
-        sel,
-        &format!("{id}/delete"),
-        &words::delete_chat(EN),
-        Handler::Act(trash),
-    );
-    delete.destructive = true;
-    delete.icon = "Trash".to_owned();
-    blocks::menu(
-        id,
-        vec![blocks::menu_section("", vec![rename, pin, delete])],
-        sel,
-    )
+    ItemMenu::new(sel, id, thread)
+        .own(
+            "rename",
+            &words::rename_action(EN),
+            "Pencil",
+            Handler::Open(format!("chat/{thread}/rename")),
+        )
+        .own(
+            "pin",
+            &pin.1,
+            "Pin",
+            Handler::Act(Act::new(
+                pin.0,
+                json!({ "ids": [thread], "flag": "starred" }),
+            )),
+        )
+        .trash(Handler::Act(trash))
+        .build()
 }
 
 #[derive(Default)]

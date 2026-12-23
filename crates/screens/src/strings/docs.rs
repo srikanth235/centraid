@@ -72,14 +72,10 @@ catalog! {
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
 
-    plain menu_open = ("Open", "Open");
     plain menu_star = ("Star", "Star");
     plain menu_edit = ("Edit", "Edit");
-    plain menu_unstar = ("Unstar", "Unstar");
     plain menu_share = ("Share", "Share");
-    plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
-    plain menu_versions = ("History", "History");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
     plain fact_created = ("Created", "Created");

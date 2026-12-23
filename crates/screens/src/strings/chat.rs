@@ -18,7 +18,6 @@ catalog! {
     plain yesterday = ("Yesterday", "Yesterday");
     plain previous_seven_days = ("Previous 7 days", "Previous 7 days");
     plain older = ("Older", "Older");
-    plain delete_chat = ("Delete", "Delete");
     plain keep_draft = ("Send or clear your draft first.", "Send or clear your draft first.");
     plain voice = ("Voice chat", "Voice chat");
     plain end_voice = ("End voice chat", "End voice chat");

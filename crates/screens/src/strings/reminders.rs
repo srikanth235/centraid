@@ -125,7 +125,6 @@ catalog! {
     plain completed_hide = ("Hide", "Hide");
     plain completed_clear = ("Clear completed", "Clear completed");
     plain menu_new_section = ("New section", "New section");
-    plain menu_new_section_meta = ("Group reminders under a heading", "Group reminders under a heading");
     plain menu_show_completed = ("Show completed", "Show completed");
     plain menu_hide_completed = ("Hide completed", "Hide completed");
     plain filter_label = ("Filter and sort", "Filter and sort");
@@ -188,7 +187,6 @@ catalog! {
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");
     plain edit_list = ("Edit list", "Edit list");
-    plain edit_list_meta = ("Name, color and icon", "Name, color and icon");
     plain color_blue = ("Blue", "Blue");
     plain color_mustard = ("Mustard", "Mustard");
     plain color_violet = ("Violet", "Violet");

@@ -28,6 +28,7 @@ pub mod frame;
 pub mod health;
 pub mod home;
 pub mod host;
+pub mod item_menu;
 pub(crate) mod link_picker;
 pub mod locker;
 pub mod locker_tiles;

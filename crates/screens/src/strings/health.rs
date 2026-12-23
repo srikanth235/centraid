@@ -149,7 +149,6 @@ catalog! {
     plain workout_elevation_label = ("Elevation gain", "Elevation gain");
     plain workout_recorded_line = ("Recorded by {device}, read from {store}. Route and splits stay in {store}.", "Recorded by {device}, read from {store}. Route and splits stay in {store}.");
     plain workout_gone = ("This workout is no longer here.", "This workout is no longer here.");
-    plain workout_share = ("Share", "Share");
     plain workout_shared = ("Ready to share", "Ready to share");
     plain search_kind_metric = ("Metric", "Metric");
     plain workout_starts_required = ("Enter when the workout started.", "Enter when the workout started.");

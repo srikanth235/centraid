@@ -35,18 +35,6 @@ pub fn can_move(kind: &str) -> bool {
         })
 }
 
-/// Whether this kind can wear a tag under the current `tagged('*', 'tag')` edge shape.
-#[must_use]
-pub fn can_tag(kind: &str) -> bool {
-    centraid_vault::model::Kind::parse(kind).is_some_and(centraid_vault::model::Kind::is_link_end)
-}
-
-/// Whether either shared organize verb applies to this kind.
-#[must_use]
-pub fn can_organize(kind: &str) -> bool {
-    can_move(kind) || can_tag(kind)
-}
-
 /// The shared organizer route for a non-empty set of selected item ids.
 #[must_use]
 pub fn route(ids: &[impl AsRef<str>]) -> String {
@@ -587,7 +575,7 @@ impl RoomScreen for MoveTo {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_move, can_organize, can_tag, is_container};
+    use super::{can_move, is_container};
 
     #[test]
     fn every_kind_moves_into_one_kind_of_container() {
@@ -598,13 +586,8 @@ mod tests {
     }
 
     #[test]
-    fn move_and_tag_options_follow_kind_and_home_capabilities() {
+    fn move_follows_kind_and_home_capabilities() {
         assert!(can_move("event"));
         assert!(!can_move("workout"));
-        assert!(can_tag("event"));
-        assert!(can_tag("workout"));
-        assert!(can_tag("locker_item"));
-        assert!(!can_tag("reading"));
-        assert!(!can_organize("reading"));
     }
 }

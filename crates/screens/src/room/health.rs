@@ -10,6 +10,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler};
@@ -525,10 +526,7 @@ impl RoomScreen for ExportChoiceRoom {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         let Some(kind) = tag.strip_prefix("health-export:") else {
             return Outcome::default();
         };
@@ -1557,19 +1555,14 @@ impl RoomScreen for MetricRoom {
             .strip_prefix("day:")
             .unwrap_or(&today)
             .to_owned();
-        let edit_menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![blocks::menu_item(
-                    &mut b.sel,
-                    "menu/edit",
-                    &words::summary_edit_action(EN),
-                    Handler::Open(format!("health/day/{edit_day}/edit")),
-                )],
-            )],
-            &mut b.sel,
-        );
+        let edit_menu = ItemMenu::new(&mut b.sel, "menu", &edit_day)
+            .own(
+                "edit",
+                &words::summary_edit_action(EN),
+                "Pencil",
+                Handler::Open(format!("health/day/{edit_day}/edit")),
+            )
+            .build();
         let frame = room(wire::RoomKind::PushedPage, &self.key())
             .title(&label_words)
             .back(&mut b.sel, &words::tab_summary(EN))
@@ -2197,77 +2190,15 @@ impl RoomScreen for WorkoutsRoom {
                         workout_name(b.door, &w.title, &w.type_title, &w.starts, w.offset_min);
                     let title = title.as_str();
                     let id = &w.id;
-                    let starred = w.starred_at.is_some();
-                    let star_act = if starred {
-                        Act::new(
-                            "flag.clear/starred",
-                            json!({ "flag": "starred", "ids": [id] }),
-                        )
-                    } else {
-                        Act::new(
-                            "flag.set/starred",
-                            json!({ "flag": "starred", "ids": [id] }),
-                        )
-                    };
-                    let mut trash_item = blocks::menu_item(
+                    let menu = workout_menu(
                         &mut b.sel,
-                        &format!("row/{id}/menu/trash"),
-                        &shared::trash_move(EN),
-                        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-                    );
-                    trash_item.destructive = true;
-                    let mut menu_items = vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/open"),
-                            &shared::kit_open(EN),
-                            Handler::Open(format!("health/workout/{id}")),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/edit"),
-                            &words::workout_menu_edit(EN),
-                            Handler::Open(format!("health/workout/{id}/edit")),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/star"),
-                            &if starred {
-                                words::workout_menu_unstar(EN)
-                            } else {
-                                words::workout_menu_star(EN)
-                            },
-                            Handler::Act(star_act),
-                        ),
-                    ];
-                    if super::organize::can_organize("workout") {
-                        menu_items.push(blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/organize"),
-                            &shared::organize(EN),
-                            Handler::Open(super::organize::route(std::slice::from_ref(id))),
-                        ));
-                        menu_items.extend(super::organize::move_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/move"),
-                            "workout",
-                            std::slice::from_ref(id),
-                        ));
-                    }
-                    if !selecting {
-                        menu_items.push(blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/select"),
-                            &shared::menu_select(EN),
-                            Handler::SelectWith(id.clone()),
-                        ));
-                        menu_items.push(trash_item);
-                    }
-                    let menu = blocks::menu(
                         &format!("row/{id}/menu"),
-                        vec![blocks::menu_section("", menu_items)],
-                        &mut b.sel,
-                    );
+                        id,
+                        w.starred_at.is_some(),
+                    )
+                    .select(id)
+                    .trash(item_menu::to_trash(id, false))
+                    .build();
                     let mut row = blocks::row(
                         &mut b.sel,
                         &format!("row/{id}"),
@@ -2740,60 +2671,9 @@ impl RoomScreen for WorkoutDetailRoom {
             blocks_out.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let starred = detail.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let mut trash = blocks::iconed_item(
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/trash",
-                &shared::trash_move(EN),
-                Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-            ),
-            "Trash",
-        );
-        trash.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::iconed_item(
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "menu/share",
-                            &words::workout_share(EN),
-                            Handler::Tag("share".to_owned()),
-                        ),
-                        "Share",
-                    ),
-                    blocks::iconed_item(
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "menu/star",
-                            &if starred {
-                                words::workout_menu_unstar(EN)
-                            } else {
-                                words::workout_menu_star(EN)
-                            },
-                            Handler::Act(star_act),
-                        ),
-                        "Star",
-                    ),
-                    trash,
-                ],
-            )],
-            &mut b.sel,
-        );
+        let menu = workout_menu(&mut b.sel, "menu", &self.id, detail.starred_at.is_some())
+            .trash(item_menu::to_trash(&self.id, true))
+            .build();
 
         room(wire::RoomKind::PushedPage, &self.key())
             .back(&mut b.sel, &words::workouts_title(EN))
@@ -2814,73 +2694,79 @@ impl RoomScreen for WorkoutDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        match tag {
-            "share" => self.share(e),
-            _ => Outcome::default(),
-        }
+        Outcome::default()
     }
 }
 
-impl WorkoutDetailRoom {
-    fn share(&self, e: &mut Event<'_>) -> Outcome {
-        let Ok(reader) = e.door.reader() else {
-            return Outcome::refuse(&shared::read_failed(EN));
-        };
-        let Some(detail) = reader
-            .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next())
-        else {
-            return Outcome::refuse(&words::workout_gone(EN));
-        };
-        let kind = reader
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &detail.type_id),
-            )
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next())
-            .map(|meta| meta.title)
-            .unwrap_or_default();
-        let title = workout_name(
-            e.door,
-            &detail.title,
-            &kind,
-            &detail.starts,
-            detail.offset_min,
-        );
-        let mut lines = vec![crate::kit::civil::short(
-            EN,
-            &e.door.local_day(&detail.starts),
-            "",
-        )];
-        if let Some(metres) = detail.distance_m {
-            lines.push(format!(
-                "{}: {}",
-                words::workout_distance_label(EN),
-                distance_words(e.door, metres)
-            ));
-        }
-        if let Some(secs) = detail.moving_s {
-            lines.push(format!(
-                "{}: {}",
-                words::workout_time_label(EN),
-                crate::kit::quantity::stopwatch(secs)
-            ));
-        }
-        super::export::share(
-            &title,
-            "workout",
-            Some(&lines.join("\n")),
-            &words::workout_shared(EN),
+fn workout_menu<'a>(
+    sel: &'a mut super::selector::Sel,
+    at: &str,
+    id: &str,
+    starred: bool,
+) -> ItemMenu<'a> {
+    ItemMenu::new(sel, at, id)
+        .share()
+        .star(starred)
+        .tag()
+        .link()
+        .history(&format!("health/workout/{id}"))
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let Some(detail) = reader
+        .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return Outcome::refuse(&words::workout_gone(EN));
+    };
+    let kind = reader
+        .run(
+            &entity_reads::META_BY_ID,
+            &Args::new().text("id", &detail.type_id),
         )
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+        .map(|meta| meta.title)
+        .unwrap_or_default();
+    let title = workout_name(
+        e.door,
+        &detail.title,
+        &kind,
+        &detail.starts,
+        detail.offset_min,
+    );
+    let mut lines = vec![crate::kit::civil::short(
+        EN,
+        &e.door.local_day(&detail.starts),
+        "",
+    )];
+    if let Some(metres) = detail.distance_m {
+        lines.push(format!(
+            "{}: {}",
+            words::workout_distance_label(EN),
+            distance_words(e.door, metres)
+        ));
     }
+    if let Some(secs) = detail.moving_s {
+        lines.push(format!(
+            "{}: {}",
+            words::workout_time_label(EN),
+            crate::kit::quantity::stopwatch(secs)
+        ));
+    }
+    super::export::share(
+        &title,
+        "workout",
+        Some(&lines.join("\n")),
+        &words::workout_shared(EN),
+    )
 }
 
 struct WorkoutForm {
@@ -4073,27 +3959,20 @@ impl RoomScreen for WorkoutKindsRoom {
                         .and_then(|a| a.rows.into_iter().next())
                         .unwrap_or(0);
                     let meta = words::kind_workouts(EN, u64::try_from(count).unwrap_or(0));
-                    let menu = blocks::menu(
-                        &format!("kind/{}/menu", k.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("kind/{}/rename", k.id),
-                                    &words::kind_rename(EN),
-                                    Handler::Open(format!("health/kind/{}/rename", k.id)),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("kind/{}/merge", k.id),
-                                    &words::kind_merge(EN),
-                                    Handler::Open(format!("health/kind/{}/merge", k.id)),
-                                ),
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
+                    let menu = ItemMenu::new(&mut b.sel, &format!("kind/{}/menu", k.id), &k.id)
+                        .own(
+                            "rename",
+                            &words::kind_rename(EN),
+                            "Pencil",
+                            Handler::Open(format!("health/kind/{}/rename", k.id)),
+                        )
+                        .own(
+                            "merge",
+                            &words::kind_merge(EN),
+                            "GitBranch",
+                            Handler::Open(format!("health/kind/{}/merge", k.id)),
+                        )
+                        .build();
                     blocks::row(
                         &mut b.sel,
                         &format!("kind/{}", k.id),

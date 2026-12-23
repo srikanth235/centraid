@@ -71,12 +71,7 @@ catalog! {
     plain archived_chip = ("Archived", "Archived");
 
     plain menu_edit = ("Edit", "Edit");
-    plain menu_star = ("Star", "Star");
-    plain menu_unstar = ("Unstar", "Unstar");
-    plain menu_share = ("Share", "Share");
-    plain menu_select = ("Select", "Select");
     plain menu_categorize = ("Categorize", "Categorize");
-    plain menu_tag = ("Tag", "Tag");
     plain menu_link_transfer = ("Link transfer", "Link transfer");
     plain menu_unlink_transfer = ("Unlink transfer", "Unlink transfer");
     plain menu_archive = ("Archive", "Archive");
@@ -95,7 +90,6 @@ catalog! {
 
     plain shared = ("Ready to share", "Ready to share");
     plain txn_saved = ("Transaction saved", "Transaction saved");
-    plain tagged = ("Tag added", "Tag added");
     plain transfer_linked = ("Transfer linked", "Transfer linked");
     plain transfer_title = ("Link to which transaction?", "Link to which transaction?");
     plain transfer_none = ("No matching transaction in another account.", "No matching transaction in another account.");

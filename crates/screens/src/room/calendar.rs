@@ -13,6 +13,7 @@ use super::door::{Door, Refused};
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::reminders::{LIST_ICONS as STYLE_ICONS, color_options};
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
@@ -152,11 +153,8 @@ pub fn registry() -> Registry {
                     return Some(Box::new(EventDetailRoom {
                         id: id.to_owned(),
                         occurrence: Some(occurrence.to_owned()),
-                        expected_rev: None,
                         reply_to: None,
                         reply_failed: String::new(),
-                        share_title: String::new(),
-                        share_text: String::new(),
                         attachment_urls: BTreeMap::new(),
                     }));
                 }
@@ -171,11 +169,8 @@ pub fn registry() -> Registry {
                 return Some(Box::new(EventDetailRoom {
                     id: rest.to_owned(),
                     occurrence: None,
-                    expected_rev: None,
                     reply_to: None,
                     reply_failed: String::new(),
-                    share_title: String::new(),
-                    share_text: String::new(),
                     attachment_urls: BTreeMap::new(),
                 }));
             }
@@ -633,6 +628,18 @@ fn recurrence_key(
     }
 }
 
+fn first_day_key(door: &dyn Door, series: &reads::EventSummary) -> Option<String> {
+    let zone = if series.timing == "zoned" {
+        series
+            .zone
+            .as_deref()
+            .and_then(|zone| centraid_vault::time::FireZone::named(zone).ok())
+    } else {
+        None
+    };
+    recurrence_key(door, zone.as_ref(), &series.starts, &series.timing)
+}
+
 /// The Calendar exception table's key shape mirrors Vault's event recurrence command (D3):
 /// zoned series use the series-local wall clock (`YYYY-MM-DDTHH:MM:SS`), floating series use the
 /// series-local minute, and all-day series use the civil date.
@@ -1015,6 +1022,92 @@ fn task_projections(
     Ok(projected)
 }
 
+enum Listed {
+    Event {
+        event: reads::EventSummary,
+        day: Option<String>,
+        later: bool,
+    },
+    Task(task_reads::TaskSummary),
+}
+
+/// What an event's menu depends on, read from its row or from its page.
+struct EventState<'a> {
+    id: &'a str,
+    day: Option<&'a str>,
+    later: bool,
+    repeats: bool,
+    canceled: bool,
+    starred: bool,
+}
+
+fn event_menu<'a>(
+    sel: &'a mut super::selector::Sel,
+    at: &str,
+    event: &EventState<'_>,
+) -> ItemMenu<'a> {
+    let EventState {
+        id,
+        day,
+        later,
+        repeats,
+        canceled,
+        starred,
+    } = *event;
+    let page = format!("calendar/event/{id}");
+    let mut menu = ItemMenu::new(sel, at, id)
+        .share_by(item_menu::share(
+            &day.map_or_else(|| id.to_owned(), |day| format!("{id}/{day}")),
+        ))
+        .star(starred)
+        .tag()
+        .link()
+        .moves("event");
+    if !canceled {
+        menu = menu.own(
+            "snooze",
+            &words::action_snooze(EN),
+            "Clock",
+            item_menu::snooze(id),
+        );
+    }
+    if let Some(day) = day.filter(|_| later) {
+        menu = menu.own(
+            "split",
+            &words::action_split(EN),
+            "GitBranch",
+            Handler::Open(format!("{page}/occurrence/{day}/following")),
+        );
+    }
+    menu = if canceled {
+        menu.own(
+            "uncancel",
+            &if repeats {
+                words::action_uncancel_series(EN)
+            } else {
+                words::action_uncancel_event(EN)
+            },
+            "Reset",
+            Handler::Act(Act::new(
+                "event.edit",
+                json!({ "id": id, "status": "confirmed" }),
+            )),
+        )
+    } else {
+        menu.own(
+            "cancel",
+            &if repeats {
+                words::action_cancel_series(EN)
+            } else {
+                words::action_cancel_event(EN)
+            },
+            "XCircle",
+            Handler::Open(format!("{page}/cancel-confirm")),
+        )
+    };
+    menu.history(&page)
+}
+
 struct SelectionRow<'a> {
     id: &'a str,
     title: &'a str,
@@ -1023,8 +1116,7 @@ struct SelectionRow<'a> {
     selected: bool,
     selecting: bool,
     hue: &'a str,
-    /// A reminder's own row, which carries its circle.
-    task: Option<&'a task_reads::TaskSummary>,
+    what: &'a Listed,
 }
 
 fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire::RoomBlock {
@@ -1036,40 +1128,36 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         selected,
         selecting,
         hue,
-        task,
+        what,
     } = row;
-    let mut menu_items = vec![blocks::menu_item(
-        sel,
-        &format!("row/{id}/menu/open"),
-        &shared::kit_open(EN),
-        Handler::Open(open.clone()),
-    )];
+    let task = match what {
+        Listed::Task(task) => Some(task),
+        Listed::Event { .. } => None,
+    };
     let trash_row = if task.is_none() && id.contains('/') {
         Handler::Open(format!("{TRASH_DAYS}{id}"))
     } else {
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] })))
+        item_menu::to_trash(id, false)
     };
-    if !selecting {
-        menu_items.push(blocks::menu_item(
+    let at = format!("row/{id}/menu");
+    let menu = match what {
+        Listed::Event { event, day, later } => event_menu(
             sel,
-            &format!("row/{id}/menu/select"),
-            &shared::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ));
-        let mut trash = blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/trash"),
-            &shared::trash_move(EN),
-            trash_row.clone(),
-        );
-        trash.destructive = true;
-        menu_items.push(trash);
+            &at,
+            &EventState {
+                id: &event.id,
+                day: day.as_deref(),
+                later: *later,
+                repeats: event.rule.is_some(),
+                canceled: event.status == "cancelled",
+                starred: event.starred_at.is_some(),
+            },
+        )
+        .select(id),
+        Listed::Task(task) => super::reminders::task_menu(sel, &at, task, &[]).select(id),
     }
-    let menu = blocks::menu(
-        &format!("row/{id}/menu"),
-        vec![blocks::menu_section("", menu_items)],
-        sel,
-    );
+    .trash(trash_row.clone())
+    .build();
     let mut row = blocks::row(
         sel,
         &format!("row/{id}"),
@@ -1727,6 +1815,10 @@ impl RoomScreen for CalendarRoot {
         let mut list_rows = Vec::new();
         let mut list_ids = Vec::new();
         if list_view {
+            let first_days: std::collections::BTreeMap<&str, Option<String>> = recurring_series
+                .iter()
+                .map(|series| (series.id.as_str(), first_day_key(b.door, series)))
+                .collect();
             for (event, occurrence_key) in &all_events {
                 let id = event.id.clone();
                 let date = local_wall(b.door, &event.starts, &event.timing)
@@ -1765,7 +1857,12 @@ impl RoomScreen for CalendarRoot {
                 list_rows.push((
                     (date.clone(), order),
                     selector_id.clone(),
-                    "event",
+                    Listed::Event {
+                        event: event.clone(),
+                        later: occurrence_key.is_some()
+                            && first_days.get(id.as_str()) != Some(occurrence_key),
+                        day: occurrence_key.clone(),
+                    },
                     event.title.clone(),
                     meta,
                     occurrence_key.as_ref().map_or_else(
@@ -1807,7 +1904,7 @@ impl RoomScreen for CalendarRoot {
                 list_rows.push((
                     (date.to_owned(), order),
                     id.clone(),
-                    "task",
+                    Listed::Task(task.clone()),
                     task.title.clone(),
                     label,
                     format!("reminders/task/{id}"),
@@ -1838,7 +1935,7 @@ impl RoomScreen for CalendarRoot {
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         list_rows.sort_by(|a, b| (&a.0, &a.3).cmp(&(&b.0, &b.3)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for ((date, _), id, kind, title, meta, open, hue) in list_rows {
+        for ((date, _), id, what, title, meta, open, hue) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1855,7 +1952,7 @@ impl RoomScreen for CalendarRoot {
                     selected: b.ui.is_picked(&id),
                     selecting,
                     hue: &hue,
-                    task: tasks.iter().find(|task| kind == "task" && task.id == id),
+                    what: &what,
                 },
             ));
         }
@@ -1979,9 +2076,6 @@ impl RoomScreen for CalendarRoot {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
         if let Some(out) = handle_band_tag(e, tag) {
             return out;
         }
@@ -2174,18 +2268,15 @@ impl RoomScreen for CalendarsPage {
                 .map(|cal| {
                     let founding = cal.id == DEFAULT_CALENDAR_ID;
                     let menu = (!founding).then(|| {
-                        let mut trash = blocks::menu_item(
-                            &mut b.sel,
-                            &format!("cal/{}/trash", cal.id),
-                            &shared::trash_move(EN),
-                            super::trash::move_question("calendar", &cal.id),
-                        );
-                        trash.destructive = true;
-                        blocks::menu(
-                            &format!("cal/{}/menu", cal.id),
-                            vec![blocks::menu_section("", vec![trash])],
-                            &mut b.sel,
-                        )
+                        ItemMenu::new(&mut b.sel, &format!("cal/{}/menu", cal.id), &cal.id)
+                            .own(
+                                "edit",
+                                &words::action_edit(EN),
+                                "Pencil",
+                                Handler::Open(format!("calendar/calendar/{}/edit", cal.id)),
+                            )
+                            .trash(super::trash::move_question("calendar", &cal.id))
+                            .build()
                     });
                     let shown = !hidden.contains(&cal.id);
                     let toggle = Handler::Tag(format!("{VISIBILITY_TAG}{}", cal.id));
@@ -2268,10 +2359,7 @@ impl RoomScreen for CalendarsPage {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix(VISIBILITY_TAG) {
             let mut hidden = hidden_calendars(e.door);
             if !hidden.remove(id) {
@@ -2910,12 +2998,9 @@ impl RoomScreen for EventCancelConfirm {
 struct EventDetailRoom {
     id: String,
     occurrence: Option<String>,
-    expected_rev: Option<i64>,
     /// What "Reply in Calendar" opens for an invite from the phone's calendar, or "Reply in Mail"
     /// opens (the organizer's `mailto:`) for any other invite.
     reply_to: Option<String>,
-    share_title: String,
-    share_text: String,
     /// What the status line says when the phone cannot open it.
     reply_failed: String,
     attachment_urls: BTreeMap<String, String>,
@@ -2968,36 +3053,8 @@ impl RoomScreen for EventDetailRoom {
                 Ok(answer) => answer.rows.into_iter().next(),
                 Err(error) => return event_detail_failed(b, &self.key(), &error.0),
             };
-            let effective =
-                match effective_occurrence_time(b.door, &event, original_start, exception.as_ref())
-                {
-                    Ok(values) => values,
-                    Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-                };
-            event.starts = effective.0;
-            event.ends = effective.1;
-            event.timing = effective.2;
-            event.zone = effective.3;
-            if let Some(row) = exception {
-                if let Some(title) = row.title {
-                    event.title = title;
-                }
-                if let Some(location) = row.location {
-                    event.location = Some(location);
-                }
-                if let Some(url) = row.url {
-                    event.url = Some(url);
-                }
-                if let Some(conference_url) = row.conference_url {
-                    event.conference_url = Some(conference_url);
-                }
-                if row.lat.is_some() && row.lon.is_some() {
-                    event.lat = row.lat;
-                    event.lon = row.lon;
-                }
-                if let Some(description) = row.description {
-                    event.description = Some(description);
-                }
+            if let Err(error) = held_on_day(b.door, &mut event, original_start, exception) {
+                return event_detail_failed(b, &self.key(), &error.0);
             }
         }
         let guests = match b.run(&reads::GUESTS, &Args::new().text("event_id", &self.id)) {
@@ -3047,55 +3104,9 @@ impl RoomScreen for EventDetailRoom {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
-        self.expected_rev = rev_head.as_ref().map(|head| head.seq);
         let canceled = event.status == "cancelled";
 
         let starred = event.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let snooze_until = centraid_vault::clock::format_iso_ms(b.door.now_ms() + 3_600_000);
-        let star_label = if starred {
-            words::action_unstar(EN)
-        } else {
-            words::action_star(EN)
-        };
-        let cancel_label = if event.rule.as_deref().is_some_and(|rule| !rule.is_empty()) {
-            words::action_cancel_series(EN)
-        } else {
-            words::action_cancel_event(EN)
-        };
-        let mut menu_items = vec![
-            blocks::iconed_item(
-                blocks::menu_item(
-                    &mut b.sel,
-                    "menu/share",
-                    &words::action_share(EN),
-                    Handler::Tag("event:share".to_owned()),
-                ),
-                "Share",
-            ),
-            blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
-        ];
-        if !canceled {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "menu/snooze",
-                &words::action_snooze(EN),
-                Handler::Act(Act::new(
-                    "alert.snooze",
-                    json!({ "entity_id": self.id, "until": snooze_until }),
-                )),
-            ));
-        }
         let first_occurrence = if series_timing == "zoned" {
             series_zone
                 .as_deref()
@@ -3109,71 +3120,31 @@ impl RoomScreen for EventDetailRoom {
             &series_starts,
             &series_timing,
         );
-        if event.rule.is_some()
+        let later = event.rule.is_some()
             && self
                 .occurrence
                 .as_deref()
-                .is_some_and(|key| Some(key) != first_occurrence_key.as_deref())
-        {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "menu/split",
-                &words::action_split(EN),
-                Handler::Open(format!("{}/following", self.key())),
-            ));
-        }
-        if canceled {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "menu/uncancel",
-                &if event.rule.is_some() {
-                    words::action_uncancel_series(EN)
-                } else {
-                    words::action_uncancel_event(EN)
-                },
-                Handler::Tag("event:uncancel".to_owned()),
-            ));
-        } else {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "menu/cancel",
-                &cancel_label,
-                Handler::Open(format!("calendar/event/{}/cancel-confirm", self.id)),
-            ));
-        }
-        menu_items.push(blocks::menu_item(
+                .is_some_and(|key| Some(key) != first_occurrence_key.as_deref());
+        let trash = match self.occurrence.clone().or(first_occurrence_key) {
+            Some(day) if event.rule.is_some() => {
+                Handler::Open(format!("{TRASH_DAYS}{}/{day}", self.id))
+            }
+            _ => item_menu::to_trash(&self.id, true),
+        };
+        let page_menu = event_menu(
             &mut b.sel,
-            "menu/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-        ));
-        menu_items.extend(super::organize::move_item(
-            &mut b.sel,
-            "menu/move",
-            "event",
-            std::slice::from_ref(&self.id),
-        ));
-        let mut trash = blocks::iconed_item(
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/trash",
-                &shared::trash_move(EN),
-                match self.occurrence.clone().or(first_occurrence_key) {
-                    Some(day) if event.rule.is_some() => {
-                        Handler::Open(format!("{TRASH_DAYS}{}/{day}", self.id))
-                    }
-                    _ => Handler::Tag("event:trash".to_owned()),
-                },
-            ),
-            "Trash",
-        );
-        trash.destructive = true;
-        menu_items.push(trash);
-        let page_menu = blocks::menu(
-            "event/menu",
-            vec![blocks::menu_section("", menu_items)],
-            &mut b.sel,
-        );
+            "menu",
+            &EventState {
+                id: &self.id,
+                day: self.occurrence.as_deref(),
+                later,
+                repeats: event.rule.is_some(),
+                canceled,
+                starred,
+            },
+        )
+        .trash(trash)
+        .build();
 
         let start = local_wall(b.door, &event.starts, &event.timing)
             .unwrap_or_else(|| event.starts.clone());
@@ -3397,10 +3368,7 @@ impl RoomScreen for EventDetailRoom {
                 "alert/snooze",
                 &words::action_snooze(EN),
                 "Bell",
-                Handler::Act(Act::new(
-                    "alert.snooze",
-                    json!({ "entity_id": self.id, "until": snooze_until }),
-                )),
+                item_menu::snooze(&self.id),
             );
             content.push(
                 blocks::section(&mut b.sel, "section/alerts", &words::section_alerts(EN))
@@ -3618,24 +3586,6 @@ impl RoomScreen for EventDetailRoom {
             }
         }
 
-        self.share_text = [
-            Some(event.title.clone()),
-            Some(when_line(
-                b.door,
-                &start,
-                end.as_deref(),
-                all_day,
-                SENT_AWAY,
-            )),
-            event.location.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-        self.share_title.clone_from(&event.title);
-
         let edit = match self.occurrence.as_deref() {
             Some(original_start) => format!(
                 "calendar/event/{}/occurrence/{original_start}/edit",
@@ -3698,45 +3648,100 @@ impl RoomScreen for EventDetailRoom {
                 _ => Outcome::default(),
             };
         }
-        if tag == "event:share" {
-            return super::export::share(
-                &self.share_title,
-                "event",
-                Some(&self.share_text),
-                &words::event_shared(EN),
-            );
-        }
         if let Some(outcome) = handle_band_tag(e, tag) {
             return outcome;
         }
-        if tag == "event:uncancel" {
-            let act = Act::new(
-                "event.edit",
-                json!({ "id": self.id, "status": "confirmed", "expected_rev": self.expected_rev }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => Outcome::done(&words::status_event_uncanceled(EN), done.undo),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        if tag == "event:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
         Outcome::default()
     }
+}
+
+/// Turns the series into the one of its days that `original_start` names.
+fn held_on_day(
+    door: &dyn Door,
+    event: &mut reads::EventDetail,
+    original_start: &str,
+    exception: Option<reads::OccurrenceOverride>,
+) -> Result<(), Refused> {
+    (event.starts, event.ends, event.timing, event.zone) =
+        effective_occurrence_time(door, event, original_start, exception.as_ref())?;
+    let Some(row) = exception else {
+        return Ok(());
+    };
+    if let Some(title) = row.title {
+        event.title = title;
+    }
+    event.location = row.location.or(event.location.take());
+    event.url = row.url.or(event.url.take());
+    event.conference_url = row.conference_url.or(event.conference_url.take());
+    if row.lat.is_some() && row.lon.is_some() {
+        event.lat = row.lat;
+        event.lon = row.lon;
+    }
+    event.description = row.description.or(event.description.take());
+    Ok(())
+}
+
+/// `id` is an event's, or one day of its series as `<event>/<original start>`.
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    match to_send(e.door, id) {
+        Ok((title, text)) => {
+            super::export::share(&title, "event", Some(&text), &words::event_shared(EN))
+        }
+        Err(refused) => Outcome::refuse(&refused.0),
+    }
+}
+
+fn to_send(door: &dyn Door, id: &str) -> Result<(String, String), Refused> {
+    let (id, day) = match id.split_once('/') {
+        Some((id, day)) => (id, Some(day)),
+        None => (id, None),
+    };
+    let unread = |_| Refused(shared::read_failed(EN));
+    let reader = door.reader().map_err(unread)?;
+    let mut event = reader
+        .run(&reads::BY_ID, &Args::new().text("id", id))
+        .map_err(|_| Refused(shared::read_failed(EN)))?
+        .rows
+        .into_iter()
+        .next()
+        .ok_or_else(|| Refused(words::error_not_found(EN)))?;
+    if let Some(day) = day {
+        let exception = reader
+            .run(
+                &reads::OCCURRENCE_BY_KEY,
+                &Args::new()
+                    .text("series_id", id)
+                    .text("original_start", day),
+            )
+            .map_err(|_| Refused(shared::read_failed(EN)))?;
+        held_on_day(door, &mut event, day, exception.rows.into_iter().next())?;
+    }
+    let wall =
+        |value: &str| local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned());
+    let end = event
+        .ends
+        .as_deref()
+        .filter(|end| !end.is_empty())
+        .map(wall);
+    let when = when_line(
+        door,
+        &wall(&event.starts),
+        end.as_deref(),
+        event.timing == "all-day",
+        SENT_AWAY,
+    );
+    let lines = [
+        Some(event.title.clone()),
+        Some(when),
+        event.location.clone(),
+    ];
+    let text = lines
+        .into_iter()
+        .flatten()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok((event.title, text))
 }
 
 /// The day text is read on once it leaves the phone: unknown, so a date there is never relative.

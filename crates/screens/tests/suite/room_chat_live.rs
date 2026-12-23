@@ -423,7 +423,7 @@ fn a_question_streams_in_and_settles_with_the_row_under_the_latest_answer_and_a_
     let items: Vec<_> = menu.sections.iter().flat_map(|s| &s.items).collect();
     assert_eq!(
         items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
-        ["Rename", "Pin", "Delete"]
+        ["Rename", "Pin", "Move to trash"]
     );
     assert!(items[2].destructive);
 }
@@ -1426,7 +1426,7 @@ fn the_drawer_lists_chats_by_date_marks_the_current_one_and_opens_by_replacing()
             .iter()
             .map(|i| i.label.as_str())
             .collect::<Vec<_>>(),
-        ["Rename", "Pin", "Delete"]
+        ["Rename", "Pin"]
     );
 
     let chat = open(h, "chat", true);
@@ -1492,7 +1492,7 @@ fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
     );
     let id = saved["thread_id"].as_str().unwrap();
     let detail = open(h, &format!("chat/{id}"), true);
-    let gone = first(tap(h, detail.instance, "thread/menu/delete"));
+    let gone = first(tap(h, detail.instance, "thread/menu/trash"));
     assert_eq!(gone.room.as_ref().unwrap().key, "chat");
     assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
     assert_eq!(

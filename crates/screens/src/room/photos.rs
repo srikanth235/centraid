@@ -19,6 +19,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -1518,9 +1519,6 @@ impl RoomScreen for LibraryPage {
         if let Some(outcome) = super::attachments::handle(e, tag, input) {
             return outcome;
         }
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
         if let Some(out) = handle_nav(e, tag) {
             return out;
         }
@@ -1675,17 +1673,10 @@ fn send_copies(e: &mut Event<'_>, ids: &[String]) -> Outcome {
 }
 
 /// Send a copy: the photo's file as this phone holds it, handed to the system share sheet.
-fn send_copy(e: &mut Event<'_>, id: &str) -> Outcome {
-    let reader = match e.door.reader() {
-        Ok(reader) => reader,
-        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-    };
-    let photo = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-        Ok(answer) => answer.rows.into_iter().next(),
-        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-    };
-    let Some(photo) = photo else {
-        return Outcome::refuse(&words::not_found(EN));
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let photo = match stored(e, id) {
+        Ok(photo) => photo,
+        Err(why) => return Outcome::refuse(&why),
     };
     let Ok(bytes) = e.door.held_bytes(&photo.blob, SEND_COPY_MAX_BYTES) else {
         return Outcome::refuse(&shared::original_unavailable(EN));
@@ -1699,6 +1690,25 @@ fn send_copy(e: &mut Event<'_>, id: &str) -> Outcome {
         &path,
         &words::verb_send_copy(EN),
     )
+}
+
+pub(super) fn original(e: &mut Event<'_>, id: &str) -> Outcome {
+    match stored(e, id) {
+        Ok(photo) => super::export::download_original(e, &photo.blob),
+        Err(why) => Outcome::refuse(&why),
+    }
+}
+
+fn stored(e: &Event<'_>, id: &str) -> Result<reads::PhotoDetail, String> {
+    let reader = e.door.reader().map_err(|_| shared::read_failed(EN))?;
+    let found = reader
+        .run(&reads::BY_ID, &Args::new().text("id", id))
+        .map_err(|_| shared::read_failed(EN))?;
+    found
+        .rows
+        .into_iter()
+        .next()
+        .ok_or_else(|| words::not_found(EN))
 }
 
 struct PhotoViewer {
@@ -1839,78 +1849,59 @@ impl RoomScreen for PhotoViewer {
             }
         }
 
-        let star_act = if photo.starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [&self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [&self.id] }),
-            )
-        };
-        let star_label = if photo.starred {
-            words::menu_unstar(EN)
-        } else {
-            words::menu_star(EN)
-        };
-        let mut menu_items = vec![
-            blocks::menu_item(
-                &mut b.sel,
-                "viewer/menu/album",
+        let page = self.key();
+        let mut menu = ItemMenu::new(&mut b.sel, "viewer/menu", &self.id)
+            .share()
+            .star(photo.starred)
+            .tag()
+            .link()
+            .own(
+                "album",
                 &words::menu_add_to_album(EN),
-                Handler::Open(format!("photos/photo/{}/albums", self.id)),
-            ),
-            blocks::menu_item(
-                &mut b.sel,
-                "viewer/menu/place",
+                "Layers",
+                Handler::Open(format!("{page}/albums")),
+            )
+            .own(
+                "place",
                 &words::menu_set_place(EN),
-                Handler::Open(format!("photos/photo/{}/place", self.id)),
-            ),
-            blocks::menu_item(
-                &mut b.sel,
-                "viewer/menu/organize",
-                &shared::organize(EN),
-                Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-            ),
-        ];
+                "MapPin",
+                Handler::Open(format!("{page}/place")),
+            );
         if photo.form == "photo" {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "viewer/menu/edited-copy",
+            menu = menu.own(
+                "edited-copy",
                 &words::edited_copy_action(EN),
-                Handler::Tag("edited-copy".to_owned()),
-            ));
+                "Copy",
+                Handler::Open(format!("{page}/edited-copy")),
+            );
         }
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "viewer/menu/slideshow",
-            &words::menu_slideshow(EN),
-            Handler::Open(format!("photos/slideshow/{}", self.id)),
-        ));
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "viewer/menu/download",
-            &words::menu_download(EN),
-            Handler::Tag("download".to_owned()),
-        ));
         let (archive_label, archive_tag) = if photo.archived {
             (words::verb_unarchive(EN), "unarchive")
         } else {
             (words::verb_archive(EN), "archive")
         };
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "viewer/menu/archive",
-            &archive_label,
-            Handler::Tag(archive_tag.to_owned()),
-        ));
-        let menu = blocks::menu(
-            "viewer/menu",
-            vec![blocks::menu_section("", menu_items)],
-            &mut b.sel,
-        );
+        let menu = menu
+            .own(
+                "slideshow",
+                &words::menu_slideshow(EN),
+                "Play",
+                Handler::Open(format!("photos/slideshow/{}", self.id)),
+            )
+            .own(
+                "download",
+                &words::menu_download(EN),
+                "Download",
+                item_menu::download(&self.id),
+            )
+            .own(
+                "archive",
+                &archive_label,
+                "Archive",
+                Handler::Tag(archive_tag.to_owned()),
+            )
+            .history(&page)
+            .trash(Handler::Tag("trash".to_owned()))
+            .build();
 
         let mut current = blocks::media(
             &mut b.sel,
@@ -1945,15 +1936,15 @@ impl RoomScreen for PhotoViewer {
                 "send",
                 &words::verb_send_copy(EN),
                 "Share",
-                Handler::Tag("send-copy".to_owned()),
+                item_menu::share(&self.id),
                 false,
             ),
             verb(
                 &mut b.sel,
                 "star",
-                &star_label,
+                &item_menu::star_label(photo.starred),
                 "Star",
-                Handler::Act(star_act),
+                item_menu::star(&self.id, photo.starred),
                 photo.starred,
             ),
             verb(
@@ -2095,14 +2086,8 @@ impl RoomScreen for PhotoViewer {
                 Err(why) => Outcome::refuse(&why),
             };
         }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
-        }
-        if tag == "edited-copy" {
-            return Outcome::push(&format!("photos/photo/{}/edited-copy", self.id));
         }
         if tag == info::CAPTION && matches!(input, Input::Text(_)) {
             let caption =
@@ -2170,27 +2155,16 @@ impl RoomScreen for PhotoViewer {
                     None => Outcome::refuse(&shared::read_failed(EN)),
                 }
             }
-            "send-copy" => send_copy(e, &self.id),
             "original:unavailable" => {
                 self.original_error = Some(shared::original_unavailable(EN));
                 Outcome::default()
             }
-            "download" | "original:load" => {
+            "original:load" => {
                 self.original_error = None;
-                let reader = match e.door.reader() {
-                    Ok(reader) => reader,
-                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+                let photo = match stored(e, &self.id) {
+                    Ok(photo) => photo,
+                    Err(why) => return Outcome::refuse(&why),
                 };
-                let photo = match reader.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-                    Ok(answer) => answer.rows.into_iter().next(),
-                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-                };
-                let Some(photo) = photo else {
-                    return Outcome::refuse(&words::not_found(EN));
-                };
-                if tag == "download" {
-                    return super::export::download_original(e, &photo.blob);
-                }
                 match super::export::fetch_original(e, &photo.blob) {
                     Ok(outcome) => outcome,
                     Err(sentence) => {
@@ -2654,29 +2628,15 @@ impl RoomScreen for AlbumDetail {
             }));
         }
 
-        let mut trash = blocks::menu_item(
-            &mut b.sel,
-            "header/menu/trash",
-            &shared::trash_move(EN),
-            super::trash::move_question("photos", &self.id),
-        );
-        trash.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/add",
-                        &words::add_to_album(EN),
-                        Handler::Open(add_route.clone()),
-                    ),
-                    trash,
-                ],
-            )],
-            &mut b.sel,
-        );
+        let menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
+            .own(
+                "add",
+                &words::add_to_album(EN),
+                "Plus",
+                Handler::Open(add_route.clone()),
+            )
+            .trash(super::trash::move_question("photos", &self.id))
+            .build();
 
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let actions = selection_actions(&mut b.sel, &picked);
@@ -3144,10 +3104,7 @@ impl RoomScreen for Collections {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
@@ -3433,10 +3390,7 @@ impl RoomScreen for PlacesList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if let Some(out) = handle_nav(e, tag) {
             return out;
         }
@@ -3630,27 +3584,20 @@ impl RoomScreen for PlaceDetail {
             }
         }
 
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/rename",
-                        &words::menu_rename(EN),
-                        Handler::Open(format!("photos/place/{}/rename", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/merge",
-                        &words::menu_merge(EN),
-                        Handler::Open(format!("photos/place/{}/merge", self.id)),
-                    ),
-                ],
-            )],
-            &mut b.sel,
-        );
+        let menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
+            .own(
+                "rename",
+                &words::menu_rename(EN),
+                "Pencil",
+                Handler::Open(format!("photos/place/{}/rename", self.id)),
+            )
+            .own(
+                "merge",
+                &words::menu_merge(EN),
+                "GitBranch",
+                Handler::Open(format!("photos/place/{}/merge", self.id)),
+            )
+            .build();
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&place.title)

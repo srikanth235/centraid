@@ -20,6 +20,7 @@ use super::field::Fields;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -995,86 +996,63 @@ pub(super) fn handle_band_nav(tag: &str) -> Option<Outcome> {
     }
 }
 
-fn transfer_item(sel: &mut Sel, at: &str, id: &str, linked: bool) -> wire::RoomMenuItem {
-    if linked {
-        blocks::menu_item(
-            sel,
-            at,
-            &words::menu_unlink_transfer(EN),
+fn txn_menu<'a>(
+    sel: &'a mut Sel,
+    at: &str,
+    id: &str,
+    starred: bool,
+    transfer: bool,
+) -> ItemMenu<'a> {
+    let page = format!("money/txn/{id}");
+    let (label, handler) = if transfer {
+        (
+            words::menu_unlink_transfer(EN),
             Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": id }))),
         )
     } else {
-        blocks::menu_item(
-            sel,
-            at,
-            &words::menu_link_transfer(EN),
-            Handler::Open(format!("money/txn/{id}/transfer")),
+        (
+            words::menu_link_transfer(EN),
+            Handler::Open(format!("{page}/transfer")),
         )
-    }
+    };
+    ItemMenu::new(sel, at, id)
+        .share()
+        .star(starred)
+        .tag()
+        .link()
+        .own("transfer", &label, "Transfer", handler)
+        .history(&page)
 }
 
 fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
     let id = &txn.id;
-    let starred = txn.starred_at.is_some();
-    let star_act = if starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    };
-    let mut trash = blocks::menu_item(
+    txn_menu(
         sel,
-        &format!("row/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/open"),
-            &shared::kit_open(EN),
-            Handler::Open(format!("money/txn/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/edit"),
-            &words::menu_edit(EN),
-            Handler::Open(format!("money/txn/{id}/edit")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/star"),
-            &if starred {
-                words::menu_unstar(EN)
-            } else {
-                words::menu_star(EN)
-            },
-            Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/select"),
-            &words::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ),
-        trash,
-    ];
-    let mut items = items;
-    items.insert(
-        items.len() - 1,
-        transfer_item(sel, &format!("row/{id}/menu/transfer"), id, txn.transfer),
-    );
-    blocks::menu(
         &format!("row/{id}/menu"),
-        vec![blocks::menu_section("", items)],
-        sel,
+        id,
+        txn.starred_at.is_some(),
+        txn.transfer,
     )
+    .select(id)
+    .trash(item_menu::to_trash(id, false))
+    .build()
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let reader = match e.door.reader() {
+        Ok(reader) => reader,
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+    };
+    let detail = match reader.run(&reads::TXN_BY_ID, &Args::new().text("id", id)) {
+        Ok(answer) => answer.rows.into_iter().next(),
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+    };
+    match detail {
+        Some(txn) => {
+            super::export::share(&txn.title, "txn", txn.memo.as_deref(), &words::shared(EN))
+        }
+        None => Outcome::refuse(&words::txn_not_found(EN)),
+    }
 }
 
 #[derive(Default)]
@@ -2539,63 +2517,9 @@ impl RoomScreen for TxnDetailRoom {
 
         let amount_str = fmt_minor(txn.amount_minor, &txn.currency);
         let starred = txn.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let trash_act =
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back());
-        let star_label = if starred {
-            words::menu_unstar(EN)
-        } else {
-            words::menu_star(EN)
-        };
-        let mut menu_items = vec![
-            blocks::iconed_item(
-                blocks::menu_item(
-                    &mut b.sel,
-                    "menu/share",
-                    &words::menu_share(EN),
-                    Handler::Tag("share".to_owned()),
-                ),
-                "Share",
-            ),
-            blocks::iconed_item(
-                blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
-                "Star",
-            ),
-        ];
-        menu_items.push(blocks::iconed_item(
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/tag",
-                &words::menu_tag(EN),
-                Handler::Open(super::organize::route(&[&self.id])),
-            ),
-            "Tag",
-        ));
-        menu_items.push(blocks::iconed_item(
-            transfer_item(&mut b.sel, "menu/transfer", &self.id, !transfers.is_empty()),
-            "Link",
-        ));
-        let mut trash_item = blocks::iconed_item(
-            blocks::menu_item(&mut b.sel, "menu/trash", &shared::trash_move(EN), trash_act),
-            "Trash",
-        );
-        trash_item.destructive = true;
-        menu_items.push(trash_item);
-        let page_menu = blocks::menu(
-            "txn/menu",
-            vec![blocks::menu_section("", menu_items)],
-            &mut b.sel,
-        );
+        let page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty())
+            .trash(item_menu::to_trash(&self.id, true))
+            .build();
 
         let mut direction = vec![if txn.amount_minor > 0 {
             words::money_in(EN)
@@ -2927,30 +2851,8 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
-        }
-        if tag == "share" {
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::TXN_BY_ID, &Args::new().text("id", &self.id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(txn) = detail else {
-                return Outcome::refuse(&words::txn_not_found(EN));
-            };
-            return super::export::share(
-                &txn.title,
-                "txn",
-                txn.memo.as_deref(),
-                &words::shared(EN),
-            );
         }
         if let Some(title) = tag.strip_prefix("take:title:") {
             return match e.door.act(&Act::new(
@@ -5897,53 +5799,41 @@ impl RoomScreen for AccountDetailRoom {
         let trash_handler = if line_count > 0 {
             super::trash::move_question("money", &self.id)
         } else {
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back())
+            item_menu::to_trash(&self.id, true)
         };
-        let mut trash_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/trash",
-            &shared::trash_move(EN),
-            trash_handler,
-        );
-        trash_item.destructive = true;
-        let menu = blocks::menu(
-            "account/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/edit",
-                        &words::edit_account_title(EN),
-                        Handler::Open(format!("money/account/{}/edit", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/currency",
-                        &words::menu_currency(EN),
-                        Handler::Open(format!("money/account/{}/currency", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/checkpoint",
-                        &words::menu_checkpoint(EN),
-                        Handler::Open(format!("money/account/{}/checkpoint", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/archive",
-                        &if archived {
-                            words::menu_unarchive(EN)
-                        } else {
-                            words::menu_archive(EN)
-                        },
-                        Handler::Act(archive_act),
-                    ),
-                    trash_item,
-                ],
-            )],
-            &mut b.sel,
-        );
+        let page = self.key();
+        let (archive_label, archive_icon) = if archived {
+            (words::menu_unarchive(EN), "Reset")
+        } else {
+            (words::menu_archive(EN), "Archive")
+        };
+        let menu = ItemMenu::new(&mut b.sel, "menu", &self.id)
+            .own(
+                "edit",
+                &words::edit_account_title(EN),
+                "Pencil",
+                Handler::Open(format!("{page}/edit")),
+            )
+            .own(
+                "currency",
+                &words::menu_currency(EN),
+                "Coin",
+                Handler::Open(format!("{page}/currency")),
+            )
+            .own(
+                "checkpoint",
+                &words::menu_checkpoint(EN),
+                "CheckCircle",
+                Handler::Open(format!("{page}/checkpoint")),
+            )
+            .own(
+                "archive",
+                &archive_label,
+                archive_icon,
+                Handler::Act(archive_act),
+            )
+            .trash(trash_handler)
+            .build();
 
         let mut hero = blocks::hero(&acc.title)
             .noun(&account_type_label(&acc.account_type))
@@ -7005,19 +6895,14 @@ impl RoomScreen for RulesRoom {
                 .iter()
                 .map(|r| {
                     let meta = rule_meta(r);
-                    let menu = blocks::menu(
-                        &format!("rule/{}/menu", r.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![blocks::menu_item(
-                                &mut b.sel,
-                                &format!("rule/{}/edit", r.id),
-                                &words::menu_edit(EN),
-                                Handler::Open(format!("money/rule/{}/edit", r.id)),
-                            )],
-                        )],
-                        &mut b.sel,
-                    );
+                    let menu = ItemMenu::new(&mut b.sel, &format!("rule/{}/menu", r.id), &r.id)
+                        .own(
+                            "edit",
+                            &words::menu_edit(EN),
+                            "Pencil",
+                            Handler::Open(format!("money/rule/{}/edit", r.id)),
+                        )
+                        .build();
                     blocks::row(
                         &mut b.sel,
                         &format!("rule/{}", r.id),
@@ -7303,27 +7188,20 @@ impl RoomScreen for CategoriesRoom {
             let rows: Vec<wire::RoomBlock> = members
                 .iter()
                 .map(|c| {
-                    let menu = blocks::menu(
-                        &format!("cat/{}/menu", c.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("cat/{}/edit", c.id),
-                                    &words::menu_edit(EN),
-                                    Handler::Open(format!("money/category/{}/edit", c.id)),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("cat/{}/merge", c.id),
-                                    &words::menu_merge(EN),
-                                    Handler::Open(format!("money/category/{}/merge", c.id)),
-                                ),
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
+                    let menu = ItemMenu::new(&mut b.sel, &format!("cat/{}/menu", c.id), &c.id)
+                        .own(
+                            "edit",
+                            &words::menu_edit(EN),
+                            "Pencil",
+                            Handler::Open(format!("money/category/{}/edit", c.id)),
+                        )
+                        .own(
+                            "merge",
+                            &words::menu_merge(EN),
+                            "GitBranch",
+                            Handler::Open(format!("money/category/{}/merge", c.id)),
+                        )
+                        .build();
                     blocks::still_row(&mut b.sel, &format!("cat/{}", c.id), &c.title)
                         .menu_key(menu)
                         .into_block()
@@ -8347,10 +8225,7 @@ impl RoomScreen for ImportExportRoom {
         menu_page(b, IMPORT_EXPORT, &words::more_import_export(EN), rows)
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "page:export" {
             return super::export::ask(
                 "txn.export_csv",

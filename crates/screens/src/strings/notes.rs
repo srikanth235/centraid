@@ -83,17 +83,11 @@ catalog! {
     counted tags_count = ("1 tag", "{n} tags");
     counted selected_count = ("1 selected", "{n} selected");
 
-    plain menu_open = ("Open", "Open");
     plain menu_star = ("Star", "Star");
-    plain menu_unstar = ("Unstar", "Unstar");
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");
-    plain menu_share = ("Share", "Share");
-    plain menu_select = ("Select", "Select");
-    plain menu_versions = ("History", "History");
     plain menu_attachments = ("Attachments", "Attachments");
     plain menu_linked = ("Linked to", "Linked to");
-    plain menu_tags = ("Tags", "Tags");
     plain menu_properties = ("Properties", "Properties");
     plain menu_delete_tag = ("Delete tag", "Delete tag");
     plain properties_empty_body = ("Add properties to keep details with this note.", "Add properties to keep details with this note.");

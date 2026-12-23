@@ -9,6 +9,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::reminders_staged as staged;
 use super::reminders_view as view;
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
@@ -120,25 +121,6 @@ pub(super) fn task_due_time(
         return String::new();
     };
     local.get(11..16).map(str::to_owned).unwrap_or_default()
-}
-
-fn snooze_task(e: &mut Event<'_>, id: &str) -> Outcome {
-    let until = centraid_vault::clock::format_iso_ms(e.door.now_ms().saturating_add(3_600_000));
-    match e.door.act(&Act::new(
-        "alert.snooze",
-        json!({ "entity_id": id, "until": until }),
-    )) {
-        Ok(done) => Outcome {
-            status: Some(super::screen::Status {
-                sentence: done.sentence,
-                undo: done.undo,
-                refused: false,
-                seq: 0,
-            }),
-            ..Outcome::default()
-        },
-        Err(refused) => Outcome::refuse(&refused.0),
-    }
 }
 
 #[must_use]
@@ -357,6 +339,112 @@ impl RowExtra<'_> {
     }
 }
 
+fn list_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
+    ItemMenu::new(sel, at, id)
+        .own(
+            "new-section",
+            &words::menu_new_section(EN),
+            "Rows",
+            Handler::Open(format!("reminders/list/{id}/sections/new")),
+        )
+        .own(
+            "edit",
+            &words::edit_list(EN),
+            "Pencil",
+            Handler::Open(format!("reminders/list/{id}/style")),
+        )
+        .trash(super::trash::move_question("reminders", id))
+}
+
+pub(super) fn task_menu<'a>(
+    sel: &'a mut Sel,
+    at: &str,
+    task: &reads::TaskSummary,
+    sections: &[reads::SectionRow],
+) -> ItemMenu<'a> {
+    let state = TaskState {
+        id: &task.id,
+        done: task.status == "done",
+        due: task.due.is_some(),
+        starred: task.starred_at.is_some(),
+        section: task.section_id.as_deref(),
+    };
+    menu_of(sel, at, &state, sections)
+}
+
+/// What a reminder's menu depends on, read from its row or from its page.
+struct TaskState<'a> {
+    id: &'a str,
+    done: bool,
+    due: bool,
+    starred: bool,
+    section: Option<&'a str>,
+}
+
+fn menu_of<'a>(
+    sel: &'a mut Sel,
+    at: &str,
+    task: &TaskState<'_>,
+    sections: &[reads::SectionRow],
+) -> ItemMenu<'a> {
+    let TaskState {
+        id,
+        done,
+        due,
+        starred,
+        section,
+    } = *task;
+    let mut moves: Vec<wire::RoomMenuItem> = Vec::new();
+    if !sections.is_empty() {
+        let places = sections
+            .iter()
+            .map(|section| (section.id.as_str(), section.title.clone()));
+        for (place, title) in places.chain([("none", words::section_none(EN))]) {
+            let to = (place != "none").then_some(place);
+            let mut item = blocks::menu_item(
+                sel,
+                &format!("{at}/section/{place}"),
+                &title,
+                Handler::Act(Act::new("task.edit", json!({ "id": id, "section_id": to }))),
+            );
+            item.checked = section == to;
+            moves.push(item);
+        }
+    }
+    let (label, icon, act) = if done {
+        (words::action_reopen(EN), "Reset", "task.reopen")
+    } else {
+        (words::action_done(EN), "Check", "task.complete")
+    };
+    let mut menu = ItemMenu::new(sel, at, id)
+        .share()
+        .star(starred)
+        .tag()
+        .link()
+        .own(
+            "done",
+            &label,
+            icon,
+            Handler::Act(Act::new(act, json!({ "id": id }))),
+        );
+    if !done && due {
+        menu = menu.own(
+            "snooze",
+            &words::action_snooze(EN),
+            "Clock",
+            item_menu::snooze(id),
+        );
+    }
+    menu = menu.moves("task");
+    if !moves.is_empty() {
+        menu = menu.own_items([blocks::iconed_item(
+            blocks::submenu(&words::move_to_section(EN), moves),
+            "Rows",
+        )]);
+    }
+    menu.history(&format!("reminders/task/{id}"))
+}
+
 pub(super) fn task_row_full(
     sel: &mut Sel,
     task: &reads::TaskSummary,
@@ -374,107 +462,11 @@ pub(super) fn task_row_full(
     } else {
         Act::new("task.complete", json!({ "id": id }))
     };
-    let star_act = if starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    };
-    let mut trash = blocks::menu_item(
-        sel,
-        &format!("{prefix}/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let done_label = if is_done {
-        words::action_reopen(EN)
-    } else {
-        words::action_done(EN)
-    };
-    let star_label = if starred {
-        words::action_unstar(EN)
-    } else {
-        words::action_star(EN)
-    };
-    let mut menu_items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/open"),
-            &shared::kit_open(EN),
-            Handler::Open(format!("reminders/task/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/done"),
-            &done_label,
-            Handler::Act(check_act.clone()),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/star"),
-            &star_label,
-            Handler::Act(star_act.clone()),
-        ),
-    ];
-    if !is_done && task.due.is_some() {
-        menu_items.push(blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/snooze"),
-            &words::action_snooze(EN),
-            Handler::Tag(format!("task:snooze:{id}")),
-        ));
-    }
+    let mut menu = task_menu(sel, &format!("{prefix}/{id}/menu"), task, extra.sections);
     if !selecting {
-        menu_items.push(blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/select"),
-            &shared::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ));
+        menu = menu.select(id);
     }
-    if !extra.sections.is_empty() {
-        let mut moves: Vec<wire::RoomMenuItem> = extra
-            .sections
-            .iter()
-            .map(|section| {
-                let mut item = blocks::menu_item(
-                    sel,
-                    &format!("{prefix}/{id}/menu/section/{}", section.id),
-                    &section.title,
-                    Handler::Act(Act::new(
-                        "task.edit",
-                        json!({ "id": id, "section_id": section.id }),
-                    )),
-                );
-                item.checked = task.section_id.as_deref() == Some(section.id.as_str());
-                item
-            })
-            .collect();
-        let mut none = blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/section/none"),
-            &words::section_none(EN),
-            Handler::Act(Act::new(
-                "task.edit",
-                json!({ "id": id, "section_id": null }),
-            )),
-        );
-        none.checked = task.section_id.is_none();
-        moves.push(none);
-        menu_items.push(blocks::submenu(&words::move_to_section(EN), moves));
-    }
-    menu_items.push(trash);
-    let menu = blocks::menu(
-        &format!("{prefix}/{id}/menu"),
-        vec![blocks::menu_section("", menu_items)],
-        sel,
-    );
+    let menu = menu.trash(item_menu::to_trash(id, false)).build();
 
     let due_day = task_due_day(
         task.due.as_deref(),
@@ -568,9 +560,9 @@ pub(super) fn task_row_full(
             .swipe_before(
                 sel,
                 &format!("{prefix}/{id}/swipe/star"),
-                &star_label,
+                &item_menu::star_label(starred),
                 "Star",
-                Handler::Act(star_act),
+                item_menu::star(id, starred),
             )
             .swipe(
                 sel,
@@ -763,24 +755,7 @@ impl RoomScreen for RemindersRoot {
         let mut list_rows: Vec<wire::RoomBlock> = lists
             .iter()
             .map(|l| {
-                let mut trash = blocks::menu_item(
-                    &mut b.sel,
-                    &format!("list/{}/trash", l.id),
-                    &shared::trash_move(EN),
-                    super::trash::move_question("reminders", &l.id),
-                );
-                trash.destructive = true;
-                let edit = blocks::menu_item(
-                    &mut b.sel,
-                    &format!("list/{}/edit", l.id),
-                    &words::edit_list(EN),
-                    Handler::Open(format!("reminders/list/{}/style", l.id)),
-                );
-                let menu = blocks::menu(
-                    &format!("list/{}/menu", l.id),
-                    vec![blocks::menu_section("", vec![edit, trash])],
-                    &mut b.sel,
-                );
+                let menu = list_menu(&mut b.sel, &format!("list/{}/menu", l.id), &l.id).build();
                 let open = b
                     .run(&reads::LIST_OPEN_COUNT, &Args::new().text("list_id", &l.id))
                     .ok()
@@ -866,13 +841,7 @@ impl RoomScreen for RemindersRoot {
         .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if let Some(outcome) = super::follow::handle(e, tag) {
             return outcome;
         }
@@ -1208,9 +1177,6 @@ impl RoomScreen for SmartListPage {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
         if self.smart == "today" && store_view(e.door, TODAY_VIEW, true, tag) {
             return Outcome::default();
         }
@@ -1331,9 +1297,6 @@ impl RoomScreen for InboxList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
         if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Inbox) {
             return outcome;
         }
@@ -1863,70 +1826,25 @@ impl RoomScreen for TaskListDetail {
             content.push(completed.into_block());
         }
 
-        let mut new_section = super::more::row(
-            &mut b.sel,
-            "menu/new-section",
-            &words::menu_new_section(EN),
-            &words::menu_new_section_meta(EN),
-            "Rows",
-            Handler::Open(format!("reminders/list/{}/sections/new", self.id)),
-        );
-        new_section.chevron = false;
-        let mut items = vec![new_section];
-        let mut show_item = super::more::row(
-            &mut b.sel,
-            "menu/show-completed",
+        let mut menu = list_menu(&mut b.sel, "list/menu", &self.id).own(
+            "show-completed",
             &if shown.completed {
                 words::menu_hide_completed(EN)
             } else {
                 words::menu_show_completed(EN)
             },
-            &words::completed_count(EN, done_count.unsigned_abs()),
             "Check",
             Handler::Tag("view:completed".to_owned()),
         );
-        show_item.chevron = false;
-        items.push(show_item);
-        let mut edit = super::more::row(
-            &mut b.sel,
-            "menu/edit-list",
-            &words::edit_list(EN),
-            &words::edit_list_meta(EN),
-            "Pencil",
-            Handler::Open(format!("reminders/list/{}/style", self.id)),
-        );
-        edit.chevron = false;
-        items.push(edit);
         if !self.done_ids.is_empty() {
-            let mut clear = super::more::row(
-                &mut b.sel,
-                "completed/clear",
+            menu = menu.own(
+                "clear-completed",
                 &words::completed_clear(EN),
-                "",
                 "XCircle",
                 Handler::Tag("completed:clear".to_owned()),
             );
-            clear.chevron = false;
-            items.push(clear);
         }
-        let mut trash = super::more::row(
-            &mut b.sel,
-            "menu/trash-list",
-            &shared::trash_move(EN),
-            "",
-            "Trash",
-            super::trash::move_question("reminders", &self.id),
-        );
-        trash.destructive = true;
-        trash.chevron = false;
-        items.push(trash);
-        let mut menu = blocks::menu(
-            "list/menu",
-            vec![blocks::menu_section("", items)],
-            &mut b.sel,
-        );
-        menu.title.clone_from(&list.title);
-        menu.sheet = true;
+        let menu = menu.build();
         let funnel = view::funnel(&mut b.sel, shown, false);
 
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
@@ -1947,9 +1865,6 @@ impl RoomScreen for TaskListDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
         if store_view(e.door, &self.id, false, tag) {
             return Outcome::default();
         }
@@ -2070,9 +1985,6 @@ impl RoomScreen for CatchUp {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
         if tag != "catch-up:all" {
             return Outcome::default();
         }
@@ -2597,62 +2509,24 @@ impl RoomScreen for TaskDetailRoom {
         } else {
             Act::new("task.complete", json!({ "id": self.id }))
         };
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-
-        let star_label = if starred {
-            words::action_unstar(EN)
-        } else {
-            words::action_star(EN)
-        };
-        let mut menu_items = vec![
-            blocks::iconed_item(
-                blocks::menu_item(
-                    &mut b.sel,
-                    "menu/share",
-                    &shared::kit_share(EN),
-                    Handler::Tag("task:share".to_owned()),
-                ),
-                "Share",
-            ),
-            blocks::iconed_item(
-                blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
-                "Star",
-            ),
-        ];
-        if !is_done && task.due.is_some() {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "menu/snooze",
-                &words::action_snooze(EN),
-                Handler::Tag("task:snooze".to_owned()),
-            ));
-        }
-        let mut trash = blocks::iconed_item(
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/trash",
-                &shared::trash_move(EN),
-                Handler::Tag("task:trash".to_owned()),
-            ),
-            "Trash",
-        );
-        trash.destructive = true;
-        menu_items.push(trash);
-        let page_menu = blocks::menu(
-            "task/menu",
-            vec![blocks::menu_section("", menu_items)],
+        let sections = task.parent_id.as_deref().map_or_else(Vec::new, |list| {
+            b.all(&reads::SECTIONS, &Args::new().text("list_id", list))
+                .unwrap_or_default()
+        });
+        let page_menu = menu_of(
             &mut b.sel,
-        );
+            "menu",
+            &TaskState {
+                id: &self.id,
+                done: is_done,
+                due: task.due.is_some(),
+                starred,
+                section: task.section_id.as_deref(),
+            },
+            &sections,
+        )
+        .trash(item_menu::to_trash(&self.id, true))
+        .build();
 
         let check = blocks::check_mark(
             &mut b.sel,
@@ -2970,35 +2844,8 @@ impl RoomScreen for TaskDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
-        }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
-        if tag == "task:share" {
-            let Ok(reader) = e.door.reader() else {
-                return Outcome::refuse(&shared::read_failed(EN));
-            };
-            let Some(task) = reader
-                .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-                .ok()
-                .and_then(|answer| answer.rows.into_iter().next())
-            else {
-                return Outcome::refuse(&shared::share_failed(EN));
-            };
-            return super::export::share(
-                &task.title,
-                "task",
-                task.description.as_deref(),
-                &words::task_shared(EN),
-            );
-        }
-        if tag == "task:snooze" {
-            return snooze_task(e, &self.id);
         }
         let id = self.id.clone();
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
@@ -3007,23 +2854,27 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if tag == "task:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
         Outcome::default()
+    }
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let found = e.door.reader().ok().and_then(|reader| {
+        reader
+            .run(&reads::BY_ID, &Args::new().text("id", id))
+            .ok()?
+            .rows
+            .into_iter()
+            .next()
+    });
+    match found {
+        Some(task) => super::export::share(
+            &task.title,
+            "task",
+            task.description.as_deref(),
+            &words::task_shared(EN),
+        ),
+        None => Outcome::refuse(&shared::share_failed(EN)),
     }
 }
 
@@ -4330,9 +4181,6 @@ impl RoomScreen for TaskForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("task:snooze:") {
-            return snooze_task(e, id);
-        }
         if super::mention::pick(&mut e.ui.fields, "notes", tag).is_some() {
             return Outcome::default();
         }

@@ -10,6 +10,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -284,23 +285,35 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     }
 }
 
-fn share_doc(e: &mut Event<'_>, id: &str) -> Outcome {
-    let Ok(reader) = e.door.reader() else {
-        return Outcome::refuse(&shared::read_failed(EN));
-    };
-    let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-        Ok(answer) => answer.rows.into_iter().next(),
-        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-    };
-    let Some(doc) = detail else {
-        return Outcome::refuse(&words::not_found(EN));
-    };
-    super::export::share(
-        &doc.title,
-        "document",
-        doc.body_text.as_deref(),
-        &words::shared(EN),
-    )
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    match stored(e, id) {
+        Ok(doc) => super::export::share(
+            &doc.title,
+            "document",
+            doc.body_text.as_deref(),
+            &words::shared(EN),
+        ),
+        Err(why) => Outcome::refuse(&why),
+    }
+}
+
+pub(super) fn original(e: &mut Event<'_>, id: &str) -> Outcome {
+    match stored(e, id) {
+        Ok(doc) => super::export::download_original(e, &doc.blob),
+        Err(why) => Outcome::refuse(&why),
+    }
+}
+
+fn stored(e: &Event<'_>, id: &str) -> Result<reads::DocDetail, String> {
+    let reader = e.door.reader().map_err(|_| shared::read_failed(EN))?;
+    let found = reader
+        .run(&reads::BY_ID, &Args::new().text("id", id))
+        .map_err(|_| shared::read_failed(EN))?;
+    found
+        .rows
+        .into_iter()
+        .next()
+        .ok_or_else(|| words::not_found(EN))
 }
 
 const PREVIEWED: &str = "previewed";
@@ -370,61 +383,18 @@ fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
     )
 }
 
-fn star_act(id: &str, starred: bool) -> Act {
-    let verb = if starred {
-        "flag.clear/starred"
-    } else {
-        "flag.set/starred"
-    };
-    Act::new(verb, json!({ "flag": "starred", "ids": [id] }))
-}
-
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
     let id = &doc.id;
-    let mut trash = blocks::menu_item(
-        sel,
-        &format!("{prefix}/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let star_label = if doc.starred {
-        words::menu_unstar(EN)
-    } else {
-        words::menu_star(EN)
-    };
-    let items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/open"),
-            &words::menu_open(EN),
-            Handler::Open(format!("docs/doc/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/star"),
-            &star_label,
-            Handler::Act(star_act(id, doc.starred)),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/share"),
-            &words::menu_share(EN),
-            Handler::Tag(format!("share:{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/select"),
-            &words::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ),
-        trash,
-    ];
-    blocks::menu(
-        &format!("{prefix}/{id}/menu"),
-        vec![blocks::menu_section("", items)],
-        sel,
-    )
+    let edit = is_text(&doc.media_type).then(|| Handler::Open(format!("docs/doc/{id}/edit")));
+    doc_menu(sel, &format!("{prefix}/{id}/menu"), id, doc.starred, edit)
+        .share()
+        .select(id)
+        .trash(item_menu::to_trash(id, false))
+        .build()
+}
+
+fn is_text(media_type: &str) -> bool {
+    media_type.to_ascii_lowercase().starts_with("text/")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -927,10 +897,7 @@ impl RoomScreen for DocsList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if let Some(out) = handle_more_or_nav(e, tag) {
             return out;
         }
@@ -956,9 +923,6 @@ impl RoomScreen for DocsList {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
-        }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_doc(e, id);
         }
         Outcome::default()
     }
@@ -1054,9 +1018,6 @@ impl RoomScreen for StarredList {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_doc(e, id);
-        }
         Outcome::default()
     }
 }
@@ -1142,6 +1103,12 @@ impl RoomScreen for AddDocSheet {
     }
 }
 
+fn folder_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
+    ItemMenu::new(sel, at, id)
+        .moves("folder")
+        .trash(super::trash::move_question("docs", id))
+}
+
 fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> wire::RoomBlock {
     let id = folder.id.clone();
     let count = words::docs_count(EN, docs_in(b, &id));
@@ -1154,29 +1121,7 @@ fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> 
     .meta(&count)
     .mark(blocks::glyph_mark("Folder", "docs"));
     if with_menu {
-        let mut trash = blocks::menu_item(
-            &mut b.sel,
-            &format!("folder/{id}/menu/trash"),
-            &shared::trash_move(EN),
-            super::trash::move_question("docs", &id),
-        );
-        trash.destructive = true;
-        let menu = blocks::menu(
-            &format!("folder/{id}/menu"),
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        &format!("folder/{id}/menu/open"),
-                        &words::menu_open(EN),
-                        Handler::Open(format!("docs/folder/{id}")),
-                    ),
-                    trash,
-                ],
-            )],
-            &mut b.sel,
-        );
+        let menu = folder_menu(&mut b.sel, &format!("folder/{id}/menu"), &id).build();
         row = row.menu(menu);
     }
     row.into_block()
@@ -1304,9 +1249,6 @@ impl RoomScreen for FoldersList {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
-        }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_doc(e, id);
         }
         Outcome::default()
     }
@@ -1453,13 +1395,15 @@ impl RoomScreen for FolderDetail {
             .subtitle(&subtitle)
             .crumbs(crumbs, &caption)
             .back(&mut b.sel, &parent);
+        let menu = folder_menu(&mut b.sel, "header/menu", &self.id).build();
         add_key(page, &mut b.sel, add_in_folder)
+            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "next:section/folders" {
             self.folders_loaded = self.folders_loaded.saturating_add(50);
             return Outcome::default();
@@ -1467,9 +1411,6 @@ impl RoomScreen for FolderDetail {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
-        }
-        if let Some(id) = tag.strip_prefix("share:") {
-            return share_doc(e, id);
         }
         Outcome::default()
     }
@@ -1518,9 +1459,14 @@ pub fn registry() -> Registry {
                 ) {
                     return Some(page);
                 }
+                let (id, only_editing) = match rest.strip_suffix("/edit") {
+                    Some(id) => (id, true),
+                    None => (rest, false),
+                };
                 return Some(Box::new(DocDetail {
-                    id: rest.to_owned(),
+                    id: id.to_owned(),
                     editing: None,
+                    only_editing,
                 }));
             }
             None
@@ -1827,6 +1773,7 @@ impl RoomScreen for TextDocForm {
 struct DocDetail {
     id: String,
     editing: Option<TextEdit>,
+    only_editing: bool,
 }
 
 /// The words of a text document while they are being edited on its page.
@@ -1947,8 +1894,8 @@ impl DocDetail {
     }
 
     /// The tap on the words: the page becomes their editor, from the words and version it holds.
-    fn start_editing(&mut self, e: &mut Event<'_>) -> Outcome {
-        let Ok(reader) = e.door.reader() else {
+    fn start_editing(&mut self, door: &dyn Door) -> Outcome {
+        let Ok(reader) = door.reader() else {
             return Outcome::refuse(&shared::read_failed(EN));
         };
         let doc = reader
@@ -1962,8 +1909,7 @@ impl DocDetail {
             )
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
-        let Some(doc) = doc.filter(|doc| doc.media_type.to_ascii_lowercase().starts_with("text/"))
-        else {
+        let Some(doc) = doc.filter(|doc| is_text(&doc.media_type)) else {
             return Outcome::refuse(&words::not_found(EN));
         };
         self.editing = Some(TextEdit {
@@ -2109,7 +2055,6 @@ impl DocDetail {
     }
 }
 
-/// The document page's ••• menu, the same while its words are being edited.
 /// The items that link to a document and the ones that mention it are one "Mentioned in" list.
 fn mentioned_in(
     linked: Option<wire::RoomBlock>,
@@ -2134,89 +2079,44 @@ fn mentioned_in(
     })
 }
 
-fn doc_menu(
-    sel: &mut Sel,
+fn doc_menu<'a>(
+    sel: &'a mut Sel,
+    at: &str,
     id: &str,
     starred: bool,
-    missing: bool,
-    editable: bool,
-) -> wire::RoomMenu {
-    let star_label = if starred {
-        words::menu_unstar(EN)
-    } else {
-        words::menu_star(EN)
-    };
-    let mut trash = blocks::menu_item(
-        sel,
-        "header/menu/trash",
-        &shared::trash_move(EN),
-        Handler::Tag("trash".to_owned()),
-    );
-    trash.destructive = true;
-    let mut items = vec![
-        blocks::menu_item(
-            sel,
-            "header/menu/star",
-            &star_label,
-            Handler::Act(star_act(id, starred)),
-        ),
-        blocks::menu_item(
-            sel,
-            "header/menu/tag",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(&[id])),
-        ),
-        blocks::menu_item(
-            sel,
-            "header/menu/download",
-            &words::menu_download(EN),
-            Handler::Tag("download".to_owned()),
-        ),
-        blocks::menu_item(
-            sel,
-            "header/menu/about",
+    edit: Option<Handler>,
+) -> ItemMenu<'a> {
+    let mut menu = ItemMenu::new(sel, at, id).star(starred).tag().link();
+    if let Some(edit) = edit {
+        menu = menu.own("edit", &words::menu_edit(EN), "Pencil", edit);
+    }
+    menu.moves("document")
+        .own(
+            "about",
             &shared::people_about_menu(EN),
+            "User",
             Handler::Open(super::person_links::picker_route(
                 super::person_links::Tie::About,
                 id,
             )),
-        ),
-        blocks::menu_item(
-            sel,
-            "header/menu/versions",
-            &words::menu_versions(EN),
-            Handler::Open(format!("docs/doc/{id}/versions")),
-        ),
-        trash,
-    ];
-    if editable {
-        items.insert(
-            0,
-            blocks::menu_item(
-                sel,
-                "header/menu/edit",
-                &words::menu_edit(EN),
-                Handler::Tag("edit".to_owned()),
-            ),
-        );
-    }
-    if !missing {
-        items.insert(
-            if editable { 5 } else { 4 },
-            blocks::menu_item(
-                sel,
-                "header/menu/share",
-                &words::menu_share(EN),
-                Handler::Tag("share".to_owned()),
-            ),
-        );
-    }
-    blocks::menu("header/menu", vec![blocks::menu_section("", items)], sel)
+        )
+        .own(
+            "download",
+            &words::menu_download(EN),
+            "Download",
+            item_menu::download(id),
+        )
+        .history(&format!("docs/doc/{id}"))
 }
 
 impl RoomScreen for DocDetail {
     fn key(&self) -> String {
-        format!("docs/doc/{}", self.id)
+        let page = format!("docs/doc/{}", self.id);
+        if self.only_editing {
+            format!("{page}/edit")
+        } else {
+            page
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -2242,8 +2142,14 @@ impl RoomScreen for DocDetail {
                 .build();
         };
 
+        if self.only_editing && self.editing.is_none() {
+            self.start_editing(b.door);
+        }
         if self.editing.is_some() {
-            let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false, false);
+            let menu = doc_menu(&mut b.sel, "header/menu", &self.id, doc.starred, None)
+                .share()
+                .trash(Handler::Tag("trash".to_owned()))
+                .build();
             if let Some(editing) = self.editing_room(b, menu) {
                 return editing;
             }
@@ -2415,19 +2321,12 @@ impl RoomScreen for DocDetail {
             content.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let star_act = star_act(&self.id, doc.starred);
-        let star_label = if doc.starred {
-            words::menu_unstar(EN)
-        } else {
-            words::menu_star(EN)
-        };
-        let menu = doc_menu(
-            &mut b.sel,
-            &self.id,
-            doc.starred,
-            missing,
-            !missing && doc.media_type.to_ascii_lowercase().starts_with("text/"),
-        );
+        let edit = (!missing && text_doc).then(|| Handler::Tag("edit".to_owned()));
+        let mut menu = doc_menu(&mut b.sel, "header/menu", &self.id, doc.starred, edit);
+        if !missing {
+            menu = menu.share();
+        }
+        let menu = menu.trash(Handler::Tag("trash".to_owned())).build();
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),
@@ -2440,7 +2339,7 @@ impl RoomScreen for DocDetail {
                 words::menu_download(EN),
                 false,
                 false,
-                Handler::Tag("download".to_owned()),
+                item_menu::download(&self.id),
             )
         } else {
             (
@@ -2449,7 +2348,7 @@ impl RoomScreen for DocDetail {
                 words::menu_share(EN),
                 false,
                 false,
-                Handler::Tag("share".to_owned()),
+                item_menu::share(&self.id),
             )
         };
         let bar = [
@@ -2457,10 +2356,10 @@ impl RoomScreen for DocDetail {
             (
                 "bar/star",
                 "Star",
-                star_label.clone(),
+                item_menu::star_label(doc.starred),
                 false,
                 doc.starred,
-                Handler::Act(star_act.clone()),
+                item_menu::star(&self.id, doc.starred),
             ),
             (
                 "bar/move",
@@ -2512,14 +2411,12 @@ impl RoomScreen for DocDetail {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
         if let Some(out) = super::attachments::on(e, tag, input, &self.id) {
             return out;
         }
         match tag {
-            "edit" => return self.start_editing(e),
+            "edit" => return self.start_editing(e.door),
+            "done" if self.only_editing => return Outcome::pop(),
             "done" => {
                 self.editing = None;
                 return Outcome::default();
@@ -2530,21 +2427,6 @@ impl RoomScreen for DocDetail {
             return self.toggle(e, line);
         }
         match tag {
-            "download" => {
-                let reader = match e.door.reader() {
-                    Ok(reader) => reader,
-                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-                };
-                let doc = match reader.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-                    Ok(answer) => answer.rows.into_iter().next(),
-                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-                };
-                let Some(doc) = doc else {
-                    return Outcome::refuse(&words::not_found(EN));
-                };
-                super::export::download_original(e, &doc.blob)
-            }
-            "share" => share_doc(e, &self.id),
             "preview" => preview_doc(e, &self.id),
             PREVIEWED => match super::export::effect_outcome(input) {
                 Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {

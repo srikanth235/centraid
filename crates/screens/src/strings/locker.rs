@@ -19,7 +19,6 @@ catalog! {
     plain export_confirm_note = ("Confirm it’s you, then choose where to save.", "Confirm it’s you, then choose where to save.");
     plain export_write = ("Write the file", "Write the file");
     counted selected_count = ("1 selected", "{n} selected");
-    plain menu_select = ("Select", "Select");
 
     plain open_failed = ("Couldn’t open Locker. Try again.", "Couldn’t open Locker. Try again.");
     plain wall_title = ("Locker is locked", "Locker is locked");

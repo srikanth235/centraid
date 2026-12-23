@@ -522,8 +522,14 @@ fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
     let handle = phone(dir.path(), "docs-tag");
     let id = doc_with_bytes(&handle, "Packing list.txt", "doc-tag");
     let page = rendered(&open(&handle, &format!("docs/doc/{id}")));
-    assert!(page.contains("item \"Tag\" #header/menu/tag"), "{page}");
-    assert!(page.contains("item \"Edit\" #header/menu/edit"), "{page}");
+    assert!(
+        page.contains("item \"Tag\" sym=\"Tag\" #header/menu/tag"),
+        "{page}"
+    );
+    assert!(
+        page.contains("item \"Edit\" sym=\"Pencil\" #header/menu/edit"),
+        "{page}"
+    );
     assert!(
         !bar_ids(&page).contains(&"bar/organize".to_owned()),
         "{page}"
