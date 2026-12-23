@@ -10,13 +10,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** A canvas that holds the whole page: its head and tools stay put and only its body scrolls. */
 internal val LocalCanvasFills = compositionLocalOf { false }
+
+/** How much of the page's foot its own toolbar takes, so the page's message stands above it. */
+internal val LocalPageToolbarHeight = compositionLocalOf<MutableIntState> { mutableIntStateOf(0) }
 
 @Composable
 internal fun ColumnScope.FillScroll(

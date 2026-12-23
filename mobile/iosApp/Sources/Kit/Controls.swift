@@ -778,6 +778,12 @@ struct KitKeyboardToolbar<Key: View>: View {
     }
 }
 
+/// How much of the page's foot its own toolbar takes, so the page's message stands above it.
+struct PageToolbarHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 /// One key of the keyboard toolbar: a 17 pt glyph in a 44 pt target.
 struct KitKeyboardKey: View {
     let iconKey: String

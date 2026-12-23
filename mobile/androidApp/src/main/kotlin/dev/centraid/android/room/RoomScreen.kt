@@ -333,6 +333,7 @@ private fun RoomStandardLayout(
     }
     var footerHeightPx by remember(room.key) { mutableIntStateOf(0) }
     var captureHeightPx by remember(room.key) { mutableIntStateOf(0) }
+    val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
     val density = LocalDensity.current
     // Keep space for the title, its due preview and Notes above the keyboard and Undo.
     val compactCapture = capturing && captureHeightPx > 0 && with(density) {
@@ -468,7 +469,7 @@ private fun RoomStandardLayout(
                                 photoLibrary -> 0.dp
                                 capturing -> 12.dp
                                 hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
-                                else -> with(density) { footerHeightPx.toDp() } + 24.dp
+                                else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
                             },
                         ),
                         modifier = Modifier
@@ -532,7 +533,7 @@ private fun RoomStandardLayout(
                             } else if (prose != null && hasWidgets) {
                                 RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
                             } else if (fillsPage(block)) {
-                                CompositionLocalProvider(LocalCanvasFills provides true) {
+                                CompositionLocalProvider(LocalCanvasFills provides true, LocalPageToolbarHeight provides toolbarHeight) {
                                     RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
                                 }
                             } else {
@@ -626,7 +627,8 @@ private fun RoomStandardLayout(
                     }
                 }
             }
-            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { footerHeightPx.toDp() }))
+            val overToolbar = if (toolbarHeight.intValue > 0) PAGE_REST else 0.dp
+            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar))
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -900,6 +902,8 @@ private val RoomBlock.looseRow: RoomRow?
 
 /** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp
+
+private val PAGE_REST = 24.dp
 
 /** Even behind the words, and fading only below them. */
 internal fun Modifier.photoHeaderShade(strength: () -> Float): Modifier = drawBehind {

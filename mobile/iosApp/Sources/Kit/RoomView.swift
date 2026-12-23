@@ -157,6 +157,7 @@ struct RoomView: View {
     }
 
     @State private var keyboardUp = false
+    @State private var toolbarHeight: CGFloat = 0
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
         if let notice = store.notice, isFront { return notice }
@@ -414,7 +415,8 @@ struct RoomView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn() } }
+        .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
+        .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn().padding(.bottom, toolbarHeight) } }
         .environment(\.pageHasBar, hasBottomBar)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
@@ -577,7 +579,8 @@ struct RoomView: View {
             }
         }
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
-        .overlay(alignment: .bottom) { messageLine.readableColumn() }
+        .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
+        .overlay(alignment: .bottom) { messageLine.readableColumn().padding(.bottom, toolbarHeight) }
     }
 
     private var sheetRoom: some View {
@@ -1774,9 +1777,16 @@ extension Centraid_Core_V1_Room {
     }
 }
 
+private extension Centraid_Core_V1_RoomField {
+    var keepsItsHeight: Bool {
+        guard case .text(let text)? = input else { return false }
+        return text.kind != .paragraph || text.lines > 0
+    }
+}
+
 extension Centraid_Core_V1_Room {
-    /// A sheet of a sentence and a row or two ("No note called …" / Create note): it takes the
-    /// height of its words rather than half the screen.
+    /// A sheet of a sentence and a row or two ("No note called …" / Create note), or of one name: it
+    /// takes the height of its words rather than half the screen.
     var isCompactSheet: Bool {
         guard kind == .sheet, case .ready(let ready)? = state,
               (1...3).contains(ready.blocks.count) else { return false }
@@ -1784,7 +1794,7 @@ extension Centraid_Core_V1_Room {
             switch block.kind {
             case .prose?, .row?, .facts?, .empty?, .menu?: true
             case .categoryGrid(let grid)?: grid.choices
-            case .form(let form)?: form.fields.count == 1 && form.fields[0].text.lines > 0
+            case .form(let form)?: form.fields.count == 1 && form.fields[0].keepsItsHeight
             default: false
             }
         }

@@ -38,6 +38,7 @@ import dev.centraid.android.theme.centraidColor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -64,6 +65,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -562,8 +564,11 @@ internal fun NoteEditorCanvas(
             }
         }
         if (!editor.read_only) {
+            val toolbarHeight = LocalPageToolbarHeight.current
+            DisposableEffect(toolbarHeight) { onDispose { toolbarHeight.intValue = 0 } }
             NoteFormattingBar(
                 selectorId = selectorId,
+                modifier = Modifier.onSizeChanged { toolbarHeight.intValue = it.height },
                 actions = editor.toolbar,
                 current = bodyValue,
                 onAction = { action ->
@@ -685,10 +690,11 @@ private fun NoteFormattingBar(
     selectorId: String,
     actions: List<RoomAction>,
     current: TextFieldValue,
+    modifier: Modifier,
     onAction: (MarkdownFormatAction) -> Unit,
 ) {
     var styles by remember { mutableStateOf(false) }
-    KeyboardToolbar(actions, "$selectorId-fmt-hide", Modifier.testTag("$selectorId-toolbar")) { action ->
+    KeyboardToolbar(actions, "$selectorId-fmt-hide", modifier.testTag("$selectorId-toolbar")) { action ->
         val kind = action.selector_id.substringAfterLast('/')
         if (kind == "style") {
             Box {
@@ -1094,6 +1100,7 @@ private fun Modifier.notePills(
         val end = markup.originalToTransformed(range.last + 1).coerceIn(0, length)
         if (end <= start) return@forEach
         val fill = paints.of(markup.raw, range).fill
+        val tail = noteChipTail(markup.raw.getOrNull(range.last + 1)).toPx()
         for (line in result.getLineForOffset(start)..result.getLineForOffset(end - 1)) {
             val from = maxOf(start, result.getLineStart(line))
             val until = minOf(end, result.getLineEnd(line))
@@ -1103,7 +1110,7 @@ private fun Modifier.notePills(
             drawRoundRect(
                 color = fill,
                 topLeft = androidx.compose.ui.geometry.Offset(left - padX, result.getLineTop(line) - padY),
-                size = androidx.compose.ui.geometry.Size(right - left + padX * 2, result.getLineBottom(line) - result.getLineTop(line) + padY * 2),
+                size = androidx.compose.ui.geometry.Size(right - left + padX + tail, result.getLineBottom(line) - result.getLineTop(line) + padY * 2),
                 cornerRadius = radius,
             )
         }
@@ -1111,6 +1118,10 @@ private fun Modifier.notePills(
 }
 
 internal val NOTE_CHIP_PAD = 4.dp
+
+/** A chip's ground barely shows on a light page, so the full stop after it stands close: the room would read as a gap. */
+internal fun noteChipTail(next: Char?): Dp = if (next != null && next in ".,;:!?)") 1.dp else NOTE_CHIP_PAD
+
 internal val NOTE_LIST_GAP = 10.dp
 internal val NOTE_LIST_STEP = 20.dp
 internal val NOTE_CHECK_SIZE = 22.dp

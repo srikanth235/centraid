@@ -193,7 +193,7 @@ private struct ChatDrawerBlocks: View {
                                 Text(action.label).kitScaledFont(15).foregroundStyle(Surface.meta)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 28)
                             .frame(minHeight: 56)
                             .contentShape(Rectangle())
                         }
@@ -225,13 +225,15 @@ private struct ChatDrawerBlocks: View {
             }
         case .section(let section)?:
             VStack(alignment: .leading, spacing: 2) {
-                Text(section.heading)
-                    .kitScaledFont(12, weight: .semibold)
-                    .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 14)
-                    .padding(.bottom, 4)
-                    .accessibilityAddTraits(.isHeader)
+                if !section.heading.isEmpty {
+                    Text(section.heading)
+                        .kitScaledFont(12, weight: .semibold)
+                        .foregroundStyle(Surface.meta)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, inner in
                     if case .row(let row)? = inner.kind { threadRow(row) }
                 }

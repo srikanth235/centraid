@@ -439,12 +439,17 @@ enum NoteMarkdownFormat {
 extension NSAttributedString.Key {
     static let centraidChipFill = NSAttributedString.Key("centraid.chipFill")
     static let centraidChipGlyph = NSAttributedString.Key("centraid.chipGlyph")
+    static let centraidChipTail = NSAttributedString.Key("centraid.chipTail")
 }
 
+/// A chip in a note's words. Its ground barely shows on a light page, so the full stop after it
+/// stands close: the room beside the words would read as a gap.
 enum NoteChipGlyph {
     static let size: CGFloat = 16
     static let room: CGFloat = 20
-    static let pad: CGFloat = 8
+    static let pad: CGFloat = 4
+    static let tightPad: CGFloat = 1
+    static let closers = Set(".,;:!?)")
 }
 
 /// Draws the rounded pill behind each run carrying `centraidChipFill`, as the boards draw a mention.
@@ -458,13 +463,16 @@ final class NoteChipLayoutManager: NSLayoutManager {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             guard let container = textContainer(forGlyphAt: glyphs.location, effectiveRange: nil) else { return }
             let glyph = storage.attribute(.centraidChipGlyph, at: range.location, effectiveRange: nil) as? UIImage
+            let tail = storage.attribute(.centraidChipTail, at: range.location, effectiveRange: nil) as? CGFloat ?? NoteChipGlyph.pad
             var first = true
             enumerateEnclosingRects(
                 forGlyphRange: glyphs,
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                 in: container
             ) { rect, _ in
-                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -NoteChipGlyph.pad, dy: -1)
+                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: -1)
+                pill.origin.x -= NoteChipGlyph.pad
+                pill.size.width += NoteChipGlyph.pad + tail
                 let lead = first && glyph != nil
                 if lead {
                     pill.origin.x -= NoteChipGlyph.room
@@ -629,7 +637,11 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                 guard index >= 0, index < whole.length else { return }
                 storage.addAttribute(.kern, value: width, range: NSRange(location: index, length: 1))
             }
-            kernAt(NSMaxRange(range) - 1, NoteChipGlyph.pad)
+            let tail = NSMaxRange(range) < whole.length
+                && spoken.substring(with: NSRange(location: NSMaxRange(range), length: 1)).first.map(NoteChipGlyph.closers.contains) == true
+                ? NoteChipGlyph.tightPad : NoteChipGlyph.pad
+            storage.addAttribute(.centraidChipTail, value: tail, range: range)
+            kernAt(NSMaxRange(range) - 1, tail)
             let style = chipStyles[title]
             let glyphKey = style.flatMap { $0.kind == .mention ? "User" : CentraidCatalog.byID[$0.hueKey]?.iconKey }
             if prefixHidden, style?.kind != .missing, style?.kind != .trashed, let glyphKey,
@@ -1022,6 +1034,7 @@ struct NoteEditorCanvasView: View {
                     formattingBar
                 }
                 .readableColumn()
+                .background { GeometryReader { Color.clear.preference(key: PageToolbarHeight.self, value: $0.size.height) } }
             }
         }
         .overlay(alignment: .topLeading) { suggestionOverlay }
