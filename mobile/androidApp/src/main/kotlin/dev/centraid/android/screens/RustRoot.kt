@@ -152,6 +152,11 @@ internal class RustRoot(private val lastAppearance: String) {
         }
     }
 
+    /** The rooms wait under Backup with whatever was in front, so Home also opens Home. */
+    private fun press(tab: String) {
+        if (tab == TAB) scope?.launch { rooms?.open(RoomClient.DEFAULT_TAB, root = true); select(TAB) } else select(tab)
+    }
+
     private fun select(tab: String) {
         val runtime = screens ?: return
         scope?.launch {
@@ -266,7 +271,7 @@ internal class RustRoot(private val lastAppearance: String) {
         if (top.instance == root.instance) {
             Column(Modifier.fillMaxSize().background(Surface.page).navigationFootPadding()) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
-                navigation?.band?.let { band -> HomeBand(band.tabs, ::select) }
+                navigation?.band?.let { band -> HomeBand(band.tabs, ::press) }
             }
         } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
             val under = entries[entries.size - 2]
