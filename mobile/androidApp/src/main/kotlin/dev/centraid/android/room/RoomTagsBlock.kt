@@ -238,7 +238,7 @@ internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) 
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 6.dp)
+            .padding(horizontal = blockMargin(), vertical = 6.dp)
             .clip(shape)
             .background(Surface.card)
             .border(1.dp, Surface.border, shape)

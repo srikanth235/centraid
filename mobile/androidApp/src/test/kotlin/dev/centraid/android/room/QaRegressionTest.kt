@@ -32,6 +32,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
+import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomActions
+import centraid.core.v1.RoomEmpty
+import dev.centraid.android.kit.KitGeometry
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.Room
@@ -161,6 +165,23 @@ class QaRegressionTest {
         rule.onNodeWithTag("editor-rendered").performClick()
         rule.onNodeWithTag("editor-body").performTextInput(" more")
         assertEquals("Pack more", edits.last())
+    }
+
+    @Test
+    fun aKeyAndAnEmptyCardInASectionStandOnThePagesEdge() {
+        val gutter = with(rule.density) { KitGeometry.GUTTER.toPx() }
+        val section = RoomSection(
+            heading = "Albums",
+            blocks = listOf(
+                RoomBlock(empty = RoomEmpty(title = "Group photos into albums", action = RoomAction(selector_id = "new", label = "New album", enabled = true))),
+                RoomBlock(actions = RoomActions(actions = listOf(RoomAction(selector_id = "connect", label = "Connect", enabled = true, primary = true)))),
+            ),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomSectionBlock(section, onTap = {}, onChange = {}) } }
+        val empty = rule.onNodeWithTag("block-empty").fetchSemanticsNode().boundsInRoot
+        val key = rule.onNodeWithTag("connect").fetchSemanticsNode().boundsInRoot
+        assertEquals(gutter, key.left, 1f)
+        assertEquals(gutter + with(rule.density) { 20.dp.toPx() }, empty.left, 1f)
     }
 
     @Test

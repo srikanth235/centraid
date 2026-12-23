@@ -517,6 +517,9 @@ internal val LocalBlockInCard = compositionLocalOf { false }
 internal val LocalBlockInSection = compositionLocalOf { false }
 
 @Composable
+internal fun blockMargin(): Dp = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
+
+@Composable
 private fun RoomCardSectionBlock(
     section: RoomSection,
     onTap: (String) -> Unit,
@@ -1107,7 +1110,7 @@ internal fun RoomActionsBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val gutter = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
+    val gutter = blockMargin()
     val pillModifier = modifier
         .fillMaxWidth()
         .padding(horizontal = gutter, vertical = 8.dp)
@@ -1985,7 +1988,7 @@ internal fun RoomProseBlock(
         }
     }
     val tag = "block-prose"
-    val gutter = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
+    val gutter = blockMargin()
     if (prose.lead.isNotEmpty()) {
         Row(
             modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag),
@@ -2028,7 +2031,7 @@ internal fun RoomProseBlock(
             style = kitTextStyle(KitType.Meta),
             color = Surface.meta,
             textAlign = TextAlign.Center,
-            modifier = modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).testTag(tag),
+            modifier = modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag),
         )
         return
     }
@@ -2207,7 +2210,7 @@ internal fun RoomMediaBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = blockMargin())
             .testTag(media.selector_id.ifEmpty { "block-media" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -2270,7 +2273,7 @@ internal fun RoomProgressBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = blockMargin())
             .kitCard()
             .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
             .testTag("block-progress"),
@@ -2311,7 +2314,7 @@ internal fun RoomEmptyBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .padding(horizontal = blockMargin(), vertical = 8.dp)
             .kitCard()
             .padding(horizontal = 20.dp, vertical = 24.dp)
             .testTag("block-empty"),
@@ -2462,7 +2465,7 @@ internal fun RoomTilesBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = blockMargin())
             .testTag("block-tiles"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

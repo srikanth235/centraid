@@ -46,7 +46,7 @@ internal fun RoomBannerBlock(banner: RoomBanner, modifier: Modifier = Modifier, 
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 6.dp)
+            .padding(horizontal = blockMargin(), vertical = 6.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (warning) StateColor.Amber.tint else hueColor("violet").copy(alpha = 0.14f))
             .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp)
@@ -76,7 +76,7 @@ internal fun RoomBannerBlock(banner: RoomBanner, modifier: Modifier = Modifier, 
 private fun RoomLine(banner: RoomBanner, modifier: Modifier, onTap: (String) -> Unit) {
     val card = modifier
         .fillMaxWidth()
-        .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 6.dp)
+        .padding(horizontal = blockMargin(), vertical = 6.dp)
         .clip(RoundedCornerShape(16.dp))
         .background(Surface.card)
         .padding(start = KitGeometry.CARD_INSET, end = 10.dp, top = 4.dp, bottom = 4.dp)
