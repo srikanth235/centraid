@@ -247,7 +247,7 @@ internal fun RoomView(
     DisposableEffect(cacheScope) {
         onDispose { clearContentImageCacheScope(cacheScope) }
     }
-    val solidPlates = room.secure || room.ready?.blocks.orEmpty().any { it.photo_grid != null }
+    val solidPlates = room.secure || room.kind == RoomKind.ROOM_KIND_CHAT || room.ready?.blocks.orEmpty().any { it.photo_grid != null }
     val canCaptureBackdrop = !solidPlates && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rememberHighTextContrast()
     val hazeState = remember(room.key, canCaptureBackdrop) {
         if (canCaptureBackdrop) HazeState(initialBlurEnabled = true) else null
