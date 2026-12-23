@@ -72,7 +72,7 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             Some(counts.scheduled),
             ("CalendarGrid", "violet"),
         ),
-        tile(sel, locale, "all", Some(counts.all), ("Inbox", "graphite")),
+        tile(sel, locale, "all", Some(counts.all), ("Layers", "graphite")),
         tile(
             sel,
             locale,
@@ -158,6 +158,7 @@ mod tests {
                 all: 3,
                 starred: 4,
                 overdue: 0,
+                done: false,
             },
         );
         let Some(wire::room_block::Kind::CategoryGrid(grid)) = block.kind else {

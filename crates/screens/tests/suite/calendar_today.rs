@@ -65,7 +65,7 @@ fn a_day_the_member_chose_stays_when_the_date_changes() {
 }
 
 #[test]
-fn an_overdue_reminder_with_a_time_is_not_read_as_all_day() {
+fn an_overdue_reminder_with_a_time_is_counted() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone_at(
         dir.path(),
@@ -85,7 +85,5 @@ fn an_overdue_reminder_with_a_time_is_not_read_as_all_day() {
         "event",
     );
     let shown = open(&handle, "calendar", true);
-    let said = &grid(&shown).overdue[0].a11y_label;
-    assert!(said.starts_with("Pay rent, 6 days ago"), "{said}");
-    assert!(!said.contains("All day"), "{said}");
+    assert_eq!(grid(&shown).overdue_label, "1 overdue reminder");
 }

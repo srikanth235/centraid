@@ -934,6 +934,7 @@ struct RoomReadyContent: View {
                     .environment(\.letterJump, railSections.isEmpty || showsRail ? nil : LetterJump(letters: railSections) {
                         proxy.scrollTo($0, anchor: .top)
                     })
+                    .environment(\.roomReveal, RoomReveal { id in withAnimation { proxy.scrollTo(id) } })
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))

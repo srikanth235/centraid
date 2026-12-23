@@ -14,6 +14,13 @@ room pushed_page key="reminders/smart/today"
           item "Due date" #reminders-filter-sort-due
           item "Priority" #reminders-filter-sort-priority
           item "Title" #reminders-filter-sort-title
+  band home=#band/home search=#band/search more=#band/more
+    tab "Reminders" sym="Bullets" selected #tab/reminders
+    menu title="Reminders" sheet #band/more/menu
+      section
+        item "Connect iPhone Reminders" secondary="Not connected" sym="Refresh" chevron #more/follow-reminders
+        item "Export" secondary="Reminders as a calendar file" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     section #section/overdue "Overdue" count="1"
       trailing "Catch up" #overdue/catch-up
@@ -74,7 +81,7 @@ room pushed_page key="reminders/smart/today"
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000205/menu/select
           section
             item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000205/menu/trash
-      row #task/01900000-0000-7000-8000-000000000206 "Book flights" mark=check:on#task/01900000-0000-7000-8000-000000000206/check dimmed swipe="Move to trash" #task/01900000-0000-7000-8000-000000000206/swipe
+      row #task/01900000-0000-7000-8000-000000000206 "Book flights" meta="Completed today" mark=check:on#task/01900000-0000-7000-8000-000000000206/check dimmed swipe="Move to trash" #task/01900000-0000-7000-8000-000000000206/swipe
         menu #task/01900000-0000-7000-8000-000000000206/menu
           section
             item "Share" sym="Share" #task/01900000-0000-7000-8000-000000000206/menu/share
@@ -87,5 +94,6 @@ room pushed_page key="reminders/smart/today"
             item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000206/menu/select
           section
             item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000206/menu/trash
-    row #today/new "New reminder" mark=glyph:Plus
+      row #today/new "New reminder" mark=glyph:Plus
+  search placeholder="Search reminders" #search
   selection

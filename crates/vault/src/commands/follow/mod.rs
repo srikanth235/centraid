@@ -74,6 +74,7 @@ pub use commands::{
     Difference, ItemDifference, definitions, definitions_for, differences, differences_in,
     pass_schema,
 };
+pub(crate) use merge::keep_home;
 pub use merge::{apply, apply_input_with_home};
 pub use sources::move_sources;
 pub use systems::{SYSTEMS, Systems, canonical_instants};

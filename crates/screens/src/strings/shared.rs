@@ -62,6 +62,8 @@ catalog! {
     plain back_to = ("Back to {parent}", "Back to {parent}");
     plain kit_band_home = ("Home", "Home");
     plain kit_band_more = ("More", "More");
+    plain pick_date = ("Pick a date", "Pick a date");
+    plain pick_time = ("Pick a time", "Pick a time");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
     plain viewer_cant_draw = ("Centraid can’t show this kind of file yet. Share it to open it in another app.", "Centraid can’t show this kind of file yet. Share it to open it in another app.");

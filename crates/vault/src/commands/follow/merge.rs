@@ -254,6 +254,47 @@ fn found_container(
     Ok(Some(id))
 }
 
+/// The first pass founds the container, titled `named(label)`; later passes keep it: the colour
+/// follows the phone's, and so does the name unless the member renamed it (its title is no longer
+/// what the phone last called it).
+pub(crate) fn keep_home(
+    ctx: &CommandCtx<'_, '_>,
+    kind: crate::model::Kind,
+    home: &Home<'_>,
+    named: fn(&str) -> String,
+) -> Result<String> {
+    let connection = ctx.connection();
+    let title = named(home.label);
+    let Some(held) = home.fills else {
+        let id = ctx.insert_entity(kind, &title)?;
+        connection.execute(
+            "INSERT INTO grouping (id, kind, color) VALUES (?1, ?2, ?3)",
+            rusqlite::params![crate::id::parse_id_bytes(&id)?, kind.as_str(), home.color],
+        )?;
+        return Ok(id);
+    };
+    let bytes = crate::id::parse_id_bytes(held)?;
+    if let Some(color) = home.color {
+        connection.execute(
+            "UPDATE grouping SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
+            rusqlite::params![bytes, color],
+        )?;
+    }
+    if let Some(was) = home.was
+        && title != was
+    {
+        let now: Option<String> = connection
+            .query_row("SELECT title FROM entity WHERE id = ?1", [bytes], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if now.is_some_and(|now| now != title && (now == was || now == named(was))) {
+            crate::commands::entity::rename(ctx, held, &title)?;
+        }
+    }
+    Ok(held.to_owned())
+}
+
 fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Result<OriginRow> {
     let connection = ctx.connection();
     let system = system_row(connection, map.system)?.ok_or_else(|| VaultError::Invariant {

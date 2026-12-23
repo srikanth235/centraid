@@ -30,18 +30,29 @@ pub fn phone_at(dir: &Path, ids: &str, clock: Arc<FixedClock>) -> Handle {
 
 /// A founded Core with no rooms attached, for a test that brings its own registry.
 pub fn bare_phone(dir: &Path, ids: &str, clock: Arc<FixedClock>) -> Handle {
+    let handle = core(dir, ids, clock);
+    handle
+        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+        .expect("vault founded");
+    handle
+}
+
+/// The app started again over the vault in `dir`.
+pub fn restarted(dir: &Path, ids: &str) -> Handle {
+    let handle = core(dir, ids, Arc::new(FixedClock::at(NOW)));
+    centraid_screens::attach(&handle);
+    handle
+}
+
+fn core(dir: &Path, ids: &str, clock: Arc<FixedClock>) -> Handle {
     let seed = RecoveryPhrase::parse(WORDS).expect("phrase").seed();
-    let handle = Core::open(
+    Core::open(
         CoreConfig::new(dir.join("vault.db"))
             .for_fast_test()
             .with_seed(seed, 0)
             .with_clock(clock, Arc::new(SeededIds::new(ids))),
     )
-    .expect("core opens");
-    handle
-        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
-        .expect("vault founded");
-    handle
+    .expect("core opens")
 }
 
 pub fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomResponse {

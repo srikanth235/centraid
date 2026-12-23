@@ -161,7 +161,7 @@ fn pickable(block: &mut wire::RoomBlock, sel: &Sel, ui: &Ui) -> bool {
         Some(Kind::Empty(_)) => true,
         Some(Kind::Section(section)) => {
             section.trailing = None;
-            section.trailing_after = None;
+            section.menu = None;
             section.blocks.retain_mut(|block| pickable(block, sel, ui));
             !section.blocks.is_empty() || !section.next_page_selector_id.is_empty()
         }

@@ -5,10 +5,13 @@ catalog! {
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain month_more = ("+{n}", "+{n}");
+    plain day_more = ("Show {n} more", "Show {n} more");
     counted calendars_count = ("1 calendar", "{n} calendars");
     plain calendars_hidden = ("{n} hidden", "{n} hidden");
     plain calendars_on_phone = ("On this phone", "On this phone");
-    plain calendars_hidden_note = ("A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.", "A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.");
+    plain calendars_hidden_note = ("Untick a calendar to hide it.", "Untick a calendar to hide it.");
+    plain calendars_all_hidden = ("All calendars are hidden", "All calendars are hidden");
+    plain calendar_stays = ("This calendar stays", "This calendar stays");
     plain calendars_hide_all = ("Hide all", "Hide all");
     plain calendar_info = ("{name} details", "{name} details");
     plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
@@ -16,7 +19,6 @@ catalog! {
     plain calendar_state_done = ("Completed", "Completed");
     plain calendar_state_overdue = ("Overdue", "Overdue");
     plain app_title = ("Calendar", "Calendar");
-    plain event_noun = ("Event", "Event");
     plain tab_calendar = ("Calendar", "Calendar");
     plain tab_calendars = ("Calendars", "Calendars");
     plain view_day = ("Day", "Day");
@@ -60,7 +62,8 @@ catalog! {
     plain all_day_no_time = ("No time set", "No time set");
     plain occurrence_only_this_day = ("Only this day changes.", "Only this day changes.");
     plain whole_series = ("Whole series", "Whole series");
-    plain save_occurrence_day = ("Save this day", "Save this day");
+    plain edit_series = ("Edit the whole series", "Edit the whole series");
+    plain edit_series_after_day = ("Save or close this day first.", "Save or close this day first.");
     plain occurrence_not_found = ("That day’s event is no longer here.", "That day’s event is no longer here.");
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_import_ics = ("Import events", "Import events");
@@ -78,7 +81,7 @@ catalog! {
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import a calendar file.", "Add an event or import a calendar file.");
     plain empty_calendars_body = ("Create a calendar to group events.", "Create a calendar to group events.");
-    plain overdue_heading = ("Overdue", "Overdue");
+    counted overdue_line = ("1 overdue reminder", "{n} overdue reminders");
     plain all_day_label = ("All day", "All day");
     plain weekday_mon = ("Mon", "Mon");
     plain weekday_tue = ("Tue", "Tue");
@@ -178,6 +181,9 @@ catalog! {
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain error_starts_required = ("Enter a start time.", "Enter a start time.");
+    plain error_ends_early = ("Ends before it starts.", "Ends before it starts.");
+    plain number_between = ("Enter a number from 1 to {most}.", "Enter a number from 1 to {most}.");
+    plain repeat_unfinished = ("Say how often it repeats and when it ends.", "Say how often it repeats and when it ends.");
     plain event_canceled = ("Canceled", "Canceled");
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("Some events in that file can’t be read, so nothing was imported.", "Some events in that file can’t be read, so nothing was imported.");
@@ -209,10 +215,8 @@ catalog! {
     plain show_busy = ("Busy", "Busy");
     plain show_free = ("Free", "Free");
     plain field_travel = ("Travel time", "Travel time");
-    plain field_joining_link = ("Joining link", "Joining link");
-    plain joining_link_hint = ("Paste a joining link", "Paste a joining link");
-    plain field_conference_url = ("Video call", "Video call");
-    plain conference_url_hint = ("Paste a link", "Paste a link");
+    plain field_join_link = ("Link to join", "Link to join");
+    plain join_link_hint = ("Paste a link", "Paste a link");
     plain field_coordinates = ("Coordinates", "Coordinates");
     plain section_attachments = ("Attachments", "Attachments");
     plain repeat_attachments = ("Attachments", "Attachments");
@@ -233,7 +237,6 @@ catalog! {
     plain ends_never = ("Never", "Never");
     plain ends_on_date = ("On a date", "On a date");
     plain ends_after = ("After", "After");
-    plain field_until = ("End date", "End date");
     counted field_count = ("time", "times");
 }
 

@@ -429,6 +429,20 @@ pub trait RoomScreen: Send {
         false
     }
 
+    /// The member said to throw away what `unsaved` asked about.
+    fn discarded(&mut self, door: &dyn Door) {
+        let _ = door;
+    }
+
+    /// What a page opened again under this key takes up where it was left, until the app closes.
+    fn kept(&self) -> Option<String> {
+        None
+    }
+
+    fn take_up(&mut self, kept: &str) {
+        let _ = kept;
+    }
+
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
 

@@ -316,7 +316,8 @@ struct RoomFieldView: View {
             .accessibilityIdentifier(field.accessory.selectorID)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, margin)
+        .padding(.bottom, inCard ? 8 : 0)
         .accessibilityIdentifier("\(field.selectorID)-notice")
     }
 
@@ -368,8 +369,9 @@ struct RoomFieldView: View {
                     onTap: callbacks.tap,
                     onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
                 )
-                .padding(.leading, captureNote ? 14 + 44 + 12 : margin)
+                .padding(.leading, captureNote ? 14 + 32 + 12 : margin)
                 .padding(.trailing, margin)
+                .padding(.bottom, captureNote ? 12 : 0)
 
             case .money(let money)?:
                 RoomMoneyField(

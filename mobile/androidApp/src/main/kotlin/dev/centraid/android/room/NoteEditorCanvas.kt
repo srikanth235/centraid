@@ -725,10 +725,10 @@ internal fun KeyboardToolbar(
     key: @Composable (RoomAction) -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
+    Column(modifier.fillMaxWidth().padding(8.dp)) {
         Row(
             Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
-                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                .heightIn(min = 56.dp).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BoxWithConstraints(Modifier.weight(1f)) {

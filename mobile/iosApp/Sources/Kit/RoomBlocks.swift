@@ -527,16 +527,14 @@ struct RoomHeroBlock: View {
             if !hero.leading, !hero.chips.isEmpty {
                 chipRow
             }
-            HStack(spacing: 10) {
-                if hero.hasPrimary, !hero.primary.label.isEmpty {
-                    KitPillButton(label: hero.primary.label, iconKey: hero.primary.icon) {
-                        onTap(hero.primary.selectorID)
-                    }
-                    .disabled(!hero.primary.enabled)
-                    .accessibilityIdentifier(hero.primary.selectorID)
+            if hero.hasPrimary, !hero.primary.label.isEmpty {
+                KitPillButton(label: hero.primary.label, iconKey: hero.primary.icon) {
+                    onTap(hero.primary.selectorID)
                 }
+                .disabled(!hero.primary.enabled)
+                .accessibilityIdentifier(hero.primary.selectorID)
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
         }
     }
 }
@@ -627,6 +625,8 @@ struct RoomActionsBlock: View {
     var body: some View {
         if pills.keys && !pills.actions.isEmpty {
             keysBody
+        } else if pills.wrap {
+            pickBody
         } else if asRound {
             roundBody
         } else if pills.toolbar && !pills.actions.isEmpty {
@@ -636,8 +636,35 @@ struct RoomActionsBlock: View {
         }
     }
 
+    private var pickBody: some View {
+        KitWrapLayout(spacing: 8, lineSpacing: 0) {
+            ForEach(pills.actions, id: \.selectorID) { action in
+                Button { onTap(action.selectorID) } label: {
+                    Text(action.label)
+                        .kitType(.row)
+                        .foregroundStyle(action.primary ? AppAccent.shell.onFill : Surface.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 36)
+                        .background(action.primary ? AppAccent.shell.fill : Surface.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(action.primary ? .clear : Surface.border, lineWidth: CentraidGeometry.hairline))
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.enabled)
+                .accessibilityAddTraits(action.primary ? .isSelected : [])
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 4)
+    }
+
     private var pillsBody: some View {
-        let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        let stacked = pills.stacked || largestText
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             ForEach(pills.actions, id: \.selectorID) { action in
                 if action.link {
@@ -693,8 +720,8 @@ struct RoomActionsBlock: View {
                 }
             }
         }
-        .environment(\.inChoiceStack, pills.stacked || pills.actions.count > 1)
-        .environment(\.inChoiceRow, !pills.stacked && pills.actions.count > 2)
+        .environment(\.inChoiceStack, stacked || pills.actions.count > 1)
+        .environment(\.inChoiceRow, !stacked && pills.actions.count > 2)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
@@ -910,14 +937,17 @@ struct RoomSectionBlock: View {
                             .disabled(!section.trailing.enabled)
                         }
                     }
-                    if section.hasTrailingAfter {
-                        KitLink(
-                            label: section.trailingAfter.label,
-                            dense: true,
-                            identifier: section.trailingAfter.selectorID,
-                            action: { callbacks.tap(section.trailingAfter.selectorID) }
-                        )
-                        .disabled(!section.trailingAfter.enabled)
+                    if section.hasMenu {
+                        RoomMenuKey(menu: section.menu, onTap: callbacks.tap) {
+                            CentraidIconView(iconKey: "MoreHoriz", tint: Surface.meta, size: 18)
+                                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                                .contentShape(Rectangle())
+                        }
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                        .padding(.vertical, -12)
+                        .padding(.trailing, -13)
+                        .accessibilityLabel("\(KitWords.BAND_MORE), \(section.heading)")
+                        .accessibilityIdentifier(section.menu.selectorID)
                     }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -925,7 +955,7 @@ struct RoomSectionBlock: View {
                 .padding(.bottom, section.hueKey.isEmpty ? (section.style == .title ? 12 : 6) : 0)
                 .frame(minHeight: section.hueKey.isEmpty ? 0 : CentraidGeometry.targetMinCoarse)
                 if section.style == .day, showsHeading, !section.countLabel.isEmpty,
-                   !section.hasTrailing, !section.hasTrailingAfter {
+                   !section.hasTrailing {
                     line.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                 } else {
                     line
@@ -1062,6 +1092,7 @@ struct RoomRowBlock: View {
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
         .modifier(RoomSwipeModifier(
             swipes: row.swipeBefore + (row.hasSwipe ? [row.swipe] : []),
+            removes: row.hasSwipe,
             onTap: onTap
         ))
         .overlay(alignment: dynamicTypeSize.isAccessibilitySize ? .bottomLeading : .trailing) {
@@ -1175,6 +1206,11 @@ struct RoomRowBlock: View {
         }
     }
 
+    private var checkMarked: Bool {
+        guard row.hasMark, case .check? = row.mark.kind else { return false }
+        return true
+    }
+
     private var markSelectorID: String {
         guard row.hasMark, case .check(let check)? = row.mark.kind else { return "" }
         return check.selectorID
@@ -1244,6 +1280,7 @@ struct RoomRowBlock: View {
                     initialsIdentifier: peopleIdentifier("avatar-initials"),
                     checkLabel: KitWords.toggleMark(label: row.a11YLabel.isEmpty ? row.title : row.a11YLabel)
                 )
+                .padding(.horizontal, checkMarked ? KitCheckBox.columnInset : 0)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { markWidth = $0 }
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -1496,6 +1533,7 @@ enum RoomSwipeMath {
 /// rows in a lazy stack, so there the system swipe was silently dropped.
 private struct RoomSwipeModifier: ViewModifier {
     let swipes: [Centraid_Core_V1_RoomSwipe]
+    var removes = true
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
@@ -1503,14 +1541,15 @@ private struct RoomSwipeModifier: ViewModifier {
         if live.isEmpty {
             content
         } else {
-            content.modifier(RoomTrailingSwipe(swipes: live, onTap: onTap))
+            content.modifier(RoomTrailingSwipe(swipes: live, removes: removes, onTap: onTap))
         }
     }
 }
 
 private struct RoomTrailingSwipe: ViewModifier {
-    /// In drawing order; the last is the outermost, destructive key.
+    /// In drawing order; the last is the outermost key, and the red one where the row `removes`.
     let swipes: [Centraid_Core_V1_RoomSwipe]
+    let removes: Bool
     let onTap: (String) -> Void
 
     @Environment(\.layoutDirection) private var direction
@@ -1529,7 +1568,7 @@ private struct RoomTrailingSwipe: ViewModifier {
     }
 
     private func fill(_ index: Int) -> Color {
-        if index == swipes.count - 1 { return StateColor.red.fill }
+        if removes, index == swipes.count - 1 { return StateColor.red.fill }
         return index == 0 ? AppAccent("locker").fill : StateColor.amber.fill
     }
 
@@ -1954,6 +1993,27 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
 
+            case .days:
+                HStack(spacing: 0) {
+                    ForEach(choice.options, id: \.id) { option in
+                        Button { pick(option.id) } label: {
+                            Text(option.label.prefix(1))
+                                .kitType(option.selected ? .key : .row)
+                                .kitHeld()
+                                .foregroundStyle(option.selected ? accent.onFill : Surface.ink)
+                                .frame(width: 40, height: 40)
+                                .background(option.selected ? accent.fill : Surface.fill, in: Circle())
+                                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(option.label)
+                        .accessibilityAddTraits(option.selected ? .isSelected : [])
+                        .accessibilityIdentifier("\(choice.selectorID)-\(option.id)")
+                    }
+                }
+                .padding(.horizontal, max(margin - 4, 0))
+
             case .swatches:
                 LazyVGrid(columns: pickerColumns, alignment: .leading, spacing: 4) {
                     ForEach(choice.options, id: \.id) { option in
@@ -1992,21 +2052,36 @@ struct RoomChoiceBlock: View {
 
             case .list, .radio, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
-                    ForEach(choice.options, id: \.id) { option in
-                        SheetRow(
-                            label: option.label,
-                            selected: option.selected,
-                            identifier: "\(choice.selectorID)-\(option.id)",
-                            onTap: { pick(option.id) }
-                        )
+                    ForEach(Array(choice.options.enumerated()), id: \.element.id) { index, option in
+                        let last = index == choice.options.count - 1
+                        if option.selected, let choiceInline {
+                            HStack(spacing: 12) {
+                                choiceInline.environment(\.roomCardField, true)
+                                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                                    .accessibilityLabel(option.label)
+                                    .accessibilityAddTraits(.isSelected)
+                                    .accessibilityIdentifier("\(choice.selectorID)-\(option.id)")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse + 8)
+                            if !last { KitHairline(inset: 12) }
+                        } else {
+                            SheetRow(
+                                label: option.label,
+                                selected: option.selected,
+                                identifier: "\(choice.selectorID)-\(option.id)",
+                                divider: !last,
+                                onTap: { pick(option.id) }
+                            )
+                        }
                     }
                 }
                 .kitCard()
                 .padding(.horizontal, margin)
-                if let choiceInline { choiceInline }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, inCard ? 0 : 4)
     }
 
     /// Eight to a row, as the boards draw colours and icons; at the largest text the tiles flow by width.

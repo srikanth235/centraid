@@ -1388,17 +1388,29 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
 fn reminders_overview_ends_with_a_completed_row_and_says_logbook_nowhere() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
+    let task = crate::room_support::command(
+        &handle,
+        "task.add",
+        serde_json::json!({ "title": "Pay rent" }),
+        "add",
+    );
+    crate::room_support::command(
+        &handle,
+        "task.complete",
+        serde_json::json!({ "id": task["id"] }),
+        "done",
+    );
     let mut shell = Shell::new(&handle);
     shell.open("reminders");
     let text = shell.rendered();
     assert!(!text.contains("Logbook"), "{text}");
-    assert!(!text.contains("trailing="), "{text}");
     let lines: Vec<&str> = text.lines().collect();
     let completed = lines
         .iter()
         .position(|line| line.contains("#smart/completed"))
         .unwrap_or_else(|| panic!("no Completed row:\n{text}"));
     assert!(lines[completed].trim_start().starts_with("row "), "{text}");
+    assert!(!lines[completed].contains("trailing="), "{text}");
     let after = lines[completed + 1..]
         .iter()
         .take_while(|line| line.starts_with("    "))

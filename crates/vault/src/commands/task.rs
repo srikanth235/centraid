@@ -1822,6 +1822,18 @@ fn shape(
     Ok(())
 }
 
+/// One task list per phone list. The phone's own first list has the app's name, which among a
+/// member's lists says nothing, so it is named by where it comes from.
+fn follow_home(ctx: &CommandCtx<'_, '_>, home: &super::follow::Home<'_>) -> Result<String> {
+    super::follow::keep_home(ctx, Kind::TaskList, home, |label| {
+        match label {
+            "Reminders" => "iPhone Reminders",
+            other => other,
+        }
+        .to_owned()
+    })
+}
+
 fn no_defaults(_: &Connection, _: &OriginRow) -> Result<Vec<(&'static str, Sql)>> {
     Ok(Vec::new())
 }
@@ -1872,7 +1884,7 @@ pub const PHONE_REMINDERS: SystemMap = SystemMap {
     gone: Gone::Trash,
     window: None,
     defaults: no_defaults,
-    founds: None,
+    founds: Some(follow_home),
     shape,
     settle: nothing_to_settle,
     added: None,

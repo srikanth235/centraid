@@ -113,7 +113,7 @@ impl Cards {
             Card::Task(card) => {
                 let extra = super::reminders::RowExtra {
                     list: card.home.as_deref(),
-                    ..super::reminders::RowExtra::new(door.hour_cycle())
+                    ..super::reminders::RowExtra::new(door)
                 };
                 let row = super::reminders::task_look(
                     sel,

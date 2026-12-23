@@ -2,11 +2,11 @@
 
 ## Calendar and Reminders
 
-Separate events from tasks, including creation, search and Home (2026-11-09, #1214 reaffirmed 2026-11-26). Calendar shows repeating tasks on their days and overdue tasks above today. Use the same completion action and open the task in Reminders. Phone lists fill task lists, including completion changes unless the member has overridden them. Keep distinct colours. Reminders uses lists, optional sections (O-13, 2026-11-30) and one level of subtasks. Star is the only importance mark. Keep Inbox among ordinary lists. Add inline and allow successive entries (2026-12-04).
+Separate events from tasks, including creation, search and Home (2026-11-09, #1214 reaffirmed 2026-11-26). Calendar shows repeating tasks on their days, and overdue ones as one line above today that opens them in Reminders (#1301, 2026-12-23). Use the same completion action and open the task in Reminders. Phone lists fill task lists, including completion changes unless the member has overridden them. Keep distinct colours. Reminders uses lists, optional sections (O-13, 2026-11-30) and one level of subtasks. Star is the only importance mark. Keep Inbox among ordinary lists. Add inline and allow successive entries (2026-12-04). Catch up lists what is overdue and offers Move all to today and Complete all, each with one Undo. A finished reminder says the day it was finished (#1301, 2026-12-23)
 
-- Keep calendar visibility on this phone across launches and apply it in every view. Offer show or hide all. Compact Year opens whole months. Miniature dates are decorative (#1214, 2026-11-28).
+- Keep calendar visibility on this phone across launches and apply it in every view. Offer show or hide all. When every calendar is hidden the page says so and offers Show all, and an event added to a hidden calendar shows that calendar again (#1301, 2026-12-23). Compact Year opens whole months. Miniature dates are decorative (#1214, 2026-11-28).
 - Show invite status, organizer and replies read-only (2026-12-01). Hand phone invitations back to Calendar, on the event on Android and the day on iOS. Offer Mail for imported invitations with an address. Neither applies to self-created events (#1219, 2026-12-02).
-- Timing can vary by occurrence. Guests, reminders, links and calendar belong to the series. “This and the following” splits into independent events. Confirm cancellation. Warn about overlap without blocking.
+- Timing can vary by occurrence. Guests, reminders, links and calendar belong to the series, and the page for one day ends with a row that edits the whole series. “This and the following” splits into independent events. Confirm cancellation. Warn about overlap without blocking.
 
 ## Notes, People and Docs
 
