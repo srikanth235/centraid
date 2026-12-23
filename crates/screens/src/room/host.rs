@@ -780,7 +780,15 @@ impl Door for CtxDoor<'_> {
                     let updated_report = output
                         .get("updated_items")
                         .and_then(serde_json::Value::as_array);
-                    let mut restore_items = if let Some(items) = updated_report {
+                    // A command that takes itself back and says what it replaced also wrote outside the
+                    // record, where a revision does not reach.
+                    let by_receipt = decl.command == inverse.command
+                        && output
+                            .get("replaced")
+                            .is_some_and(serde_json::Value::is_object);
+                    let mut restore_items = if by_receipt {
+                        Vec::new()
+                    } else if let Some(items) = updated_report {
                         items
                             .iter()
                             .filter_map(|item| {

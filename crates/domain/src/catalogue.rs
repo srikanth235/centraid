@@ -39,6 +39,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("type", Ty::Text),
         ],
     )
+    .pair("account.edit")
     .say("edit", &["account"])
     .names(&[("title", &["name"])]),
     act(

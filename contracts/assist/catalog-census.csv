@@ -1,6 +1,6 @@
 action,kind,verb,qualifier,command,target,here,inverse,confirm,chat
 account.add,account,add,,account.add,one,,pair:entity.trash,none,direct:create
-account.edit,account,edit,,account.edit,one,,restore,none,direct:edit
+account.edit,account,edit,,account.edit,one,,pair:account.edit,none,direct:edit
 account.edit/currency,account,edit,currency,account.edit,one,,pair:account.edit/currency,outlined,handoff:destructive
 account.set_opening,account,set_opening,,account.set_opening,one,,restore,none,direct:edit:opening
 budget.set,budget,set,,budget.set,one,,pair:budget.set,none,direct:edit

@@ -474,58 +474,82 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id = input.id.as_str();
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut changed = false;
-    if let Some(title) = input.title.as_deref() {
-        let name = squash(title);
-        changed |= connection.execute(
+    let mut replaced = serde_json::Map::new();
+    let (title, account_type, held, on_budget, number) = connection.query_row(
+        "SELECT e.title, a.type, a.currency, a.on_budget,
+                (SELECT o.ref FROM origin o WHERE o.system = 'statement' AND o.fills = a.id)
+           FROM account a JOIN entity e ON e.id = a.id WHERE a.id = ?1",
+        [id_bytes],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        },
+    )?;
+    if let Some(name) = input.title.as_deref().map(squash) {
+        if connection.execute(
             "UPDATE entity SET title = ?2 WHERE id = ?1 AND title IS NOT ?2",
             rusqlite::params![id_bytes, &name],
-        )? > 0;
+        )? > 0
+        {
+            changed = true;
+            replaced.insert("title".to_owned(), json!(title));
+        }
         // The origin, when there is one, is labelled by the account's name.
         connection.execute(
             "UPDATE origin SET label = ?2 WHERE system = 'statement' AND fills = ?1",
             rusqlite::params![id_bytes, &name],
         )?;
     }
-    if let Some(account_type) = input.account_type.as_deref() {
-        changed |= connection.execute(
+    if let Some(wanted) = input.account_type.as_deref()
+        && connection.execute(
             "UPDATE account SET type = ?2 WHERE id = ?1 AND type IS NOT ?2",
-            rusqlite::params![id_bytes, account_type],
-        )? > 0;
+            rusqlite::params![id_bytes, wanted],
+        )? > 0
+    {
+        changed = true;
+        replaced.insert("type".to_owned(), json!(account_type));
     }
-    let mut replaced = None;
-    if let Some(currency) = input.currency.as_deref() {
-        let held: String = connection.query_row(
-            "SELECT currency FROM account WHERE id = ?1",
-            [id_bytes],
-            |row| row.get(0),
-        )?;
-        if relabel(connection, id, &currency.trim().to_uppercase())? {
-            changed = true;
-            replaced = Some(held);
-        }
+    if let Some(currency) = input.currency.as_deref()
+        && relabel(connection, id, &currency.trim().to_uppercase())?
+    {
+        changed = true;
+        replaced.insert("currency".to_owned(), json!(held));
     }
-    if let Some(budget) = input.on_budget {
-        changed |= connection.execute(
+    if let Some(budget) = input.on_budget
+        && connection.execute(
             "UPDATE account SET on_budget = ?2 WHERE id = ?1 AND on_budget IS NOT ?2",
             rusqlite::params![id_bytes, i64::from(budget)],
-        )? > 0;
+        )? > 0
+    {
+        changed = true;
+        replaced.insert("on_budget".to_owned(), json!(on_budget));
     }
-    if let Some(number) = input.external_ref {
-        let number = number.filter(|number| !number.trim().is_empty());
-        if number.is_some() {
-            ensure_origin(ctx, id, number.as_deref())?;
+    if let Some(wanted) = input.external_ref {
+        let wanted = wanted.filter(|wanted| !wanted.trim().is_empty());
+        if wanted.is_some() {
+            ensure_origin(ctx, id, wanted.as_deref())?;
         }
-        changed |= connection.execute(
+        let number = number.filter(|number| number != id);
+        connection.execute(
             "UPDATE origin SET ref = ?2 WHERE system = 'statement' AND fills = ?1 AND ref IS NOT ?2",
-            rusqlite::params![id_bytes, origin_ref(id, number.as_deref())],
-        )? > 0;
+            rusqlite::params![id_bytes, origin_ref(id, wanted.as_deref())],
+        )?;
+        if number.as_deref() != wanted.as_deref().map(str::trim) {
+            changed = true;
+            replaced.insert("external_ref".to_owned(), json!(number));
+        }
     }
     if changed {
         ctx.touch(id)?;
     }
     let mut answer = json!({ "id": id, "changed": changed });
-    if let Some(held) = replaced {
-        answer["replaced"] = json!({ "currency": held });
+    if !replaced.is_empty() {
+        answer["replaced"] = Json::Object(replaced);
     }
     with_rev(ctx, id, answer)
 }

@@ -262,6 +262,7 @@ catalog! {
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
     plain new_account_title = ("New account", "New account");
+    plain edit_account_title = ("Edit account", "Edit account");
     plain account_not_found = ("This account isn’t here", "This account isn’t here");
     plain account_saved = ("Account saved", "Account saved");
     plain account_balance_label = ("Balance", "Balance");

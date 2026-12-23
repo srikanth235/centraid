@@ -3,7 +3,8 @@ use serde_json::json;
 use centraid_api_proto::core_v1 as wire;
 
 use super::room_support::{
-    change_text, command, first, open, phone, room_call, shown_at, status_of, tap, text,
+    change_option, change_text, command, first, open, phone, reader, room_call, shown_at,
+    status_of, tap, text,
 };
 
 fn added(
@@ -162,4 +163,57 @@ fn a_new_account_takes_the_phones_currency_until_another_is_chosen() {
     let shown = text(&back);
     assert!(shown.contains("EUR · Euro"), "{shown}");
     assert!(shown.contains("Wallet"), "{shown}");
+}
+
+#[test]
+fn an_account_is_renamed_and_corrected_in_the_form_it_was_made_in() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-edit-account");
+    let wallet = added(
+        &handle,
+        "account.add",
+        json!({ "title": "Walet", "type": "cash", "currency": "INR", "external_ref": "1234" }),
+        "wallet",
+    );
+    let page = format!("money/account/{wallet}");
+    let detail = open(&handle, &page, false);
+    let form = first(tap(&handle, detail.instance, "menu/edit"));
+    let shown = text(&form);
+    for held in ["Edit account", "Walet", "1234", "INR · Indian rupee"] {
+        assert!(shown.contains(held), "{shown}");
+    }
+    let list = first(tap(&handle, form.instance, "field/currency"));
+    let list_key = &list.room.as_ref().expect("a room").key;
+    assert_eq!(list_key, &format!("{page}/currency"));
+    tap(&handle, list.instance, "currency/INR");
+
+    change_text(&handle, form.instance, "field/title", "Wallet");
+    change_text(&handle, form.instance, "field/number", "5678");
+    change_option(&handle, form.instance, "field/type", "savings");
+    let saved = shown_at(&tap(&handle, form.instance, "form/save"), &page);
+    let now = text(&saved);
+    assert!(now.contains("Wallet") && now.contains("Savings"), "{now}");
+    let numbers = || {
+        reader(&handle)
+            .run(
+                &centraid_domain::apps::money::ACCOUNT_IMPORT_REFS,
+                &centraid_domain::read::Args::new(),
+            )
+            .expect("the accounts")
+            .rows
+            .into_iter()
+            .filter_map(|account| account.external_ref)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(), ["5678"]);
+    let undo = status_of(&saved)
+        .expect("the edit is said")
+        .action_selector_id
+        .clone();
+    let undone = text(&shown_at(&tap(&handle, saved.instance, &undo), &page));
+    assert!(
+        undone.contains("Walet") && undone.contains("Cash"),
+        "{undone}"
+    );
+    assert_eq!(numbers(), ["1234"]);
 }

@@ -146,7 +146,7 @@ pub fn registry() -> Registry {
         .exact(NEW_TXN, || Box::new(TxnForm::new_txn()))
         .exact(IMPORT_CSV, || Box::new(CsvImportRoom::default()))
         .exact(ACCOUNTS, || Box::new(AccountsRoom))
-        .exact(NEW_ACCOUNT, || Box::new(NewAccountForm::default()))
+        .exact(NEW_ACCOUNT, || Box::new(AccountForm::default()))
         .exact(BUDGETS, || Box::new(BudgetsRoom::default()))
         .exact(RULES, || Box::new(RulesRoom::default()))
         .exact(NEW_RULE, || {
@@ -203,6 +203,12 @@ pub fn registry() -> Registry {
             if let Some(rest) = key.strip_prefix("money/account/") {
                 if let Some(held) = rest.strip_prefix("new/currency/") {
                     return Some(Box::new(CurrencyRoom::new(ADDED_ACCOUNT, held)));
+                }
+                if let Some(id) = rest.strip_suffix("/edit") {
+                    return Some(Box::new(AccountForm {
+                        editing: Some(id.to_owned()),
+                        ..AccountForm::default()
+                    }));
                 }
                 if let Some(id) = rest.strip_suffix("/currency") {
                     return Some(Box::new(CurrencyRoom::new(id, "")));
@@ -5258,7 +5264,9 @@ impl RoomScreen for AccountsRoom {
     }
 }
 
-struct NewAccountForm {
+struct AccountForm {
+    /// The account being edited; `None` for a new one.
+    editing: Option<String>,
     fields: Fields,
     account_type: String,
     default_currency: String,
@@ -5267,9 +5275,10 @@ struct NewAccountForm {
     drafted: bool,
 }
 
-impl Default for NewAccountForm {
+impl Default for AccountForm {
     fn default() -> Self {
         Self {
+            editing: None,
             fields: Fields::default(),
             account_type: AccountType::Checking.as_str().to_owned(),
             default_currency: String::new(),
@@ -5280,8 +5289,40 @@ impl Default for NewAccountForm {
     }
 }
 
-impl NewAccountForm {
+impl AccountForm {
+    fn title(&self) -> String {
+        if self.editing.is_some() {
+            words::edit_account_title(EN)
+        } else {
+            words::new_account_title(EN)
+        }
+    }
+
+    /// Shows the account as it is, and whether it is still there.
+    fn load(&mut self, b: &mut Build<'_>, id: &str) -> Result<bool, super::door::Refused> {
+        let found = b.run(&reads::ACCOUNT_BY_ID, &Args::new().text("id", id))?;
+        let Some(account) = found.rows.into_iter().next() else {
+            return Ok(false);
+        };
+        self.fields.set_str("currency", &account.currency);
+        if !self.loaded {
+            self.loaded = true;
+            let number = read_all_app_pages(b, &reads::ACCOUNT_IMPORT_REFS)?
+                .into_iter()
+                .find(|held| held.account_id == id)
+                .and_then(|held| held.external_ref)
+                .unwrap_or_default();
+            self.fields.set_str("title", &account.title);
+            self.fields.set_str("number", &number);
+            self.account_type = account.account_type;
+        }
+        Ok(true)
+    }
+
     fn persist_draft(&mut self, door: &dyn Door) {
+        if self.editing.is_some() {
+            return;
+        }
         let Some(key) = draft_key_for(door, "account") else {
             return;
         };
@@ -5321,9 +5362,12 @@ impl NewAccountForm {
     }
 }
 
-impl RoomScreen for NewAccountForm {
+impl RoomScreen for AccountForm {
     fn key(&self) -> String {
-        NEW_ACCOUNT.to_owned()
+        self.editing.as_ref().map_or_else(
+            || NEW_ACCOUNT.to_owned(),
+            |id| format!("money/account/{id}/edit"),
+        )
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -5333,12 +5377,33 @@ impl RoomScreen for NewAccountForm {
             Ok(currency) => currency,
             Err(refused) => {
                 return room(wire::RoomKind::Editor, &self.key())
-                    .title(&words::new_account_title(EN))
+                    .title(&self.title())
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
         };
         self.default_currency.clone_from(&default_currency);
+        if let Some(id) = self.editing.clone() {
+            let frame = room(wire::RoomKind::Editor, &self.key()).title(&self.title());
+            match self.load(b, &id) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return frame
+                        .ready(vec![blocks::empty(
+                            glyph("Coin", "app.money"),
+                            &words::account_not_found(EN),
+                            "",
+                            None,
+                        )])
+                        .build();
+                }
+                Err(refused) => {
+                    return frame
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+        }
         if !self.loaded {
             self.loaded = true;
             if let Some(key) = draft_key_for(b.door, "account")
@@ -5422,8 +5487,8 @@ impl RoomScreen for NewAccountForm {
                 drafted: self.drafted,
             },
         ));
-        room(wire::RoomKind::Editor, NEW_ACCOUNT)
-            .title(&words::new_account_title(EN))
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&self.title())
             .ready(vec![form::form(
                 vec![name.build(), kind.build(), currency.build(), number.build()],
                 Vec::new(),
@@ -5440,12 +5505,15 @@ impl RoomScreen for NewAccountForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
-            "currency" => Outcome::push(&format!(
-                "{NEW_ACCOUNT}/currency/{}",
-                self.fields
-                    .get_or("currency", &self.default_currency)
-                    .value()
-            )),
+            "currency" => Outcome::push(&match &self.editing {
+                Some(id) => format!("money/account/{id}/currency"),
+                None => format!(
+                    "{NEW_ACCOUNT}/currency/{}",
+                    self.fields
+                        .get_or("currency", &self.default_currency)
+                        .value()
+                ),
+            }),
             "title" | "number" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
@@ -5468,6 +5536,25 @@ impl RoomScreen for NewAccountForm {
             }
             "save" => {
                 let title = self.fields.get_or("title", "").value().trim().to_owned();
+                let number = self.fields.get_or("number", "").value().trim().to_owned();
+                if let Some(id) = &self.editing {
+                    let edit = Act::new(
+                        "account.edit",
+                        json!({
+                            "id": id,
+                            "title": title,
+                            "type": self.account_type,
+                            "external_ref": number,
+                        }),
+                    );
+                    return match e.door.act(&edit) {
+                        Ok(done) => Outcome {
+                            nav: super::screen::Nav::Pop,
+                            ..Outcome::done(&words::account_saved(EN), done.undo)
+                        },
+                        Err(refused) => Outcome::refuse(&refused.0),
+                    };
+                }
                 let currency = self
                     .fields
                     .get_or("currency", &self.default_currency)
@@ -5480,7 +5567,6 @@ impl RoomScreen for NewAccountForm {
                     "type": self.account_type,
                     "currency": currency,
                 });
-                let number = self.fields.get_or("number", "").value().trim().to_owned();
                 if !number.is_empty() {
                     input["external_ref"] = json!(number);
                 }
@@ -5632,6 +5718,12 @@ impl RoomScreen for AccountDetailRoom {
             vec![blocks::menu_section(
                 "",
                 vec![
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/edit",
+                        &words::edit_account_title(EN),
+                        Handler::Open(format!("money/account/{}/edit", self.id)),
+                    ),
                     blocks::menu_item(
                         &mut b.sel,
                         "menu/currency",
