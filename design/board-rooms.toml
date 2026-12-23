@@ -336,6 +336,9 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[EventTrashDays]
+reach = "manual: needs a day of a repeating event"
+
 [RemindersFilterMenu]
 room = "reminders"
 events = ["shell:filter"]

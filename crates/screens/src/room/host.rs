@@ -957,6 +957,7 @@ impl Door for CtxDoor<'_> {
                             serde_json::json!({
                                 "id": entity.id,
                                 "expected_rev": 0,
+                                "erase": true,
                             })
                         })
                         .collect::<Vec<_>>();

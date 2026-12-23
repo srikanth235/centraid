@@ -126,6 +126,12 @@ pub fn registry() -> Registry {
             {
                 return Some(Box::new(NewCalendarForm::editing(id)));
             }
+            if let Some(picks) = key.strip_prefix(TRASH_DAYS) {
+                return Some(Box::new(TrashDays {
+                    picks: picks.split(',').map(str::to_owned).collect(),
+                    rule_before: None,
+                }));
+            }
             if let Some(rest) = key.strip_prefix("calendar/event/") {
                 if let Some(id) = rest.strip_suffix("/cancel-confirm") {
                     return Some(Box::new(EventCancelConfirm {
@@ -134,6 +140,14 @@ pub fn registry() -> Registry {
                         event_title: String::new(),
                         recurring: false,
                         loaded: false,
+                    }));
+                }
+                if let Some((id, occurrence)) = rest.split_once("/occurrence/")
+                    && let Some(original_start) = occurrence.strip_suffix("/following")
+                {
+                    return Some(Box::new(EventForm {
+                        split_at: Some(original_start.to_owned()),
+                        ..EventForm::edit_event(id.to_owned())
                     }));
                 }
                 if let Some((id, occurrence)) = rest.split_once("/occurrence/")
@@ -1070,6 +1084,11 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         &shared::kit_open(EN),
         Handler::Open(open.clone()),
     )];
+    let trash_row = if task.is_none() && id.contains('/') {
+        Handler::Open(format!("{TRASH_DAYS}{id}"))
+    } else {
+        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] })))
+    };
     if !selecting {
         menu_items.push(blocks::menu_item(
             sel,
@@ -1081,7 +1100,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
             sel,
             &format!("row/{id}/menu/trash"),
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+            trash_row.clone(),
         );
         trash.destructive = true;
         menu_items.push(trash);
@@ -1126,7 +1145,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
             sel,
             &format!("row/{id}/swipe"),
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+            trash_row,
         );
     }
     row.into_block()
@@ -1870,7 +1889,11 @@ impl RoomScreen for CalendarRoot {
                 &mut b.sel,
                 "selection/trash",
                 &shared::trash_move(EN),
-                Handler::Act(Act::new("entity.trash", json!({ "ids": &picked }))),
+                if picked.iter().any(|pick| pick.contains('/')) {
+                    Handler::Open(format!("{TRASH_DAYS}{}", picked.join(",")))
+                } else {
+                    Handler::Act(Act::new("entity.trash", json!({ "ids": &picked })))
+                },
             );
             trash.destructive = true;
             vec![trash]
@@ -2740,6 +2763,143 @@ impl RoomScreen for TrashCalendarConfirm {
     }
 }
 
+/// `calendar/trash-days/{pick},{pick}`: a pick is an event, or `{series}/{day}` for a day of one.
+const TRASH_DAYS: &str = "calendar/trash-days/";
+
+struct TrashDays {
+    picks: Vec<String>,
+    /// The series' rule when it ends before the picked day; none when that is its first.
+    rule_before: Option<String>,
+}
+
+impl TrashDays {
+    /// The one day the sheet asks about: its series and its key.
+    fn day(&self) -> Option<(&str, &str)> {
+        match self.picks.as_slice() {
+            [pick] => pick.split_once('/'),
+            _ => None,
+        }
+    }
+}
+
+impl RoomScreen for TrashDays {
+    fn key(&self) -> String {
+        format!("{TRASH_DAYS}{}", self.picks.join(","))
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let mut keys = Vec::new();
+        let head = if let Some((id, day)) = self.day() {
+            let found = b
+                .run(&reads::BY_ID, &Args::new().text("id", id))
+                .map(|answer| answer.rows.into_iter().next());
+            let event = match found {
+                Ok(Some(event)) => event,
+                other => {
+                    let sentence = other
+                        .err()
+                        .map_or_else(|| words::error_not_found(EN), |error| error.0);
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::trash_days_title(EN))
+                        .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            let zone = event
+                .zone
+                .clone()
+                .or_else(|| b.door.time_zone().map(|zone| zone.name().to_owned()));
+            let rule_before = event.rule.as_deref().and_then(|rule| {
+                centraid_vault::commands::event::rule_before(
+                    &event.starts,
+                    &event.timing,
+                    zone.as_deref(),
+                    rule,
+                    day,
+                )
+            });
+            keys.push(blocks::action(
+                &mut b.sel,
+                "days/only",
+                &words::trash_days_only(EN),
+                "",
+                Handler::Tag("only".to_owned()),
+            ));
+            if rule_before.is_some() {
+                keys.push(blocks::action(
+                    &mut b.sel,
+                    "days/later",
+                    &words::trash_days_following(EN),
+                    "",
+                    Handler::Tag("following".to_owned()),
+                ));
+            }
+            let line = format!("{}, {}", event.title, day_label(day));
+            self.rule_before = rule_before;
+            blocks::hero(&words::trash_days_title(EN)).line(&line)
+        } else {
+            blocks::hero(&words::trash_days_many_title(EN)).line(&words::trash_days_many_body(EN))
+        };
+        keys.push(blocks::destructive(
+            &mut b.sel,
+            "days/every",
+            &words::trash_days_every(EN),
+            "Trash",
+            Handler::Tag("every".to_owned()),
+        ));
+        keys.push(blocks::action(
+            &mut b.sel,
+            "days/cancel",
+            &shared::kit_cancel(EN),
+            "",
+            Handler::Back,
+        ));
+        room(wire::RoomKind::Sheet, &self.key())
+            .ready(vec![head.block(), blocks::action_stack(keys)])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let (act, sentence) = match (tag, self.day()) {
+            ("only", Some((id, day))) => (
+                Act::new(
+                    "event.edit_occurrence",
+                    json!({ "id": id, "original_start": day, "action": "skip" }),
+                ),
+                Some(fill(
+                    &words::status_day_removed(EN),
+                    &[("day", &day_label(day))],
+                )),
+            ),
+            ("following", Some((id, day))) => (
+                Act::new("event.edit", json!({ "id": id, "rule": self.rule_before })),
+                Some(fill(
+                    &words::status_days_removed(EN),
+                    &[("day", &day_label(day))],
+                )),
+            ),
+            ("every", _) => {
+                let ids: std::collections::BTreeSet<&str> = self
+                    .picks
+                    .iter()
+                    .map(|pick| pick.split_once('/').map_or(pick.as_str(), |(id, _)| id))
+                    .collect();
+                (Act::new("entity.trash", json!({ "ids": ids })), None)
+            }
+            _ => return Outcome::default(),
+        };
+        match e.door.act(&act) {
+            Ok(done) => Outcome {
+                nav: self.day().map_or(super::screen::Nav::Pop, |(id, _)| {
+                    super::screen::Nav::Leave(id.to_owned())
+                }),
+                ..Outcome::done(&sentence.unwrap_or(done.sentence), done.undo)
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
 struct EventCancelConfirm {
     id: String,
     expected_rev: Option<i64>,
@@ -3071,18 +3231,11 @@ impl RoomScreen for EventDetailRoom {
                 .as_deref()
                 .is_some_and(|key| Some(key) != first_occurrence_key.as_deref())
         {
-            let original_start = self.occurrence.clone().unwrap_or_default();
-            if self.expected_rev.is_none() {
-                return event_detail_failed(b, &self.key(), &shared::read_failed(EN));
-            }
             menu_items.push(blocks::menu_item(
                 &mut b.sel,
                 "menu/split",
                 &words::action_split(EN),
-                Handler::Act(Act::new(
-                    "event.split",
-                    json!({ "id": self.id, "original_start": original_start, "expected_rev": self.expected_rev }),
-                )),
+                Handler::Open(format!("{}/following", self.key())),
             ));
         }
         if canceled {
@@ -3121,7 +3274,12 @@ impl RoomScreen for EventDetailRoom {
                 &mut b.sel,
                 "menu/trash",
                 &shared::trash_move(EN),
-                Handler::Tag("event:trash".to_owned()),
+                match self.occurrence.clone().or(first_occurrence_key) {
+                    Some(day) if event.rule.is_some() => {
+                        Handler::Open(format!("{TRASH_DAYS}{}/{day}", self.id))
+                    }
+                    _ => Handler::Tag("event:trash".to_owned()),
+                },
             ),
             "Trash",
         );
@@ -3872,6 +4030,8 @@ struct AttachmentDraft {
 
 struct EventForm {
     editing_id: Option<String>,
+    /// The day a repeating event is cut at when saved: that day and the later ones change.
+    split_at: Option<String>,
     recurring_edit: bool,
     expected_rev: Option<i64>,
     initial_day: Option<String>,
@@ -5057,6 +5217,7 @@ impl EventForm {
     fn blank() -> Self {
         Self {
             editing_id: None,
+            split_at: None,
             recurring_edit: false,
             expected_rev: None,
             initial_day: None,
@@ -5245,9 +5406,10 @@ impl EventForm {
 
 impl RoomScreen for EventForm {
     fn key(&self) -> String {
-        match &self.editing_id {
-            Some(id) => format!("calendar/event/{id}/edit"),
-            None => NEW_EVENT.to_owned(),
+        match (&self.editing_id, &self.split_at) {
+            (Some(id), Some(day)) => format!("calendar/event/{id}/occurrence/{day}/following"),
+            (Some(id), None) => format!("calendar/event/{id}/edit"),
+            (None, _) => NEW_EVENT.to_owned(),
         }
     }
 
@@ -5296,7 +5458,7 @@ impl RoomScreen for EventForm {
                             .build();
                     }
                 };
-                let Some(ev) = event else {
+                let Some(mut ev) = event else {
                     return room(wire::RoomKind::Editor, &self.key())
                         .title(&words::edit_event(EN))
                         .failed(
@@ -5306,6 +5468,20 @@ impl RoomScreen for EventForm {
                         )
                         .build();
                 };
+                if let Some(day) = &self.split_at {
+                    match effective_occurrence_time(b.door, &ev, day, None) {
+                        Ok((starts, ends, ..)) => {
+                            ev.starts = starts;
+                            ev.ends = ends;
+                        }
+                        Err(error) => {
+                            return room(wire::RoomKind::Editor, &self.key())
+                                .title(&words::action_split(EN))
+                                .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                                .build();
+                        }
+                    }
+                }
                 let reminders = match b.run(&reads::REMINDERS, &Args::new().text("event_id", id)) {
                     Ok(answer) => answer.rows,
                     Err(error) => {
@@ -5328,7 +5504,7 @@ impl RoomScreen for EventForm {
                 {
                     self.original_timing = Some(ev.timing.clone());
                     self.original_zone = ev.zone.clone();
-                    self.recurring_edit = ev.rule.is_some();
+                    self.recurring_edit = ev.rule.is_some() && self.split_at.is_none();
                     b.ui.fields.reset("title", &ev.title);
                     let wall = |value: &str| {
                         civil::editor_wall(
@@ -5897,7 +6073,9 @@ impl RoomScreen for EventForm {
             Vec::new()
         };
         let form_block = form::form(fields, repeats, Save::Explicit(save_spec));
-        let title_str = if self.editing_id.is_some() {
+        let title_str = if self.split_at.is_some() {
+            words::action_split(EN)
+        } else if self.editing_id.is_some() {
             words::edit_event(EN)
         } else {
             words::add_event(EN)
@@ -6408,7 +6586,12 @@ impl RoomScreen for EventForm {
                     };
                     payload.insert("id".to_owned(), Value::String(id.clone()));
                     payload.insert("expected_rev".to_owned(), json!(expected_rev));
-                    ("event.edit", words::status_event_saved(EN))
+                    if let Some(day) = &self.split_at {
+                        payload.insert("original_start".to_owned(), json!(day));
+                        ("event.split", words::status_event_saved(EN))
+                    } else {
+                        ("event.edit", words::status_event_saved(EN))
+                    }
                 } else {
                     if !self.calendar_id.is_empty() {
                         payload.insert(
@@ -6433,8 +6616,13 @@ impl RoomScreen for EventForm {
                         if !self.keeps_draft {
                             self.clear_draft(e.door);
                         }
+                        // The day the page under this one shows is on another event now.
+                        let nav = match (&self.split_at, &self.editing_id) {
+                            (Some(_), Some(id)) => super::screen::Nav::Leave(id.clone()),
+                            _ => super::screen::Nav::Pop,
+                        };
                         Outcome {
-                            nav: super::screen::Nav::Pop,
+                            nav,
                             status: Some(super::screen::Status {
                                 sentence: success_sentence,
                                 undo: done.undo,

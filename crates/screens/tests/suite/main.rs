@@ -14,6 +14,7 @@ mod backup_survives_restart;
 mod calendar_header;
 mod calendar_ics_import;
 mod calendar_quick_add;
+mod calendar_series;
 mod calendar_today;
 mod chat_rename;
 mod chat_trash;

@@ -163,6 +163,7 @@
             {"name": "EventOccurrenceEdit", "title": "13 · Edit one event day"},
             {"name": "EventMention", "title": "12 · Event description, the @ sheet"},
             {"name": "EventCancelConfirm", "title": "14 · Confirm cancelling an event or series"},
+            {"name": "EventTrashDays", "title": "14 · Move days of a repeating event to trash (#1301)"},
             {"name": "RemindersFilterMenu", "title": "2 · Reminders filter and sort menu"},
             {"name": "ListMenu", "title": "4 · A list's menu: sections, sort, completed"},
             {"name": "EventInvite", "title": "14 · Event invite, Reply in Calendar"},

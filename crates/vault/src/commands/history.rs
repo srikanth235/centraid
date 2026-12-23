@@ -117,6 +117,9 @@ struct RestoreManyItem {
 struct TrashManyItem {
     id: String,
     expected_rev: i64,
+    /// Not left in the trash: the member never made it, the change being taken back did.
+    #[serde(default)]
+    erase: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -640,6 +643,9 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             crate::commands::entity::trash_one(ctx, id, &stamp, &mut trashed)?;
         }
     }
+    for item in input.trash_items.iter().filter(|item| item.erase) {
+        crate::commands::entity::purge_one(ctx, &item.id, &mut Vec::new())?;
+    }
     let mut layouts = Vec::new();
     for item in &input.statement_layouts {
         let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
@@ -1013,7 +1019,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     "additionalProperties": false,
                     "properties": {
                       "id": { "type": "string", "minLength": 1 },
-                      "expected_rev": { "type": "integer", "minimum": 0 }
+                      "expected_rev": { "type": "integer", "minimum": 0 },
+                      "erase": { "type": "boolean" }
                     }
                   }
                 },

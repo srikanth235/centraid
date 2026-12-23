@@ -99,6 +99,40 @@ fn invalid(name: &str, detail: &str) -> VaultError {
     }
 }
 
+fn ended_with(
+    rule: rrule::ParsedRrule,
+    timing: Semantics,
+    last: &Occurrence,
+) -> rrule::ParsedRrule {
+    rrule::ParsedRrule {
+        count: None,
+        until: Some(until_of(timing, last)),
+        ..rule
+    }
+}
+
+/// `rule` ended so that its last day is the one before the day at `key`. `None` when the series
+/// has no such day, or that is its first.
+#[must_use]
+pub fn rule_before(
+    starts: &str,
+    timing: &str,
+    zone: Option<&str>,
+    rule: &str,
+    key: &str,
+) -> Option<String> {
+    let times = Times {
+        starts: starts.to_owned(),
+        ends: None,
+        timing: Semantics::from_stored(Some(timing)),
+        zone: zone.map(str::to_owned),
+    };
+    let day = occurrence_at(&times, rule, key)?;
+    let kept = expand_series(&times, rule, starts, &day.start, 10_000);
+    let ended = ended_with(rrule::inspect(rule).ok()?, times.timing, kept.last()?);
+    Some(ended.to_canonical())
+}
+
 /// Split the series at `original_start`; the answer names the event that now starts there.
 pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput) -> Result<Json> {
     let connection = ctx.connection();
@@ -159,9 +193,7 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
     };
 
     // The old half ends the day before.
-    let mut ended = parsed;
-    ended.count = None;
-    ended.until = Some(until_of(row.times.timing, last));
+    let ended = ended_with(parsed, row.times.timing, last);
     let id_bytes = crate::id::parse_id_bytes(id)?;
     connection.execute(
         "UPDATE event SET rule = ?2 WHERE id = ?1",
