@@ -153,6 +153,7 @@ internal class ShellEffects(
     }
 
     fun start() {
+        dev.centraid.android.kit.FilesToRead.removeAbandoned(context)
         ShareCopyCache.sweep(context)
         ShareCopyCache.captures(context).deleteRecursively()
         scope.launch {

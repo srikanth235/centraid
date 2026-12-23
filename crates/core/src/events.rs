@@ -374,6 +374,18 @@ impl ChangeFeed {
         }
     }
 
+    /// A commit changed these tables of the vault, so what the backup still owes moved with them.
+    pub(crate) fn committed(&self, tables: &[String]) {
+        let mut state = self.queue.lock();
+        for table in tables {
+            self.queue.admit(&mut state, change_event(table));
+        }
+        if !tables.is_empty() {
+            self.queue
+                .admit(&mut state, change_event(crate::phone::backup_reads::TABLE));
+        }
+    }
+
     /// The photographs need redrawing even when their rows did not change.
     pub fn blobs_arrived(&self, asset_ids: &[String]) {
         if asset_ids.is_empty() {

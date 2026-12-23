@@ -85,6 +85,32 @@ pub enum Judged {
     TooMany,
 }
 
+/// What this phone already has for a key.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Here {
+    /// Its vault is on this phone, so a restore replaces it.
+    pub vault: bool,
+    /// The device that vault is paired with; a restore reaches it without a code.
+    pub device: Option<String>,
+}
+
+/// What this phone has for the words, or for the seed it holds.
+#[must_use]
+pub fn here(ctx: &Ctx, source: &Source) -> Here {
+    let (words, seed) = match source {
+        Source::Words(words) => (words.clone(), None),
+        Source::Seed(seed) => (Vec::new(), from_hex(seed)),
+    };
+    let op = wire::phrase_request::Op::Here(wire::PhraseHere { words, seed });
+    match phrase(ctx, op).and_then(|response| response.answer) {
+        Some(wire::phrase_response::Answer::Found(found)) => Here {
+            vault: found.vault,
+            device: found.device.filter(|name| !name.is_empty()),
+        },
+        _ => Here::default(),
+    }
+}
+
 /// Each cell and the phrase judged, or `None`.
 #[must_use]
 pub fn check(ctx: &Ctx, words: &[String]) -> Option<Verdict> {
@@ -126,6 +152,9 @@ pub fn check(ctx: &Ctx, words: &[String]) -> Option<Verdict> {
 /// with no vaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreRefusal {
+    /// `PAIRING_CODE_NOT_FOUND`, `PAIRING_CODE_EXPIRED`, `INVALID_REQUEST`: no device goes by that
+    /// code.
+    WrongCode,
     /// `PEER_UNREACHABLE` and everything unrecognised: the gateway did not
     /// answer. The one refusal whose remedy, trying again, is never harmful.
     Unreachable,
@@ -151,6 +180,9 @@ impl RestoreRefusal {
             wire::ErrorCode::BackupUnreadable => Self::CantOpen,
             wire::ErrorCode::BackupFromNewerBuild => Self::NewerBuild,
             wire::ErrorCode::Unauthorized => Self::NotTaken,
+            wire::ErrorCode::PairingCodeNotFound
+            | wire::ErrorCode::PairingCodeExpired
+            | wire::ErrorCode::InvalidRequest => Self::WrongCode,
             _ => Self::Unreachable,
         }
     }
@@ -183,6 +215,8 @@ pub struct UnclaimedVaultAt {
     /// The claim LANDED but keeping the vault on this phone failed: the old phone is already
     /// stopped and restoring again finishes it. False: the old phone is still the writer.
     pub claimed: bool,
+    /// This phone's copy holds changes the backup does not, so nothing was asked of the device.
+    pub newer_here: bool,
 }
 
 /// What a restore answered. `Debug` carries counts only: a path or a safety
@@ -225,8 +259,14 @@ pub struct UnprovenAt {
     pub index: u32,
     /// When it was taken, the backup device's record.
     pub taken_at_ms: i64,
-    /// What the backup is called, as the member sees it.
+    /// The backup device it is on.
     pub label: String,
+    /// Records and files in bytes; 0 when it could not be read.
+    pub bytes: u64,
+    /// The other known devices that were silent (0) or hold a newer backup (when it was set).
+    pub elsewhere: Vec<(String, i64)>,
+    /// It replaces a vault on this phone.
+    pub replaces: bool,
 }
 
 /// A vault this phone holds changes for that no backup has, and that the restore would replace.
@@ -425,6 +465,13 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                 index: newest.index,
                 taken_at_ms: newest.taken_at_ms,
                 label: newest.label.clone(),
+                bytes: newest.bytes,
+                elsewhere: newest
+                    .elsewhere
+                    .iter()
+                    .map(|other| (other.name.clone(), other.newer_ms))
+                    .collect(),
+                replaces: newest.replaces,
             })
             .collect(),
         unsent: response
@@ -447,6 +494,7 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                 vault_id: vault.vault_id.clone(),
                 own: None,
                 claimed: vault.claimed,
+                newer_here: vault.newer_here,
             })
             .collect(),
     }

@@ -15,7 +15,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomSetup
 import dev.centraid.android.kit.CentraidIcon
-import dev.centraid.android.kit.CourtyardMarkView
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
@@ -23,7 +22,7 @@ import dev.centraid.android.kit.kitCard
 import dev.centraid.android.kit.kitTextStyle
 
 /**
- * HOME'S DAY-ONE CARD (`FirstHome`, `AndroidFirstHome`): the courtyard mark and the next step, drawn
+ * HOME'S DAY-ONE CARD (`FirstHome`, `AndroidFirstHome`): the next step and how many are done, drawn
  * only while day one lasts. Rust states every word; a tap opens the "Finish setting up" sheet.
  */
 @Composable
@@ -39,10 +38,10 @@ internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier:
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CourtyardMarkView(setup.mark, size = 48.dp, fillIn = true)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(setup.title, style = kitTextStyle(KitType.SheetTitle), color = Surface.ink)
             Text(setup.body, style = kitTextStyle(KitType.Meta), color = Surface.body)
+            Text(setup.progress, style = kitTextStyle(KitType.Meta), color = Surface.meta)
         }
         CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 18.dp)
     }

@@ -118,98 +118,58 @@ extension EnvironmentValues {
 /// A PAGE PUSHED FROM A PLACE: `PlaceHeader` with back to the NAMED parent and
 /// at most one trailing action. The parent's name is the caller's computed
 /// title, never a literal "Back".
-struct PushedPage<Trailing: View, Content: View>: View {
+struct PushedPage<Content: View>: View {
     let title: String
     let parentTitle: String
     let onBack: () -> Void
-    /// A scope line under the bar (Trash's "3 items"); the title itself is always the bar's, inline.
-    var meta: String = ""
-    /// A colour of the page's own for the title (a smart list's, a list's), with its glyph before it.
-    var titleColor: Color? = nil
-    var titleIcon: String = ""
-    var titleIdentifier: String? = nil
-    /// False keeps the full width (a Photos shelf); see `readableColumn`.
-    var readable: Bool = true
-    let trailing: () -> Trailing
-    let content: () -> Content
-
-    @Environment(\.colorScheme) private var scheme
-
-    init(
-        title: String,
-        parentTitle: String,
-        onBack: @escaping () -> Void,
-        meta: String = "",
-        titleColor: Color? = nil,
-        titleIcon: String = "",
-        titleIdentifier: String? = nil,
-        readable: Bool = true,
-        @ViewBuilder trailing: @escaping () -> Trailing,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.readable = readable
-        self.title = title
-        self.parentTitle = parentTitle
-        self.onBack = onBack
-        self.meta = meta
-        self.titleColor = titleColor
-        self.titleIcon = titleIcon
-        self.titleIdentifier = titleIdentifier
-        self.trailing = trailing
-        self.content = content
-    }
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
-            if !meta.isEmpty { KitHeader(title: "", meta: meta).readableColumn(readable, alignment: .leading) }
+            KitHeader(title: title).readableColumn(alignment: .leading)
             content()
-                .readableColumn(readable)
+                .readableColumn()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 // A FLOATING BAR AT THE FOOT (Docs' quick look, a Locker verb row) fades what scrolls
                 // under it instead of cutting through its text (#1202).
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .softBottomScrollEdge()
         }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Surface.page.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // THE BACK KEY IS A CHEVRON ON THE HEADER KEY'S PLATE (#1173): a drill-in page
-                    // is the only place a back chevron appears. The parent's name is what a
-                    // screen reader says.
-                    Button(action: onBack) {
-                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 18)
-                            .headerKeyPlate()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(KitWords.backTo(parent: parentTitle))
-                    .accessibilityIdentifier("kit-pushed-back")
-                }
-                .withoutSharedGlass()
-                if titleColor != nil || titleIdentifier != nil {
-                    // THE TITLE IN THE PAGE'S OWN COLOUR (ink when it has none, so a page that names its title
-                    // by id, the Inbox's `tasks-list-title`, draws it on both shells), still inline in the top row.
-                    ToolbarItem(placement: .principal) {
-                        HStack(spacing: 6) {
-                            if !titleIcon.isEmpty { CentraidIconView(iconKey: titleIcon, tint: titleColor ?? Surface.ink, size: 20) }
-                            Text(title)
-                                .kitType(.section)
-                                .foregroundStyle(titleColor ?? Surface.ink)
-                                .lineLimit(1)
-                                .accessibilityAddTraits(.isHeader)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Surface.page.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(NamedBack(label: parentTitle, onBack: onBack))
+    }
+}
+
+/// The way back to the page this one was opened from, named; nothing when there is none.
+struct NamedBack: ViewModifier {
+    let label: String
+    let onBack: () -> Void
+
+    func body(content: Content) -> some View {
+        if label.isEmpty {
+            content
+        } else {
+            content
+                .navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onBack) {
+                            HStack(spacing: 4) {
+                                CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+                                Text(label).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
+                            }
+                            .headerKeyPlate(words: true)
+                            .fixedSize()
                         }
-                        // THE ID IS ON THE ROW, not the text: a toolbar item drops an id set on a view inside it
-                        // (the flows' `tasks-list-title` found nothing on iOS, #1202).
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier(titleIdentifier ?? "kit-header-title")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(KitWords.backTo(parent: label))
+                        .accessibilityIdentifier("kit-pushed-back")
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) { trailing() }
                     .withoutSharedGlass()
-            }
+                }
+        }
     }
 }
 

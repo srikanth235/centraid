@@ -10,7 +10,7 @@ use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::content;
 use centraid_vault::backup::restore::{Restore, RestoreError};
 use centraid_vault::backup::state::{DeviceState, Gateway as Destination};
-use centraid_vault::backup::store::{NAMES_PER_CALL, Store, StoreError};
+use centraid_vault::backup::store::{NAMES_PER_CALL, Refusal, Store, StoreError};
 use centraid_vault::backup::tree::{self, BlobSetItem};
 
 use super::drive::Conditions;
@@ -271,19 +271,27 @@ impl Drop for Scratch {
     }
 }
 
-fn unreachable(error: &StoreError) -> bool {
-    matches!(
-        error,
-        StoreError::Unreachable(_)
-            | StoreError::Untrusted(_)
-            | StoreError::Refused(_)
-            | StoreError::GatewayOld { .. }
-            | StoreError::Moved { .. }
-    )
+/// Why the backup could not be read, when the error is about the gateway and not about the copy.
+fn unread(error: &StoreError) -> Option<NotRun> {
+    match error {
+        StoreError::Unreachable(_) | StoreError::Untrusted(_) => Some(NotRun::DidNotAnswer),
+        StoreError::Refused(Refusal::Unauthorized) => Some(NotRun::PairAgain),
+        StoreError::Refused(_) => Some(NotRun::DidNotAnswer),
+        StoreError::GatewayOld { .. } => Some(NotRun::TooOld),
+        StoreError::Moved { .. } => Some(NotRun::Moved),
+        StoreError::Damaged(_)
+        | StoreError::HeadConflict { .. }
+        | StoreError::Missing(_)
+        | StoreError::Io(_) => None,
+    }
 }
 
-fn heard_nothing(error: &RestoreError) -> bool {
-    matches!(error, RestoreError::Plane(PlaneError::Store(store)) if unreachable(store))
+/// [`unread`], or the core's own error.
+fn unread_or(destination: &Destination, error: StoreError) -> Result<wire::DeviceCheck> {
+    unread(&error).map_or_else(
+        || Err(super::store_error(error)),
+        |why| Ok(not_run(destination, why)),
+    )
 }
 
 struct Checking<'a> {
@@ -309,7 +317,7 @@ impl Checking<'_> {
         } = self;
         // A GATEWAY THE SHELL HOLDS NO TOKEN FOR is one to pair again: it cannot be read.
         let Some(token) = plane.tokens().get(&destination.gateway_id).copied() else {
-            return Ok(not_run(destination, NotRun::DidNotAnswer));
+            return Ok(not_run(destination, NotRun::PairAgain));
         };
         let mut store = GatewayStore::for_gateway(
             destination,
@@ -321,10 +329,7 @@ impl Checking<'_> {
         let head = match store.head() {
             Ok(Some(head)) => head,
             Ok(None) => return Ok(not_run(destination, NotRun::NoBackupYet)),
-            Err(error) if unreachable(&error) => {
-                return Ok(not_run(destination, NotRun::DidNotAnswer));
-            }
-            Err(error) => return Err(super::store_error(error)),
+            Err(error) => return unread_or(destination, error),
         };
         // THE STATED BUDGET: the copy needs about the vault's own size.
         let vault_len = std::fs::metadata(&plane.vault_file).map_or(0, |m| m.len());
@@ -339,10 +344,7 @@ impl Checking<'_> {
         let mut order = vec![(head.name, head.taken_at_ms)];
         let mut older = match store.snapshots() {
             Ok(snapshots) => snapshots,
-            Err(error) if unreachable(&error) => {
-                return Ok(not_run(destination, NotRun::DidNotAnswer));
-            }
-            Err(error) => return Err(super::store_error(error)),
+            Err(error) => return unread_or(destination, error),
         };
         older.sort_by_key(|entry| std::cmp::Reverse(entry.taken_at_ms));
         order.extend(
@@ -381,7 +383,7 @@ impl Checking<'_> {
                         ..Default::default()
                     });
                 }
-                Err(CheckFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
+                Err(CheckFailed::Unread(why)) => return Ok(not_run(destination, why)),
                 Err(CheckFailed::Wont(why)) => {
                     if at == 0 {
                         self.free_damaged_records(destination, &store, &name)?;
@@ -421,7 +423,7 @@ impl Checking<'_> {
                     let _memory = content::MemoryBudget::acquire(content::SEAL_RESERVATION_BYTES)?;
                     let opens = match store.get_owned(&reference.name) {
                         Ok(object) => sealed::open_records(keys, reference, &object).is_ok(),
-                        Err(error) if unreachable(&error) => return Err(error.into()),
+                        Err(error) if unread(&error).is_some() => return Err(error.into()),
                         Err(_) => false,
                     };
                     if !opens {
@@ -441,14 +443,21 @@ impl Checking<'_> {
 }
 
 enum CheckFailed {
-    /// The device stopped answering.
-    Silent,
+    /// The device could not be read.
+    Unread(NotRun),
     /// The snapshot would not open.
     Wont(String),
 }
 
 fn wont(error: impl std::fmt::Display) -> CheckFailed {
     CheckFailed::Wont(error.to_string())
+}
+
+fn failed(error: &PlaneError) -> CheckFailed {
+    match error {
+        PlaneError::Store(store) => unread(store).map_or_else(|| wont(error), CheckFailed::Unread),
+        error => wont(error),
+    }
 }
 
 fn in_scope(row: &centraid_vault::backup::state::BlobRow, metered: bool) -> bool {
@@ -466,12 +475,11 @@ fn open_copy(
     let stores: [&dyn Store; 1] = [store];
     let restore = match Restore::open(keys, &stores, name) {
         Ok(restore) => restore,
-        Err(PlaneError::Store(error)) if unreachable(&error) => return Err(CheckFailed::Silent),
-        Err(error) => return Err(wont(error)),
+        Err(error) => return Err(failed(&error)),
     };
     match restore.records(file) {
         Ok(_) => {}
-        Err(error) if heard_nothing(&error) => return Err(CheckFailed::Silent),
+        Err(RestoreError::Plane(error)) => return Err(failed(&error)),
         Err(error) => return Err(wont(error)),
     }
     let vault = Vault::open(file).map_err(wont)?;
@@ -505,10 +513,7 @@ fn open_copy(
         Ok(())
     });
     if let Err(error) = visited {
-        return Err(match error {
-            PlaneError::Store(error) if unreachable(&error) => CheckFailed::Silent,
-            error => wont(error),
-        });
+        return Err(failed(&error));
     }
     let after = page.last().map(|row| row.hash);
     if offset != page.len() || !state.blob_page(after.as_ref(), 1).map_err(wont)?.is_empty() {
@@ -736,10 +741,7 @@ impl Checking<'_> {
                 .collect();
             let absent: BTreeSet<_> = match store.exists(&names) {
                 Ok(missing) => missing.into_iter().collect(),
-                Err(error) if unreachable(&error) => {
-                    return Ok(not_run(destination, NotRun::DidNotAnswer));
-                }
-                Err(error) => return Err(super::store_error(error)),
+                Err(error) => return unread_or(destination, error),
             };
             let mut present = Vec::with_capacity(files.len());
             for mut file in files {
@@ -766,11 +768,11 @@ impl Checking<'_> {
                                 Ok(manifest) => file.chunks = manifest.chunk_hashes,
                                 Err(_) => file.damaged = true,
                             },
-                            Err(error) if unreachable(&error) => {
-                                return Ok(not_run(destination, NotRun::DidNotAnswer));
-                            }
                             Err(StoreError::Missing(_)) => file.missing = true,
-                            Err(_) => file.damaged = true,
+                            Err(error) => match unread(&error) {
+                                Some(why) => return Ok(not_run(destination, why)),
+                                None => file.damaged = true,
+                            },
                         }
                         progress.step();
                         memory
@@ -788,13 +790,21 @@ impl Checking<'_> {
                                 .collect();
                             match store.exists(&names) {
                                 Ok(missing) => file.missing |= !missing.is_empty(),
-                                Err(error) if unreachable(&error) => {
-                                    return Ok(not_run(destination, NotRun::DidNotAnswer));
-                                }
-                                Err(error) => return Err(super::store_error(error)),
+                                Err(error) => return unread_or(destination, error),
                             }
                         }
                     }
+                }
+                // A FILE THAT NEVER ARRIVED IS WAITING, not lost. After a check that found damage every
+                // absent file counts as lost, until a fresh copy opens.
+                if file.missing
+                    && !destination.notes.verdict_damaged
+                    && ledger
+                        .blob_row(&file.entry.h)
+                        .map_err(plane_error)?
+                        .is_some_and(|row| !row.gateway_confirmed)
+                {
+                    continue;
                 }
                 ledger
                     .mark_blob_confirmed(&file.entry.h, !file.missing && !file.damaged)
@@ -813,8 +823,8 @@ impl Checking<'_> {
                             checked_bytes += bytes;
                         }
                         Err(OpenFailed::Resource(error)) => return Err(plane_error(error)),
-                        Err(OpenFailed::Silent) => {
-                            return Ok(not_run(destination, NotRun::DidNotAnswer));
+                        Err(OpenFailed::Unread(why)) => {
+                            return Ok(not_run(destination, why));
                         }
                         Err(OpenFailed::Bad(name)) => {
                             file.damaged = true;
@@ -841,8 +851,8 @@ impl Checking<'_> {
                                 checked += 1;
                             }
                             Err(OpenFailed::Resource(error)) => return Err(plane_error(error)),
-                            Err(OpenFailed::Silent) => {
-                                return Ok(not_run(destination, NotRun::DidNotAnswer));
+                            Err(OpenFailed::Unread(why)) => {
+                                return Ok(not_run(destination, why));
                             }
                             Err(OpenFailed::Bad(name)) => {
                                 file.damaged = true;
@@ -925,7 +935,7 @@ fn mark_damaged(store: &GatewayStore, name: Option<Name>) {
 }
 
 enum OpenFailed {
-    Silent,
+    Unread(NotRun),
     Bad(Option<Name>),
     Resource(PlaneError),
 }
@@ -943,8 +953,9 @@ fn read_chunk(
     let name = sealed::chunk_name(keys, hash);
     let object = match store.get_owned(&name) {
         Ok(object) => object,
-        Err(error) if unreachable(&error) => return Err(OpenFailed::Silent),
-        Err(_) => return Err(OpenFailed::Bad(Some(name))),
+        Err(error) => {
+            return Err(unread(&error).map_or(OpenFailed::Bad(Some(name)), OpenFailed::Unread));
+        }
     };
     let plain = sealed::open_blob_chunk_owned(keys, hash, object)
         .map_err(|_| OpenFailed::Bad(Some(name)))?;
@@ -989,11 +1000,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gateway_old_and_moved_are_unreachable_for_a_check() {
-        assert!(unreachable(&StoreError::GatewayOld {
-            found: 1,
-            required: 2,
-        }));
-        assert!(unreachable(&StoreError::Moved { epoch: 2 }));
+    fn a_check_that_could_not_run_says_the_gateways_own_reason() {
+        for (error, why) in [
+            (StoreError::Unreachable(String::new()), NotRun::DidNotAnswer),
+            (
+                StoreError::GatewayOld {
+                    found: 1,
+                    required: 2,
+                },
+                NotRun::TooOld,
+            ),
+            (StoreError::Moved { epoch: 2 }, NotRun::Moved),
+            (
+                StoreError::Refused(Refusal::Unauthorized),
+                NotRun::PairAgain,
+            ),
+        ] {
+            assert_eq!(unread(&error), Some(why), "{error}");
+        }
+        assert_eq!(unread(&StoreError::Damaged(String::new())), None);
     }
 }

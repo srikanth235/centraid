@@ -26,7 +26,7 @@ message Route {
   reserved "chat_thread";
   reserved 1600;
   reserved "chat";
-  // The screen's registered name, e.g. `home.settings`, `pair.laptop`.
+  // The screen's registered name, e.g. `home.export`, `pair.laptop`.
   string screen = 1;
   // The screen opens as a sheet over the page that asked for it, not as a page pushed on the
   // stack (Money's target, Photos' picker): the shells present it that way, and a swipe down or
@@ -47,8 +47,8 @@ message Route {
   // screen (#1185).
   reserved 203, 602;
   reserved "docs_versions", "notes_history";
-  reserved 10;
-  reserved "counter";
+  reserved 10, 1010;
+  reserved "counter", "settings";
   oneof args {
     // ---- words (1300-1399, lane H2) ----
     WordsMakeRoute words_make = 1300;
@@ -65,13 +65,14 @@ message Route {
     // ---- the kit (900-999) ----
     TransferRoute transfer = 901;
     // The full preview of one earlier version (#1185), pushed from a row of the list.
+    // ---- pairing (1400-1449, lane H2) ----
+    PairLaptopRoute pair_laptop = 1400;
     // ---- backup (1450-1499, lane H2) ----
     BackupHomeRoute backup_home = 1450;
     BackupCheckRoute backup_check = 1451;
     // ---- the shell (1000-1999): Home 1000-1299 ----
     HomeRoute home = 1000;
     ShellAskRoute ask = 1002;
-    SettingsRoute settings = 1010;
   }
   // 1011 was `reconnect`: the Reconnect page died with the old plane.
   reserved 1011;
@@ -160,8 +161,19 @@ message BackupHomeRoute {
   string gateway_id = 1;
   // Backup options.
   bool options = 2;
-  // The computer setup guide.
-  bool guide = 3;
+  // 3 was `guide`: the setup guide is the pairing screen's own (`PairLaptopRoute.guide`).
+  reserved 3;
+  reserved "guide";
+  // Opened from Settings: the page stands over Settings and Back returns there.
+  bool from_settings = 4;
+}
+
+// `pair.laptop`: pair a backup device.
+message PairLaptopRoute {
+  // Open on the computer setup guide; its key goes on to pairing in the same place.
+  bool guide = 1;
+  // Opened from the Backup page inside Settings.
+  bool from_settings = 2;
 }
 
 // `backup.check`: Check my backup (#1188, B6), pushed from Backup. No arguments.
@@ -178,9 +190,6 @@ message BackupCheckRoute {}
 
 // Home takes no arguments: it is the root of the `home` tab.
 message HomeRoute {}
-
-// Settings takes no arguments.
-message SettingsRoute {}
 
 // What a tap on a search's Ask row opens: the assistant, asking `question` in
 // `scope` (an app's id, or empty for every app). The chat lane registers the

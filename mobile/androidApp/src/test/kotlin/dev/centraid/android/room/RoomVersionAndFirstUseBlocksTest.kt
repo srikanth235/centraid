@@ -4,7 +4,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import centraid.core.v1.Room
@@ -23,7 +22,6 @@ import centraid.core.v1.RoomRichLineKind
 import centraid.core.v1.RoomRichSpan
 import centraid.core.v1.RoomRichSpanKind
 import centraid.core.v1.RoomSection
-import centraid.core.v1.RoomSteps
 import centraid.core.v1.RoomTone
 import dev.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
@@ -146,14 +144,9 @@ class RoomVersionAndFirstUseBlocksTest {
     }
 
     @Test
-    fun theStepsReadAsOneSentenceAndTheStarAfterAHeroTitleIsSpoken() {
-        show(
-            RoomBlock(steps = RoomSteps(total = 2, reached = 1, label = "Step 1 of 2")),
-            RoomBlock(hero = RoomHero(title = "GitHub", starred = "Starred")),
-        )
+    fun theStarAfterAHeroTitleIsSpoken() {
+        show(RoomBlock(hero = RoomHero(title = "GitHub", starred = "Starred")))
 
-        rule.onNodeWithTag("block-steps").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Step 1 of 2").assertIsDisplayed()
         rule.onNodeWithText("GitHub").assertIsDisplayed()
         rule.onNodeWithContentDescription("Starred").assertIsDisplayed()
     }

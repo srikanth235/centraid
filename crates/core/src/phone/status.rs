@@ -171,8 +171,15 @@ pub fn backup_status(
         writes,
         snapshot_ms,
     };
+    let forgotten = if health.paired.is_some() {
+        None
+    } else {
+        state.forgotten_gateway().map_err(plane_error)?
+    };
     Ok(wire::BackupStatusResponse {
         gateway_tries: plane.gateway_tries() as u64,
+        forgotten: forgotten
+            .map(|(label, last_ack_ms)| wire::ForgottenGateway { label, last_ack_ms }),
         ..health.status(conditions, vault.and_then(first_item_ms))
     })
 }
@@ -213,6 +220,12 @@ impl BackupHealth {
             .map(|tier| tier.total_bytes)
             .sum::<u64>();
         let held_bytes = counts.tiers.iter().map(|tier| tier.held_bytes).sum::<u64>();
+        let photos = counts.tiers.iter().map(|tier| tier.photos).sum::<u64>();
+        let photos_held = counts
+            .tiers
+            .iter()
+            .map(|tier| tier.photos_held)
+            .sum::<u64>();
         let pending = total.saturating_sub(held);
         let refusal = notes
             .refusal_code
@@ -373,8 +386,11 @@ impl BackupHealth {
                 .unwrap_or(0)
                 .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
             discovery_pending: counts.discovery_pending,
+            photos_total: photos.saturating_add(counts.discovery_pending),
+            photos_held: if paired { photos_held } else { 0 },
             gateway_tries: 0,
             checking: None,
+            forgotten: None,
         }
     }
 }

@@ -12,6 +12,7 @@ pub mod restore;
 pub(crate) mod shell_reads;
 mod status;
 pub(crate) mod swap;
+pub(crate) mod turns;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -140,6 +141,7 @@ pub struct Plane {
     snapshot_ready: std::sync::Condvar,
     /// Optional Pkarr relay override (`CoreConfig::pkarr_relays`).
     pkarr_relays: Option<Vec<String>>,
+    pairing: pair::Attempts,
 }
 
 impl Plane {
@@ -161,6 +163,7 @@ impl Plane {
             snapshot_wait: std::sync::Mutex::new(()),
             snapshot_ready: std::sync::Condvar::new(),
             pkarr_relays: None,
+            pairing: pair::Attempts::default(),
         }
     }
 
@@ -175,6 +178,10 @@ impl Plane {
     #[must_use]
     pub fn pkarr_relays(&self) -> Option<&[String]> {
         self.pkarr_relays.as_deref()
+    }
+
+    pub(crate) const fn pairing(&self) -> &pair::Attempts {
+        &self.pairing
     }
 
     pub(crate) const fn contact(&self) -> &std::sync::Arc<std::sync::Mutex<link::Contact>> {

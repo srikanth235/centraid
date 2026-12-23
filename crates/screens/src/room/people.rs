@@ -264,7 +264,7 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/people",
             &words::tab_people(EN),
-            "Users",
+            "User",
             active_tab == PEOPLE,
         ),
         frame::tab(
@@ -331,6 +331,7 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
                     "text/csv".to_owned(),
                 ],
                 multiple: false,
+                temporary: false,
             }),
         )),
         "more:export" => Some(super::export::ask(
@@ -1532,7 +1533,7 @@ impl RoomScreen for PeopleList {
             vec![people_first_card(b)]
         } else if visible.is_empty() {
             vec![blocks::empty(
-                glyph("Users", ""),
+                glyph("User", ""),
                 &words::empty_filtered(EN),
                 None,
             )]
@@ -3901,7 +3902,7 @@ impl RoomScreen for MergePick {
         people.rows.retain(|p| p.id != self.id);
         let blocks_out = if people.rows.is_empty() {
             vec![blocks::empty(
-                glyph("Users", ""),
+                glyph("User", ""),
                 &words::merge_empty_body(EN),
                 None,
             )]
@@ -4402,7 +4403,7 @@ impl RoomScreen for ListDetail {
                 Handler::Open(format!("people/list/{}/add", self.id)),
             );
             vec![blocks::empty(
-                glyph("Users", ""),
+                glyph("User", ""),
                 &words::empty_list_members_body(EN),
                 Some(add),
             )]
@@ -4517,7 +4518,7 @@ impl RoomScreen for AddToList {
         };
         let blocks_out = if available.rows.is_empty() {
             vec![blocks::empty(
-                glyph("Users", ""),
+                glyph("User", ""),
                 &words::add_member_empty(EN),
                 None,
             )]

@@ -656,10 +656,7 @@ private fun RoomStandardLayout(
                         onTap,
                         onChange,
                     )
-                    room.foot != null -> {
-                        val worded = room.foot_caption.isNotEmpty() || room.foot_note.isNotEmpty()
-                        RoomFoot(room, onTap, if (worded) Modifier.background(roomGround(room)) else Modifier)
-                    }
+                    room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround(room)))
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid

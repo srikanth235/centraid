@@ -309,7 +309,6 @@ catalog! {
     plain owner_reason_export = ("Confirm it’s you to export this.", "Confirm it’s you to export this.");
     plain owner_reason_restore = ("Confirm it’s you to restore from your recovery key.", "Confirm it’s you to restore from your recovery key.");
     plain owner_reason_reveal = ("Confirm it’s you to show your recovery key.", "Confirm it’s you to show your recovery key.");
-    plain owner_reason_share = ("Confirm it’s you to share this.", "Confirm it’s you to share this.");
     plain owner_title = ("Confirm it’s you", "Confirm it’s you");
     plain owner_unprotected = ("This phone has no passcode, so nothing confirmed it’s you.", "This phone has no passcode, so nothing confirmed it’s you.");
     // TAKE OUT (#1185): the one export screen and the one Share entry, said the same in every app.
@@ -408,7 +407,6 @@ catalog! {
     plain around_reminders = ("{n} reminders", "{n} reminders");
     plain show_all = ("Show all", "Show all");
     plain link_unavailable = ("Couldn’t add this link.", "Couldn’t add this link.");
-    plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");
     plain share_failed = ("Couldn’t share", "Couldn’t share");
     plain share_in_failed_one = ("Couldn’t add 1 shared item.", "Couldn’t add 1 shared item.");
@@ -528,6 +526,7 @@ catalog! {
     plain odd_change = ("Change it", "Change it");
     plain odd_anyway = ("Save anyway", "Save anyway");
     plain value_not_a_number = ("Enter a number.", "Enter a number.");
+    plain field_cut = ("Cut to {n} characters, the most this holds.", "Cut to {n} characters, the most this holds.");
     plain value_above_zero = ("Enter a number more than 0.", "Enter a number more than 0.");
     plain value_not_negative = ("Enter 0 or more.", "Enter 0 or more.");
     plain value_day_hours = ("A day has 24 hours.", "A day has 24 hours.");

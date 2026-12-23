@@ -42,6 +42,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: vec!["image/*".to_owned()],
                 multiple: false,
+                temporary: false,
             }),
         ),
         _ => Outcome::effect(
@@ -49,6 +50,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: Vec::new(),
                 multiple: false,
+                temporary: false,
             }),
         ),
     }

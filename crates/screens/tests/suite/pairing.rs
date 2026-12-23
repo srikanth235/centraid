@@ -270,10 +270,11 @@ fn scan_asks_the_shell_to_read_a_code_and_a_code_read_pairs_at_once() {
     let pairing = state(&driver, id);
     assert_eq!(pairing.phase, Phase::Pairing as i32);
     assert_eq!(pairing.progress, "Pairing with your backup device…");
-    assert_eq!(
-        pairing.body, "",
-        "no lead sentence is left hanging over the spinner"
+    assert!(
+        !pairing.body.is_empty() && !pairing.command.is_empty(),
+        "the page stands as it was"
     );
+    assert_eq!(pairing.setup_label, "", "nothing leads away while it works");
     // The field is not drawn while the core works.
     assert_eq!(pairing.payload_label, "");
     assert_eq!(pairing.scan_label, "");
@@ -487,7 +488,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
     for (code, sentence) in [
         (
             wire::ErrorCode::Unauthorized,
-            "That code was already used or has run out. Run “centraid-gateway pair” for a new one.",
+            "That code didn’t work. Type the one your computer shows now.",
         ),
         (
             wire::ErrorCode::InvalidRequest,
@@ -495,11 +496,11 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
         ),
         (
             wire::ErrorCode::PairingCodeExpired,
-            "That code has expired. Run “centraid-gateway pair” for a new one.",
+            "That code didn’t work. Type the one your computer shows now.",
         ),
         (
             wire::ErrorCode::PairingCodeNotFound,
-            "No backup device answered to that code. Check “centraid-gateway pair” is running and on the same network, then try again.",
+            "That code didn’t work. Type the one your computer shows now, and check both are online.",
         ),
         (wire::ErrorCode::PeerUnreachable, silent),
         // Anything this build does not name is read as silence.
@@ -607,27 +608,77 @@ fn a_moved_vault_is_refused_with_nothing_to_retry_no_field_no_scan_no_try_again_
     assert_eq!(fresh.primary_label, "Scan QR code");
 }
 
-#[test]
-fn cancel_leaves_unless_the_core_is_pairing() {
-    let (mut driver, id) = keyed();
-    pairing(&mut driver, id);
+fn cancel(driver: &mut Driver, id: u64) {
     event(
-        &mut driver,
+        driver,
         id,
         P::Secondary(wire::pair_laptop_event::Secondary {}),
     );
-    assert!(
-        !state(&driver, id).finished,
-        "a pairing in flight is not left"
-    );
+}
+
+#[test]
+fn cancel_leaves_the_page_and_while_pairing_stops_the_attempt() {
+    let (mut driver, id) = keyed();
+    cancel(&mut driver, id);
+    assert!(state(&driver, id).finished);
 
     let (mut driver, id) = keyed();
-    event(
+    typed(&mut driver, id, "k7qm4xpd");
+    primary(&mut driver, id);
+    assert_eq!(state(&driver, id).secondary_label, "Cancel");
+    cancel(&mut driver, id);
+    let stopping = state(&driver, id);
+    assert_eq!(stopping.phase, Phase::Pairing as i32);
+    assert_eq!(stopping.progress, "Stopping…");
+    assert_eq!(stopping.secondary_label, "");
+    answered(&mut driver, id, "pair", refused(wire::ErrorCode::Cancelled));
+    let back = state(&driver, id);
+    assert_eq!(back.phase, Phase::Waiting as i32);
+    assert_eq!(back.payload, "K7QM-4XPD");
+    assert_eq!(back.notice, "");
+    assert!(back.primary_enabled && !back.finished);
+}
+
+#[test]
+fn a_pairing_that_landed_before_the_stop_still_shows_its_numbers() {
+    let (mut driver, id) = keyed();
+    typed(&mut driver, id, "k7qm4xpd");
+    primary(&mut driver, id);
+    cancel(&mut driver, id);
+    answered(
         &mut driver,
         id,
-        P::Secondary(wire::pair_laptop_event::Secondary {}),
+        "pair",
+        paired_with("Home laptop", "192.168.1.20:7443", NUMBER),
     );
-    assert!(state(&driver, id).finished);
+    let landed = state(&driver, id);
+    assert_eq!(landed.phase, Phase::Paired as i32);
+    assert_eq!(landed.reject_label, "They don’t match");
+}
+
+#[test]
+fn the_guide_that_backup_opens_goes_on_to_pairing_in_the_same_place() {
+    let mut route = routes::laptop();
+    route.args = Some(wire::route::Args::PairLaptop(wire::PairLaptopRoute {
+        guide: true,
+        ..Default::default()
+    }));
+    let runtime = |route: &wire::Route| {
+        Runtime::new(
+            pairing::registry(&VaultSecrets::new()),
+            vec![("pair".to_owned(), route.clone())],
+        )
+    };
+    let (mut driver, id) = opened(Driver::keyed(runtime(&route)));
+    assert!(state(&driver, id).guide.is_some());
+    primary(&mut driver, id);
+    let pairing = state(&driver, id);
+    assert!(pairing.guide.is_none() && !pairing.finished);
+    assert_eq!(pairing.primary_label, "Scan QR code");
+
+    let (mut driver, id) = opened(Driver::keyed(runtime(&route)));
+    cancel(&mut driver, id);
+    assert!(state(&driver, id).finished, "the guide was the whole page");
 }
 
 #[test]
@@ -678,9 +729,8 @@ impl Screen for Follower {
 
     fn view(&self, _ctx: &Ctx) -> wire::ViewState {
         wire::ViewState {
-            kind: Some(wire::view_state::Kind::Settings(wire::SettingsState {
+            kind: Some(wire::view_state::Kind::Transfer(wire::TransferView {
                 title: format!("asked {} heard {}", self.asked, self.heard),
-                content: None,
                 ..Default::default()
             })),
             ..Default::default()
@@ -748,7 +798,7 @@ fn sight(driver: &mut Driver, id: u64, sightings: Vec<wire::GatewaySighting>) {
 }
 
 fn title(driver: &Driver, id: u64) -> String {
-    driver.settings_view(id).title.clone()
+    driver.transfer_view(id).title.clone()
 }
 
 fn started() -> (Driver, u64) {
@@ -910,13 +960,13 @@ fn a_pasted_pairing_text_pairs_at_once_and_never_shows_in_the_code_field() {
 }
 
 #[test]
-fn a_failure_keeps_the_title_and_pair_and_clears_a_code_that_cannot_work_again() {
-    for (code, cleared) in [
-        (wire::ErrorCode::PairingCodeExpired, true),
-        (wire::ErrorCode::PairingCodeNotFound, true),
-        (wire::ErrorCode::Unauthorized, true),
-        (wire::ErrorCode::InvalidRequest, false),
-        (wire::ErrorCode::PeerUnreachable, false),
+fn a_failure_keeps_the_code_until_the_member_changes_it() {
+    for code in [
+        wire::ErrorCode::PairingCodeExpired,
+        wire::ErrorCode::PairingCodeNotFound,
+        wire::ErrorCode::Unauthorized,
+        wire::ErrorCode::InvalidRequest,
+        wire::ErrorCode::PeerUnreachable,
     ] {
         let (mut driver, id) = keyed();
         typed(&mut driver, id, "k7qm4xpd");
@@ -926,9 +976,11 @@ fn a_failure_keeps_the_title_and_pair_and_clears_a_code_that_cannot_work_again()
         assert_eq!(failed.phase, Phase::Failed as i32, "{code:?}");
         assert_eq!(failed.title, "Pair with your backup device");
         assert_eq!(failed.primary_label, "Pair");
-        assert_eq!(failed.payload.is_empty(), cleared, "{code:?}");
-        assert_eq!(failed.primary_enabled, !cleared, "{code:?}");
+        assert_eq!(failed.payload, "K7QM-4XPD", "{code:?}");
+        assert!(failed.primary_enabled, "{code:?}");
         assert_eq!(failed.code_slots, 8);
+        typed(&mut driver, id, "k7qm4xp");
+        assert_eq!(state(&driver, id).notice, "", "{code:?}");
     }
 }
 

@@ -11,7 +11,7 @@ extension EnvironmentValues {
     }
 }
 
-/// HOME'S DAY-ONE CARD (`FirstHome`): the courtyard mark and the next step, drawn only while day one
+/// HOME'S DAY-ONE CARD (`FirstHome`): the next step and how many are done, drawn only while day one
 /// lasts. Rust states every word; a tap opens the "Finish setting up" sheet.
 struct RoomSetupBlock: View {
     let setup: Centraid_Core_V1_RoomSetup
@@ -20,7 +20,6 @@ struct RoomSetupBlock: View {
     var body: some View {
         Button { onTap(setup.selectorID) } label: {
             HStack(spacing: 14) {
-                CourtyardMark(setup.mark, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(setup.title)
                         .kitType(.sheetTitle)
@@ -29,6 +28,10 @@ struct RoomSetupBlock: View {
                     Text(setup.body)
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(setup.progress)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

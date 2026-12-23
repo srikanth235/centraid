@@ -55,8 +55,12 @@ pub fn holds(b: &mut Build<'_>, kind: &str) -> bool {
     .is_ok_and(|answer| answer.rows == [true])
 }
 
-/// Day one ends at the first thing the member adds or imports. A vault that cannot be read is
-/// not called empty.
+/// Whether Trash holds something of this kind: the member had it, so its app is not new to them.
+pub fn trashed(b: &mut Build<'_>, kind: &str) -> bool {
+    b.run(&entity_reads::HAS_TRASHED, &Args::new().text("kind", kind))
+        .is_ok_and(|answer| answer.rows == [true])
+}
+
 pub fn holds_count(counts: Option<&BTreeMap<String, usize>>, kind: &str) -> bool {
     counts
         .and_then(|counts| counts.get(kind))
@@ -65,12 +69,15 @@ pub fn holds_count(counts: Option<&BTreeMap<String, usize>>, kind: &str) -> bool
         > 0
 }
 
-pub fn day_one(counts: Option<&BTreeMap<String, usize>>) -> bool {
-    counts.is_some_and(|counts| {
-        ADDED_KINDS
-            .iter()
-            .all(|kind| counts.get(*kind).copied().unwrap_or_default() == 0)
-    })
+/// Day one ends at the first thing the member adds or imports and does not come back when all of it
+/// is in Trash. A vault that cannot be read is not called empty.
+pub fn day_one(started: Option<bool>, counts: Option<&BTreeMap<String, usize>>) -> bool {
+    started == Some(false)
+        && counts.is_some_and(|counts| {
+            ADDED_KINDS
+                .iter()
+                .all(|kind| counts.get(*kind).copied().unwrap_or_default() == 0)
+        })
 }
 
 #[must_use]
@@ -88,6 +95,7 @@ pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
     let route = match tag {
         START if door.founded() => {
             mark_welcomed(door);
+            super::setup::begin(door);
             return Some(Outcome::replace(super::shell::HOME));
         }
         START => crate::custody::routes::make(),

@@ -296,7 +296,7 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     let status = status(b.door, system).unwrap_or_default();
     let name = store(b.door, system);
     let slug = system.replace('_', "-");
-    let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
+    let with_store = |template: String| fill(&template, &[("store", &name)]);
     let tag = |verb: &str| Handler::Tag(format!("follow:{verb}:{system}"));
     let mut rows = Vec::new();
     let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
@@ -363,10 +363,10 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("enrol")
             },
         );
-        row.secondary = if system == "health" && !b.door.reminders_source() {
-            words::connect_meta_health_connect(EN)
-        } else {
+        row.secondary = if system == "files" {
             fill(&words::connect_meta(EN), &[("items", &items_word(system))])
+        } else {
+            words::not_connected(EN)
         };
         rows.push(row);
     }
@@ -465,6 +465,8 @@ impl RoomScreen for StorePage {
         };
         let mut content = Vec::new();
         let access_off = super::first::access_off(b, system);
+        let state = super::setup::link_of(Some(&status), system, false)
+            .map_or_else(|| words::not_connected(EN), super::setup::said);
         if status.enrolled {
             match held(b, system) {
                 Ok(facts) => content.push(blocks::inline_facts(facts)),
@@ -487,8 +489,7 @@ impl RoomScreen for StorePage {
                 };
                 content.push(blocks::prose(&guidance));
             }
-            content.push(blocks::prose(&words::follow_meta(EN)));
-            content.extend(access_off);
+            content.push(access_off.unwrap_or_else(|| blocks::prose(&words::follow_meta(EN))));
             let stop = blocks::row(
                 &mut b.sel,
                 "store/stop",
@@ -506,6 +507,7 @@ impl RoomScreen for StorePage {
         }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
+            .subtitle(&state)
             .back_from(b, &parent(system))
             .ready(content)
             .build()
@@ -520,8 +522,8 @@ fn mark(system: &str) -> (&'static str, &'static str) {
     match system {
         "contacts" => ("User", "people"),
         "calendar" => ("Calendar", ""),
-        "reminders" => ("Bell", "reminders"),
-        "health" => ("Activity", "app.health"),
+        "reminders" => ("Check", "reminders"),
+        "health" => ("Heart", "app.health"),
         "files" => ("Folder", "docs"),
         _ => ("Image", "photos"),
     }
@@ -788,10 +790,7 @@ impl RoomScreen for StopConfirm {
             Ok(_) => Outcome {
                 nav: Nav::Pop,
                 status: Some(Status {
-                    sentence: sentence(fill(
-                        &words::stopped_status(EN),
-                        &[("store", &self.name(e.door))],
-                    )),
+                    sentence: fill(&words::stopped_status(EN), &[("store", &self.name(e.door))]),
                     undo: false,
                     refused: false,
                     seq: 0,
@@ -804,13 +803,6 @@ impl RoomScreen for StopConfirm {
 }
 
 pub const WATCH: &str = "follow";
-
-fn sentence(text: String) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
 
 fn resource(system: &str) -> Resource {
     match system {
@@ -833,14 +825,18 @@ pub(super) fn store_route(system: &str) -> String {
 }
 
 fn store(door: &dyn Door, system: &str) -> String {
+    let iphone = door.reminders_source();
     match system {
-        "contacts" => words::store_contacts(EN),
-        "calendar" => words::store_calendar(EN),
+        "contacts" if iphone => words::store_contacts(EN),
+        "contacts" => words::store_contacts_android(EN),
+        "calendar" if iphone => words::store_calendar(EN),
+        "calendar" => words::store_calendar_android(EN),
         "reminders" => words::store_reminders(EN),
-        "health" if door.reminders_source() => words::store_health(EN),
+        "health" if iphone => words::store_health(EN),
         "health" => words::store_health_connect(EN),
         "files" => words::store_files(EN),
-        _ => words::store_camera_roll(EN),
+        _ if iphone => words::store_camera_roll(EN),
+        _ => words::store_camera_roll_android(EN),
     }
 }
 

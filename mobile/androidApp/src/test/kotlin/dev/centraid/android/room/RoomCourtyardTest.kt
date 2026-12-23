@@ -53,15 +53,16 @@ class RoomCourtyardTest {
         show(
             RoomBlock(
                 setup = RoomSetup(
-                    title = "Your courtyard",
-                    body = "Next: Connect your apps · 1 of 4",
-                    mark = CourtyardMark(coming = CourtyardRooms.A),
+                    title = "Finish setting up",
+                    body = "Next: Connect your apps",
+                    progress = "1 of 4 set up",
                     selector_id = "setup/open",
                 ),
             ),
             taps,
         )
-        rule.onNodeWithText("Next: Connect your apps · 1 of 4").assertIsDisplayed()
+        rule.onNodeWithText("Next: Connect your apps").assertIsDisplayed()
+        rule.onNodeWithText("1 of 4 set up").assertIsDisplayed()
         rule.onNodeWithTag("block-setup").performClick()
         assertEquals(listOf("setup/open"), taps)
     }

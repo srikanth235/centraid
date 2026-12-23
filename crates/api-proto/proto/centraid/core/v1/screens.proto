@@ -38,7 +38,6 @@ import "centraid/core/v1/notify_screens.proto";
 import "centraid/core/v1/route.proto";
 import "centraid/core/v1/vault_screens.proto";
 import "centraid/core/v1/shell_home_screens.proto";
-import "centraid/core/v1/shell_settings_screens.proto";
 
 // ---------------------------------------------------------------------------
 // The door
@@ -212,8 +211,8 @@ message ScreenEvent {
   reserved "status_acted";
   reserved 1561;
   reserved "vault_commanded";
-  reserved 10;
-  reserved "counter";
+  reserved 10, 1010;
+  reserved "counter", "settings";
   // 404 was `locker.access`'s event, gone with the Locker's access history (#1146).
   reserved 404;
   reserved "locker_access";
@@ -294,7 +293,6 @@ message ScreenEvent {
     // ---- the shell: phone imports (1700-1899) ----
     // ---- the shell (1000-1999): Home 1000-1299 ----
     HomeEvent home = 1000;
-    SettingsEvent settings = 1010;
   }
 }
 
@@ -327,8 +325,8 @@ message DataChanged {
 // ---------------------------------------------------------------------------
 
 message ViewState {
-  reserved 10;
-  reserved "counter";
+  reserved 10, 1010;
+  reserved "counter", "settings";
   uint64 instance = 1;
   uint64 revision = 2;
   // 403 was `locker.access`'s state, gone with the Locker's access history (#1146).
@@ -366,7 +364,6 @@ message ViewState {
     // ---- the shell (1000-1999): chat (1600-1699) ----
     // ---- the shell: phone imports (1700-1899) ----
     // ---- the shell (1000-1999): Home 1000-1299 ----
-    SettingsState settings = 1010;
   }
 }
 

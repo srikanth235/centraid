@@ -68,12 +68,6 @@ struct BackupHomeView: View {
     private func page(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         if model.close { return AnyView(Color.clear.onAppear { onBack() }) }
         if model.hasDevice { return AnyView(devicePage(model)) }
-        if model.hasGuide {
-            return AnyView(
-                SetupGuideView(guide: model.guide) { open(model.addDestination) }
-                    .accessibilityIdentifier("backup-guide")
-            )
-        }
         return AnyView(
             pagePaired(model)
                 // THE ONE-TIME ASKS are sheets over this page, one at a time (Rust names at most
@@ -178,6 +172,16 @@ struct BackupHomeView: View {
         .hardTopScrollEdge()
         .background(Surface.page.ignoresSafeArea())
         .accessibilityIdentifier("backup-screen")
+        .modifier(NamedBack(label: model.backLabel, onBack: onBack))
+        .overlay(alignment: .bottom) {
+            StatusLineView(status: model.status, identifier: "backup-status")
+                .padding(.bottom, standsOnBand(model) ? BandMetrics.topGap + BandMetrics.height : 0)
+        }
+    }
+
+    /// The Backup place's own page has the band over its foot; one pushed over another page has none.
+    private func standsOnBand(_ model: Centraid_Core_V1_BackupHomeData) -> Bool {
+        model.backLabel.isEmpty && !model.optionsPage && !model.hasDevice
     }
 
     // MARK: the pages
@@ -185,11 +189,6 @@ struct BackupHomeView: View {
     @ViewBuilder
     private func overview(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         statusCard(model)
-        if !model.notice.isEmpty {
-            sentence(model.notice, id: "backup-notice")
-                .padding(.top, 8)
-                .padding(.horizontal, 16)
-        }
         asks(model)
         if model.hasSetup {
             group("") {
@@ -225,7 +224,7 @@ struct BackupHomeView: View {
             group(model.travelHeading) { travel(model) }
             sentence(model.rulesFootnote)
                 .padding(.top, 8)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, BackupEdge.text)
         }
         if !model.includeVideosLabel.isEmpty {
             group("") { includeVideos(model) }
@@ -233,22 +232,22 @@ struct BackupHomeView: View {
         ForEach([model.posture, model.backgroundNotice].filter { !$0.isEmpty }, id: \.self) { line in
             sentence(line)
                 .padding(.top, 8)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, BackupEdge.text)
         }
         if !model.keyLine.isEmpty {
             group(model.storageHeading) {
                 sentence(model.keyLine, id: "backup-key-line")
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, BackupEdge.text)
                     .padding(.vertical, 12)
                 if !model.keySyncLabel.isEmpty {
-                    hairline()
+                    hairline(BackupEdge.text)
                     Button {
                         send(event { $0.setKeySync = .with { $0.on = !model.keySynced } })
                     } label: {
                         Text(model.keySyncLabel)
                             .kitType(.row)
                             .foregroundStyle(AppAccent.shell.text)
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, BackupEdge.text)
                             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                             .contentShape(Rectangle())
                     }
@@ -346,7 +345,7 @@ struct BackupHomeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, BackupEdge.text)
             .padding(.vertical, 12)
             .kitCard()
             .padding(.top, 8)
@@ -362,7 +361,7 @@ struct BackupHomeView: View {
             Text(heading)
                 .kitType(.group)
                 .foregroundStyle(Surface.meta)
-                .padding(.leading, 4)
+                .padding(.leading, BackupEdge.text)
                 .padding(.top, 20)
                 .padding(.bottom, 6)
                 .accessibilityAddTraits(.isHeader)
@@ -375,8 +374,10 @@ struct BackupHomeView: View {
             .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
     }
 
-    private func hairline() -> some View {
-        Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.leading, 56)
+    /// A divider starts where its card's words do: after the tile, or at the edge once the tile is gone.
+    private func hairline(_ start: CGFloat? = nil) -> some View {
+        Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
+            .padding(.leading, start ?? (dynamicTypeSize < Theme.reflowSize ? BackupEdge.afterTile : BackupEdge.row))
     }
 
     /// A DEVICE ROW'S LINE: plain text, and at accessibility sizes one whose address stays whole.
@@ -464,7 +465,7 @@ struct BackupHomeView: View {
                 }
                 stacked
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, BackupEdge.row)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             .accessibilityElement(children: .ignore)
@@ -521,7 +522,7 @@ struct BackupHomeView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, BackupEdge.row)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             if !last { hairline() }
@@ -553,7 +554,7 @@ struct BackupHomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, BackupEdge.row)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 .contentShape(Rectangle())
@@ -587,18 +588,23 @@ struct BackupHomeView: View {
                             .padding(.top, 8)
                         }
                     }
-                    .padding(14)
+                    .padding(.horizontal, BackupEdge.text)
+                    .padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .kitCard()
                     if !device.forgetLabel.isEmpty {
                         Button { confirmingForget = true } label: {
-                            Text(device.forgetLabel)
-                                .kitType(.row)
-                                .foregroundStyle(StateColor.red.text)
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 10) {
+                                if device.forgetting { ProgressView().tint(Surface.meta) }
+                                Text(device.forgetLabel)
+                                    .kitType(.row)
+                                    .foregroundStyle(device.forgetting ? Surface.meta : StateColor.red.text)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(device.forgetting)
                         .kitCard()
                         .accessibilityIdentifier("backup-forget-\(row.gatewayID)")
                     }
@@ -609,23 +615,8 @@ struct BackupHomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Surface.page.ignoresSafeArea())
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: onBack) {
-                    HStack(spacing: 4) {
-                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                        Text(model.title).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
-                    }
-                    .headerKeyPlate(words: true)
-                    .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(KitWords.backTo(parent: model.title))
-                .accessibilityIdentifier("kit-pushed-back")
-            }
-            .withoutSharedGlass()
-        }
+        .modifier(NamedBack(label: model.title, onBack: onBack))
+        .overlay(alignment: .bottom) { StatusLineView(status: model.status, identifier: "backup-status") }
         .sheet(isPresented: $confirmingForget) {
             ConfirmSheet(
                 device.forgetConfirm,
@@ -640,8 +631,8 @@ struct BackupHomeView: View {
 
     // MARK: Wi-Fi and cellular
 
-    /// THE THREE RULES, inline (BackupSettingsEnd): each its sentence beside a mark, the picked one
-    /// a filled check.
+    /// THE THREE RULES, inline (BackupOptions): each its sentence at the card's one text edge, its mark
+    /// at the other end, the picked one a filled check.
     @ViewBuilder
     private func travel(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         ForEach(Array(model.ruleChoices.enumerated()), id: \.element.stored) { index, choice in
@@ -650,8 +641,6 @@ struct BackupHomeView: View {
                 send(event { $0.ruleChosen = .with { $0.stored = choice.stored } })
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    RuleMark(picked: choice.picked)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(choice.label)
                             .kitType(.row)
@@ -660,9 +649,11 @@ struct BackupHomeView: View {
                     }
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    RuleMark(picked: choice.picked)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, BackupEdge.text)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .contentShape(Rectangle())
@@ -670,7 +661,7 @@ struct BackupHomeView: View {
             .buttonStyle(KitRowPress())
             .accessibilityAddTraits(choice.picked ? [.isSelected] : [])
             .accessibilityIdentifier("backup-rule-\(choice.stored)")
-            if index < model.ruleChoices.count - 1 { hairline() }
+            if index < model.ruleChoices.count - 1 { hairline(BackupEdge.text) }
         }
     }
 
@@ -685,7 +676,7 @@ struct BackupHomeView: View {
             }
         }
         .kitToggle()
-        .padding(.horizontal, 12)
+        .padding(.horizontal, BackupEdge.text)
         .frame(minHeight: 52)
         .accessibilityIdentifier("backup-include-videos")
     }
@@ -718,7 +709,7 @@ struct BackupHomeView: View {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, BackupEdge.row)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -760,11 +751,6 @@ struct BackupHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-check")
-                    if !model.checkRate.isEmpty {
-                        sentence(model.checkRate, id: "backup-check-rate")
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
-                    }
                 }
                 if !model.restoreLabel.isEmpty {
                     if !model.keyHeading.isEmpty || !model.checkLabel.isEmpty { hairline() }
@@ -784,7 +770,14 @@ struct BackupHomeView: View {
     }
 }
 
-/// THE RULE'S CHOICE MARK (BackupSettingsEnd): a hairline ring, and for the one picked an ink disc
+/// Where words start in a Backup card: at `text`, or `afterTile` in a card whose rows lead with a tile.
+private enum BackupEdge {
+    static let text: CGFloat = 16
+    static let row: CGFloat = 12
+    static let afterTile: CGFloat = row + 32 + 12
+}
+
+/// THE RULE'S CHOICE MARK (BackupOptions): a hairline ring, and for the one picked an ink disc
 /// with a white check.
 private struct RuleMark: View {
     let picked: Bool

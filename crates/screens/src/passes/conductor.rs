@@ -293,6 +293,10 @@ pub enum Action {
     Schedule,
     /// One more window soon.
     Nudge,
+    /// The member's check, then [`Conductor::check_ended`].
+    Check {
+        request: wire::CheckBackupRequest,
+    },
     /// The long run behind "Back up now" starts or ends.
     LongRun(bool),
     /// The pass a window started has ended.
@@ -321,6 +325,8 @@ enum Stage {
     Draining,
     /// Waiting for the stream lane / the OS library.
     Streaming,
+    /// Standing aside for the member's check; it goes on when that is over.
+    Aside,
 }
 
 #[derive(Debug)]
@@ -369,6 +375,10 @@ struct Inner {
     streaming: Option<u64>,
     stream_queue: VecDeque<u64>,
     inbox: VecDeque<wire::pass_asked::Ask>,
+    /// The member's check is running: no pass and no stream starts.
+    checking: bool,
+    /// A run was cut short for the check, so one starts when it is over.
+    owed: bool,
     /// The pass in flight on each vault and what it was asked.
     in_flight: BTreeMap<String, wire::DrainRequest>,
     /// The last doors asked of the core, newest last, for diagnostics and tests.
@@ -423,6 +433,8 @@ impl Conductor {
                 streaming: None,
                 stream_queue: VecDeque::new(),
                 inbox: VecDeque::new(),
+                checking: false,
+                owed: false,
                 in_flight: BTreeMap::new(),
                 issued: VecDeque::new(),
             })),
@@ -547,6 +559,13 @@ impl Conductor {
                 .any(|run| run.reason == Reason::BackUpNow)
     }
 
+    /// Whether the member's check is going: asked and not yet taken by the service, or running.
+    #[must_use]
+    pub fn check_going(&self) -> bool {
+        let inner = self.lock();
+        inner.checking || inner.inbox.contains(&wire::pass_asked::Ask::Check)
+    }
+
     #[must_use]
     pub fn facts(&self) -> Facts {
         let inner = self.lock();
@@ -644,6 +663,48 @@ impl Conductor {
         }
         out.push(Action::Changed);
         inner.begin(id, &mut out);
+        out
+    }
+
+    /// The member's check starts. The pass that runs stands aside and nothing new starts, so the
+    /// check reads a backup that holds still.
+    #[must_use]
+    pub fn start_check(&self) -> Vec<Action> {
+        let mut inner = self.lock();
+        if inner.checking {
+            return Vec::new();
+        }
+        inner.checking = true;
+        let request = inner.conditions().check_request();
+        vec![Action::Check { request }, Action::Changed]
+    }
+
+    /// The check is over, however it ended: what stood aside goes on.
+    #[must_use]
+    pub fn check_ended(&self) -> Vec<Action> {
+        let mut inner = self.lock();
+        inner.checking = false;
+        let mut out = vec![Action::Changed];
+        let aside: Vec<u64> = inner
+            .runs
+            .iter_mut()
+            .filter_map(|(id, run)| {
+                let cur = run.cur.as_mut()?;
+                matches!(cur.stage, Stage::Aside).then(|| {
+                    cur.stage = Stage::Start;
+                    *id
+                })
+            })
+            .collect();
+        let resumed = !aside.is_empty();
+        for id in aside {
+            inner.advance(id, &mut out);
+        }
+        inner.pump_stream(&mut out);
+        if std::mem::take(&mut inner.owed) && !resumed {
+            drop(inner);
+            out.extend(self.trigger(Reason::Retry, FOREGROUND_DEADLINE_MS));
+        }
         out
     }
 
@@ -777,7 +838,11 @@ impl Conductor {
             return out;
         };
         let pass = drained.pass();
-        inner.after_pass(id, pass, &mut out);
+        if inner.checking && !matches!(drained, Drained::Moved { .. }) {
+            inner.stand_aside(id, pass, &mut out);
+        } else {
+            inner.after_pass(id, pass, &mut out);
+        }
         out
     }
 
@@ -811,7 +876,12 @@ impl Conductor {
         {
             cur.recent_asks.clear();
         }
-        inner.next_round(id, &mut out);
+        if inner.checking {
+            let pass = inner.outcome_of(id);
+            inner.stand_aside(id, pass, &mut out);
+        } else {
+            inner.next_round(id, &mut out);
+        }
         inner.pump_stream(&mut out);
         out
     }
@@ -926,8 +996,19 @@ impl Inner {
                     Some(cur) => match cur.stage {
                         Stage::Start => {
                             let vault = cur.vault.clone();
-                            if self.busy.contains(&vault) || self.streaming.is_some() {
-                                if run.reason.wants_snapshot() {
+                            let timed = run.window.is_some();
+                            if self.checking
+                                && !timed
+                                && (run.reason.asked() || !run.reason.wants_snapshot())
+                            {
+                                cur.stage = Stage::Aside;
+                                Step::Return
+                            } else if self.checking
+                                || self.busy.contains(&vault)
+                                || self.streaming.is_some()
+                            {
+                                self.owed |= self.checking;
+                                if run.reason.wants_snapshot() || self.checking {
                                     cur.stage = Stage::Records;
                                     Step::FlushRecords(
                                         vault,
@@ -941,7 +1022,9 @@ impl Inner {
                                 Step::Drain(vault, conditions.request(run.each, run.reason))
                             }
                         }
-                        Stage::Records | Stage::Draining | Stage::Streaming => Step::Return,
+                        Stage::Records | Stage::Draining | Stage::Streaming | Stage::Aside => {
+                            Step::Return
+                        }
                     },
                 }
             };
@@ -1019,9 +1102,35 @@ impl Inner {
         self.pump_stream(out);
     }
 
+    /// A run whose pass stopped for the check waits for it; one inside a window the OS granted ends.
+    fn stand_aside(&mut self, id: u64, pass: Pass, out: &mut Vec<Action>) {
+        let Some(run) = self.runs.get_mut(&id) else {
+            return;
+        };
+        let timed = run.window.is_some();
+        let Some(cur) = run.cur.as_mut() else {
+            return;
+        };
+        cur.outcome = Some(pass);
+        if timed {
+            self.owed = true;
+            self.finish_cur(id, out);
+        } else {
+            cur.stage = Stage::Aside;
+        }
+    }
+
+    fn outcome_of(&self, id: u64) -> Pass {
+        self.runs
+            .get(&id)
+            .and_then(|run| run.cur.as_ref())
+            .and_then(|cur| cur.outcome.clone())
+            .unwrap_or(Pass::Unavailable)
+    }
+
     /// Start the next stream when none is in flight.
     fn pump_stream(&mut self, out: &mut Vec<Action>) {
-        while self.streaming.is_none() {
+        while self.streaming.is_none() && !self.checking {
             let Some(id) = self.stream_queue.pop_front() else {
                 return;
             };
@@ -1069,12 +1178,7 @@ impl Inner {
 
     /// The run is done with this vault: report the latest outcome, take the next.
     fn finish_cur(&mut self, id: u64, out: &mut Vec<Action>) {
-        let outcome = self
-            .runs
-            .get(&id)
-            .and_then(|run| run.cur.as_ref())
-            .and_then(|cur| cur.outcome.clone())
-            .unwrap_or(Pass::Unavailable);
+        let outcome = self.outcome_of(id);
         self.end_vault(id, outcome, out);
         self.advance(id, out);
     }

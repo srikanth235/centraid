@@ -8,8 +8,6 @@ use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, settings as words, shared};
 
-const ALL: &str = "all";
-
 pub fn build(route: &wire::Route) -> Option<Box<dyn Screen>> {
     let Some(wire::route::Args::Transfer(_)) = &route.args else {
         return None;
@@ -99,8 +97,8 @@ impl Export {
         });
     }
 
-    fn tapped(&mut self, ctx: &Ctx, key: &str) -> Vec<wire::Effect> {
-        if self.stage != Stage::Choosing || key != ALL {
+    fn tapped(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        if self.stage != Stage::Choosing {
             return Vec::new();
         }
         self.warning.clear();
@@ -473,7 +471,7 @@ fn left_out_line(locale: Locale, missing: u64, names: &[String]) -> String {
 impl Screen for Export {
     fn update(&mut self, event: wire::ScreenEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         match event.kind {
-            Some(E::Transfer(tapped)) => self.tapped(ctx, &tapped.key),
+            Some(E::Transfer(_)) => self.tapped(ctx),
             Some(E::EffectResult(result)) => match (&result.outcome, self.stage) {
                 (Some(wire::effect_result::Outcome::OwnerChecked(checked)), Stage::Checking) => {
                     self.checked(ctx, checked)
@@ -516,31 +514,14 @@ impl Screen for Export {
 
     fn view(&self, ctx: &Ctx) -> wire::ViewState {
         let locale = ctx.locale();
-        let label = words::settings_export_all(locale);
-        let value = words::settings_export_all_value(locale);
-        let rows = vec![wire::TransferRow {
-            key: ALL.to_owned(),
-            accessibility_label: if value.is_empty() {
-                label.clone()
-            } else {
-                format!("{label}, {value}")
-            },
-            label,
-            value,
-            tappable: true,
-            icon_key: "Upload".to_owned(),
-        }];
         wire::ViewState {
             kind: Some(wire::view_state::Kind::Transfer(wire::TransferView {
-                app_id: "shell".to_owned(),
                 title: words::settings_export_title(locale),
                 back_label: words::settings_title(locale),
-                headline: shared::export_headline(locale),
                 lede: words::settings_export_lede(locale),
-                rows,
+                action_label: words::settings_export_action(locale),
                 busy: self.stage != Stage::Choosing,
                 status: self.status.clone(),
-                page: Some(wire::PageState::default()),
             })),
             ..wire::ViewState::default()
         }

@@ -821,11 +821,7 @@ struct RoomView: View {
                 RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
             } else if room.hasFoot {
                 roomFoot
-                    .background {
-                        if !room.footCaption.isEmpty || !room.footNote.isEmpty {
-                            Surface.page.ignoresSafeArea(edges: .bottom)
-                        }
-                    }
+                    .background { Surface.page.ignoresSafeArea(edges: .bottom) }
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)

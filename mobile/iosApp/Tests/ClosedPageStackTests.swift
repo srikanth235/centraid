@@ -68,6 +68,6 @@ final class ClosedPageStackTests: XCTestCase {
         XCTAssertTrue(ShellModel.isBackupRoot(route { _ in }))
         XCTAssertFalse(ShellModel.isBackupRoot(route { $0.gatewayID = "gateway" }))
         XCTAssertFalse(ShellModel.isBackupRoot(route { $0.options = true }))
-        XCTAssertFalse(ShellModel.isBackupRoot(route { $0.guide = true }))
+        XCTAssertFalse(ShellModel.isBackupRoot(route { $0.fromSettings = true }))
     }
 }

@@ -697,7 +697,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[
                     ("", q(&setup.title)),
                     ("body", q(&setup.body)),
-                    ("mark", courtyard_of(setup.mark.as_ref())),
+                    ("progress", q(&setup.progress)),
                     ("", sel(&setup.selector_id)),
                 ],
             );
@@ -994,14 +994,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Notice(notice) => {
-            let glyph = q(&notice.icon);
             out.line(
                 depth,
                 "notice",
                 &[
                     ("", sel(&notice.selector_id)),
-                    ("app", q(&notice.app_id)),
-                    ("sym", glyph),
                     ("source", q(&notice.source)),
                     ("", q(&notice.title)),
                     ("body", q(&notice.body)),
@@ -1024,17 +1021,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if let Some(action) = &banner.action {
                 action_of(out, depth + 1, "action", action);
             }
-        }
-        B::Steps(steps) => {
-            out.line(
-                depth,
-                "steps",
-                &[
-                    ("", q(&steps.label)),
-                    ("reached", num(steps.reached)),
-                    ("of", num(steps.total)),
-                ],
-            );
         }
         B::Tags(tags) => tags_of(out, depth, tags),
         B::Actions(pills) => {
@@ -1421,7 +1407,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ("", q(&code.label)),
                 ("code", q(&code.code)),
                 ("left", num(code.seconds_left)),
-                ("copy", q(&code.copy_label)),
                 ("", sel(&code.copy_selector_id)),
                 ("refresh", sel(&code.refresh_selector_id)),
             ],
@@ -1999,13 +1984,11 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         Some(I::Toggle(toggle)) => if toggle.on { "on" } else { "off" }.to_owned(),
         Some(I::Item(pick)) => q(&pick.display),
         Some(I::File(pick)) => q(&pick.display),
-        Some(I::Secret(secret)) => {
-            if secret.masked {
-                "masked".to_owned()
-            } else {
-                q(&secret.value)
-            }
-        }
+        Some(I::Secret(secret)) => match (secret.value.is_empty(), secret.shown) {
+            (true, _) => "secret".to_owned(),
+            (false, true) => "secret given shown".to_owned(),
+            (false, false) => "secret given".to_owned(),
+        },
         _ => String::new(),
     };
     out.line(

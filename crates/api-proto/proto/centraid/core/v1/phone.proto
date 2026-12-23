@@ -352,6 +352,11 @@ message PairRequest {
   string short_code = 2;
   // The first request prepares credentials. Echo only tokens read back from the device store.
   WriterCredentials credentials = 3;
+  // Names this attempt, so a stop ends it and no other. Zero for an attempt nobody stops.
+  uint64 attempt = 4;
+  // Stop `attempt` and answer empty; the attempt itself answers cancelled. One that has already
+  // sent the code to the gateway finishes, so no pairing lands that the member is not shown.
+  bool stop = 5;
 }
 
 message PairResponse {
@@ -601,6 +606,21 @@ message UnprovenNewest {
   // A short label for the backup (its snapshot's name as the member sees it).
   string label = 4;
   RestoreConsent consent = 5;
+  // The records and every file this backup names, in bytes; 0 when it could not be read.
+  uint64 bytes = 6;
+  // The other backup devices this vault is known to use that did not answer, or that hold a newer
+  // backup. Empty when this one is the only one known.
+  repeated BackupElsewhere elsewhere = 7;
+  // This phone holds this vault, and the restore replaces it.
+  bool replaces = 8;
+}
+
+message BackupElsewhere {
+  // The device's name; empty when only its address is known.
+  string name = 1;
+  // When its newest backup was set, when that is later than the one offered; 0 when it did not
+  // answer.
+  int64 newer_ms = 2;
 }
 
 // The newest older backup that passes, for one vault whose newest does not (`RestoreResponse.older_offers`).
@@ -633,6 +653,8 @@ message UnclaimedVault {
   // finished by restoring again naming this index. False when the claim did not land and the
   // old phone is still the writer.
   bool claimed = 4;
+  // Nothing was asked of the gateway: this phone's copy holds changes the backup does not.
+  bool newer_here = 5;
 }
 
 // ----------------------------------------------------------------- status --
@@ -720,6 +742,19 @@ message BackupStatusResponse {
   uint64 gateway_tries = 23;
   // The check in hand, while one runs.
   optional CheckProgress checking = 24;
+  // HOW MANY PHOTOS THERE ARE, videos among them, each once: those in the vault and those still to
+  // come in from the camera roll, less the videos left out. And of those, how many the gateway
+  // acknowledged whole; none while nothing is paired.
+  uint64 photos_total = 25;
+  uint64 photos_held = 26;
+  // The gateway last forgotten, while none is paired: it still keeps what it was sent.
+  optional ForgottenGateway forgotten = 27;
+}
+
+message ForgottenGateway {
+  string label = 1;
+  // When it last acknowledged a backup, on its own clock. Absent: never.
+  optional int64 last_ack_ms = 2;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).
@@ -1160,10 +1195,17 @@ message PhraseRequest {
     PhraseMint mint = 1;
     PhraseCheck check = 2;
     PhraseSeed seed = 3;
+    PhraseHere here = 4;
   }
 }
 
 message PhraseMint {}
+
+// What this phone already has for a recovery key: the 24 words, or the seed they derive.
+message PhraseHere {
+  repeated string words = 1;
+  optional bytes seed = 2;
+}
 
 // The cells as typed, in order. Each is trimmed and lowercased here, because
 // a keyboard's capital or a trailing space is not a wrong word.
@@ -1180,7 +1222,16 @@ message PhraseResponse {
     PhraseMinted minted = 1;
     PhraseChecked checked = 2;
     PhraseSeeded seeded = 3;
+    PhraseFound found = 4;
   }
+}
+
+message PhraseFound {
+  // The key's vault is on this phone, so a restore replaces it.
+  bool vault = 1;
+  // The backup device that vault is paired with; a restore reaches it without a code. Absent when
+  // none is known.
+  optional string device = 2;
 }
 
 // 24 lowercase English words, in order. Shown once and held by the shell only
@@ -1370,8 +1421,14 @@ message DeviceCheck {
     NOT_RUN_STOPPED = 4;
     // Paired and never backed up: there is nothing to open yet.
     NOT_RUN_NO_BACKUP_YET = 5;
-    // A backup pass is running: files in flight would read as missing.
-    NOT_RUN_BACKUP_RUNNING = 6;
+    reserved 6;
+    reserved "NOT_RUN_BACKUP_RUNNING";
     NOT_RUN_NOT_PAIRED = 7;
+    // It runs an older version than this phone needs.
+    NOT_RUN_TOO_OLD = 8;
+    // It does not know this phone any more.
+    NOT_RUN_PAIR_AGAIN = 9;
+    // Another phone took the vault over.
+    NOT_RUN_MOVED = 10;
   }
 }

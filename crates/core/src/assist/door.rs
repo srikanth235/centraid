@@ -764,7 +764,7 @@ impl CoreDoor {
 
             match res {
                 Ok(committed) => {
-                    changes.tables_changed(&committed.tables);
+                    changes.committed(&committed.tables);
                     let (entities, receipts) = committed.value;
                     let (undo, complete) =
                         super::changes::undo(receipts, &committed.settled_entities);

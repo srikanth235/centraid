@@ -47,6 +47,16 @@ class CourtyardTest {
     }
 
     @Test
+    fun theLogoIsInPlaceBeforeThePageUncovers() {
+        for (step in 0..100) {
+            val progress = step / 100f
+            if (LaunchGlide.slide(progress) < 1f) assertEquals("at $step", 1f, LaunchGlide.cover(progress), 0f)
+        }
+        assertEquals(1f, LaunchGlide.slide(1f), 0f)
+        assertEquals(0f, LaunchGlide.cover(1f), 0f)
+    }
+
+    @Test
     fun theLoaderLightsTheRoomsOneAfterAnotherGoingRound() {
         val headAt = (0 until 4).map { quarter ->
             (0 until 4).maxBy { CourtyardTiming.loaderGlow(it, quarter / 4f + 0.01f) }

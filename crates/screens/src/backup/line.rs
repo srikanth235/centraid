@@ -135,6 +135,48 @@ pub fn pair_owed(reading: &Reading, now_ms: i64) -> bool {
         .is_some_and(|first| now_ms - first >= DAY_MS)
 }
 
+/// The forgotten backup device that still keeps a copy, and when that copy was made.
+#[must_use]
+pub fn kept_copy(reading: &Reading) -> Option<(&str, i64)> {
+    let (label, at) = reading.forgotten.as_ref()?;
+    Some((label.as_str(), (*at)?))
+}
+
+/// THE ONE COUNT OF PHOTOS ("21 of 156 photos"), on Home, Backup and in Photos, for as long as the
+/// backup device does not hold every one.
+#[must_use]
+pub fn photos(locale: Locale, reading: &Reading) -> Option<String> {
+    photo_count(locale, reading.photos_held, reading.photos_total)
+}
+
+/// The same count for the Photos page while photos still come in from the camera roll. With nothing
+/// paired it is the ones already in, for nothing is backed up.
+#[must_use]
+pub fn photos_coming(locale: Locale, reading: &Reading) -> Option<String> {
+    if reading.discovery_pending == 0 {
+        None
+    } else if reading.destinations.is_empty() {
+        let total = reading.photos_total;
+        photo_count(
+            locale,
+            total.saturating_sub(reading.discovery_pending),
+            total,
+        )
+    } else {
+        photos(locale, reading)
+    }
+}
+
+#[must_use]
+pub fn photo_count(locale: Locale, held: u64, total: u64) -> Option<String> {
+    (held < total).then(|| {
+        fill(
+            &words::backup_photos_part(locale),
+            &[("held", &grouped(held)), ("total", &grouped(total))],
+        )
+    })
+}
+
 /// The line for one vault. `reading` `None` is "the core could not be asked" (a
 /// resting vault): the line is empty and the view draws nothing. `running` is whether a pass is
 /// going right now: "Backing up" is said only then. `now_ms` is this phone's clock, for
@@ -186,6 +228,14 @@ pub fn line(
         });
     }
     let waiting = waiting_rows(locale, reading);
+    if reading.destinations.is_empty() && kept_copy(reading).is_some() {
+        return finish(wire::BackupLine {
+            sentence: words::backup_line_stopped(locale),
+            status: words::backup_line_stopped(locale),
+            tone: Tone::Attention as i32,
+            ..Default::default()
+        });
+    }
     if reading.destinations.is_empty() {
         return finish(wire::BackupLine {
             detail: detail(locale, reading),
@@ -259,17 +309,15 @@ pub fn line(
             let detail = format!("{acked_line}\n{}", words::backup_pending_edits_note(locale));
             (words::backup_pending_edits(locale), detail, waiting)
         } else {
-            let found = waiting
-                .iter()
-                .map(|row| row.sentence.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let found = said(&waiting);
             let detail = if found.is_empty() {
                 acked_line
             } else {
-                format!("{found}\n{acked_line}")
+                format!("{found}.\n{acked_line}")
             };
-            (words::backup_discovery_pending(locale), detail, Vec::new())
+            let photos = photos(locale, reading).unwrap_or_default();
+            let sentence = fill(&words::backup_line_photos(locale), &[("photos", &photos)]);
+            (sentence, detail, Vec::new())
         };
         let sentence = problem_device(reading).map_or_else(
             || sentence.clone(),
@@ -286,20 +334,21 @@ pub fn line(
     }
     let whole = reading.unconfirmed() == 0 && reading.records_held();
     let when = ago(locale, acked, now_ms);
-    let count = grouped(reading.unconfirmed());
+    let photos = photos(locale, reading);
     let stood = backlog_old(reading, now_ms, running);
     let mut backlog = false;
     let sentence = if whole {
         fill(&words::backup_line_done(locale), &[("when", &when)])
-    } else if let Some(oldest) = reading
-        .oldest_waiting_ms
-        .filter(|at| stood && now_ms - *at > STALE_MS)
-        .map(|at| ago(locale, at, now_ms))
-    {
+    } else if let (Some(photos), Some(oldest)) = (
+        &photos,
+        reading
+            .oldest_waiting_ms
+            .filter(|at| stood && now_ms - *at > STALE_MS),
+    ) {
         backlog = true;
         fill(
-            &words::backup_line_backlog(locale, reading.unconfirmed()),
-            &[("count", &count), ("when", &oldest)],
+            &words::backup_line_backlog(locale),
+            &[("photos", photos), ("age", &span(locale, now_ms - oldest))],
         )
     } else if running || reading.unconfirmed() == 0 || !reading.records_held() {
         fill(&words::backup_line_records(locale), &[("when", &when)])
@@ -310,35 +359,32 @@ pub fn line(
     };
     // A pass is busy only while it runs; a vault whose records or photos wait never reads whole.
     let status = if whole {
+        fill(&words::backup_status_done(locale), &[("when", &when)])
+    } else if running && let Some(photos) = &photos {
         fill(
-            &words::backup_status_done(locale),
-            &[("when", &short_ago(locale, acked, now_ms))],
+            &words::backup_status_photos_running(locale),
+            &[("photos", photos)],
         )
     } else if running {
         fill(
             &words::backup_status_catching_up(locale),
-            &[("when", &short_ago(locale, acked, now_ms))],
+            &[("when", &when)],
         )
     } else if waiting.is_empty() || !reading.records_held() {
         // NOTHING NAMED WAITS or the records are not held yet: only the records are claimed.
-        fill(
-            &words::backup_status_records(locale),
-            &[("when", &short_ago(locale, acked, now_ms))],
-        )
+        fill(&words::backup_status_records(locale), &[("when", &when)])
     } else {
-        // "Backed up 2 min ago. 120 photos waiting for Wi-Fi."
-        let reasons = waiting
-            .iter()
-            .map(|row| row.sentence.trim_end_matches('.'))
-            .collect::<Vec<_>>()
-            .join(". ");
-        fill(
-            &words::backup_status_waiting(locale),
-            &[
-                ("when", &short_ago(locale, acked, now_ms)),
-                ("waiting", &reasons),
-            ],
-        )
+        let reasons = said(&waiting);
+        match &photos {
+            Some(photos) => fill(
+                &words::backup_status_photos_waiting(locale),
+                &[("photos", photos), ("waiting", &reasons)],
+            ),
+            None => fill(
+                &words::backup_status_waiting(locale),
+                &[("when", &when), ("waiting", &reasons)],
+            ),
+        }
     };
     let waits = !running
         && waiting
@@ -371,6 +417,15 @@ pub fn line(
     } else {
         finish(built)
     }
+}
+
+/// What waits and why, as one run of sentences with no last full stop.
+fn said(waiting: &[wire::BackupWaitingRow]) -> String {
+    waiting
+        .iter()
+        .map(|row| row.sentence.trim_end_matches('.'))
+        .collect::<Vec<_>>()
+        .join(". ")
 }
 
 fn last_backup(locale: Locale, acked: Option<i64>, now_ms: i64) -> String {
@@ -546,12 +601,11 @@ fn same_day(zone: &str, at_ms: i64, now_ms: i64) -> bool {
 
 /// THE LINE'S SECOND CLAUSE, IN BYTES (#1144): "All 5.0 GB is backed up.",
 /// "4.6 of 5.0 GB is backed up.", and when the member left videos out, what that
-/// left out: "8.4 GB of videos is left out." A reading that knows no bytes (a core
-/// that could not name its files) says the counts instead ([`counts`]).
+/// left out: "8.4 GB of videos is left out."
 #[must_use]
 pub fn detail(locale: Locale, reading: &Reading) -> String {
     if reading.total_bytes == 0 {
-        return counts(locale, reading);
+        return String::new();
     }
     let total = bytes(reading.total_bytes);
     let backed = if reading.confirmed_bytes == 0 {
@@ -594,28 +648,6 @@ pub fn of_bytes(locale: Locale, part: u64, whole: u64) -> String {
     }
 }
 
-/// "1,203 of 1,240 photos and files", "All 1,240 photos and files", or empty for
-/// none.
-#[must_use]
-pub fn counts(locale: Locale, reading: &Reading) -> String {
-    if reading.content_total == 0 {
-        String::new()
-    } else if reading.unconfirmed() == 0 {
-        fill(
-            &words::backup_line_all(locale),
-            &[("total", &grouped(reading.content_total))],
-        )
-    } else {
-        fill(
-            &words::backup_line_count(locale),
-            &[
-                ("confirmed", &grouped(reading.content_confirmed)),
-                ("total", &grouped(reading.content_total)),
-            ],
-        )
-    }
-}
-
 /// A number with thousands separated by commas.
 #[must_use]
 pub fn grouped(value: u64) -> String {
@@ -649,7 +681,7 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
                 reason: row_reason(*reason) as i32,
                 count,
                 sentence: stopped(fill(
-                    &waiting_words(locale, *reason, count),
+                    &waiting_words(locale, *reason as i32, count),
                     &[("count", &grouped(count))],
                 )),
             })
@@ -683,37 +715,18 @@ fn photos_waiting(reading: &Reading, reason: wire::WaitReason) -> u64 {
     }
 }
 
-fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String {
-    use wire::WaitReason as R;
-    match reason {
-        R::Wifi | R::Unspecified => words::backup_photos_wifi(locale, count),
-        R::Charger => words::backup_photos_charger(locale, count),
-        R::Gateway => words::backup_photos_gateway(locale, count),
-        R::Icloud => words::backup_photos_icloud(locale, count),
-        R::LibraryUnreadable => words::backup_unreadable_photos(locale, count),
-        R::Bytes => words::backup_photos_bytes(locale, count),
-        R::Window => words::backup_photos_window(locale, count),
-        R::Relayed => words::backup_photos_relayed(locale, count),
-        R::Ask => words::backup_wait_ask(locale),
-        R::Untrusted => words::backup_wait_untrusted(locale),
-        R::Refused => words::backup_wait_refused(locale),
-        R::TooLarge => words::backup_wait_too_large(locale),
-        R::RefusedOther => words::backup_wait_refused_other(locale),
-        R::PairAgain => words::backup_wait_pair_again(locale),
-    }
-}
-
-/// A class row's line for a reason, by the wire's number: "184 waiting for your backup device".
-/// A number this build does not know reads as the Wi-Fi wait, like the card's.
+/// Why items wait: "Waiting for Wi-Fi". How many is the one photo count's to say ([`photos`]), so
+/// only a reason that holds a few photos back on its own carries a number. A number this build does
+/// not know reads as the Wi-Fi wait.
 #[must_use]
-pub fn row_words(locale: Locale, reason: i32) -> String {
+pub fn waiting_words(locale: Locale, reason: i32, count: u64) -> String {
     use wire::WaitReason as R;
     match R::try_from(reason).unwrap_or(R::Unspecified) {
         R::Wifi | R::Unspecified => words::backup_wait_wifi(locale),
         R::Charger => words::backup_wait_charger(locale),
         R::Gateway => words::backup_wait_gateway(locale),
         R::Icloud => words::backup_wait_icloud(locale),
-        R::LibraryUnreadable => words::backup_unreadable_files(locale),
+        R::LibraryUnreadable => words::backup_unreadable_photos(locale, count),
         R::Bytes => words::backup_wait_bytes(locale),
         R::Window => words::backup_wait_window(locale),
         R::Relayed => words::backup_wait_relayed(locale),
@@ -761,7 +774,11 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
 
 /// The accessibility label is the line read aloud: sentence, detail, then what
 /// waits.
+///
+/// `status` is a line beside a name, not prose, so it ends without a full stop.
 fn finish(mut line: wire::BackupLine) -> wire::BackupLine {
+    line.status
+        .truncate(line.status.trim_end_matches('.').len());
     let mut parts = vec![line.sentence.trim_end_matches('.').to_owned()];
     parts.extend(
         line.detail
@@ -800,20 +817,6 @@ pub fn backlog_stood(reading: Option<&Reading>, frozen: bool, now_ms: i64) -> bo
     };
     let behind = reading.unconfirmed() > 0 || !reading.records_held() || reading.pending_bytes > 0;
     behind && now_ms - acked >= BACKLOG_STOOD_MS
-}
-
-/// The same, for Home's one line: "2 min ago" where the page says "2 minutes ago".
-#[must_use]
-pub fn short_ago(locale: Locale, then_ms: i64, now_ms: i64) -> String {
-    let minutes = (now_ms - then_ms).max(0) / MINUTE_MS;
-    if (2..60).contains(&minutes) {
-        fill(
-            &words::backup_ago_short_minutes(locale),
-            &[("n", &minutes.to_string())],
-        )
-    } else {
-        ago(locale, then_ms, now_ms)
-    }
 }
 
 /// HOW LONG AGO, BY ELAPSED TIME ONLY. A day here is 24 hours (there is no

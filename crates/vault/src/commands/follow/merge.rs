@@ -220,7 +220,7 @@ fn set_home(connection: &Connection, origin: &str, home: &str) -> Result<()> {
     let home_bytes = crate::id::parse_id_bytes(home)?;
     connection.execute(
         "UPDATE origin SET fills = ?2, fills_kind = (SELECT kind FROM entity WHERE id = ?2)
-          WHERE id = ?1",
+          WHERE id = ?1 AND fills IS NOT ?2",
         [origin_bytes.as_slice(), home_bytes.as_slice()],
     )?;
     Ok(())
@@ -321,7 +321,9 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
                     config = COALESCE(?4, config),
                     cursor = CASE WHEN device_id IS ?3 THEN cursor END,
                     device_id = ?3, retired_at = NULL
-              WHERE id = ?1",
+              WHERE id = ?1
+                AND (label IS NOT ?2 OR device_id IS NOT ?3 OR retired_at IS NOT NULL
+                     OR config IS NOT COALESCE(?4, config))",
             rusqlite::params![id_bytes.as_slice(), label, device, config],
         )?;
         if let Some(home) = &fills {
@@ -1783,7 +1785,7 @@ pub fn apply_input_with_home(
         .and_then(|origin| origin.get("cursor"))
         .and_then(Json::as_str)
     {
-        origin_cursor::move_to(ctx.connection(), &origin.id, cursor)?;
+        origin_cursor::move_to(ctx, &origin.id, cursor)?;
     }
     let on_device = system_row(ctx.connection(), map.system)?.is_some_and(|row| row.on_device);
     let (records, refused) = records_of(ctx, map, on_device, input)?;

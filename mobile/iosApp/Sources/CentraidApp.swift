@@ -33,6 +33,9 @@ struct CentraidApp: App {
     /// than failing the task — for a submit whose identifier has no handler.
     init() {
         BackgroundPasses.register()
+        #if os(iOS)
+        FilePerformer.removeAbandonedCopies()
+        #endif
     }
 
     var body: some Scene {

@@ -62,15 +62,6 @@ struct RoomTextSync: Equatable, Sendable {
     func shouldAdopt(remoteValue: String, acceptedSeq: UInt64, localText: String) -> Bool {
         remoteValue != localText && acceptedSeq >= lastSentSeq
     }
-
-    func shouldAdoptSecret(
-        remoteValue: String,
-        acceptedSeq: UInt64,
-        localText: String,
-        masked: Bool
-    ) -> Bool {
-        !masked && shouldAdopt(remoteValue: remoteValue, acceptedSeq: acceptedSeq, localText: localText)
-    }
 }
 
 /// Each field's typing, held by the room so a view drawn anew carries on from what the member typed.

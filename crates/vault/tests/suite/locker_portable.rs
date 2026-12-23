@@ -172,7 +172,7 @@ fn bitwarden_json_parses_all_four_item_types_match_modes_androidapp_reprompt_and
         parsed
             .warnings
             .iter()
-            .any(|w| w.reason.contains("regular expression"))
+            .any(|w| w.reason.contains("matches no website"))
     );
 
     let tenant = login

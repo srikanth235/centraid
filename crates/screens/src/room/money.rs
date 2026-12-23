@@ -5525,6 +5525,7 @@ impl RoomScreen for CsvImportRoom {
                         ".qfx".to_owned(),
                     ],
                     multiple: false,
+                    temporary: false,
                 }),
             ),
             "csv:pick:result" => {

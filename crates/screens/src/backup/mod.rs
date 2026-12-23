@@ -69,60 +69,46 @@ pub mod routes {
 
     use super::HOME;
 
-    /// The Backup screen.
-    #[must_use]
-    pub fn home() -> wire::Route {
+    fn page(args: wire::BackupHomeRoute) -> wire::Route {
         wire::Route {
             sheet: false,
             screen: HOME.to_owned(),
-            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
-                gateway_id: String::new(),
-                options: false,
-                guide: false,
-            })),
+            args: Some(wire::route::Args::BackupHome(args)),
         }
+    }
+
+    /// The Backup screen.
+    #[must_use]
+    pub fn home() -> wire::Route {
+        page(wire::BackupHomeRoute::default())
+    }
+
+    /// The Backup screen over Settings: Back returns there.
+    #[must_use]
+    pub fn from_settings() -> wire::Route {
+        page(wire::BackupHomeRoute {
+            from_settings: true,
+            ..Default::default()
+        })
     }
 
     /// One backup device's own page, where it is forgotten.
     #[must_use]
-    pub fn device(gateway_id: &str) -> wire::Route {
-        wire::Route {
-            sheet: false,
-            screen: HOME.to_owned(),
-            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
-                gateway_id: gateway_id.to_owned(),
-                options: false,
-                guide: false,
-            })),
-        }
+    pub fn device(gateway_id: &str, from_settings: bool) -> wire::Route {
+        page(wire::BackupHomeRoute {
+            gateway_id: gateway_id.to_owned(),
+            from_settings,
+            ..Default::default()
+        })
     }
 
     /// Backup options: the Wi-Fi rule, videos and key storage.
     #[must_use]
     pub fn options() -> wire::Route {
-        wire::Route {
-            sheet: false,
-            screen: HOME.to_owned(),
-            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
-                gateway_id: String::new(),
-                options: true,
-                guide: false,
-            })),
-        }
-    }
-
-    /// The computer setup guide, before pairing.
-    #[must_use]
-    pub fn setup_guide() -> wire::Route {
-        wire::Route {
-            sheet: false,
-            screen: HOME.to_owned(),
-            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
-                gateway_id: String::new(),
-                options: false,
-                guide: true,
-            })),
-        }
+        page(wire::BackupHomeRoute {
+            options: true,
+            ..Default::default()
+        })
     }
 
     /// Check my backup (#1188, B6): pushed from Backup's Recovery section.
@@ -135,20 +121,33 @@ pub mod routes {
         }
     }
 
-    /// Pairing a backup device: the pairing lane's page. Until it defines its
-    /// own name constant this builds the route by the name the shells already
-    /// use, so the one place to swap is here.
+    /// Pairing a backup device.
     #[must_use]
-    pub fn add_destination() -> wire::Route {
+    pub fn add_destination(from_settings: bool) -> wire::Route {
+        pairing(wire::PairLaptopRoute {
+            guide: false,
+            from_settings,
+        })
+    }
+
+    /// Pairing a backup device, open on the computer setup guide.
+    #[must_use]
+    pub fn setup_guide(from_settings: bool) -> wire::Route {
+        pairing(wire::PairLaptopRoute {
+            guide: true,
+            from_settings,
+        })
+    }
+
+    fn pairing(args: wire::PairLaptopRoute) -> wire::Route {
         wire::Route {
             sheet: true,
-            screen: "pair.laptop".to_owned(),
-            args: None,
+            screen: crate::pairing::LAPTOP.to_owned(),
+            args: Some(wire::route::Args::PairLaptop(args)),
         }
     }
 
     /// The recovery key, shown behind the passcode: the custody lane's page.
-    /// Built by name for the same reason as [`add_destination`].
     #[must_use]
     pub fn show_key() -> wire::Route {
         wire::Route {

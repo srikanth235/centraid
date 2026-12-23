@@ -68,15 +68,22 @@ pub(crate) struct Cancellation {
     state: std::sync::Weak<HandleState>,
     request_id: u64,
     file_generation: Option<u64>,
+    /// A pass stops for the member's check.
+    pass: bool,
 }
 
 impl Cancellation {
+    fn of_a_pass(self) -> Self {
+        Self { pass: true, ..self }
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         let state = self.state.upgrade().ok_or(CoreError::Closed)?;
         state.check_open()?;
-        if self
-            .file_generation
-            .is_some_and(|generation| generation != state.file_generation.load(Ordering::SeqCst))
+        if self.pass && state.turns.check_asked()
+            || self.file_generation.is_some_and(|generation| {
+                generation != state.file_generation.load(Ordering::SeqCst)
+            })
             || state.lock_cancelled().contains(&self.request_id)
         {
             return Err(CoreError::Cancelled {
@@ -307,10 +314,10 @@ pub struct HandleState {
     /// THE RUNTIME THE FLOWS THAT DIAL A GATEWAY RUN ON (#1029 W15), built
     /// the first time one is asked for. See [`Handle::runtime_handle`].
     runtime: Mutex<Option<Arc<tokio::runtime::Runtime>>>,
-    /// A PASS IS RUNNING (#1080). A second `drain` while one runs is refused,
-    /// not queued (`phone.proto`): a background window's call must not sit
+    /// ONE PASS AT A TIME (#1080), AND THE MEMBER'S CHECK BEFORE IT. A second `drain` while one runs
+    /// is refused, not queued (`phone.proto`): a background window's call must not sit
     /// behind a foreground pass it cannot see and expire holding nothing.
-    draining: AtomicBool,
+    turns: crate::phone::turns::Turns,
     /// Walks of the vault this core has made, and the ranges they sealed: counts a test states
     /// what a pass cost by, never how long it took.
     walks: AtomicU64,
@@ -318,8 +325,6 @@ pub struct HandleState {
     blob_source_read_bytes: AtomicU64,
     /// How far a running "Check my backup" has got (#1188, B6).
     check_progress: crate::phone::check::Progress,
-    /// One check at a time.
-    checking: AtomicBool,
     /// THE STORE THIS CORE OPENED ITSELF.
     ///
     /// `Some` only after [`Handle::open_own_bytes`]; a store handed in through
@@ -425,6 +430,7 @@ pub(crate) struct LockerSession {
     pub(crate) key_id: String,
     pub(crate) epoch: u64,
     pub(crate) touched_ms: i64,
+    pub(crate) import: Option<Arc<crate::locker_import::StagedImport>>,
 }
 
 /// An unlocked Locker that sits idle this long locks itself. The clock is checked on every call,
@@ -584,12 +590,11 @@ impl Core {
             diagnostics: AtomicU64::new(0),
             bytes: Mutex::new(None),
             runtime: Mutex::new(None),
-            draining: AtomicBool::new(false),
+            turns: crate::phone::turns::Turns::default(),
             walks: AtomicU64::new(0),
             ranges_sealed: AtomicU64::new(0),
             blob_source_read_bytes: AtomicU64::new(0),
             check_progress: crate::phone::check::Progress::default(),
-            checking: AtomicBool::new(false),
             owned_bytes: Mutex::new(None),
             assist: Arc::new(crate::assist::Hub::new()),
             screens: std::sync::OnceLock::new(),
@@ -1208,6 +1213,7 @@ impl HandleState {
             state: self.me.clone(),
             request_id,
             file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
+            pass: false,
         }
     }
 
@@ -1217,9 +1223,12 @@ impl HandleState {
         // screen reading `backup-status` hears it as a change to
         // [`crate::phone::backup_reads::TABLE`].
         if crate::phone::backup_reads::moves_the_ledger(request) {
-            crate::events::ChangeFeed::new(self.events())
-                .tables_changed(&[crate::phone::backup_reads::TABLE.to_owned()]);
+            self.backup_moved();
         }
+    }
+
+    pub(crate) fn backup_moved(&self) {
+        self.events().invalidate(crate::phone::backup_reads::TABLE);
     }
 
     /// Answer one request under a request id the PEER minted.
@@ -1944,6 +1953,22 @@ impl HandleState {
             .is_some()
     }
 
+    /// The folder that holds this phone's vaults, one folder each.
+    fn vaults_root(&self) -> std::path::PathBuf {
+        use std::path::Path;
+        let beside = |path: &Path| {
+            path.parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf()
+        };
+        if !self.holds_a_replica() && self.path.is_file() {
+            return beside(&beside(&self.path));
+        }
+        self.vaults()
+            .and_then(|vaults| vaults.recovery_directory().map(Path::to_path_buf))
+            .unwrap_or_else(|| beside(&self.path))
+    }
+
     /// The command catalogue this core serves.
     #[must_use]
     pub fn registry(&self) -> &Registry {
@@ -2103,6 +2128,7 @@ impl HandleState {
             state: self.me.clone(),
             request_id,
             file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
+            pass: false,
         };
 
         // THE FAULT-INJECTION DOOR, behind a feature that is never on in a
@@ -2169,6 +2195,12 @@ impl HandleState {
             // PAIRING NEEDS NO VAULT TO BE OPEN: it needs the vault's keys,
             // and keeps the gateway in the ledger beside the file.
             K::PairPhone(request) => {
+                if request.stop {
+                    self.plane.pairing().stop(request.attempt);
+                    return Ok(response(wire::response::Kind::PairPhone(
+                        wire::PairResponse::default(),
+                    )));
+                }
                 let runtime = self.runtime_handle()?;
                 // HOW FAR THIS COPY HAS RUN, read before the network is
                 // touched and the vault let go (the sweep's F4): a takeover
@@ -2209,12 +2241,8 @@ impl HandleState {
                         &mut |_| {},
                     )?
                 } else {
-                    let recovery = self
-                        .vaults()
-                        .and_then(|v| v.recovery_directory())
-                        .map(|dir| dir.join(crate::config::FRONT_FILE));
                     crate::phone::restore::run_cancellable(
-                        recovery.as_deref().unwrap_or(&self.path),
+                        &self.vaults_root().join(crate::config::FRONT_FILE),
                         request,
                         &runtime,
                         cancellation,
@@ -2238,7 +2266,7 @@ impl HandleState {
                 crate::assist::answer(self, request)?,
             ))),
             K::Phrase(request) => Ok(response(wire::response::Kind::Phrase(
-                crate::phone::phrase::answer(request)?,
+                crate::phone::phrase::answer(request, &self.vaults_root())?,
             ))),
             // THE KEEP LIST AND THE CENSUS (#1029, the photos port). Through
             // `with_vault` for every arm, because the vault lock is what
@@ -2896,7 +2924,7 @@ impl HandleState {
     }
 
     pub(crate) fn media_pass_running(&self) -> bool {
-        self.draining.load(Ordering::SeqCst)
+        self.turns.pass_running()
     }
 
     pub(crate) fn charge_native_work(&self) -> Result<()> {
@@ -2977,34 +3005,13 @@ impl HandleState {
         if !self.holds_a_replica() {
             return Err(CoreError::Unpaired);
         }
-        if self
-            .checking
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        self.check_progress.reset();
+        let Some(_turn) = self.turns.check() else {
             return Err(CoreError::InvalidRequest {
                 detail: "a check is already running".to_owned(),
             });
-        }
-        // A PASS IS WRITING (or is about to): files in flight would read as missing, a false
-        // failure on the one screen that must not lie. So no check starts under a pass; the
-        // order of the two flags (each side sets its own, then reads the other's) means one of
-        // them always sees the other.
-        self.check_progress.reset();
-        if self.draining.load(Ordering::SeqCst) || self.staging.backup_stream_open() {
-            self.checking.store(false, Ordering::SeqCst);
-            let paired = self
-                .plane
-                .state()?
-                .paired_gateway()
-                .map_err(crate::phone::plane_error)?;
-            return Ok(crate::phone::check::skipped(
-                request,
-                paired.as_ref(),
-                wire::device_check::NotRun::BackupRunning,
-            ));
-        }
-        let answer = self.runtime_handle().and_then(|runtime| {
+        };
+        self.runtime_handle().and_then(|runtime| {
             crate::phone::check::run(
                 self,
                 keyring,
@@ -3013,20 +3020,11 @@ impl HandleState {
                 cancellation,
                 &self.check_progress,
             )
-        });
-        self.checking.store(false, Ordering::SeqCst);
-        answer
+        })
     }
 
-    /// Pretend a backup pass is running (or is not), so a test can state what a check does under
-    /// one without racing a real pass. For tests only: nothing in a shell calls it.
-    #[doc(hidden)]
-    pub fn pretend_a_pass_is_running(&self, running: bool) {
-        self.draining.store(running, Ordering::SeqCst);
-    }
-
-    /// Pretend the phone's volume has `bytes` free (`None`: read it again): see
-    /// [`Self::pretend_a_pass_is_running`].
+    /// Pretend the phone's volume has `bytes` free (`None`: read it again). For tests only: nothing
+    /// in a shell calls it.
     #[doc(hidden)]
     pub fn pretend_free_bytes(&self, bytes: Option<u64>) {
         self.plane.pretend_free_bytes(bytes);
@@ -3040,24 +3038,19 @@ impl HandleState {
         runtime: &tokio::runtime::Handle,
         cancellation: &Cancellation,
     ) -> Result<()> {
-        if self
-            .checking
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        if self.turns.check_asked() {
             return Ok(());
         }
         self.check_progress.reset();
-        let checked = crate::phone::check::run(
+        crate::phone::check::run(
             self,
             keyring,
             request,
             runtime,
             cancellation,
             &self.check_progress,
-        );
-        self.checking.store(false, Ordering::SeqCst);
-        checked.map(|_| ())
+        )
+        .map(|_| ())
     }
 
     /// Record one walk of the vault that sealed `ranges` ranges.
@@ -3094,19 +3087,6 @@ impl HandleState {
         self.plane.gateway_tries()
     }
 
-    /// Pretend a check is running (or is not): see [`Self::pretend_a_pass_is_running`].
-    #[doc(hidden)]
-    pub fn pretend_a_check_is_running(&self, running: bool) {
-        self.checking.store(running, Ordering::SeqCst);
-    }
-
-    /// Whether the check in hand was asked to stop (a member's Stop, or a pass starting).
-    #[doc(hidden)]
-    #[must_use]
-    pub fn check_was_asked_to_stop(&self) -> bool {
-        self.check_progress.stop_asked()
-    }
-
     /// One pass, one at a time.
     fn drain(
         &self,
@@ -3134,12 +3114,10 @@ impl HandleState {
                 Some(cancellation),
             );
         }
-        if self
-            .draining
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            if request.wants_snapshot {
+        let _turn = match self.turns.pass() {
+            Ok(turn) => turn,
+            // RECORDS GO ON REACHING THE GATEWAY while photos or a check have the turn.
+            Err(_) if request.wants_snapshot => {
                 let runtime = self.runtime_handle()?;
                 return crate::phone::drive::flush_now(
                     self,
@@ -3149,14 +3127,17 @@ impl HandleState {
                     Some(cancellation),
                 );
             }
-            return Err(CoreError::InvalidRequest {
-                detail: "a drain is already running".to_owned(),
-            });
-        }
-        // A CHECK RUNNING WHEN A PASS STARTS ENDS AS NOT RUN, never as a failure (#1188, B6).
-        if self.checking.load(Ordering::SeqCst) {
-            self.check_progress.ask_stop();
-        }
+            Err(taken) => {
+                return Err(CoreError::InvalidRequest {
+                    detail: match taken {
+                        crate::phone::turns::Taken::ByPass => "a drain is already running",
+                        crate::phone::turns::Taken::ByCheck => "a check is running",
+                    }
+                    .to_owned(),
+                });
+            }
+        };
+        let cancellation = cancellation.of_a_pass();
         let runtime = self.runtime_handle();
         let asked = request.asked.then(|| self.plane.ask());
         let answer = runtime.and_then(|runtime| {
@@ -3175,7 +3156,6 @@ impl HandleState {
             )
         });
         drop(asked);
-        self.draining.store(false, Ordering::SeqCst);
         answer
     }
 
@@ -6174,39 +6154,6 @@ mod tests {
             .map(|answer| answer.kind.expect("an answer has a kind"))
     }
 
-    /// **A CHECK AND A PASS NEVER OVERLAP AS A FALSE FAILURE (#1188, B6).** Under a running pass no
-    /// check starts (it answers every device "not run: a backup is running"), and a pass that
-    /// starts while a check runs asks the check to stop, so it ends as "not run" and never as a
-    /// failure.
-    #[test]
-    fn a_check_does_not_start_under_a_pass_and_a_pass_stops_a_check() {
-        let scratch = unlocked();
-        scratch.handle.pretend_a_pass_is_running(true);
-        let Ok(wire::response::Kind::CheckBackup(refused)) = ask(
-            &scratch,
-            wire::request::Kind::CheckBackup(wire::CheckBackupRequest::default()),
-        ) else {
-            panic!("a check answers");
-        };
-        assert!(refused.devices.is_empty(), "nothing is paired to check");
-        assert!(
-            !scratch.handle.check_was_asked_to_stop(),
-            "a refused check is not a stopped one"
-        );
-        scratch.handle.pretend_a_pass_is_running(false);
-
-        scratch.handle.pretend_a_check_is_running(true);
-        let _ = ask(
-            &scratch,
-            wire::request::Kind::Drain(wire::DrainRequest::default()),
-        );
-        assert!(
-            scratch.handle.check_was_asked_to_stop(),
-            "a pass that starts ends the check"
-        );
-        scratch.handle.pretend_a_check_is_running(false);
-    }
-
     /// THE BACKUP PLANE'S DOORS ANSWER OVER A PHONE THAT IS PAIRED WITH
     /// NOTHING (#1080): nothing to hand off, nothing settled, no pin, no
     /// gateway to reconcile with, a pass that reaches nobody — each an answer a
@@ -6301,6 +6248,7 @@ mod tests {
                     credentials: None,
                     payload: "not-a-pairing-code".to_owned(),
                     short_code: String::new(),
+                    ..Default::default()
                 }),
                 wire::ErrorCode::InvalidRequest,
             ),

@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +34,7 @@ import centraid.core.v1.BackupCheckTone
 /**
  * CHECK MY BACKUP (#1188, B6): a page pushed from Backup's Recovery section. Every word and the
  * bar's fraction are the view's: the intro, one block per device (what was found, then how), the
- * determinate bar while a check runs, and the status line at the foot. A tap is a
+ * determinate bar while a check runs, and how the backup stands as a line on the page. A tap is a
  * [BackupCheckEvent]; a pop is the shell's. Same selector ids as the SwiftUI page.
  */
 @Composable
@@ -50,12 +48,16 @@ public fun BackupCheckScreen(
         title = state.title,
         parentTitle = state.back_label,
         onBack = onBack,
-        status = state.status?.sentence.orEmpty(),
     ) {
         LazyColumn(Modifier.padding(horizontal = KitGeometry.GUTTER)) {
             item(key = "intro") {
                 Column(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
                     KitText(state.intro, KitType.Row, Surface.meta, modifier = Modifier.testTag(BackupCheckControls.INTRO))
+                }
+            }
+            if (BackupCheckControls.STANDING in shown) {
+                item(key = "standing") {
+                    KitText(state.standing, KitType.Key, Surface.ink, modifier = Modifier.testTag(BackupCheckControls.STANDING))
                 }
             }
             if (BackupCheckControls.HEADING in shown) {
@@ -64,7 +66,7 @@ public fun BackupCheckScreen(
                         state.heading,
                         KitType.Group,
                         Surface.meta,
-                        modifier = Modifier.padding(bottom = 6.dp).testTag(BackupCheckControls.HEADING),
+                        modifier = Modifier.padding(start = 14.dp, bottom = 6.dp).testTag(BackupCheckControls.HEADING),
                     )
                 }
             }
@@ -83,6 +85,16 @@ public fun BackupCheckScreen(
                             )
                         }
                     }
+                }
+            }
+            if (BackupCheckControls.LEFT_OUT in shown) {
+                item(key = "left-out") {
+                    KitText(
+                        state.left_out,
+                        KitType.Meta,
+                        Surface.meta,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp).testTag(BackupCheckControls.LEFT_OUT),
+                    )
                 }
             }
             val backUpNowFirst = BackupCheckControls.BACK_UP_NOW in shown
@@ -137,7 +149,7 @@ public fun BackupCheckScreen(
     }
 }
 
-/** A RUNNING CHECK'S ONE ROW: the device left, "N of M parts" right; the bar under it is the card's. */
+/** A RUNNING CHECK'S ONE ROW: the device left, how far it has got right; the bar under it is the card's. */
 @Composable
 private fun RunningRow(row: BackupCheckRow) {
     Row(
@@ -208,6 +220,5 @@ private fun CheckRow(row: BackupCheckRow) {
             if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Meta, Surface.meta)
         }
         }
-        Spacer(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
     }
 }

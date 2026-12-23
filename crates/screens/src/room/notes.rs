@@ -205,6 +205,7 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: vec!["text/markdown".to_owned(), "text/plain".to_owned()],
                 multiple: true,
+                temporary: false,
             }),
         )),
         "more:export" => Some(super::export::ask(
@@ -555,6 +556,12 @@ fn notebook_titles(b: &mut Build<'_>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
+/// The number both Home and Notes say: the member's own notes, never a starter or a journal entry.
+pub(super) fn own_count(b: &mut Build<'_>) -> Option<usize> {
+    let answer = b.run(&reads::OWN_COUNT, &Args::new()).ok()?;
+    usize::try_from(answer.rows.first().copied()?).ok()
+}
+
 fn note_display_title(title: &str, body: &str) -> String {
     let title = title.trim();
     if !title.is_empty() {
@@ -895,14 +902,17 @@ impl RoomScreen for NotesList {
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let count_str = words::notes_count(
-            EN,
-            if term.is_empty() {
-                rows.len()
-            } else {
-                b.ui.search_hits().len()
-            } as u64,
-        );
+        let shown = if !term.is_empty() {
+            Some(b.ui.search_hits().len())
+        } else if only_starred || about_kind.is_some() {
+            Some(rows.len())
+        } else {
+            own_count(b)
+        };
+        let count_str = shown
+            .filter(|shown| *shown > 0)
+            .map(|shown| words::notes_count(EN, shown as u64))
+            .unwrap_or_default();
 
         let mut filter_starred = blocks::menu_item(
             &mut b.sel,

@@ -118,8 +118,6 @@ fn wire_device(value: &Value) -> wire::Destination {
         held_count: count("held_count"),
         held_purge_at_ms: time(value, "held_purge_at_ms").unwrap_or(0),
         held_undoable: count("held_undoable"),
-        sample_checked: count("sample_checked"),
-        sample_of: count("sample_of"),
         ..wire::Destination::default()
     }
 }
@@ -127,6 +125,8 @@ fn wire_device(value: &Value) -> wire::Destination {
 fn device(value: &Value) -> Destination {
     let status = wire::BackupStatusResponse {
         destinations: vec![wire_device(value)],
+        photos_total: number(value, "photos_total"),
+        photos_held: number(value, "photos_held"),
         ..wire::BackupStatusResponse::default()
     };
     Reading::from_wire(&status).destinations.remove(0)
@@ -143,6 +143,8 @@ fn reading(value: &Value) -> Reading {
         content_confirmed: number(value, "content_confirmed"),
         pending_writes: number(value, "pending_writes"),
         discovery_pending: number(value, "discovery_pending"),
+        photos_total: number(value, "photos_total"),
+        photos_held: number(value, "photos_held"),
         total_bytes: number(value, "total_bytes"),
         confirmed_bytes: number(value, "confirmed_bytes"),
         left_out_items: number(value, "left_out_items"),
@@ -199,9 +201,9 @@ fn each_device_says_how_it_stands_and_what_it_holds_for_a_week() {
             "{name}: how it stands"
         );
         assert_eq!(
-            states::refused_behind(EN, &device).unwrap_or_default(),
-            text(case, "refused_behind"),
-            "{name}: what a refusing device still misses"
+            states::refused_photos(EN, &device).unwrap_or_default(),
+            text(case, "refused_photos"),
+            "{name}: what a refusing device has"
         );
         assert_eq!(
             states::standing_warns(&device),
@@ -278,7 +280,7 @@ fn in_this_backup_draws_three_classes_from_each_reading() {
 }
 
 /// **Photos waiting** (#1209): the card says records are backed up and names what waits, and
-/// Home says the same in one line, with the short "min ago".
+/// Home says the same in one line, without a full stop.
 #[test]
 fn the_card_and_home_say_backed_up_and_what_waits_in_one_voice() {
     let fixture = fixture();
@@ -328,20 +330,6 @@ fn a_damaged_vault_says_so_and_is_never_called_backed_up() {
     assert_eq!(seen, 1);
 }
 
-#[test]
-fn the_rate_sentence_states_what_was_read() {
-    let fixture = fixture();
-    for case in cases(&fixture, "rate") {
-        let name = text(case, "name");
-        let said = states::rate_sentence(EN, number(case, "read"), number(case, "stored"));
-        assert_eq!(
-            said.as_deref(),
-            case["sentence"].as_str(),
-            "{name}: the rate sentence"
-        );
-    }
-}
-
 /// **Row B16, vault damaged at launch.** No core is open, so the two shells draw the words from
 /// their generated `KitWords` tables: those tables, the fixture and the Rust catalogue say the same
 /// four words, and the one action is the restore entry's own word.
@@ -387,10 +375,17 @@ fn a_vault_damaged_at_launch_says_the_same_words_on_both_shells() {
 }
 
 #[test]
-fn the_restore_ask_names_the_date_and_the_device_and_does_not_claim() {
+fn the_restore_ask_speaks_of_a_newer_backup_only_when_another_device_is_known() {
     let fixture = fixture();
     for case in cases(&fixture, "restore_ask") {
-        let sentence = states::restore_ask(EN, &text(case, "date"), &text(case, "label"));
+        let elsewhere: Vec<_> = case["elsewhere"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|other| (text_of(&other[0]), text_of(&other[1])))
+            .collect();
+        let replaces = case["replaces"].as_bool().unwrap();
+        let sentence = states::restore_ask(EN, &text(case, "label"), replaces, &elsewhere);
         assert_eq!(sentence, text(case, "sentence"), "{}", text(case, "name"));
     }
 }
@@ -407,10 +402,10 @@ fn no_sentence_says_what_the_member_is_never_told() {
     let mut every = Vec::new();
     for case in cases(&fixture, "devices") {
         every.push(text(case, "standing"));
-        every.push(text(case, "refused_behind"));
+        every.push(text(case, "refused_photos"));
         every.extend(case["notes"].as_array().unwrap().iter().map(text_of));
     }
-    for key in ["lines", "rate", "restore_ask", "photos_waiting"] {
+    for key in ["lines", "restore_ask", "photos_waiting"] {
         for case in cases(&fixture, key) {
             for field in ["sentence", "status", "reason"] {
                 if let Some(said) = case[field].as_str() {

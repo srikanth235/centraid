@@ -8,7 +8,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
-import centraid.core.v1.BackupHomeEvent
 import centraid.core.v1.BackupHomeRoute
 import android.app.Activity
 import androidx.activity.compose.BackHandler
@@ -145,15 +144,11 @@ internal class RustRoot(private val lastAppearance: String) {
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 
-    private fun pop(instance: Long, refreshBackup: Boolean = false) {
+    private fun pop(instance: Long) {
         val runtime = screens ?: return
         val tab = runtime.navigation.value?.tabs?.let { tabHolding(it, instance) } ?: return
         scope?.launch {
             runtime.navigate(NavEvent(popped = NavPopped(tab = tab.tab, instance = instance)))
-            if (refreshBackup) {
-                val backup = runtime.navigation.value?.tabs?.firstOrNull { it.tab == BACKUP_TAB }?.entries?.firstOrNull() ?: return@launch
-                runtime.send(backup.instance, ScreenEvent(backup_home = BackupHomeEvent(retry = BackupHomeEvent.Retry())))
-            }
         }
     }
 
@@ -445,8 +440,7 @@ internal class RustRoot(private val lastAppearance: String) {
     }
 
     private fun hasScreenView(view: ViewState): Boolean =
-        view.settings != null ||
-            view.transfer != null ||
+        view.transfer != null ||
             view.backup_home != null ||
             view.backup_check != null ||
             view.words_make != null ||
@@ -460,12 +454,6 @@ internal class RustRoot(private val lastAppearance: String) {
         val open: (Route) -> Unit = ::push
         val back: () -> Unit = { pop(instance) }
         when {
-            view.settings != null -> SettingsScreen(
-                state = view.settings!!,
-                onEvent = { send(ScreenEvent(settings = it)) },
-                onOpen = open,
-                onBack = back,
-            )
             view.transfer != null -> TransferScreen(
                 view = view.transfer!!,
                 onEvent = { send(ScreenEvent(transfer = it)) },
@@ -495,7 +483,7 @@ internal class RustRoot(private val lastAppearance: String) {
             view.words_show != null -> WordsShowScreen(
                 state = view.words_show!!,
                 onEvent = { send(ScreenEvent(words_show = it)) },
-                onDone = { pop(instance, refreshBackup = true) },
+                onDone = { pop(instance) },
             )
             view.pair_laptop != null -> PairLaptopPage(
                 state = view.pair_laptop!!,

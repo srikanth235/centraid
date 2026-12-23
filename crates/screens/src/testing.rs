@@ -583,15 +583,15 @@ impl Driver {
         }
     }
 
-    /// The settings view for an open instance.
+    /// The transfer view for an open instance.
     ///
     /// # Panics
     /// When the instance is closed or shows another view.
     #[must_use]
-    pub fn settings_view(&self, instance: u64) -> &wire::SettingsState {
+    pub fn transfer_view(&self, instance: u64) -> &wire::TransferView {
         match &self.views[&instance].kind {
-            Some(wire::view_state::Kind::Settings(view)) => view,
-            other => panic!("instance {instance} does not show settings: {other:?}"),
+            Some(wire::view_state::Kind::Transfer(view)) => view,
+            other => panic!("instance {instance} does not show a transfer: {other:?}"),
         }
     }
 }

@@ -49,7 +49,6 @@ modules:
           - crates/api-proto/proto/centraid/core/v1/screens.proto
           - crates/api-proto/proto/centraid/core/v1/shell_home_screens.proto
           - crates/api-proto/proto/centraid/core/v1/shell_search_screens.proto
-          - crates/api-proto/proto/centraid/core/v1/shell_settings_screens.proto
           - crates/api-proto/proto/centraid/core/v1/value.proto
           - crates/api-proto/proto/centraid/core/v1/vault.proto
           - crates/api-proto/proto/centraid/core/v1/vault_screens.proto
@@ -80,7 +79,6 @@ modules:
           - crates/api-proto/proto/centraid/core/v1/screens.proto
           - crates/api-proto/proto/centraid/core/v1/shell_home_screens.proto
           - crates/api-proto/proto/centraid/core/v1/shell_search_screens.proto
-          - crates/api-proto/proto/centraid/core/v1/shell_settings_screens.proto
           - crates/api-proto/proto/centraid/core/v1/value.proto
           - crates/api-proto/proto/centraid/core/v1/vault.proto
           - crates/api-proto/proto/centraid/core/v1/vault_screens.proto

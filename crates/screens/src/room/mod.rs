@@ -36,6 +36,7 @@ pub mod item_menu;
 mod item_row;
 pub(crate) mod link_picker;
 pub mod locker;
+mod locker_import;
 pub mod locker_tiles;
 pub mod mention;
 pub mod money;

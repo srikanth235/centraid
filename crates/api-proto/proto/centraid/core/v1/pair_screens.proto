@@ -25,6 +25,7 @@ import "centraid/core/v1/room.proto";
 //   (open) ─ keyed ───────────────────────────> WAITING ─ Primary / scan ─> PAIRING
 //          ├ keyed: no ─────────────────────> NEEDS_WORDS (re-key door)           │
 //          └ no vault ──────────────────────> NEEDS_WORDS (no door)               ▼
+//   PAIRING ─ Secondary ─> the core stops the attempt ─> WAITING
 //   WAITING <─ Primary (same text) ─ FAILED <─ refusal            PAIRED <─ a safety number
 //
 // **Only a keyed vault can pair.** A pairing is signed for by the vault's
@@ -86,7 +87,8 @@ message PairLaptopState {
   uint32 code_slots = 28;
   // WAITING and FAILED: "Need to set up the computer?", the intent `SetupTapped`.
   string setup_label = 29;
-  // The setup guide, drawn instead of the pairing page; primary and secondary close it.
+  // The setup guide, drawn instead of the pairing page; primary goes on to pairing and secondary,
+  // drawn as the back key, leaves the guide.
   optional SetupGuide guide = 30;
   // WAITING with no code field yet: "Type the code instead" (`TypeInstead`); primary scans.
   string type_label = 31;

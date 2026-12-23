@@ -419,3 +419,41 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     assert!(!format!("{preview:?}").contains(custom_secret));
     assert!(!format!("{preview:?}").contains("PRIVATE-KEY-MUST-NEVER-REVEAL-HERE"));
 }
+
+#[test]
+fn an_earlier_version_says_a_field_that_was_emptied_is_gone() {
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("Locker opens");
+    common::command(
+        &sample.handle,
+        "locker.add_item",
+        &serde_json::json!({
+            "item_id": ITEM, "type": "login", "title": "Made up",
+            "fields": [
+                { "field_id": PLAIN_FIELD, "kind": "text", "label": "Branch", "value": "North" },
+                { "field_key": "username", "value": "alex" }
+            ]
+        }),
+        "emptied-add",
+    );
+    common::command(
+        &sample.handle,
+        "locker.edit_item",
+        &serde_json::json!({
+            "item_id": ITEM,
+            "fields": [{ "field_id": PLAIN_FIELD, "value": "" }]
+        }),
+        "emptied-edit",
+    );
+    let preview = sample
+        .handle
+        .locker_earlier_preview(ITEM, revision_head(&sample, ITEM), None)
+        .expect("the earlier version is told");
+    let gone: Vec<(&str, bool)> = preview
+        .fields
+        .iter()
+        .map(|field| (field.label.as_str(), field.gone))
+        .collect();
+    assert!(gone.contains(&("Branch", true)), "{gone:?}");
+    assert!(gone.contains(&("Username", false)), "{gone:?}");
+}

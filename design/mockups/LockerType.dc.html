@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locker, choose a type</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 1010px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--chip-stone); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="position: absolute; left: 0; right: 0; top: 40px; bottom: 0; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 16px 16px 24px; box-sizing: border-box; overflow-y: auto;">
+  <div style="display: contents; ">
+
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><button aria-label="Close" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button><div style="font-size: 17px; font-weight: 600;">Type</div><span style="width: 44px;"></span></div>
+</div>
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 14px 4px 0;">Everyday</div>
+  <div style="background: var(--surface-card); border-radius: 16px; margin-top: 6px;">
+    <div role="radio" aria-checked="true" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Login</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-label="Chosen" role="img"><path d="M5 12l5 5L19 7"></path></svg></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Password</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Card</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Wi‑Fi</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px;"><span style="flex-grow: 1; font-size: 16px;">Private note</span></div>
+  </div>
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 14px 4px 0;">About you</div>
+  <div style="background: var(--surface-card); border-radius: 16px; margin-top: 6px;">
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Identity</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Passport</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Driving licence</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Membership</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px;"><span style="flex-grow: 1; font-size: 16px;">Document</span></div>
+  </div>
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 14px 4px 0;">Money and work</div>
+  <div style="background: var(--surface-card); border-radius: 16px; margin-top: 6px;">
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Bank account</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Crypto wallet</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">Software licence</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px;">API credential</span></div>
+    <div role="radio" aria-checked="false" style="display: flex; align-items: center; min-height: 46px; padding: 0 14px;"><span style="flex-grow: 1; font-size: 16px;">SSH key</span></div>
+  </div>
+</div>
+  </div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

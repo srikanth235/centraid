@@ -47,6 +47,8 @@ class BackupCheckControlsTest {
             val rows = given.getJSONArray("rows")
             val state = BackupCheckState(
                 heading = given.getString("heading"),
+                standing = given.optString("standing"),
+                left_out = given.optString("left_out"),
                 running = given.getBoolean("running"),
                 action = action(given.getString("action")),
                 action_label = given.getString("action_label"),

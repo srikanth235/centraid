@@ -338,7 +338,11 @@ impl List {
             title: named.title,
             detail: Self::holder_line(row),
             meta: super::said::trash_line(EN, b.door, &row.purge_at),
-            mark: Some(blocks::glyph_mark(named.icon, hue)),
+            mark: Some(if row.kind == "locker_item" {
+                super::locker::item_mark(&row.title)
+            } else {
+                blocks::glyph_mark(named.icon, hue)
+            }),
             restore_selector_id: b.sel.on(
                 format!("trash/{id}/restore"),
                 Handler::Act(Act::new("entity.restore", json!({ "ids": [id] }))),

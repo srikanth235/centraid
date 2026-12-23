@@ -189,6 +189,17 @@ pub trait RoomCtx {
 
     fn locker_lock(&self) -> Result<()>;
 
+    /// Read another app's export: `path` is the app's own temporary copy, deleted at once. What the
+    /// file adds waits in the open session, never written, until [`Self::locker_import_sealed`].
+    fn locker_import_read(&self, path: &std::path::Path, name: &str) -> Result<()>;
+
+    fn locker_import_preview(&self) -> Option<std::sync::Arc<crate::locker_import::ImportPreview>>;
+
+    /// The waiting items with their secrets sealed, as `locker.import` takes them.
+    fn locker_import_sealed(&self) -> Result<serde_json::Value>;
+
+    fn locker_import_forget(&self);
+
     fn locker_reveal_field(
         &self,
         item_id: &str,

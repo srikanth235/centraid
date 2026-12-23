@@ -12,6 +12,8 @@ import centraid.core.v1.BackupCheckTone
  */
 internal object BackupCheckControls {
     const val INTRO = "backup-check-intro"
+    const val STANDING = "backup-check-standing"
+    const val LEFT_OUT = "backup-check-left-out"
     const val HEADING = "backup-check-heading"
     const val BAR = "backup-check-bar"
     const val START = "backup-check-start"
@@ -23,11 +25,13 @@ internal object BackupCheckControls {
     /** The selector ids drawn for [state], top to bottom. */
     fun shown(state: BackupCheckState): List<String> = buildList {
         add(INTRO)
+        if (state.standing.isNotEmpty()) add(STANDING)
         if (state.heading.isNotEmpty()) add(HEADING)
         state.rows.forEach { add(rowTag(it.gateway_id)) }
         if (state.rows.isNotEmpty() && state.running) add(BAR)
-        actionTag(state)?.let { add(it) }
+        if (state.left_out.isNotEmpty()) add(LEFT_OUT)
         if (state.back_up_now_label.isNotEmpty()) add(BACK_UP_NOW)
+        actionTag(state)?.let { add(it) }
     }
 
     /** The button's selector: Stop while a check runs, Start when one may begin, none otherwise. */

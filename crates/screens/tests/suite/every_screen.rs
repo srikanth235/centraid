@@ -127,6 +127,10 @@ impl RoomCtx for Ctx<'_> {
         free fn locker_unlock_failed(&self) -> Result<u32>;
         free fn locker_failed_unlocks(&self) -> Result<(u32, Option<String>)>;
         free fn locker_lock(&self) -> Result<()>;
+        read fn locker_import_read(&self, path: &std::path::Path, name: &str) -> Result<()>;
+        free fn locker_import_preview(&self) -> Option<Arc<centraid_core::locker_import::ImportPreview>>;
+        save fn locker_import_sealed(&self) -> Result<Value>;
+        free fn locker_import_forget(&self);
         read fn locker_reveal_field(&self, item: &str, field: &str) -> Result<zeroize::Zeroizing<String>>;
         read fn locker_otp_code(&self, item: &str, field: &str) -> Result<LockerCode>;
         read fn locker_reveal_earlier_field(&self, item: &str, seq: i64, field: &str) -> Result<zeroize::Zeroizing<String>>;

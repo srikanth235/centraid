@@ -139,21 +139,34 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(sync.shouldAdopt(remoteValue: "late response", acceptedSeq: 1, localText: "he"))
         XCTAssertFalse(sync.shouldAdopt(remoteValue: "he", acceptedSeq: 2, localText: "he"))
         XCTAssertTrue(sync.shouldAdopt(remoteValue: "server value", acceptedSeq: 2, localText: "he"))
+    }
 
-        var secretSync = RoomTextSync()
-        let secretSeq = secretSync.nextSeq()
-        XCTAssertFalse(secretSync.shouldAdoptSecret(
-            remoteValue: "",
-            acceptedSeq: secretSeq - 1,
-            localText: "typed secret",
-            masked: true
-        ))
-        XCTAssertFalse(secretSync.shouldAdoptSecret(
-            remoteValue: "",
-            acceptedSeq: secretSeq,
-            localText: "typed secret",
-            masked: true
-        ), "write-only acknowledgements must not clear locally typed secrets")
+    func testASecretFieldTakesRustsTextOnceAndHidesItWhenTheAppLeaves() {
+        var drawn = Centraid_Core_V1_RoomSecret()
+        drawn.acceptedSeq = 2
+        var sight = RoomSecretSight(lines: false)
+        XCTAssertFalse(sight.shown)
+        XCTAssertNil(sight.take(drawn, after: 2), "an answer with no value clears nothing typed")
+
+        drawn.value = "made-up"
+        drawn.rev = 3
+        drawn.shown = true
+        XCTAssertNil(sight.take(drawn, after: 3), "a newer edit is in flight")
+        XCTAssertEqual(sight.take(drawn, after: 2), "made-up")
+        XCTAssertTrue(sight.shown)
+        XCTAssertNil(sight.take(drawn, after: 2))
+
+        sight.left(holding: "made-up")
+        XCTAssertFalse(sight.shown)
+        sight.turn()
+        XCTAssertTrue(sight.shown)
+
+        var lines = RoomSecretSight(lines: true)
+        XCTAssertTrue(lines.shown)
+        lines.left(holding: "one\ntwo")
+        XCTAssertFalse(lines.shown)
+        lines.left(holding: "")
+        XCTAssertTrue(lines.shown)
     }
 
     func testRoomTextSyncResumesAfterTheCoresSeq() {
@@ -287,7 +300,7 @@ final class RoomStoreTests: XCTestCase {
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
         let expected = Centraid_Core_V1_Route.with {
-            $0.screen = "home.settings"
+            $0.screen = "home.export"
             $0.sheet = true
         }
         var received: Centraid_Core_V1_Route?
@@ -1261,6 +1274,36 @@ final class RoomStoreTests: XCTestCase {
         let staged = await store.stagePickedItems(items)
         XCTAssertNil(staged)
         for url in urls { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+    }
+
+    func testAnAbandonedExportIsRemovedAndNothingElse() throws {
+        let manager = FileManager.default
+        let export = try FilePerformer.temporaryExportURL(name: "a.txt")
+        try Data("a".utf8).write(to: export)
+        let other = manager.temporaryDirectory.appendingPathComponent("other-\(UUID().uuidString)")
+        try Data("b".utf8).write(to: other)
+        defer { try? manager.removeItem(at: other) }
+        FilePerformer.removeAbandonedCopies()
+        XCTAssertFalse(manager.fileExists(atPath: export.deletingLastPathComponent().path))
+        XCTAssertTrue(manager.fileExists(atPath: other.path))
+    }
+
+    func testAFileToReadIsCopiedOnceUnderFullProtectionAndNotLeftBehind() throws {
+        let manager = FileManager.default
+        let source = manager.temporaryDirectory.appendingPathComponent("made-up-\(UUID().uuidString).csv")
+        try Data("name,url\n".utf8).write(to: source)
+        defer { try? manager.removeItem(at: source) }
+
+        let picked = try FilePerformer.copyForReading(source)
+
+        let copy = URL(fileURLWithPath: picked.path)
+        XCTAssertEqual(try Data(contentsOf: copy), Data("name,url\n".utf8))
+        XCTAssertEqual(picked.name, source.lastPathComponent)
+        XCTAssertFalse(picked.hasStageHandle)
+        XCTAssertFalse(copy.lastPathComponent.contains("made-up"))
+        FilePerformer.removeAbandonedCopies()
+        XCTAssertFalse(manager.fileExists(atPath: picked.path))
+        XCTAssertTrue(manager.fileExists(atPath: source.path))
     }
 
     func testTemporaryExportNamesAreSanitizedAndIsolated() throws {

@@ -1370,6 +1370,7 @@ impl crate::rooms::RoomCtx for HandleState {
             key_id,
             epoch,
             touched_ms: crate::rooms::RoomCtx::now_ms(self),
+            import: None,
         });
         Ok((u32::try_from(cleared).unwrap_or(u32::MAX), at))
     }
@@ -1449,6 +1450,34 @@ impl crate::rooms::RoomCtx for HandleState {
             .take();
         self.drop_shared_password_cache();
         Ok(())
+    }
+
+    fn locker_import_read(&self, path: &std::path::Path, name: &str) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_import_read(&*front, path, name);
+        }
+        crate::locker_import::read(self, path, name)
+    }
+
+    fn locker_import_preview(&self) -> Option<std::sync::Arc<crate::locker_import::ImportPreview>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_import_preview(&*front);
+        }
+        crate::locker_import::preview(self)
+    }
+
+    fn locker_import_sealed(&self) -> Result<serde_json::Value> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_import_sealed(&*front);
+        }
+        crate::locker_import::sealed(self)
+    }
+
+    fn locker_import_forget(&self) {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_import_forget(&*front);
+        }
+        crate::locker_import::forget(self);
     }
 
     fn locker_reveal_field(
@@ -1696,6 +1725,11 @@ impl crate::rooms::RoomCtx for HandleState {
                 detail: "the current Locker item has invalid field metadata".to_owned(),
             })?;
 
+        let holds = |row: &Value| {
+            ["value_text", "value_sealed", "value_blob"]
+                .iter()
+                .any(|column| row.get(column).is_some_and(|value| !value.is_null()))
+        };
         let mut fields = Vec::new();
         let mut passkeys = Vec::new();
         for value in historical_fields {
@@ -1757,7 +1791,7 @@ impl crate::rooms::RoomCtx for HandleState {
                     && value.get("value_sealed").and_then(Value::as_str).is_some()
                     && value.get("key_id").and_then(Value::as_str).is_some(),
                 changed,
-                gone: now.is_none(),
+                gone: now.is_none_or(|now| holds(value) && !holds(now)),
             });
         }
         // The private_key column is deliberately never copied to the preview type.
@@ -1880,7 +1914,7 @@ impl HandleState {
     /// counts this call as use.
     ///
     /// [`LOCKER_IDLE_MS`]: crate::handle::LOCKER_IDLE_MS
-    fn locker_session_live(&self, touch: bool) -> bool {
+    pub(crate) fn locker_session_live(&self, touch: bool) -> bool {
         let now = crate::rooms::RoomCtx::now_ms(self);
         let mut session = self
             .locker_session

@@ -24,10 +24,33 @@ enum FrontPage {
     }
 
     static func present(_ sheet: UIViewController, shown: @escaping @MainActor (Bool) -> Void = { _ in }) {
-        whenSettled { page in
-            guard let page else { return shown(false) }
-            sheet.popoverPresentationController?.sourceView = page.view
-            page.present(sheet, animated: true) { shown(true) }
+        NextDraw.then {
+            whenSettled { page in
+                guard let page else { return shown(false) }
+                sheet.popoverPresentationController?.sourceView = page.view
+                page.present(sheet, animated: true) { shown(true) }
+            }
         }
+    }
+}
+
+/// The answer that asks for a sheet can also close the question before it. SwiftUI only starts
+/// closing that when it draws the next frame, and a sheet shown before then goes with the question.
+@MainActor
+private final class NextDraw: NSObject {
+    private let next: @MainActor () -> Void
+    private var frames = 0
+
+    private init(_ next: @escaping @MainActor () -> Void) { self.next = next }
+
+    static func then(_ next: @escaping @MainActor () -> Void) {
+        CADisplayLink(target: NextDraw(next), selector: #selector(drawn)).add(to: .main, forMode: .common)
+    }
+
+    @objc private func drawn(_ link: CADisplayLink) {
+        frames += 1
+        guard frames == 2 else { return }
+        link.invalidate()
+        next()
     }
 }

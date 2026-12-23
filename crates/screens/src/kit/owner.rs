@@ -14,7 +14,6 @@ use crate::strings::{Locale, shared};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leaving {
     Export,
-    Share,
     Restore,
     Reveal,
 }
@@ -58,7 +57,6 @@ impl OwnerGate {
         self.asking = true;
         let reason = match leaving {
             Leaving::Export => shared::owner_reason_export(locale),
-            Leaving::Share => shared::owner_reason_share(locale),
             Leaving::Restore => shared::owner_reason_restore(locale),
             Leaving::Reveal => shared::owner_reason_reveal(locale),
         };
@@ -142,14 +140,14 @@ mod tests {
         let mut gate = OwnerGate::default();
         assert!(!gate.asking());
         assert!(gate.cancel().is_empty());
-        let effects = gate.begin(Locale::En, Leaving::Share);
+        let effects = gate.begin(Locale::En, Leaving::Reveal);
         assert!(gate.asking());
         assert_eq!(effects.len(), 1);
         let Some(wire::effect::Kind::OwnerCheck(check)) = &effects[0].kind else {
             panic!("not an owner check");
         };
         assert!(check.ask && !check.cancel);
-        assert_eq!(check.reason, shared::owner_reason_share(Locale::En));
+        assert_eq!(check.reason, shared::owner_reason_reveal(Locale::En));
         assert_eq!(check.title, shared::owner_title(Locale::En));
         let down = gate.cancel();
         assert!(!gate.asking());
@@ -162,22 +160,17 @@ mod tests {
 
     #[test]
     fn each_leaving_has_its_own_words() {
-        let reasons: Vec<String> = [
-            Leaving::Export,
-            Leaving::Share,
-            Leaving::Restore,
-            Leaving::Reveal,
-        ]
-        .into_iter()
-        .map(|l| {
-            let Some(wire::effect::Kind::OwnerCheck(c)) =
-                OwnerGate::default().begin(Locale::En, l).remove(0).kind
-            else {
-                panic!("not an owner check");
-            };
-            c.reason
-        })
-        .collect();
+        let reasons: Vec<String> = [Leaving::Export, Leaving::Restore, Leaving::Reveal]
+            .into_iter()
+            .map(|l| {
+                let Some(wire::effect::Kind::OwnerCheck(c)) =
+                    OwnerGate::default().begin(Locale::En, l).remove(0).kind
+                else {
+                    panic!("not an owner check");
+                };
+                c.reason
+            })
+            .collect();
         for (i, a) in reasons.iter().enumerate() {
             assert!(!a.is_empty());
             for b in &reasons[i + 1..] {
@@ -206,7 +199,7 @@ mod tests {
             Answer::Refused(s) if s == shared::owner_no_passcode(Locale::En)
         ));
         assert_eq!(
-            asked(Leaving::Share, NoPasscode::Warn, O::Unavailable),
+            asked(Leaving::Export, NoPasscode::Warn, O::Unavailable),
             Answer::PassedUnprotected(shared::owner_unprotected(Locale::En))
         );
     }

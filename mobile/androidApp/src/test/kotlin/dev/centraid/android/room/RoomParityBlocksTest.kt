@@ -108,8 +108,6 @@ class RoomParityBlocksTest {
             RoomBlock(
                 notice = RoomNotice(
                     selector_id = "notice/sample",
-                    app_id = "calendar",
-                    icon = "Calendar",
                     source = "Centraid · now",
                     title = "Dentist",
                     body = "Tomorrow at 9:00",

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,7 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomLockerCode
+import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitGeometry
+import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import kotlinx.coroutines.delay
@@ -93,18 +95,20 @@ internal fun RoomLockerCodeBlock(
                 maxLines = 1,
             )
         }
+        val copy = KitWords.copy(code.label)
         Box(
             Modifier
-                .heightIn(min = 36.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(StateColor.Green.tint)
-                .clickable { onTap(code.copy_selector_id) }
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .clickable(role = Role.Button) { onTap(code.copy_selector_id) }
                 .testTag(code.copy_selector_id)
-                .semantics { },
+                .semantics { contentDescription = copy },
             contentAlignment = Alignment.Center,
         ) {
-            Text(code.copy_label, color = StateColor.Green.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier.size(36.dp).background(StateColor.Green.tint, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { CentraidIcon(iconKey = "Copy", tint = StateColor.Green.text, size = 18.dp) }
         }
     }
 }

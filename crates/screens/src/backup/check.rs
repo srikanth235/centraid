@@ -4,10 +4,10 @@
 //!
 //! **The core does the work** (`phone::check`); this page asks for it, shows how far it has got
 //! (a determinate bar from the core's own counts, polled while it runs), and says the result per
-//! device in the approved words ([`crate::strings::backup_check`]). The member's transfer rule and
-//! the link are the pass conductor's, the same ones "Back up now" runs under, so a check never
-//! spends a plan the rule keeps files off. A result is a sentence per device and one line at the
-//! foot; **a device that was not checked is never drawn as a pass**.
+//! device in the approved words ([`crate::strings::backup_check`]). The pass conductor runs it, under
+//! the rule and the link "Back up now" runs under, and holds passes and photos back until it is over.
+//! **A device that was not checked is never drawn as a pass**, and "everything" is said only when
+//! every file was read.
 
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ use crate::strings::{Locale, backup_check as words, fill};
 /// The route name.
 pub const NAME: &str = "backup.check";
 
-pub(super) const JOB: &str = "backup.check.run";
+pub(crate) const JOB: &str = "backup.check.run";
 const POLL: &str = "backup.check.poll";
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
@@ -103,6 +103,13 @@ impl Check {
         self
     }
 
+    pub(super) fn leaving_videos_out(mut self, out: bool) -> Self {
+        if let Some(done) = &mut self.done {
+            done.excludes_videos = out;
+        }
+        self
+    }
+
     pub(super) fn failed(mut self) -> Self {
         self.failed = true;
         self
@@ -164,8 +171,6 @@ impl Check {
         );
     }
 
-    /// Ask the core. The rule is the member's and the link is the platform's, as the conductor
-    /// holds them.
     fn start(&mut self, ctx: &Ctx) {
         if self.running || self.repairing || self.paired != Some(true) {
             return;
@@ -176,15 +181,9 @@ impl Check {
         self.failed = false;
         self.excludes_videos = !rules.include_videos || facts.link.metered.unwrap_or(true);
         self.progress = None;
-        ctx.vault_async(
-            JOB,
-            VaultRequest::CheckBackup(wire::CheckBackupRequest {
-                rule: rules.rule.wire() as i32,
-                metered: facts.link.metered.unwrap_or(true),
-                exclude_videos: !rules.include_videos,
-                ..Default::default()
-            }),
-        );
+        self.secrets
+            .conductor()
+            .ask(ctx, wire::pass_asked::Ask::Check);
         ctx.start_timer(POLL, POLL_EVERY);
     }
 
@@ -294,41 +293,87 @@ impl Check {
         }
     }
 
-    fn held(locale: Locale, device: &wire::DeviceCheck) -> String {
-        let opened = device.files_opened.to_string();
-        let files = if device.files_held == 1 {
-            fill(&words::check_held_one(locale), &[("opened", &opened)])
-        } else {
-            fill(
-                &words::check_held_many(locale),
-                &[
-                    ("held", &line::grouped(device.files_held)),
-                    ("opened", &opened),
-                ],
-            )
-        };
-        if device.checked_bytes == 0 {
-            return files;
-        }
-        let evidence = fill(
-            &words::check_original_bytes(locale),
-            &[
-                ("bytes", &super::claim::bytes(device.checked_bytes)),
-                ("sampled", &device.files_sampled.to_string()),
-            ],
-        );
-        format!("{files} {evidence}")
+    /// Every file the check could look at was read from end to end.
+    fn read_whole(&self, device: &wire::DeviceCheck) -> bool {
+        device.files_opened == device.files_held
+            && !self.done.as_ref().is_some_and(|done| done.excludes_videos)
     }
 
-    fn row(ctx: &Ctx, device: &wire::DeviceCheck) -> wire::BackupCheckRow {
+    fn read(locale: Locale, device: &wire::DeviceCheck) -> String {
+        if device.files_held == 0 {
+            return String::new();
+        }
+        let there = fill(
+            &words::check_there(locale, device.files_held),
+            &[("count", &line::grouped(device.files_held))],
+        );
+        let read = line::grouped(device.files_opened);
+        let read = if device.files_sampled > 0 {
+            fill(
+                &words::check_read_parts(locale, device.files_opened),
+                &[
+                    ("read", &read),
+                    ("parts", &line::grouped(device.files_sampled)),
+                ],
+            )
+        } else {
+            fill(
+                &words::check_read(locale, device.files_opened),
+                &[("read", &read)],
+            )
+        };
+        format!("{there} {read}")
+    }
+
+    /// Why a device was not checked, in Backup's own words where Backup says it too.
+    fn why_not(&self, ctx: &Ctx, device: &wire::DeviceCheck) -> String {
+        let locale = ctx.locale();
+        match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
+            NotRun::NotPaired => words::check_not_paired(locale),
+            NotRun::WaitingForWifi => words::check_wifi(locale),
+            NotRun::NeedsSpace => words::check_space(locale),
+            NotRun::Stopped => words::check_stopped(locale),
+            NotRun::NoBackupYet => words::check_nothing_yet(locale),
+            NotRun::TooOld => fill(
+                &words::check_too_old(locale),
+                &[("name", &Self::name(locale, device))],
+            ),
+            NotRun::PairAgain => words::check_pair_again(locale),
+            NotRun::Moved => words::check_moved(locale),
+            NotRun::DidNotAnswer | NotRun::Unspecified => self
+                .reading
+                .destinations
+                .iter()
+                .find(|known| known.gateway_id == device.gateway_id)
+                .map_or_else(
+                    || words::check_no_answer(locale),
+                    |known| line::silence(locale, ctx.zone(), known, Self::now_ms()),
+                ),
+        }
+    }
+
+    fn name(locale: Locale, device: &wire::DeviceCheck) -> String {
+        if device.label.is_empty() {
+            crate::strings::backup::backup_unnamed(locale)
+        } else {
+            device.label.clone()
+        }
+    }
+
+    fn row(&self, ctx: &Ctx, device: &wire::DeviceCheck) -> wire::BackupCheckRow {
         let locale = ctx.locale();
         let when = Self::when(ctx, device.snapshot_ms);
         let said = |text: String| fill(&text, &[("when", &when)]);
         let verdict = Verdict::try_from(device.verdict).unwrap_or(Verdict::Unspecified);
         let (line, detail, tone) = match verdict {
+            Verdict::Opens if self.read_whole(device) => (
+                said(words::check_opens_whole(locale)),
+                String::new(),
+                wire::BackupCheckTone::Ok,
+            ),
             Verdict::Opens => (
                 said(words::check_opens(locale)),
-                Self::held(locale, device),
+                Self::read(locale, device),
                 wire::BackupCheckTone::Ok,
             ),
             Verdict::WontOpen => (
@@ -352,38 +397,23 @@ impl Check {
                         &[("n", &line::grouped(device.files_missing))],
                     )
                 },
-                Self::held(locale, device),
+                Self::read(locale, device),
                 wire::BackupCheckTone::Bad,
             ),
             Verdict::DamagedFile => (
                 said(words::check_damaged(locale)),
-                Self::held(locale, device),
+                Self::read(locale, device),
                 wire::BackupCheckTone::Bad,
             ),
-            Verdict::NotRun | Verdict::Unspecified => {
-                let why = match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
-                    NotRun::NotPaired => words::check_not_paired(locale),
-                    NotRun::WaitingForWifi => words::check_wifi(locale),
-                    NotRun::NeedsSpace => words::check_space(locale),
-                    NotRun::Stopped => words::check_stopped(locale),
-                    NotRun::BackupRunning => words::check_pass_running(locale),
-                    NotRun::NoBackupYet => words::check_nothing_yet(locale),
-                    NotRun::DidNotAnswer | NotRun::Unspecified => words::check_no_answer(locale),
-                };
-                (
-                    format!("{} {why}", words::check_not_run(locale)),
-                    String::new(),
-                    wire::BackupCheckTone::NotRun,
-                )
-            }
+            Verdict::NotRun | Verdict::Unspecified => (
+                self.why_not(ctx, device),
+                String::new(),
+                wire::BackupCheckTone::NotRun,
+            ),
         };
         wire::BackupCheckRow {
             gateway_id: device.gateway_id.clone(),
-            name: if device.label.is_empty() {
-                crate::strings::backup::backup_unnamed(locale)
-            } else {
-                device.label.clone()
-            },
+            name: Self::name(locale, device),
             line,
             detail,
             tone: tone as i32,
@@ -416,12 +446,27 @@ impl Check {
         })
     }
 
-    /// The line at the foot, as the kit's status line carries it.
-    fn foot(sentence: String) -> Option<wire::StatusLine> {
-        Some(wire::StatusLine {
-            sentence,
-            ..Default::default()
-        })
+    /// What the check could not look at, because it has not arrived or the member leaves it out.
+    fn left_out(&self, locale: Locale, done: &Done) -> String {
+        let waiting = (done.waiting > 0).then(|| {
+            line::photos(locale, &self.reading).map_or_else(
+                || {
+                    fill(
+                        &words::check_waiting(locale, done.waiting),
+                        &[("count", &line::grouped(done.waiting))],
+                    )
+                },
+                |photos| fill(&words::check_photos_so_far(locale), &[("photos", &photos)]),
+            )
+        });
+        waiting
+            .into_iter()
+            .chain(
+                done.excludes_videos
+                    .then(|| words::check_videos_excluded(locale)),
+            )
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn state(&self, ctx: &Ctx) -> wire::BackupCheckState {
@@ -433,21 +478,25 @@ impl Check {
             ..Default::default()
         };
         if self.running {
-            let progress = self.progress.clone().unwrap_or_default();
             state.heading = words::check_heading_running(locale);
             state.running = true;
-            state.fraction = fraction(&progress);
+            let detail = match self.progress.as_ref().filter(|progress| progress.running) {
+                Some(progress) => {
+                    state.fraction = fraction(progress);
+                    part(locale, progress)
+                }
+                None if !self.secrets.conductor().facts().busy.is_empty() => {
+                    words::check_pausing(locale)
+                }
+                None => String::new(),
+            };
             state.rows.push(wire::BackupCheckRow {
-                gateway_id: progress.gateway_id.clone(),
-                name: progress.label.clone(),
+                gateway_id: self.device_id(),
+                name: self.device_name(locale),
                 line: String::new(),
-                detail: parts(locale, &progress),
+                detail,
                 tone: wire::BackupCheckTone::Running as i32,
             });
-            state.status = Self::foot(fill(
-                &words::check_running_foot(locale),
-                &[("name", &progress.label)],
-            ));
             state.action_label = words::check_stop(locale);
             state.action = wire::BackupCheckAction::Stop as i32;
             return state;
@@ -459,7 +508,7 @@ impl Check {
             // Counts are the check's: before it starts nothing is known, so no part of the bar fills.
             let detail = if progress.running {
                 state.fraction = fraction(&progress);
-                parts(locale, &progress)
+                part(locale, &progress)
             } else {
                 String::new()
             };
@@ -470,36 +519,23 @@ impl Check {
                 detail,
                 tone: wire::BackupCheckTone::Running as i32,
             });
-            state.status = Self::foot(words::check_repair_foot(locale));
+            state.left_out = words::check_repair_foot(locale);
             state.action = wire::BackupCheckAction::None as i32;
             return state;
         }
         if self.failed {
-            state.status = Self::foot(words::check_failed(locale));
+            state.standing = words::check_failed(locale);
             state.action_label = words::check_retry(locale);
             state.action = wire::BackupCheckAction::Check as i32;
             return state;
         }
         match (&self.done, self.paired) {
             (Some(done), _) => {
-                state.heading = words::check_heading_result(locale);
-                if done.waiting > 0 {
-                    state.intro.push(' ');
-                    state.intro.push_str(&fill(
-                        &words::check_waiting(locale, done.waiting),
-                        &[("count", &line::grouped(done.waiting))],
-                    ));
-                }
-                if done.excludes_videos {
-                    state.intro.push(' ');
-                    state.intro.push_str(&words::check_videos_excluded(locale));
-                }
-                state.rows = done.devices.iter().map(|d| Self::row(ctx, d)).collect();
                 let any_checked = done
                     .devices
                     .iter()
                     .any(|d| Verdict::try_from(d.verdict).is_ok_and(|v| v != Verdict::NotRun));
-                state.status = Self::foot(if any_checked {
+                state.heading = if any_checked {
                     fill(
                         &words::check_foot_done(locale),
                         &[(
@@ -508,8 +544,12 @@ impl Check {
                         )],
                     )
                 } else {
-                    words::check_foot_nothing(locale)
-                });
+                    words::check_not_run(locale)
+                };
+                state.rows = done.devices.iter().map(|d| self.row(ctx, d)).collect();
+                if any_checked {
+                    state.left_out = self.left_out(locale, done);
+                }
                 state.action_label = words::check_again(locale);
                 state.action = wire::BackupCheckAction::Check as i32;
                 if self.owes() || done.waiting > 0 {
@@ -517,7 +557,7 @@ impl Check {
                 }
             }
             (None, Some(false)) => {
-                state.status = Self::foot(words::check_foot_unpaired(locale));
+                state.standing = words::check_foot_unpaired(locale);
                 state.action = wire::BackupCheckAction::None as i32;
             }
             (None, _) => {
@@ -531,10 +571,11 @@ impl Check {
                 } else {
                     words::check_start(locale)
                 };
-                state.status = Self::foot(last.unwrap_or_else(|| words::check_foot_never(locale)));
                 state.action = wire::BackupCheckAction::Check as i32;
-                if self.reading.newest_damaged() {
-                    state.heading = words::check_heading_result(locale);
+                if !self.reading.newest_damaged() {
+                    state.standing = last.unwrap_or_default();
+                } else {
+                    state.heading = last.unwrap_or_default();
                     state.rows = vec![wire::BackupCheckRow {
                         gateway_id: self.device_id(),
                         name: self.device_name(locale),
@@ -561,13 +602,11 @@ fn fraction(progress: &wire::CheckProgress) -> f32 {
     }
 }
 
-fn parts(locale: Locale, progress: &wire::CheckProgress) -> String {
+fn part(locale: Locale, progress: &wire::CheckProgress) -> String {
+    let percent = progress.done.min(progress.total) * 100 / progress.total.max(1);
     fill(
-        &words::check_parts(locale),
-        &[
-            ("done", &progress.done.to_string()),
-            ("total", &progress.total.to_string()),
-        ],
+        &words::check_part(locale),
+        &[("percent", &percent.to_string())],
     )
 }
 
@@ -576,7 +615,12 @@ impl Screen for Check {
         match event.kind {
             Some(E::Appeared(_)) => {
                 self.open(ctx);
-                if self.secrets.conductor().back_up_now_going() && self.reading.newest_damaged() {
+                if self.secrets.conductor().check_going() {
+                    self.running = true;
+                    ctx.start_timer(POLL, POLL_EVERY);
+                } else if self.secrets.conductor().back_up_now_going()
+                    && self.reading.newest_damaged()
+                {
                     self.repairing = true;
                     ctx.start_timer(POLL, POLL_EVERY);
                 }

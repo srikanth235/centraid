@@ -12,9 +12,9 @@ use centraid_vault::commands::locker::field_id_of;
 use serde_json::json;
 
 use super::room_support::{
-    NOW, add_login, background, cancelled, change_flag, change_moment, change_option, change_text,
-    command, first, foreground, lifecycle, open, owner_answer, owner_prompt, passed, phone,
-    phone_at, reader, refused, room_call, tap, text, unlock_wall,
+    NOW, add_login, background, cancelled, change_flag, command, first, foreground, lifecycle,
+    open, owner_answer, owner_prompt, passed, phone, phone_at, reader, refused, room_call, tap,
+    text, unlock_wall,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
@@ -143,32 +143,16 @@ fn the_login_editor_lists_its_fields_in_the_boards_order() {
     let editor = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
     let room = editor.room.as_ref().expect("room");
     assert!(room.secure);
-    let Some(wire::room::State::Ready(ready)) = &room.state else {
-        panic!("not ready: {room:?}");
-    };
-    let form = ready
-        .blocks
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Form(form)) => Some(form),
-            _ => None,
-        })
-        .expect("a form");
-    let labels: Vec<&str> = form
-        .fields
-        .iter()
-        .map(|field| field.label.as_str())
-        .collect();
     assert_eq!(
-        labels,
+        super::locker_form::labels(&editor),
         [
             "Title",
             "Username",
             "Password",
             "Address",
             "One-time code",
-            "Notes",
             "Recovery codes",
+            "Notes",
             "Website matching",
             "Ask before showing",
             "Tags",
@@ -194,41 +178,14 @@ fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
     &ready.blocks
 }
 
-fn steps_of(shown: &wire::RoomShown) -> Option<(u32, u32, String)> {
-    ready_blocks(shown)
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Steps(steps)) => {
-                Some((steps.total, steps.reached, steps.label.clone()))
-            }
-            _ => None,
-        })
-}
-
 #[test]
-fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key() {
+fn the_first_use_pages_count_no_steps_and_say_what_locker_keeps() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "locker-first-use");
     let wall = open(&handle, "locker", true);
-    assert_eq!(
-        steps_of(&wall),
-        Some((2, 1, "Step 1 of 2".to_owned())),
-        "{}",
-        text(&wall)
-    );
-    assert_eq!(
-        wall.room
-            .as_ref()
-            .unwrap()
-            .header
-            .as_ref()
-            .unwrap()
-            .subtitle,
-        "",
-        "the pills carry the step, not the subtitle"
-    );
+    assert!(!text(&wall).contains("Step"), "{}", text(&wall));
     let home = unlock_wall(&handle, &wall, passed());
-    assert_eq!(steps_of(&home), Some((2, 2, "Step 2 of 2".to_owned())));
+    assert!(!text(&home).contains("Step"), "{}", text(&home));
     let header = home.room.as_ref().unwrap().header.as_ref().unwrap();
     assert_eq!(header.subtitle, "Unlocked · locks after 5 minutes idle");
     let empty = ready_blocks(&home)
@@ -419,43 +376,10 @@ fn a_card_expiry_is_worded_as_the_card_shows_it_and_can_be_reminded() {
         text(&alerts)
     );
 
-    let editor = open(
-        &handle,
-        &format!("locker/item/{ITEM}/field/{field}/edit"),
-        false,
-    );
-    change_flag(&handle, editor.instance, "field/remind", false);
+    let editor = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
+    change_flag(&handle, editor.instance, "field/remind:expiry", false);
     tap(&handle, editor.instance, "form/save");
     assert!(reminded(&handle).is_empty());
-}
-
-#[test]
-fn a_custom_date_field_takes_a_picked_day_and_a_reminder() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "locker-date-field");
-    handle.locker_unlock().expect("unlock to seed");
-    let password = field_id_of(ITEM, "password");
-    add_login(&handle, ITEM, "GitHub", &password, SECRET);
-    handle.locker_lock().expect("lock");
-    let wall = open(&handle, "locker", true);
-    let _home = unlock_wall(&handle, &wall, passed());
-
-    let form = open(&handle, &format!("locker/item/{ITEM}/field/new"), false);
-    change_option(&handle, form.instance, "choice/kind", "date");
-    change_text(&handle, form.instance, "field/label", "Renews");
-    let picked = first(change_moment(
-        &handle,
-        form.instance,
-        "field/value",
-        "2027-01-05",
-    ));
-    assert!(text(&picked).contains("5 Jan 2027"), "{}", text(&picked));
-    change_flag(&handle, form.instance, "field/remind", true);
-    tap(&handle, form.instance, "form/save");
-
-    assert_eq!(reminded(&handle).len(), 1);
-    let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
-    assert!(text(&detail).contains("5 Jan 2027"), "{}", text(&detail));
 }
 
 fn reminded(handle: &centraid_core::Handle) -> Vec<(String, i64)> {
@@ -546,6 +470,11 @@ fn a_locker_search_that_finds_nothing_says_so() {
     assert!(
         found.contains("row #search/hit") && !found.contains("Nothing matches"),
         "{found}"
+    );
+    let (_, page) = found.split_once("\n  ready").expect("results");
+    assert!(
+        !page.contains("Locker"),
+        "the page's title has said it: {page}"
     );
     let missed = super::search_rows::searched(&handle, "locker", "xyz");
     assert!(

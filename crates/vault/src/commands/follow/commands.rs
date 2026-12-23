@@ -704,10 +704,12 @@ struct ReadInput {
 /// sends it once the last page of a pass committed, never per page, so the moment is a pass's end.
 fn mark_read(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ReadInput = ctx.parse_input()?;
-    let read = ctx.connection().execute(
-        "UPDATE origin SET read_at = ?2 WHERE system = ?1 AND retired_at IS NULL",
-        rusqlite::params![input.system, ctx.now_ms],
-    )?;
+    let read = ctx.tx.unnoted(|connection| {
+        Ok(connection.execute(
+            "UPDATE origin SET read_at = ?2 WHERE system = ?1 AND retired_at IS NULL",
+            rusqlite::params![input.system, ctx.now_ms],
+        )?)
+    })?;
     Ok(serde_json::json!({ "read": read }))
 }
 

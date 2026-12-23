@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Connected apps</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="margin: 56px 20px 8px;"><a href="Settings.dc.html" style="height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: inline-flex; align-items: center; gap: 4px; font-size: 17px; color: var(--text-ink); text-decoration: none;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>Settings</a></div>
+<h1 style="margin: 0 20px 12px; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">Connected apps</h1>
+<div style="margin: 0 16px;">
+    <div style="background: var(--surface-card); border-radius: 18px; overflow: hidden;">
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; box-sizing: border-box;"><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">iPhone Calendar</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Connected</div></div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; box-sizing: border-box; border-top: 1px solid var(--surface-line);"><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">iPhone Photos</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Connected</div></div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; box-sizing: border-box; border-top: 1px solid var(--surface-line);"><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">iPhone Contacts</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Not connected</div></div><button style="height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600; white-space: nowrap;">Connect</button></div>
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; box-sizing: border-box; border-top: 1px solid var(--surface-line);"><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">iPhone Reminders</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Not connected</div></div><button style="height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600; white-space: nowrap;">Connect</button></div>
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; box-sizing: border-box; border-top: 1px solid var(--surface-line);"><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">Apple Health</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Partly connected</div></div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
+    </div>
+</div>
+<p style="margin: 8px 32px 0; font-size: 13px; line-height: 1.4; color: var(--text-meta);">Changes on your phone come in. Nothing is sent back.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -11,7 +11,7 @@ import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.CourtyardBar
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
-import dev.centraid.android.kit.SecureWindow
+import dev.centraid.android.screens.pairing.PairCodeField
 import android.os.Build
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import dev.centraid.android.kit.KitText
@@ -111,7 +112,6 @@ import centraid.core.v1.WordsMakeEvent
 import centraid.core.v1.WordsMakeState
 import centraid.core.v1.WordsPrimary
 import centraid.core.v1.WordsRestoreTapped
-import centraid.core.v1.WordsSaveCopy
 import centraid.core.v1.WordsAnother
 import centraid.core.v1.WordsOfferRow
 import centraid.core.v1.WordsSecondary
@@ -162,7 +162,6 @@ internal fun WordsLifecycle(finished: Boolean, onDone: () -> Unit, onDismiss: ()
 internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -> Unit, onDone: () -> Unit) {
     WordsLifecycle(state.finished, onDone) { onEvent(WordsMakeEvent(dismissed = WordsDismissed())) }
 
-    SecureWindow(state.secure)
     NoAutofill()
     WordsPage(
         testTag = "words-make",
@@ -171,12 +170,6 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
         closeTag = "words-make-secondary",
         onClose = { onEvent(WordsMakeEvent(secondary = WordsSecondary())) },
         footer = {
-            if (state.save_label.isNotEmpty() && state.words.isNotEmpty()) {
-                KitTonalButton(state.save_label, modifier = Modifier.fillMaxWidth(), testTag = "words-save-copy", iconKey = "Share") {
-                    onEvent(WordsMakeEvent(save_copy = WordsSaveCopy()))
-                }
-            }
-            // THE PRIMARY AND RESTORING ARE ALTERNATIVES: one ink button.
             if (state.primary_label.isNotEmpty()) {
                 InkButton(
                     label = state.primary_label,
@@ -185,20 +178,13 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
                 ) { onEvent(WordsMakeEvent(primary = WordsPrimary())) }
             }
             if (state.restore_label.isNotEmpty()) {
-                val restore = { onEvent(WordsMakeEvent(restore = WordsRestoreTapped())) }
-                if (state.primary_label.isEmpty()) {
-                    InkButton(label = state.restore_label, testTag = "words-make-restore", onPress = restore)
-                } else {
-                    KitTonalButton(state.restore_label, modifier = Modifier.fillMaxWidth(), testTag = "words-make-restore", onPress = restore)
+                InkButton(label = state.restore_label, testTag = "words-make-restore") {
+                    onEvent(WordsMakeEvent(restore = WordsRestoreTapped()))
                 }
             }
         },
     ) {
         WordsHead(state.title, state.body)
-        if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
-        // WHERE THE KEY IS KEPT, in the platform's own words: something the member should act
-        // on (Save a copy), so it is amber.
-        if (state.custody.isNotEmpty()) WordsCallout(state.custody, StateColor.Amber, testTag = "words-custody")
         WordsNotice(state.notice)
         if (state.phase == WordsMakeState.Phase.PHASE_CHECKING || state.phase == WordsMakeState.Phase.PHASE_MAKING) {
             Box(Modifier.fillMaxWidth().testTag("words-making"), contentAlignment = Alignment.Center) {
@@ -363,21 +349,29 @@ internal fun WordsEntryScreen(
         }
     }
     FocusOn(focus, requesters)
+    // THE LAST WORD WAS FINISHED: the keyboard goes back to a word that is not on the list.
+    var finishing by remember { mutableStateOf(false) }
     val moveTo = { next: Int ->
+        finishing = false
         if (next <= state.cells.size) {
             focus = next
             runCatching { requesters[next]?.requestFocus() }
         } else {
             focus = null
             leaveFields()
+            if (state.wrong_position != 0) focus = state.wrong_position else finishing = true
+        }
+    }
+    LaunchedEffect(state.wrong_position) {
+        if (finishing && state.wrong_position != 0) {
+            finishing = false
+            focus = state.wrong_position
         }
     }
     val scan = { if (state.scan_camera) onScan() else onPhoto() }
     WordsPage(
         testTag = "words-enter",
         description = state.accessibility_label,
-        // An error stands above the code field: show the field too, but never pull a member off the word they type.
-        scrollToEndWhen = if (focus == null) state.notice.ifEmpty { null } else null,
         closeLabel = state.secondary_label,
         closeTag = "words-enter-secondary",
         onClose = {
@@ -400,11 +394,16 @@ internal fun WordsEntryScreen(
                     onEvent(WordsEnterEvent(use_words = WordsUseWords()))
                 }
             }
+            if (state.another_label.isNotEmpty() && !answering) {
+                WordsLink(state.another_label, testTag = "words-another") {
+                    onEvent(WordsEnterEvent(another = WordsAnother()))
+                }
+            }
             if (state.scan_label.isNotEmpty() && held) {
                 KitTonalButton(state.scan_label, modifier = Modifier.fillMaxWidth(), testTag = "words-scan", iconKey = "Maximize", enabled = !working, onPress = scan)
             }
             // AN ANSWER TO WHAT THE RESTORE FOUND (RestoreOlder, RestoreAsk, RestoreNone, RestoreNewer,
-            // RestoreUnfinished): the verb tonal, another backup device outlined under it, the way out
+            // RestoreUnfinished): the verb in the ink, another backup device outlined under it, the way out
             // as a link, as the boards draw it.
             if (answering) {
                 // THE STOP BEFORE CHANGES NO BACKUP HOLDS ARE REPLACED (RestoreUnsent, #1301): Cancel
@@ -415,19 +414,13 @@ internal fun WordsEntryScreen(
                     }
                 }
                 if (state.primary_label.isNotEmpty()) {
-                    if (state.primary_destructive) {
-                        InkButton(
-                            label = state.primary_label,
-                            destructive = true,
-                            testTag = "words-enter-primary",
-                            enabled = state.primary_enabled,
-                        ) {
-                            onEvent(WordsEnterEvent(primary = WordsPrimary()))
-                        }
-                    } else {
-                        KitTonalButton(state.primary_label, modifier = Modifier.fillMaxWidth(), testTag = "words-enter-primary", enabled = state.primary_enabled) {
-                            onEvent(WordsEnterEvent(primary = WordsPrimary()))
-                        }
+                    InkButton(
+                        label = state.primary_label,
+                        destructive = state.primary_destructive,
+                        testTag = "words-enter-primary",
+                        enabled = state.primary_enabled,
+                    ) {
+                        onEvent(WordsEnterEvent(primary = WordsPrimary()))
                     }
                 }
                 if (state.another_label.isNotEmpty()) {
@@ -459,9 +452,11 @@ internal fun WordsEntryScreen(
             }
         }
         WordsHead(state.title, state.body, centered = state.courtyard != null, hero = true, large = state.cells.isEmpty())
+        // Never pull a member off the word they type.
+        WordsNotice(state.notice, reveals = focus == null)
         if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
-        if (held) WordsHeldCard(state.held_found, state.held_place)
+        if (held) WordsFoundCard("Key", state.held_found, state.held_place, testTag = "words-held-found")
         // OFFER: which backup opens and which does not, one card of rows.
         if (state.offer_rows.isNotEmpty()) WordsOfferRows(state.offer_rows)
         if (state.cells.isNotEmpty()) {
@@ -530,24 +525,38 @@ internal fun WordsEntryScreen(
                 }
             }
         }
-        WordsNotice(state.notice)
         if (state.endpoint_label.isNotEmpty()) {
-            EndpointField(
-                label = state.endpoint_label,
-                value = state.endpoint,
-                enabled = !working,
-                placeholder = state.endpoint_placeholder,
-                mono = held,
-                onEdit = { text -> onEvent(WordsEnterEvent(endpoint = WordsEndpointTyped(text = text))) },
-                // THE CODE IS SCANNED AS WELL AS PASTED, as pairing's is: the camera, or the
-                // photo picker where there is none (`scan_camera`). Beside the field while the
-                // words are typed; a held restore has the room for a full-width one below.
-                trailing = if (state.scan_label.isNotEmpty() && !held) {
-                    { WordsScanSquare(state.scan_label, enabled = !working, onPress = scan) }
-                } else {
-                    null
-                },
-            )
+            // THE CODE IS SCANNED AS WELL AS TYPED, as pairing's is. Beside the boxes while the words are
+            // typed; a held restore has the room for a full-width one in the footer.
+            val scanKey: (@Composable () -> Unit)? = if (state.scan_label.isNotEmpty() && !held) {
+                { WordsScanSquare(state.scan_label, enabled = !working, onPress = scan) }
+            } else {
+                null
+            }
+            val stacked = rememberLargestText()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                KitText(state.endpoint_label, KitType.Meta, Surface.meta)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (state.code_slots > 0) {
+                            NoLearning {
+                                PairCodeField(
+                                    value = state.endpoint,
+                                    slots = state.code_slots,
+                                    label = state.endpoint_placeholder,
+                                    enabled = !working,
+                                    autofocus = false,
+                                    testTag = "words-endpoint",
+                                ) { text -> onEvent(WordsEnterEvent(endpoint = WordsEndpointTyped(text = text))) }
+                            }
+                        } else {
+                            WordsFoundCard("Check", state.scanned_label, state.scanned_device, testTag = "words-scanned")
+                        }
+                    }
+                    if (!stacked) scanKey?.invoke()
+                }
+                if (stacked) scanKey?.invoke()
+            }
         }
         if (state.progress.isNotEmpty()) {
             Row(
@@ -577,9 +586,8 @@ private fun EntryCell(
     WordField(
         number = cell.position,
         value = cell.typed,
-        placeholder = cell.prompt,
         unknown = cell.mark == WordEntry.Mark.MARK_UNKNOWN,
-        spoken = cell.accessibility_label.ifEmpty { cell.prompt },
+        spoken = cell.accessibility_label,
         testTag = "words-cell-${cell.position}",
         requester = requester,
         enabled = enabled,
@@ -589,16 +597,16 @@ private fun EntryCell(
     )
 }
 
-/** The card that says a recovery key is already on this phone, and where it came from. */
+/** What this page already has: the recovery key on this phone, or the code that was scanned, and where it came from. */
 @Composable
-private fun WordsHeldCard(found: String, place: String) {
+private fun WordsFoundCard(iconKey: String, found: String, place: String, testTag: String) {
     val accent = appAccent()
     Row(
         Modifier
             .fillMaxWidth()
             .kitCard()
             .padding(12.dp)
-            .testTag("words-held-found")
+            .testTag(testTag)
             .semantics(mergeDescendants = true) { },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -607,7 +615,7 @@ private fun WordsHeldCard(found: String, place: String) {
             Modifier.size(44.dp).wordsBox(fill = accent.wash(centraidDark()), border = null),
             contentAlignment = Alignment.Center,
         ) {
-            CentraidIcon(iconKey = "Key", tint = accent.text, size = 20.dp)
+            CentraidIcon(iconKey = iconKey, tint = accent.text, size = 20.dp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(found, style = kitTextStyle(KitType.Key), color = Surface.ink)
@@ -672,101 +680,29 @@ private fun WordsOfferRows(rows: List<WordsOfferRow>) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val plain = row.icon.isNotEmpty()
                 Box(
-                    Modifier.size(32.dp).wordsBox(fill = if (row.opens) StateColor.Green.fill else StateColor.Red.fill, border = null).clearAndSetSemantics { },
+                    Modifier
+                        .size(32.dp)
+                        .wordsBox(
+                            fill = if (plain) Surface.fill else if (row.opens) StateColor.Green.fill else StateColor.Red.fill,
+                            border = null,
+                        )
+                        .clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
                     CentraidIcon(
-                        iconKey = if (row.opens) "Check" else "X",
-                        tint = Color.White,
+                        iconKey = if (plain) row.icon else if (row.opens) "Check" else "X",
+                        tint = if (plain) Surface.ink else Color.White,
                         size = 18.dp,
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     KitText(row.title, KitType.Row, Surface.ink)
-                    KitText(row.detail, KitType.Meta, Surface.meta)
+                    if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Meta, Surface.meta)
                 }
             }
             if (at < rows.size - 1) Box(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
-        }
-    }
-}
-
-/**
- * The pairing code, for a restore that cannot find the backup device on its own. Not a word: an
- * ordinary URL field, but it still learns nothing and offers no autofill, since it sits on the
- * same shielded screen. The vault's name (R-1047-E18) is the same box.
- */
-@Composable
-private fun EndpointField(
-    label: String,
-    value: String,
-    enabled: Boolean,
-    /** A vault's name (R-1047-E18): words capitalised, plain text, its own tag. */
-    name: Boolean = false,
-    /** What the empty field says ("Pairing code"). */
-    placeholder: String = "",
-    /** The code is monospaced where it is shown whole, as a held restore does. */
-    mono: Boolean = false,
-    /** A control beside the field: the scan key. */
-    trailing: (@Composable () -> Unit)? = null,
-    onEdit: (String) -> Unit,
-) {
-    val text = rememberSentText(value)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        KitText(label, KitType.Meta, Surface.meta, modifier = Modifier.clearAndSetSemantics { })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = WORDS_FIELD_MIN)
-                    .wordsBox()
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                NoLearning {
-                    BasicTextField(
-                        value = text.first.value,
-                        onValueChange = { next ->
-                            val changed = next.text != text.first.value.text
-                            text.first.value = next
-                            if (changed) {
-                                text.second(next.text)
-                                onEdit(next.text)
-                            }
-                        },
-                        enabled = enabled,
-                        // THE CODE IS NOT ONE LINE (#1202, S2-6): it has no word breaks, so it wraps
-                        // anywhere in a field that grows to five lines; a name stays on one.
-                        singleLine = name,
-                        minLines = 1,
-                        maxLines = if (name) 1 else 5,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = if (name) KeyboardCapitalization.Words else KeyboardCapitalization.None,
-                            autoCorrectEnabled = false,
-                            keyboardType = if (name) KeyboardType.Text else KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                        ),
-                        textStyle = (if (mono || !name) centraidType("mono") else kitTextStyle(KitType.Row)).copy(color = Surface.ink),
-                        cursorBrush = SolidColor(Surface.ink),
-                        decorationBox = { field ->
-                            if (text.first.value.text.isEmpty() && placeholder.isNotEmpty()) {
-                                KitText(placeholder, KitType.Row, Surface.meta)
-                            }
-                            field()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .revealWhenFocused()
-                            .testTag(if (name) "words-make-name" else "words-endpoint")
-                            .semantics {
-                                contentDescription = label
-                                contentDataType = ContentDataType.None
-                            },
-                    )
-                }
-            }
-            trailing?.invoke()
         }
     }
 }
@@ -808,18 +744,13 @@ internal fun WordsPage(
     description: String,
     closeLabel: String = "",
     closeTag: String = "",
+    /** Off while the foot has the same key in words: a reader meets it once. */
+    closeSpoken: Boolean = true,
     onClose: () -> Unit = {},
     footer: (@Composable ColumnScope.() -> Unit)? = null,
-    scrollToEndWhen: Any? = null,
     content: @Composable () -> Unit,
 ) {
     val scroll = rememberScrollState()
-    LaunchedEffect(scrollToEndWhen) {
-        if (scrollToEndWhen != null) {
-            kotlinx.coroutines.delay(350)
-            scroll.animateScrollTo(scroll.maxValue)
-        }
-    }
     Column(
         Modifier
             .fillMaxSize()
@@ -837,11 +768,16 @@ internal fun WordsPage(
                     .background(Surface.card)
                     .border(KitGeometry.HAIRLINE, Surface.border, CircleShape)
                     .clickable(onClick = onClose)
-                    .testTag(closeTag)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = closeLabel
-                    },
+                    .then(
+                        if (closeSpoken) {
+                            Modifier.testTag(closeTag).semantics {
+                                role = Role.Button
+                                contentDescription = closeLabel
+                            }
+                        } else {
+                            Modifier.semantics { hideFromAccessibility() }
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(iconKey = "X", tint = Surface.ink, size = 16.dp)
@@ -909,18 +845,31 @@ internal fun WordsCallout(text: String, state: StateColor, testTag: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun WordsNotice(notice: String) {
+internal fun WordsNotice(notice: String, reveals: Boolean = true) {
     if (notice.isEmpty()) return
-    WordsCallout(notice, StateColor.Red, testTag = "words-notice")
+    // A MESSAGE BRINGS ITSELF INTO VIEW, clear of the keyboard.
+    val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val shows by rememberUpdatedState(reveals)
+    LaunchedEffect(notice) {
+        kotlinx.coroutines.delay(200)
+        if (shows) requester.bringIntoView()
+    }
+    Box(Modifier.bringIntoViewRequester(requester)) {
+        WordsCallout(notice, StateColor.Red, testTag = "words-notice")
+    }
 }
+
+/** A thumb's height on Android. */
+private val LINK_MIN = 48.dp
 
 @Composable
 internal fun WordsLink(label: String, testTag: String, ink: Color? = null, onPress: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+            .heightIn(min = LINK_MIN)
             .clickable(onClick = onPress)
             .testTag(testTag)
             .semantics { role = Role.Button },
@@ -981,8 +930,8 @@ private fun WordsScanSquare(label: String, enabled: Boolean, onPress: () -> Unit
     }
 }
 
-/** The height of a words field: a row and a little more, so a typed code is never cramped. */
-private val WORDS_FIELD_MIN = 52.dp
+/** The height of the code's boxes, which the scan key beside them shares. */
+private val WORDS_FIELD_MIN = 56.dp
 
 /**
  * A BOX OF THE WORDS PAGES: the control radius from the token scale, white by default with a
@@ -1024,7 +973,6 @@ private fun FocusOn(focus: Int?, requesters: Map<Int, FocusRequester>) {
 private fun WordField(
     number: Int,
     value: String,
-    placeholder: String,
     unknown: Boolean,
     spoken: String,
     testTag: String,
@@ -1078,16 +1026,15 @@ private fun WordField(
                     visualTransformation = VisualTransformation.None,
                     textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
                     cursorBrush = SolidColor(Surface.ink),
-                    decorationBox = { field ->
-                        if (text.first.value.text.isEmpty() && placeholder.isNotEmpty()) {
-                            KitText(placeholder, KitType.Row, Surface.meta, maxLines = 1)
-                        }
-                        field()
-                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(requester)
-                        .onFocusChanged { focused = it.isFocused }
+                        .onFocusChanged {
+                            // A WORD LEFT is sent once more as it stands: the machine judges it only then.
+                            val left = text.first.value.text
+                            if (focused && !it.isFocused && left.isNotEmpty() && left.none(Char::isWhitespace)) onEdit(left)
+                            focused = it.isFocused
+                        }
                         .testTag(testTag)
                         .semantics {
                             contentDescription = spoken

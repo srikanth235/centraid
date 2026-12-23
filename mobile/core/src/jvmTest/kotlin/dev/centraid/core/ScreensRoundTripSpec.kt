@@ -1,7 +1,7 @@
 package dev.centraid.core
 
-import centraid.core.v1.SettingsEvent
-import centraid.core.v1.SettingsRoute
+import centraid.core.v1.TransferEvent
+import centraid.core.v1.TransferRoute
 import centraid.core.v1.NavEvent
 import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
@@ -51,7 +51,7 @@ class ScreensRoundTripSpec : StringSpec({
         }
     }
 
-    "opening Settings returns the rendered page from Rust" {
+    "opening a page returns it rendered from Rust" {
         val core = openRealCore()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -60,8 +60,8 @@ class ScreensRoundTripSpec : StringSpec({
             core.startReader()
             (screens.start() as CoreOutcome.Answered)
 
-            val opened = pushSettings(screens)
-            screens.views.value[opened]!!.settings!!.title shouldBe "Settings"
+            val opened = pushExport(screens)
+            screens.views.value[opened]!!.transfer!!.title shouldBe "Export everything"
         } finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             core.close()
@@ -76,16 +76,13 @@ class ScreensRoundTripSpec : StringSpec({
             screens.attach()
             core.startReader()
             screens.start()
-            val root = pushSettings(screens)
+            val root = pushExport(screens)
 
-            screens.send(
-                root,
-                ScreenEvent(settings = SettingsEvent(appearance_picked = SettingsEvent.AppearancePicked(id = "dark"))),
-            )
-            val write = withTimeout(5_000) {
-                screens.effects.first { it.instance == root && it.effect?.keychain?.value_?.utf8() == "dark" }
+            screens.send(root, ScreenEvent(transfer = TransferEvent()))
+            val asked = withTimeout(5_000) {
+                screens.effects.first { it.instance == root && it.effect?.owner_check != null }
             }
-            write.effect?.keychain?.key shouldBe "appearance"
+            asked.effect?.owner_check?.reason?.isNotEmpty() shouldBe true
         } finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             core.close()
@@ -100,7 +97,7 @@ class ScreensRoundTripSpec : StringSpec({
             val screens = Screens(core, scope)
             screens.start()
             screens.navigation.value!!.tab("home").entries.size shouldBe 1
-            val pushed = pushSettings(screens)
+            val pushed = pushExport(screens)
             screens.navigation.value!!.tab("home").entries.size shouldBe 2
             screens.navigate(NavEvent(popped = NavPopped(tab = "home", instance = pushed)))
             screens.navigation.value!!.tab("home").entries.size shouldBe 1
@@ -113,9 +110,9 @@ class ScreensRoundTripSpec : StringSpec({
     private companion object {
         fun Navigation.tab(name: String): TabStack = tabs.single { it.tab == name }
 
-        suspend fun pushSettings(screens: Screens): Long {
+        suspend fun pushExport(screens: Screens): Long {
             screens.navigate(
-                NavEvent(push = NavPush(tab = "home", route = Route(screen = "home.settings", settings = SettingsRoute()))),
+                NavEvent(push = NavPush(tab = "home", route = Route(screen = "home.export", transfer = TransferRoute()))),
             )
             return screens.navigation.value!!.tab("home").entries.last().instance
         }

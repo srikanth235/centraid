@@ -49,6 +49,7 @@ public enum CentraidAsset {
     public static let surfaceSheet = "CentraidSurfaceSheet"
     public static let surfaceSheetCard = "CentraidSurfaceSheetCard"
     public static let surfaceFill = "CentraidSurfaceFill"
+    public static let surfaceChosen = "CentraidSurfaceChosen"
     public static let surfaceLine = "CentraidSurfaceLine"
     public static let surfaceBorder = "CentraidSurfaceBorder"
     public static let surfaceStroke = "CentraidSurfaceStroke"

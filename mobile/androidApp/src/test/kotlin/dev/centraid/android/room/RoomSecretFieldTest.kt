@@ -1,9 +1,9 @@
 package dev.centraid.android.room
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -13,6 +13,9 @@ import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomSecret
 import dev.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,61 +39,63 @@ class RoomSecretFieldTest {
         assertEquals(6L, input.edit())
     }
 
-    @Test
-    fun maskedSecretIsEditableAndHasNoRevealControl() {
-        val changes = mutableListOf<RoomChange>()
-        val fieldId = "locker/sealed/password"
+    private val field = "locker/sealed/password"
+
+    private fun form(secret: RoomSecret, onTap: (String) -> Unit = {}, onChange: (RoomChange) -> Unit = {}) {
         rule.setContent {
             CentraidTheme(dark = false) {
                 RoomFormBlock(
-                    form = RoomForm(
-                        fields = listOf(
-                            RoomField(
-                                selector_id = fieldId,
-                                label = "Password",
-                                secret = RoomSecret(masked = true),
-                            ),
-                        ),
-                    ),
-                    onTap = {},
-                    onChange = changes::add,
+                    form = RoomForm(fields = listOf(RoomField(selector_id = field, label = "Password", secret = secret))),
+                    onTap = onTap,
+                    onChange = onChange,
                 )
             }
         }
+    }
 
-        val inputTag = "$fieldId-secret-input"
-        rule.onNodeWithTag(inputTag).performTextInput("unlocked-secret")
+    private fun input() = rule.onNodeWithTag("$field-secret-input").fetchSemanticsNode().config
+
+    private fun drawn(): String = input()[SemanticsProperties.EditableText].text
+
+    @Test
+    fun aTypedSecretIsHiddenUntilItsOwnShowKeyIsTapped() {
+        val changes = mutableListOf<RoomChange>()
+        form(RoomSecret(), onChange = changes::add)
+        assertEquals(0, rule.onAllNodesWithTag("$field-sight").fetchSemanticsNodes().size)
+
+        rule.onNodeWithTag("$field-secret-input").performTextInput("made-up")
         rule.waitForIdle()
+        assertEquals("made-up", changes.last().text)
+        assertFalse(drawn().contains("made-up"))
+        assertTrue(input().contains(SemanticsProperties.Password))
 
-        assertEquals("unlocked-secret", changes.last().text)
-        assertEquals(0, rule.onAllNodesWithText("Reveal Password").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("$field-sight").performClick()
+        assertTrue(drawn().contains("made-up"))
     }
 
     @Test
-    fun maskedDetailWithRevealRemainsStaticUntilRevealAction() {
+    fun aSavedSecretOffersOnlyToBeTakenAway() {
         val taps = mutableListOf<String>()
-        val fieldId = "locker/detail/password"
-        val revealId = "locker/detail/password/reveal"
-        rule.setContent {
-            CentraidTheme(dark = false) {
-                RoomFormBlock(
-                    form = RoomForm(
-                        fields = listOf(
-                            RoomField(
-                                selector_id = fieldId,
-                                label = "Password",
-                                secret = RoomSecret(masked = true, reveal_selector_id = revealId),
-                            ),
-                        ),
-                    ),
-                    onTap = taps::add,
-                    onChange = {},
-                )
-            }
-        }
+        form(RoomSecret(clear_selector_id = "$field/clear"), onTap = taps::add)
+        rule.onNodeWithTag("$field/clear").performClick()
+        assertEquals(listOf("$field/clear"), taps)
+    }
 
-        assertEquals(0, rule.onAllNodesWithTag("$fieldId-secret-input").fetchSemanticsNodes().size)
-        rule.onNodeWithTag(revealId).performClick()
-        assertEquals(listOf(revealId), taps)
+    @Test
+    fun rustsTextIsTakenOnceAndHiddenWhenTheAppLeaves() {
+        val sight = SecretSight(lines = false)
+        val input = WriteOnlySecretInput(initialAcceptedSeq = 2)
+        val drawn = RoomSecret(value_ = "made-up", rev = 3, shown = true, accepted_seq = 2)
+        assertNull(sight.take(RoomSecret(rev = 3, accepted_seq = 2), input))
+        assertEquals("made-up", sight.take(drawn, input))
+        assertTrue(sight.shown)
+        assertNull(sight.take(drawn, input))
+        sight.left("made-up")
+        assertFalse(sight.shown)
+
+        val lines = SecretSight(lines = true)
+        assertTrue(lines.shown)
+        lines.left("one\ntwo")
+        assertFalse(lines.shown)
     }
 }

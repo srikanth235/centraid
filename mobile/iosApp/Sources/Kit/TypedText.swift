@@ -61,20 +61,28 @@ final class TypedText {
         return value
     }
 
-    /// A field whose machine formats what is typed (a pairing code's capitals and hyphen): the text the
-    /// field adopts, or `nil`. An answer that is the typed text formatted is adopted; one that is an
-    /// earlier, shorter state of it is a late echo and is kept out, so fast typing never loses a character.
-    func answerFormatted(value: String, shown: String) -> String? {
+    /// A code whose boxes draw the machine's `value` over a field nobody sees: the text that field adopts,
+    /// or `nil`. The same code in other letters stays as typed and a shorter one is a late echo, so fast
+    /// typing never loses a character. What runs past a full code goes, or Delete would seem to do nothing.
+    func answerCode(value: String, shown: String, slots: Int) -> String? {
         let said = Self.squashed(value)
         let typed = Self.squashed(shown)
-        if said == typed {
-            guard value != shown else { return nil }
+        if let at = inFlight.firstIndex(where: { Self.squashed($0) == said }) {
+            inFlight.removeFirst(at + 1)
             heard = value
-            last = value
-            return value
+            return nil
         }
-        if typed.hasPrefix(said) { return nil }
-        return answer(value: value, shown: shown)
+        let cleared = said.isEmpty && !heard.isEmpty
+        guard typed.hasPrefix(said), !cleared else { return answer(value: value, shown: shown) }
+        heard = value
+        if said == typed {
+            inFlight.removeAll()
+            return nil
+        }
+        guard said.count == slots else { return nil }
+        inFlight.removeAll()
+        last = value
+        return value
     }
 
     private static func squashed(_ text: String) -> String {

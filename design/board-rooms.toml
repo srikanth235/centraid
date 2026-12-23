@@ -192,10 +192,16 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [RestoreHeld]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[RestoreHeldNone]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[RestoreHere]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [FirstImports]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
-[RecoveryKeyConfirm]
+[RecoveryKeySaveFile]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [RecoveryKeyRefused]
@@ -226,6 +232,21 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [PairDeviceFailed]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[PairDeviceWorking]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupPaired]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupInSettings]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupForgetting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupForgotten]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [BackupCheckRunning]
@@ -403,6 +424,15 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 reach = "manual: needs an item id, typed text or a staged state"
 
 [Locker]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerCards]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerImport]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerImportReview]
 reach = "manual: secure room: the owner check runs first"
 
 [LockerItem]
@@ -779,7 +809,16 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[LockerNew]
+reach = "manual: secure room: the owner check runs first"
+
 [LockerEditor]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerType]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerAddField]
 reach = "manual: secure room: the owner check runs first"
 
 [PhotoEditor]
@@ -801,6 +840,9 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [BackupCheckKept]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupCheckOpens]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [BackupCheckFailed]
@@ -934,6 +976,19 @@ reach = "manual: secure room: the owner check runs first"
 
 [Settings]
 room = "settings"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ConnectedApps]
+room = "settings/apps"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ExportEverything]
+room = "settings"
+events = ["row/export"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"

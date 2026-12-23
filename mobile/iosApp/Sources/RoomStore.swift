@@ -2983,7 +2983,7 @@ final class RoomStore: ObservableObject {
                 Task { @MainActor in
                     switch result {
                     case .success(let items):
-                        guard let staged = await self?.stagePickedItems(items) else {
+                        guard let staged = pick.temporary ? items : await self?.stagePickedItems(items) else {
                             self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                             return
                         }

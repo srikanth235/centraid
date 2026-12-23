@@ -64,8 +64,6 @@ struct RoomBlockView: View {
             RoomNoticeBlock(notice: notice)
         case .banner(let banner)?:
             RoomBannerBlock(banner: banner, onTap: callbacks.tap)
-        case .steps(let steps)?:
-            RoomStepsBlock(steps: steps)
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
@@ -260,10 +258,7 @@ struct RoomMarkView: View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            if glyph.hasMark, glyph.mark.bar {
-                CourtyardBar(glyph.mark)
-                    .frame(width: size, height: size)
-            } else if glyph.hasMark {
+            if glyph.hasMark {
                 CourtyardMark(glyph.mark, size: size)
             } else if glyph.tinted, let fill {
                 let side = size * min(scaleBase, 2)
@@ -1673,9 +1668,10 @@ struct RoomFactsBlock: View {
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
             if !fact.openSelectorID.isEmpty {
-                KitLink(label: fact.value, identifier: fact.openSelectorID) {
-                    onTap(fact.openSelectorID)
-                }
+                Text(fact.value)
+                    .kitType(.action)
+                    .foregroundStyle(Surface.ink)
+                    .multilineTextAlignment(.leading)
             } else {
                 Text(fact.sealed && fact.value.isEmpty ? "••••••" : fact.value)
                     .kitType(.row)
@@ -1718,7 +1714,7 @@ struct RoomFactsBlock: View {
         }
     }
 
-    /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Locker's board).
+    /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Chat's Locker answer).
     private func factTextKey(_ label: String, fact: Centraid_Core_V1_RoomFact, id: String) -> some View {
         Button { onTap(id) } label: {
             Text(label)
@@ -1802,7 +1798,12 @@ struct RoomFactsBlock: View {
                     factLabelAndValue(fact)
                         .accessibilityElement(children: .combine)
                 } else {
-                    factLabelAndValue(fact)
+                    Button { onTap(fact.openSelectorID) } label: {
+                        factLabelAndValue(fact).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isLink)
+                    .accessibilityIdentifier(fact.openSelectorID)
                 }
             }
             Spacer(minLength: 0)
@@ -1829,7 +1830,7 @@ private struct RoomMenuCard: View {
             menu.padding(.horizontal, 14)
         } else {
             menu
-                .padding(.horizontal, 16)
+                .padding(.horizontal, choice.hasMark ? 14 : 16)
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
         }
@@ -1904,9 +1905,9 @@ struct RoomChoiceBlock: View {
                                 .kitType(.row)
                                 .foregroundStyle(Surface.meta)
                         }
-                        CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                        CentraidIconView(iconKey: "ChevronsUpDown", tint: Surface.meta, size: 14)
                     }
-                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 12 : 16))
+                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 14 : 16))
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .background(inCard ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
                     .padding(.horizontal, inCard ? 0 : 16)

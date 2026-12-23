@@ -6,25 +6,22 @@ use serde_json::{Value, json};
 
 use crate::custody::secrets::VaultSecrets;
 
-use super::blocks::{self, Confirm};
+use super::blocks;
 use super::form;
 
 use super::frame::room;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use crate::backup::{line, reading};
-use crate::strings::{
-    Locale, fill, home as home_words, room as words, settings as settings_words, shared,
-};
+use crate::strings::{Locale, fill, home as home_words, room as words, settings as settings_words};
 
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
-pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
 pub const SETTINGS_DETAILS: &str = "settings/details";
 
 const EN: Locale = Locale::En;
 
-const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
+const BACKUP_TABLES: [&str; 1] = ["backup"];
 
 pub const APPEARANCE_KEY: &str = "settings.appearance";
 pub const LAUNCHER_KEY: &str = "settings.app-icon";
@@ -60,7 +57,6 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
                 secrets: secrets.clone(),
             })
         })
-        .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
         .exact(SETTINGS_DETAILS, || Box::new(ShowDetails))
         .merge(super::follow::registry())
         .merge(super::people::registry())
@@ -129,6 +125,12 @@ pub(super) fn the_line(door: &dyn super::door::Door) -> Result<Line, String> {
         reading,
         now,
     ))
+}
+
+/// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
+pub(super) fn photos_coming(door: &dyn super::door::Door) -> Option<String> {
+    let status = status_of(door).ok()?;
+    line::photos_coming(EN, &reading::Reading::from_wire(&status))
 }
 
 pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
@@ -210,16 +212,18 @@ impl RoomScreen for Settings {
         );
         let launcher_section = if on_ios(b.door) {
             let chosen = stored(b, LAUNCHER_KEY, LAUNCHERS[0]);
-            let labels = [
-                settings_words::settings_appearance_light(EN),
-                settings_words::settings_appearance_dark(EN),
-                settings_words::settings_launcher_mono(EN),
-            ];
-            let options = LAUNCHERS
-                .iter()
-                .zip(labels)
-                .map(|(value, text)| blocks::option(value, &text, *value == chosen))
-                .collect();
+            let row = choice_row(
+                b,
+                LAUNCHER_TAG,
+                &settings_words::settings_launcher(EN),
+                None,
+                &[
+                    (LAUNCHERS[0], settings_words::settings_appearance_light(EN)),
+                    (LAUNCHERS[1], settings_words::settings_appearance_dark(EN)),
+                    (LAUNCHERS[2], settings_words::settings_launcher_mono(EN)),
+                ],
+                &chosen,
+            );
             Some(
                 blocks::section(
                     &mut b.sel,
@@ -227,15 +231,7 @@ impl RoomScreen for Settings {
                     &settings_words::settings_launcher(EN),
                 )
                 .style(wire::RoomSectionStyle::Eyebrow)
-                .block(blocks::choice_block(blocks::choice(
-                    &mut b.sel,
-                    "choice/launcher",
-                    "",
-                    wire::RoomChoiceStyle::Segmented,
-                    false,
-                    options,
-                    LAUNCHER_TAG,
-                )))
+                .block(row)
                 .block(blocks::quiet(&settings_words::settings_launcher_note(EN)))
                 .into_block(),
             )
@@ -295,6 +291,24 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
+        let restore_row = blocks::row(
+            &mut b.sel,
+            "row/restore",
+            &settings_words::settings_restore(EN),
+            Handler::Tag(OPEN_RESTORE.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Download", "graphite"))
+        .chevron()
+        .into_block();
+        let apps_row = blocks::row(
+            &mut b.sel,
+            "row/apps",
+            &settings_words::settings_apps(EN),
+            Handler::Open(super::setup::CONNECTED_APPS.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Smartphone", "graphite"))
+        .chevron()
+        .into_block();
         let export_row = blocks::row(
             &mut b.sel,
             "row/export",
@@ -308,7 +322,7 @@ impl RoomScreen for Settings {
             &mut b.sel,
             "row/recovery-key",
             &settings_words::settings_show_recovery_key(EN),
-            Handler::Open(SETTINGS_RECOVERY.to_owned()),
+            Handler::Tag(OPEN_RECOVERY.to_owned()),
         )
         .mark(blocks::glyph_mark("Key", "state.amber"))
         .chevron()
@@ -343,14 +357,24 @@ impl RoomScreen for Settings {
             .into_block(),
             blocks::section(
                 &mut b.sel,
+                "section/apps",
+                &settings_words::settings_apps_section(EN),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .block(apps_row)
+            .into_block(),
+            blocks::section(
+                &mut b.sel,
                 "section/locker",
                 &settings_words::settings_locker(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(locker_lock_block)
-            .block(blocks::quiet(&settings_words::settings_locker_lock_note(
-                EN,
-            )))
+            .block(blocks::quiet(&if locker_lock == "minute" {
+                settings_words::settings_locker_lock_note_minute(EN)
+            } else {
+                settings_words::settings_locker_lock_note(EN)
+            }))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -368,6 +392,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(backup_row)
+            .block(restore_row)
             .block(export_row)
             .into_block(),
             blocks::section(
@@ -408,7 +433,23 @@ impl RoomScreen for Settings {
             return outcome;
         }
         if tag == OPEN_BACKUP {
-            return open_backup();
+            return open_backup_page(crate::backup::routes::from_settings());
+        }
+        if tag == OPEN_RESTORE {
+            return Outcome::effect(
+                "restore:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::restore()),
+                }),
+            );
+        }
+        if tag == OPEN_RECOVERY {
+            return Outcome::effect(
+                "recovery:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::show()),
+                }),
+            );
         }
         if tag == OPEN_EXPORT {
             return Outcome::effect(
@@ -482,8 +523,6 @@ impl ShowDetails {
                 blocks::notice(
                     &mut b.sel,
                     &format!("{id}/{n}"),
-                    "calendar",
-                    "",
                     &settings_words::settings_details_source(EN),
                     &title,
                     &body,
@@ -582,60 +621,23 @@ impl RoomScreen for ShowDetails {
     }
 }
 
-/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab, Home's
-/// status line and Settings' Backup row all open it.
+/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab and Home's
+/// status line select it, and Settings' Backup row opens it inside Settings.
 pub const OPEN_BACKUP: &str = "backup:open";
 const OPEN_EXPORT: &str = "settings:export";
+const OPEN_RESTORE: &str = "settings:restore";
+const OPEN_RECOVERY: &str = "settings:recovery-key";
 
 #[must_use]
 pub fn open_backup() -> Outcome {
-    Outcome::effect(
-        "backup:opened",
-        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-            route: Some(crate::backup::routes::home()),
-        }),
-    )
+    open_backup_page(crate::backup::routes::home())
 }
 
-struct RecoveryKeyConfirm;
-
-impl RoomScreen for RecoveryKeyConfirm {
-    fn key(&self) -> String {
-        SETTINGS_RECOVERY.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Owner,
-                title: &settings_words::settings_recovery_key(EN),
-                body: &shared::owner_reason_reveal(EN),
-                warning: "",
-                confirm_label: &settings_words::settings_show_recovery_key(EN),
-                confirm: Handler::Tag("recovery:owner".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, SETTINGS_RECOVERY)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "recovery:owner" {
-            let mut outcome = Outcome::effect(
-                "recovery:opened",
-                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-                    route: Some(crate::custody::routes::show()),
-                }),
-            );
-            outcome.nav = Nav::Pop;
-            return outcome;
-        }
-        Outcome::default()
-    }
+fn open_backup_page(route: wire::Route) -> Outcome {
+    Outcome::effect(
+        "backup:opened",
+        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen { route: Some(route) }),
+    )
 }
 
 #[cfg(test)]

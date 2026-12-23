@@ -1319,6 +1319,11 @@ impl RoomScreen for LibraryPage {
 
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
             sentence
+        } else if let Some(coming) = (!selecting && term.is_empty() && !only_starred)
+            .then(|| super::shell::photos_coming(b.door))
+            .flatten()
+        {
+            coming
         } else if newest.total > 0 && !selecting {
             gallery::counted(newest.total, newest.videos)
         } else if rows.is_empty()
@@ -3416,7 +3421,7 @@ impl RoomScreen for PlaceDetail {
                     .map(|t| {
                         blocks::still_row(&mut b.sel, &format!("touch/{}", t.id), &t.title)
                             .meta(&super::said::day(EN, b.door, &t.at))
-                            .mark(blocks::glyph_mark("Users", "people"))
+                            .mark(blocks::glyph_mark("User", "people"))
                             .into_block()
                     })
                     .collect();

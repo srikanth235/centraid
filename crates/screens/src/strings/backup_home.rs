@@ -30,13 +30,12 @@ catalog! {
     plain use_phone_body = ("This phone restores the latest backup from {device}. Your other phone becomes read-only.", "This phone restores the latest backup from {device}. Your other phone becomes read-only.");
     plain use_phone_device = ("your backup device", "your backup device");
     plain use_phone_continue = ("Continue", "Continue");
-    plain key_move_label = ("Move", "Move");
     plain key_syncs_ios = ("Syncs if iCloud Keychain is on.", "Syncs if iCloud Keychain is on.");
     plain key_syncs_android = ("Syncs if Google backup is on, and comes back only while you set up a new phone.", "Syncs if Google backup is on, and comes back only while you set up a new phone.");
     plain key_syncs_unsaved = ("Save a copy to be safe.", "Save a copy to be safe.");
     plain key_syncs_saved = ("You also saved a copy.", "You also saved a copy.");
     plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
-    plain forget_confirm_body = ("This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.", "This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.");
+    plain forget_confirm_body = ("This phone stops backing up to {name}, and {name} can no longer reach this phone’s vault. It keeps the copy it already has.", "This phone stops backing up to {name}, and {name} can no longer reach this phone’s vault. It keeps the copy it already has.");
     plain key_saved_unknown = ("Can’t tell whether your recovery key is saved elsewhere. Save a copy.", "Can’t tell whether your recovery key is saved elsewhere. Save a copy.");
 
     // WHY THE PHONE WILL NOT WAKE CENTRAID when the platform refused every window.
@@ -67,8 +66,7 @@ catalog! {
     plain device_older_reason = ("{name} holds an older copy than this phone sent.", "{name} holds an older copy than this phone sent.");
     plain device_catching_up = ("{name} is catching up. Back up now to send what it is missing.", "{name} is catching up. Back up now to send what it is missing.");
     plain row_up_to_date = ("Up to date", "Up to date");
-    counted row_behind = ("{count} photo behind", "{count} photos behind");
-    plain device_waiting = ("{count} waiting for {name}", "{count} waiting for {name}");
+    plain device_waiting = ("Waiting for {name}", "Waiting for {name}");
     plain row_catching_up = ("Catching up", "Catching up");
     plain row_records_waiting = ("Records waiting", "Records waiting");
     plain row_full = ("Full", "Full");
@@ -119,16 +117,14 @@ catalog! {
     plain card_last = ("Last backup {when}.", "Last backup {when}.");
     plain card_running = ("Sending your vault to {name}.", "Sending your vault to {name}.");
     plain card_running_left = ("{size} to go.", "{size} to go.");
-    counted card_running_wifi = ("{size} to go, and {count} photo is waiting for Wi-Fi.", "{size} to go, and {count} photos are waiting for Wi-Fi.");
-    counted card_wifi = ("{count} photo is waiting for Wi-Fi; records were backed up {when}.", "{count} photos are waiting for Wi-Fi; records were backed up {when}.");
-    counted card_wifi_oldest = ("{count} photo is waiting, the oldest for {age}; records were backed up {when}.", "{count} photos are waiting, the oldest for {age}; records were backed up {when}.");
+    plain card_wifi = ("{photos} are backed up. Records were backed up {when}.", "{photos} are backed up. Records were backed up {when}.");
+    plain card_wifi_oldest = ("{photos} are backed up; the oldest has waited {age}. Records were backed up {when}.", "{photos} are backed up; the oldest has waited {age}. Records were backed up {when}.");
     counted card_age_days = ("{count} day", "{count} days");
     counted card_age_hours = ("{count} hour", "{count} hours");
     counted card_age_minutes = ("{count} minute", "{count} minutes");
     plain card_waits = ("{waiting} Records were backed up {when}.", "{waiting} Records were backed up {when}.");
     plain card_edits = ("New edits are waiting; the last backup was {when}.", "New edits are waiting; the last backup was {when}.");
     plain card_finding = ("Still finding your photos.", "Still finding your photos.");
-    plain card_finding_because = ("Still finding your photos: {why}.", "Still finding your photos: {why}.");
     counted card_finding_icloud = ("{count} is waiting in iCloud", "{count} are waiting in iCloud");
     plain card_finding_unread = ("{count} can’t be read", "{count} can’t be read");
     plain card_and = ("{a} and {b}", "{a} and {b}");
@@ -156,7 +152,7 @@ catalog! {
     // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): "recovery key", never
     // "words"; no checkbox.
     plain key_prompt_title = ("Save your recovery key", "Save your recovery key");
-    plain key_prompt_body = ("Your first backup is done. Without the recovery key it can’t be opened on a new phone.", "Your first backup is done. Without the recovery key it can’t be opened on a new phone.");
+    plain key_prompt_body = ("Without it, your backup can’t be opened on a new phone.", "Without it, your backup can’t be opened on a new phone.");
     plain key_prompt_save = ("Save recovery key", "Save recovery key");
     plain key_prompt_not_now = ("Not now", "Not now");
     plain notify_ask_title = ("{name} is paired", "{name} is paired");
@@ -164,4 +160,16 @@ catalog! {
     plain notify_ask_allow = ("Allow notifications", "Allow notifications");
     plain notify_ask_not_now = ("Not now", "Not now");
     plain notify_open_settings = ("Open Settings", "Open Settings");
+    plain card_running_photos = ("{photos} are backed up, {size} to go.", "{photos} are backed up, {size} to go.");
+    plain card_running_photos_wifi = ("{photos} are backed up. The rest are waiting for Wi-Fi.", "{photos} are backed up. The rest are waiting for Wi-Fi.");
+    plain card_wifi_files = ("Some files are waiting. Records were backed up {when}.", "Some files are waiting. Records were backed up {when}.");
+    plain card_photos = ("{photos} are backed up.", "{photos} are backed up.");
+    plain card_photos_because = ("{photos} are backed up. {why}.", "{photos} are backed up. {why}.");
+    plain card_stopped = ("Not backing up", "Not backing up");
+    plain card_stopped_reason = ("{name} keeps the copy from {day}.", "{name} keeps the copy from {day}.");
+    plain key_move_on_label = ("Sync with {place}", "Sync with {place}");
+    plain key_move_off_label = ("Keep off {place}", "Keep off {place}");
+    plain key_short_ios = ("iCloud", "iCloud");
+    plain key_short_android = ("Google backup", "Google backup");
+    plain forgetting = ("Forgetting…", "Forgetting…");
 }

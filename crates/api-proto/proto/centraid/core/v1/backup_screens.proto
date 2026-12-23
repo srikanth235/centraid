@@ -12,7 +12,6 @@ syntax = "proto3";
 package centraid.core.v1;
 
 import "centraid/core/v1/kit_screens.proto";
-import "centraid/core/v1/pair_screens.proto";
 import "centraid/core/v1/phone.proto";
 import "centraid/core/v1/route.proto";
 
@@ -163,6 +162,8 @@ message BackupDevicePage {
   // "Forget"; empty on a vault that moved (the core refuses it).
   string forget_label = 2;
   Confirm forget_confirm = 3;
+  // The device is being forgotten: `forget_label` says so and takes no press.
+  bool forgetting = 4;
 }
 
 // ONE CLASS'S PART OF THE BACKUP (#1209), finished: "In this backup" draws one per class, in
@@ -238,8 +239,9 @@ message BackupHomeData {
   // optimisation list).
   string battery_sentence = 16;
   string battery_label = 17;
-  // What the last act did, or why it could not: one clause, never a toast.
-  string notice = 18;
+  // 18 was `notice`, a sentence under the card: what the last act did is `status`.
+  reserved 18;
+  reserved "notice";
   // The phone will not wake Centraid in the background, and what that means.
   string background_notice = 19;
 
@@ -296,9 +298,9 @@ message BackupHomeData {
   string check_status = 49;
   // Whether that verdict found something wrong, so the row's line is drawn as a warning.
   bool check_warning = 50;
-  // WHAT THE LAST CHECK READ, at the rate it reads at (#1191): "Each check reads 64 of the 1,216
-  // stored pieces ...". Drawn under `check_status`; empty before a check ran.
-  string check_rate = 51;
+  // 51 was `check_rate`, how much of the stored backup one check reads.
+  reserved 51;
+  reserved "check_rate";
   // MOVING THE RECOVERY KEY ASKS FIRST (owner, 2026-11-30, board BackupKeyMove): set while the
   // member has tapped the keychain link and not yet answered. "Move" sends `KeyMoveConfirmed`,
   // Cancel or a swipe away `KeyMoveCancelled`.
@@ -330,8 +332,13 @@ message BackupHomeData {
   string rules_footnote = 71;
   string include_videos_detail = 72;
   string storage_heading = 73;
-  // Set on the setup guide (`BackupHomeRoute.guide`): draw it, not the list.
-  optional SetupGuide guide = 74;
+  // 74 was `guide`: the setup guide is the pairing screen's own (`PairLaptopState.guide`).
+  reserved 74;
+  reserved "guide";
+  // What the last act did, or why it could not, over the page above the bar.
+  StatusLine status = 75;
+  // The page this one stands over ("Settings", "Backup"), for its back key. Empty on the Backup tab.
+  string back_label = 76;
 }
 
 message BackupCard {
@@ -427,6 +434,24 @@ message BackupHomeEvent {
     UsePhonePressed use_phone_pressed = 15;
     UsePhoneConfirmed use_phone_confirmed = 16;
     UsePhoneCancelled use_phone_cancelled = 17;
+    // RUNTIME-ORIGINATED: the pairing screen posts it once the member said the numbers match.
+    Paired paired = 18;
+    // RUNTIME-ORIGINATED: a device's own page posts it to the list once the device is forgotten.
+    Forgot forgot = 19;
+  }
+
+  message Forgot {
+    string label = 1;
+    // The backup device took this phone off as well.
+    bool revoked = 2;
+    // For the Backup page inside Settings, not the one behind the band.
+    bool from_settings = 3;
+  }
+
+  message Paired {
+    // The backup device's name.
+    string label = 1;
+    bool from_settings = 2;
   }
 
   message UsePhonePressed {}
@@ -497,11 +522,16 @@ message BackgroundStatus {
 message BackupCheckState {
   string title = 1;
   string intro = 2;
-  // "Result" while a result stands, "Checking" while one runs; empty before the first check.
+  // "Checked just now" over a result, "Not checked" over a reason, "Checking" while one runs; empty
+  // before the first check.
   string heading = 3;
   repeated BackupCheckRow rows = 4;
-  // THE STATUS LINE AT THE FOOT: "Checked just now", "Not checked", "Checking Office Mac".
-  StatusLine status = 5;
+  reserved 5;
+  reserved "status";
+  // HOW THE BACKUP STANDS, a line on the page: "Checked 2 days ago", "The check didn't finish."
+  string standing = 12;
+  // What the check left out, under its result: "6 photos are still waiting to back up."
+  string left_out = 13;
   // A determinate bar while a check runs: `fraction` of the device in hand, 0..1.
   bool running = 6;
   float fraction = 7;
@@ -525,9 +555,9 @@ message BackupCheckRow {
   string gateway_id = 1;
   // The name the member gave the device.
   string name = 2;
-  // "Tuesday 10 November, 21:40 opens." / "Not checked. It didn't answer." / "Opens fine · Tuesday 10 November, 21:40".
+  // "Your backup from 11:23 PM opens. Everything in it was read." / "It needs an update."
   string line = 3;
-  // "91,204 files held, 40 opened to check." / "112 of 260 parts".
+  // "Its 91,204 files are all there. 40 were read." / "112 of 260 parts".
   string detail = 4;
   BackupCheckTone tone = 5;
 }

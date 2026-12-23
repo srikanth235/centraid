@@ -1,26 +1,9 @@
 package dev.centraid.android.screens.pairing
 
-import androidx.compose.ui.graphics.Color
-import dev.centraid.android.R
-import androidx.compose.ui.res.colorResource
-import dev.centraid.android.kit.CentraidIcon
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.activity.compose.BackHandler
-import dev.centraid.android.screens.backup.SetupGuideView
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import centraid.core.v1.CourtyardMark
-import dev.centraid.android.kit.CourtyardMarkView
-import dev.centraid.android.kit.KitType
-import dev.centraid.android.kit.Surface
-import dev.centraid.android.kit.kitTextStyle
-import dev.centraid.android.kit.kitBorderedCard
-import dev.centraid.android.kit.motion
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,56 +11,52 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.autofill.ContentDataType
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDataType
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.CourtyardMark
 import centraid.core.v1.PairLaptopEvent
 import centraid.core.v1.PairLaptopState
+import dev.centraid.android.R
+import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.CourtyardMarkView
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitSpinner
-import dev.centraid.android.kit.NoAutofill
-import dev.centraid.android.kit.appAccent
-import dev.centraid.android.kit.TypedText
 import dev.centraid.android.kit.KitTonalButton
-import dev.centraid.android.screens.words.WordsLink
+import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.NoAutofill
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.kitBorderedCard
+import dev.centraid.android.kit.kitTextStyle
+import dev.centraid.android.kit.motion
+import dev.centraid.android.screens.backup.CardRadius
+import dev.centraid.android.screens.backup.SetupGuideView
 import dev.centraid.android.screens.words.WordsHead
+import dev.centraid.android.screens.words.WordsLink
 import dev.centraid.android.screens.words.WordsNotice
 import dev.centraid.android.screens.words.WordsPage
-import dev.centraid.android.screens.words.revealWhenFocused
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidGeometry
@@ -93,7 +72,7 @@ import dev.centraid.design.CentraidGeometry
 
 /**
  * WAITING/FAILED: the command, the pairing-code field (the hero) and under the primary the quiet
- * scan link; PAIRING: a spinner;
+ * scan link; PAIRING: the same page with a spinner and Cancel at the foot;
  * PAIRED: the safety number in its 12 groups of 5, to compare with the
  * gateway's terminal; NEEDS_WORDS: the door to the words (`words_label`, the
  * intent `WordsTapped`). [onDone] pops the page once Rust says it is `finished`.
@@ -119,9 +98,21 @@ internal fun PairLaptopPage(
         description = state.accessibility_label,
         closeLabel = state.secondary_label,
         closeTag = "pair-secondary",
-        scrollToEndWhen = state.notice.ifEmpty { null },
+        closeSpoken = state.progress.isEmpty(),
         onClose = { onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary())) },
         footer = {
+            if (state.progress.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp).testTag("pair-progress"),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { KitSpinner(state.progress) }
+                if (state.secondary_label.isNotEmpty()) {
+                    WordsLink(state.secondary_label, testTag = "pair-cancel") {
+                        onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary()))
+                    }
+                }
+            }
             if (state.primary_label.isNotEmpty()) {
                 InkButton(label = state.primary_label, enabled = state.primary_enabled, testTag = "pair-primary") {
                     onEvent(PairLaptopEvent(primary = PairLaptopEvent.Primary()))
@@ -150,12 +141,7 @@ internal fun PairLaptopPage(
         } else {
             CentraidIcon(if (state.safety_groups.isEmpty()) "Monitor" else "Check", appAccent("").text, size = 28.dp)
         }
-        if (joined != null) {
-            WordsHead(state.title, "", centered = true, hero = true)
-            if (state.body.isNotEmpty()) Text(state.body, style = kitTextStyle(KitType.Row), color = Surface.body)
-        } else {
-            WordsHead(state.title, state.body, hero = true)
-        }
+        WordsHead(state.title, state.body, hero = true)
         if (state.command.isNotEmpty()) {
             Row(
                 Modifier
@@ -181,11 +167,14 @@ internal fun PairLaptopPage(
                 }
             }
         }
+        // THE MESSAGE STANDS OVER THE BOXES, clear of the keyboard.
+        WordsNotice(state.notice)
         if (state.code_slots > 0) {
             PairCodeField(
                 value = state.payload,
                 slots = state.code_slots,
                 label = state.payload_label,
+                enabled = state.progress.isEmpty(),
             ) { text ->
                 onEvent(PairLaptopEvent(typed = PairLaptopEvent.PayloadTyped(text = text)))
             }
@@ -198,18 +187,17 @@ internal fun PairLaptopPage(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(centraidColor("bgSunken"), RoundedCornerShape(KitGeometry.RADIUS))
+                    .background(Surface.card, RoundedCornerShape(CardRadius))
                     .padding(16.dp)
                     .testTag("pair-safety-number")
                     .semantics { contentDescription = state.safety_number },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (state.safety_label.isNotEmpty()) {
                     Text(
                         state.safety_label,
-                        style = centraidType("eyebrow"),
-                        color = centraidColor("textFaint"),
+                        style = kitTextStyle(KitType.Group),
+                        color = Surface.meta,
                         modifier = Modifier.clearAndSetSemantics { },
                     )
                 }
@@ -218,7 +206,7 @@ internal fun PairLaptopPage(
                 // text every group is whole and the number can be compared digit by digit.
                 FlowRow(
                     Modifier.clearAndSetSemantics { },
-                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     maxItemsInEachRow = 4,
                 ) {
@@ -235,8 +223,7 @@ internal fun PairLaptopPage(
                     Text(
                         state.safety_hint,
                         style = centraidType("small"),
-                        color = centraidColor("textSoft"),
-                        textAlign = TextAlign.Center,
+                        color = Surface.meta,
                     )
                 }
             }
@@ -249,16 +236,6 @@ internal fun PairLaptopPage(
         if (state.setup_label.isNotEmpty()) {
             WordsLink(state.setup_label, testTag = "pair-setup") {
                 onEvent(PairLaptopEvent(setup = PairLaptopEvent.SetupTapped()))
-            }
-        }
-        WordsNotice(state.notice)
-        if (state.progress.isNotEmpty()) {
-            Row(
-                Modifier.testTag("pair-progress"),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                KitSpinner(state.progress)
             }
         }
     }
@@ -275,14 +252,13 @@ private fun PairJoin(mark: CourtyardMark, device: String) {
     LaunchedEffect(Unit) { reach.animateTo(1f, draw) }
     val line = colorResource(R.color.centraid_brand_violet)
     Row(
-        Modifier.fillMaxWidth().testTag("pair-joined").semantics(mergeDescendants = true) { },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.Top,
+        Modifier.fillMaxWidth().testTag("pair-joined").semantics(mergeDescendants = true) { contentDescription = device },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
-            CourtyardMarkView(mark, size = 40.dp, appear = true)
+            CourtyardMarkView(mark, size = 34.dp, appear = true)
         }
-        Box(Modifier.padding(top = JOIN_TILE / 2 - 1.dp).width(JOIN_LINE).height(2.dp)) {
+        Box(Modifier.width(JOIN_LINE).height(2.dp)) {
             Box(
                 Modifier
                     .fillMaxWidth(reach.value)
@@ -290,102 +266,12 @@ private fun PairJoin(mark: CourtyardMark, device: String) {
                     .background(line, RoundedCornerShape(1.dp)),
             )
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
-                CentraidIcon("Monitor", Surface.ink, size = 28.dp)
-            }
-            if (device.isNotEmpty()) {
-                Text(device, style = centraidType("small"), color = Surface.meta, maxLines = 1)
-            }
+        Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
+            CentraidIcon("Monitor", Surface.ink, size = 26.dp)
         }
     }
 }
 
-private val JOIN_TILE = 72.dp
+private val JOIN_TILE = 56.dp
 private val JOIN_LINE = 40.dp
 private const val JOIN_LINE_MS = 360
-
-/**
- * THE CODE, THE HERO OF THE PAGE: [slots] cells in two groups with a dash between, drawn over one
- * invisible field that holds the keystrokes, no autocorrect and no autofill. Rust formats what is typed
- * and what is pasted. The keyboard is up as the page opens. Paste is allowed: the code is one-time.
- */
-@Composable
-private fun PairCodeField(
-    value: String,
-    slots: Int,
-    label: String,
-    onEdit: (String) -> Unit,
-) {
-    val text = remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
-    val echoes = remember { TypedText(value) }
-    echoes.answerFormatted(value, shown = text.value.text)?.let { adopted ->
-        text.value = TextFieldValue(adopted, TextRange(adopted.length))
-    }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    val symbols = text.value.text.filter { it != '-' }
-    BasicTextField(
-        value = text.value,
-        onValueChange = { next ->
-            text.value = next
-            if (echoes.edited(next.text)) onEdit(next.text)
-        },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Characters,
-            autoCorrectEnabled = false,
-            keyboardType = KeyboardType.Ascii,
-            imeAction = ImeAction.Done,
-        ),
-        textStyle = centraidType("pairCode").copy(color = Color.Transparent),
-        cursorBrush = SolidColor(Color.Transparent),
-        decorationBox = { field ->
-            Row(
-                Modifier.fillMaxWidth().clearAndSetSemantics { },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val next = minOf(symbols.length, slots - 1)
-                for (index in 0 until slots) {
-                    if (index > 0 && index % 4 == 0) {
-                        Text("\u2013", style = centraidType("pairCode"), color = centraidColor("textFaint"))
-                    }
-                    val active = index == next
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .background(Surface.card, RoundedCornerShape(KitGeometry.RADIUS))
-                            .border(
-                                if (active) 2.dp else KitGeometry.HAIRLINE,
-                                if (active) Surface.ink else centraidColor("lineStrong"),
-                                RoundedCornerShape(KitGeometry.RADIUS),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            if (index < symbols.length) symbols[index].toString() else "",
-                            style = centraidType("pairCode"),
-                            color = Surface.ink,
-                        )
-                    }
-                }
-                Box(Modifier.size(1.dp).alpha(0f)) { field() }
-            }
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .focusRequester(focus)
-            .revealWhenFocused()
-            .testTag("pair-payload")
-            .semantics {
-                contentDescription = label
-                contentDataType = ContentDataType.None
-            },
-    )
-}

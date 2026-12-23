@@ -24,6 +24,12 @@ catalog! {
     );
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");
+    plain not_found = (
+        "That code didn’t work. Type the one your computer shows now, and check both are online.",
+        "That code didn’t work. Type the one your computer shows now, and check both are online."
+    );
+    plain stopping = ("Stopping…", "Stopping…");
+    plain paired_with = ("Paired with {name}", "Paired with {name}");
     plain paired_title = ("Check it’s your backup device", "Check it’s your backup device");
     plain needs_words_title = ("Enter your recovery key first", "Enter your recovery key first");
     plain needs_words = (
@@ -44,16 +50,8 @@ catalog! {
         "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one."
     );
     plain not_taken = (
-        "That code was already used or has run out. Run “centraid-gateway pair” for a new one.",
-        "That code was already used or has run out. Run “centraid-gateway pair” for a new one."
-    );
-    plain expired = (
-        "That code has expired. Run “centraid-gateway pair” for a new one.",
-        "That code has expired. Run “centraid-gateway pair” for a new one."
-    );
-    plain not_found = (
-        "No backup device answered to that code. Check “centraid-gateway pair” is running and on the same network, then try again.",
-        "No backup device answered to that code. Check “centraid-gateway pair” is running and on the same network, then try again."
+        "That code didn’t work. Type the one your computer shows now.",
+        "That code didn’t work. Type the one your computer shows now."
     );
     plain moved = (
         "This vault moved to your other phone. Restore it with your recovery key to pair here.",

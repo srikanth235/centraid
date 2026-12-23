@@ -54,7 +54,7 @@ pub fn build(route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Scre
     let mut screen = Backup::new(secrets.clone());
     if let Some(wire::route::Args::BackupHome(args)) = &route.args {
         screen.options = args.options;
-        screen.guide = args.guide;
+        screen.from_settings = args.from_settings;
         screen.device = Some(args.gateway_id.clone()).filter(|id| !id.is_empty());
     }
     Some(Box::new(screen))
@@ -91,7 +91,9 @@ enum Stage {
 enum Notice {
     #[default]
     None,
-    /// A sentence finished when it was made (a forget's outcome).
+    /// What was done, finished when it was made.
+    Done(String),
+    /// What could not be done, or is left to the member.
     Said(String),
     /// The keychain did not take the key where the member asked; the place is
     /// named at the draw, from what the platform says it is.
@@ -104,8 +106,8 @@ struct Backup {
     device: Option<String>,
     /// This instance is Backup options.
     options: bool,
-    /// This instance is the computer setup guide.
-    guide: bool,
+    /// This instance stands over Settings.
+    from_settings: bool,
     /// The latest reading, kept across a refresh that fails.
     standing: Option<Standing>,
     /// The first read did not come back.
@@ -135,6 +137,12 @@ struct Backup {
     /// until this page opens anew (the next pass is what reaches it).
     found: bool,
     notice: Notice,
+    /// Rises with every notice, so the same words twice are two lines.
+    said: u64,
+    /// A device was paired while this page was open: the notification question is due once.
+    just_paired: bool,
+    /// The device being forgotten.
+    forgetting: Option<String>,
     /// The keychain move the member asked for and has not answered yet: `Some(on)` while the
     /// confirm is up (owner, 2026-11-30). Nothing moves until they press Move.
     key_move: Option<bool>,
@@ -152,7 +160,7 @@ impl Backup {
             secrets,
             device: None,
             options: false,
-            guide: false,
+            from_settings: false,
             standing: None,
             failed: false,
             refresh_failed: false,
@@ -171,6 +179,9 @@ impl Backup {
             key_move: None,
             use_phone: false,
             notice: Notice::None,
+            said: 0,
+            just_paired: false,
+            forgetting: None,
             in_flight: None,
             waiting: VecDeque::new(),
         }
@@ -286,6 +297,36 @@ impl Backup {
         vec![effect]
     }
 
+    /// Two Backup pages can stand at once, behind the band and inside Settings: what the member did
+    /// from one is said there.
+    fn is_the_page(&self, from_settings: bool) -> bool {
+        self.device.is_none() && !self.options && self.from_settings == from_settings
+    }
+
+    /// The question is asked once, whatever the answer was.
+    fn notify_answered(&mut self) -> Vec<wire::Effect> {
+        self.just_paired = false;
+        self.notify_ask_dismissed = true;
+        self.run(Job::NotifyDismissed)
+    }
+
+    /// WHETHER THE GATEWAY WILL REFUSE THIS PHONE NOW is said either way (#1080): a token the gateway
+    /// was not told about stays live there until its operator revokes it.
+    fn say_forgot(&mut self, locale: Locale, name: &str, revoked: bool) {
+        self.just_paired = false;
+        let named = [("name", name)];
+        self.say(if revoked {
+            Notice::Done(fill(&words::backup_forgotten_revoked(locale), &named))
+        } else {
+            Notice::Said(fill(&words::backup_forgotten_not_revoked(locale), &named))
+        });
+    }
+
+    fn say(&mut self, notice: Notice) {
+        self.said += 1;
+        self.notice = notice;
+    }
+
     fn next_job(&mut self) -> Vec<wire::Effect> {
         match self.waiting.pop_front() {
             Some(job) => self.send(job),
@@ -369,12 +410,12 @@ impl Backup {
     /// The key was asked to move: say so only when it did not end up where it was
     /// asked to.
     fn key_moved(&mut self, on: bool, ctx: &Ctx) {
-        self.notice = if self.secrets.seed_synced() == on {
+        if self.secrets.seed_synced() == on {
             ctx.redraw_all();
-            Notice::None
+            self.notice = Notice::None;
         } else {
-            Notice::KeyNotMoved
-        };
+            self.say(Notice::KeyNotMoved);
+        }
     }
 
     // ---- events -----------------------------------------------------------
@@ -445,6 +486,7 @@ impl Backup {
         // ONLY A GATEWAY THE SCREEN IS DRAWING can be forgotten from it, and none
         // on a vault that moved.
         if self.frozen()
+            || self.forgetting.is_some()
             || !self
                 .destinations()
                 .iter()
@@ -453,6 +495,7 @@ impl Backup {
             return Vec::new();
         }
         self.notice = Notice::None;
+        self.forgetting = Some(gateway_id.to_owned());
         ctx.vault_async(
             &doors::forget_tag(gateway_id),
             doors::forget_request(gateway_id),
@@ -567,12 +610,26 @@ impl Backup {
             // through the path Reminders uses.
             Some(B::NotifyAllow(_)) => {
                 ctx.alerts().ask(ctx);
+                self.notify_answered()
+            }
+            Some(B::NotifyNotNow(_)) => self.notify_answered(),
+            Some(B::Paired(paired)) if self.is_the_page(paired.from_settings) => {
+                self.just_paired = true;
+                // WHAT WAS ANSWERED ON ANOTHER PAGE IS READ FIRST.
+                self.notify_ask_dismissed = true;
+                let effects = self.open(ctx);
+                self.say(Notice::Done(fill(
+                    &crate::strings::pairing::paired_with(ctx.locale()),
+                    &[("name", &paired.label)],
+                )));
+                effects
+            }
+            Some(B::Forgot(forgot)) if self.is_the_page(forgot.from_settings) => {
+                self.say_forgot(ctx.locale(), &forgot.label, forgot.revoked);
+                self.read(ctx);
                 Vec::new()
             }
-            Some(B::NotifyNotNow(_)) => {
-                self.notify_ask_dismissed = true;
-                self.run(Job::NotifyDismissed)
-            }
+            Some(B::Paired(_) | B::Forgot(_)) => Vec::new(),
             Some(B::NotifyOpenSettings(_)) => vec![wire::Effect {
                 kind: Some(wire::effect::Kind::CameraRoll(wire::CameraRoll {
                     action: wire::camera_roll::Action::OpenSettings as i32,
@@ -603,9 +660,6 @@ impl Backup {
             return Vec::new();
         };
         match done {
-            // WHETHER THE GATEWAY WILL REFUSE THIS PHONE NOW is said either way
-            // (#1080): a token the gateway was not told about stays live there
-            // until its operator revokes it.
             Done::Forgot {
                 gateway_id,
                 forgotten,
@@ -614,14 +668,32 @@ impl Backup {
             } => {
                 let locale = ctx.locale();
                 let name = self.label_of(locale, &gateway_id);
-                let sentence = if !forgotten {
-                    words::backup_forget_failed(locale)
-                } else if revoked {
-                    words::backup_forgotten_revoked(locale)
+                let named = [("name", name.as_str())];
+                self.forgetting = None;
+                if !forgotten {
+                    self.say(Notice::Said(fill(
+                        &words::backup_forget_failed(locale),
+                        &named,
+                    )));
+                } else if self.device.is_none() {
+                    self.say_forgot(locale, &name, revoked);
                 } else {
-                    words::backup_forgotten_not_revoked(locale)
-                };
-                self.notice = Notice::Said(fill(&sentence, &[("name", &name)]));
+                    // THE LIST UNDER THIS PAGE SAYS IT: this one closes.
+                    ctx.post(
+                        super::HOME,
+                        wire::ScreenEvent {
+                            kind: Some(E::BackupHome(wire::BackupHomeEvent {
+                                kind: Some(wire::backup_home_event::Kind::Forgot(
+                                    wire::backup_home_event::Forgot {
+                                        label: name,
+                                        revoked,
+                                        from_settings: self.from_settings,
+                                    },
+                                )),
+                            })),
+                        },
+                    );
+                }
                 // THE TOKEN THE SHELL KEPT GOES WITH THE GATEWAY (E12).
                 if let Some((vault_id, gateway_id)) = forget_token {
                     return self.run(Job::Forget(
@@ -642,7 +714,7 @@ impl Backup {
                 } else {
                     words::backup_undo_failed(locale)
                 };
-                self.notice = Notice::Said(fill(&sentence, &[("name", &name)]));
+                self.say(Notice::Said(fill(&sentence, &[("name", &name)])));
             }
         }
         self.read(ctx);
@@ -738,7 +810,7 @@ impl Backup {
                     &[("size", &bytes(destination.held_bytes))],
                 )
             }),
-            states::refused_behind(locale, destination),
+            states::refused_photos(locale, destination),
         ]
         .into_iter()
         .flatten()
@@ -780,7 +852,7 @@ impl Backup {
                 || destination
                     .last_seen_ms
                     .is_none_or(|at| self.now_ms() - at > line::STALE_MS),
-            open: Some(routes::device(&destination.gateway_id)),
+            open: Some(routes::device(&destination.gateway_id, self.from_settings)),
             standing_warns: states::standing_warns(destination),
             standing: String::new(),
         }
@@ -822,8 +894,11 @@ impl Backup {
         }
         let name = [("name", row.label.as_str())];
         Some(wire::BackupDevicePage {
+            forgetting: self.forgetting.is_some(),
             forget_label: if self.frozen() {
                 String::new()
+            } else if self.forgetting.is_some() {
+                backup_home::forgetting(locale)
             } else {
                 words::backup_forget(locale)
             },
@@ -901,13 +976,28 @@ impl Backup {
             } else {
                 Default::default()
             };
-        let notice = match &self.notice {
-            Notice::None => String::new(),
-            Notice::Said(sentence) => sentence.clone(),
-            Notice::KeyNotMoved => fill(
-                &words::backup_key_sync_failed(locale),
-                &[("place", &key.place)],
+        let (sentence, kind) = match &self.notice {
+            Notice::None => (String::new(), wire::StatusKind::Unspecified),
+            Notice::Done(sentence) => (sentence.clone(), wire::StatusKind::Done),
+            Notice::Said(sentence) => (sentence.clone(), wire::StatusKind::Unspecified),
+            Notice::KeyNotMoved => (
+                fill(
+                    &words::backup_key_sync_failed(locale),
+                    &[("place", &key.place)],
+                ),
+                wire::StatusKind::Unspecified,
             ),
+        };
+        let status = wire::StatusLine {
+            // ONE THING AT A TIME: the message waits for the question over the page.
+            sentence: if notify_ask.is_some() {
+                String::new()
+            } else {
+                sentence
+            },
+            kind: kind as i32,
+            seq: self.said,
+            ..Default::default()
         };
         let class_rows = if frozen {
             Vec::new()
@@ -918,6 +1008,8 @@ impl Backup {
         };
         let key_summary = if key_heading.is_empty() {
             String::new()
+        } else if !key.words_here {
+            words::backup_key_summary_missing(locale)
         } else if key.saved {
             words::backup_key_summary_saved(locale)
         } else if key.synced && !key.place.is_empty() {
@@ -946,7 +1038,7 @@ impl Backup {
             setup: unpaired.then(|| wire::BackupSetupRow {
                 title: backup_home::setup_row(locale),
                 detail: backup_home::setup_row_detail(locale),
-                open: Some(routes::setup_guide()),
+                open: Some(routes::setup_guide(self.from_settings)),
             }),
             options_label: if has_options {
                 backup_home::options_title(locale)
@@ -960,11 +1052,17 @@ impl Backup {
             },
             options: has_options.then(routes::options),
             options_page: self.options,
-            guide: self.guide.then(|| crate::pairing::guide(locale)),
+            back_label: if self.device.is_some() || self.options {
+                words::backup_title(locale)
+            } else if self.from_settings {
+                crate::strings::settings::settings_title(locale)
+            } else {
+                String::new()
+            },
             rules_footnote: backup_home::options_footnote(locale),
             include_videos_detail: words::backup_include_videos(locale),
             storage_heading: backup_home::options_storage_heading(locale),
-            add_destination: (!frozen).then(routes::add_destination),
+            add_destination: (!frozen).then(|| routes::add_destination(self.from_settings)),
             devices_heading: if destinations.is_empty() {
                 String::new()
             } else {
@@ -979,21 +1077,24 @@ impl Backup {
                 .filter(|_| key.held && !key.place.is_empty())
                 .map(|on| {
                     let place = [("place", key.place.as_str())];
-                    let (title, body) = if on {
+                    let short = [("place", key.place_short.as_str())];
+                    let (title, body, agree) = if on {
                         (
                             backup_home::key_move_on_title(locale),
                             backup_home::key_move_on_body(locale),
+                            backup_home::key_move_on_label(locale),
                         )
                     } else {
                         (
                             backup_home::key_move_off_title(locale),
                             backup_home::key_move_off_body(locale),
+                            backup_home::key_move_off_label(locale),
                         )
                     };
                     wire::Confirm {
                         title: fill(&title, &place),
                         body: fill(&body, &place),
-                        confirm_label: backup_home::key_move_label(locale),
+                        confirm_label: fill(&agree, &short),
                         destructive: false,
                         warning: String::new(),
                     }
@@ -1038,7 +1139,7 @@ impl Backup {
             } else {
                 String::new()
             },
-            notice,
+            status: Some(status),
             // THE PHONE WILL NOT WAKE CENTRAID, in the platform's own terms.
             background_notice: if self.registered == Some(false) && !frozen {
                 if ctx.platform() == "android" {
@@ -1083,11 +1184,6 @@ impl Backup {
             } else {
                 self.check_status(locale, now)
             },
-            check_rate: self
-                .reading()
-                .and_then(|reading| reading.sample)
-                .and_then(|(read, stored)| states::rate_sentence(locale, read, stored))
-                .unwrap_or_default(),
             check_warning: self.reading().is_some_and(reading::Reading::newest_damaged),
             posture: if frozen {
                 String::new()
@@ -1100,6 +1196,9 @@ impl Backup {
             key_prompt: (!frozen
                 && !self.key_prompt_answered
                 && !key.saved
+                && key.words_here
+                && !self.options
+                && self.device.is_none()
                 && self.reading().is_some_and(|r| r.last_ack_ms.is_some())
                 && notify_ask.is_none())
             .then(|| wire::BackupKeyPrompt {
@@ -1151,20 +1250,22 @@ impl Backup {
             && ctx.alerts().get().permission == Some(wire::NotificationPermission::Denied)
     }
 
-    /// THE ASK, once a device is paired and the phone has not been asked or told "Not now": the
-    /// explanation first, the system prompt only after "Allow notifications".
+    /// THE ASK, right after a device was paired and only if it was never answered: the explanation
+    /// first, the system prompt only after "Allow notifications".
     fn notify_ask(&self, ctx: &Ctx) -> Option<wire::BackupNotifyAsk> {
         let locale = ctx.locale();
         let asked = ctx.alerts().get().permission == Some(wire::NotificationPermission::NotAsked);
         let first = self.destinations().first()?;
-        (!self.frozen() && asked && !self.notify_ask_dismissed).then(|| wire::BackupNotifyAsk {
-            title: fill(
-                &backup_home::notify_ask_title(locale),
-                &[("name", &line::device_name(locale, first))],
-            ),
-            body: backup_home::notify_ask_body(locale),
-            allow_label: backup_home::notify_ask_allow(locale),
-            not_now_label: backup_home::notify_ask_not_now(locale),
+        (self.just_paired && !self.frozen() && asked && !self.notify_ask_dismissed).then(|| {
+            wire::BackupNotifyAsk {
+                title: fill(
+                    &backup_home::notify_ask_title(locale),
+                    &[("name", &line::device_name(locale, first))],
+                ),
+                body: backup_home::notify_ask_body(locale),
+                allow_label: backup_home::notify_ask_allow(locale),
+                not_now_label: backup_home::notify_ask_not_now(locale),
+            }
         })
     }
 

@@ -763,7 +763,7 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
             "locker.edit_item",
             json!({ "item_id": card, "fields": [plain("expiry", "13/27")] })
         )
-        .contains("not a date")
+        .contains("not a month and year")
     );
     w.ok(
         "locker.edit_item",
@@ -1596,4 +1596,58 @@ fn password_history_on_add_item_writes_pre_birth_revisions_and_readback_works() 
         }),
     );
     assert!(card_refusal.contains("password field"), "{card_refusal}");
+}
+
+#[test]
+fn a_file_of_items_is_added_in_one_commit_and_one_refused_item_is_left_out() {
+    let w = world("locker_import");
+    let (login, card, bad) = (item_id(&w), item_id(&w), item_id(&w));
+    let live = key_id(&w);
+    let plaintext = "MADE-UP-PLAIN";
+    let done = w.ok(
+        "locker.import",
+        json!({
+            "arrived_via": "csv",
+            "arrived_label": "passwords.csv",
+            "items": [
+                {
+                    "item_id": login, "type": "login", "title": "Made up", "starred": true,
+                    "fields": [plain("username", "ada"), secret(&w, &login, "password", "one")],
+                    "password_history": [
+                        { "value": seal(&w, &id_of(&login, "password"), "older"), "key_id": live }
+                    ]
+                },
+                {
+                    "item_id": bad, "type": "login", "title": "Unsealed",
+                    "fields": [{ "field_key": "password", "value": plaintext, "key_id": live }]
+                },
+                { "item_id": card, "type": "card", "title": "Travel", "reprompt": true }
+            ]
+        }),
+    );
+    assert_eq!(done["created_ids"], json!([login, card]));
+    assert_eq!(done["left_out"], json!([1]));
+    assert_eq!(
+        w.strings(
+            "SELECT title FROM entity WHERE kind = 'locker_item' AND starred_at IS NOT NULL",
+            &[]
+        ),
+        ["Made up"]
+    );
+    assert_eq!(rev_count(&w, &login), 1);
+
+    let again = w.refused(
+        "locker.import",
+        json!({ "items": [{ "item_id": login, "type": "login", "title": "Twice" }] }),
+    );
+    assert!(again.contains("already in this vault"), "{again}");
+    let fresh = item_id(&w);
+    let twice = w.refused(
+        "locker.import",
+        json!({ "items": [
+            { "item_id": fresh, "type": "login", "title": "A" },
+            { "item_id": fresh, "type": "login", "title": "B" }
+        ] }),
+    );
+    assert!(!twice.contains(plaintext), "{twice}");
 }

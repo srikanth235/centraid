@@ -249,8 +249,8 @@ message RoomPlace {
 }
 
 message RoomBlock {
-  reserved 14, 19, 21, 22;
-  reserved "glance", "linked", "mentioned_in";
+  reserved 14, 19, 21, 22, 87;
+  reserved "glance", "linked", "mentioned_in", "steps";
   oneof kind {
     RoomHero hero = 1;
     RoomSection section = 2;
@@ -290,7 +290,6 @@ message RoomBlock {
     RoomActions actions = 84;
     RoomSetup setup = 85;
     RoomBanner banner = 86;
-    RoomSteps steps = 87;
   }
 }
 
@@ -306,21 +305,12 @@ message RoomBanner {
   RoomAction action = 5;
 }
 
-// THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them
-// filled, and the words after them.
-message RoomSteps {
-  uint32 total = 1;
-  uint32 reached = 2;
-  string label = 3;
-}
-
 // A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
 // the source line ("Centraid · now"), the title in bold and the body.
 message RoomNotice {
   string selector_id = 1;
-  // The app whose tile it wears (its hue), and the tile's icon.
-  string app_id = 2;
-  string icon = 3;
+  reserved 2, 3;
+  reserved "app_id", "icon";
   string source = 4;
   string title = 5;
   string body = 6;
@@ -669,10 +659,11 @@ message RoomLockerCode {
   string code = 2;
   uint32 seconds_left = 3;
   uint32 period_seconds = 4;
-  string copy_label = 5;
+  reserved 5;
+  reserved "copy_label";
   string copy_selector_id = 6;
   string refresh_selector_id = 7;
-  // Spoken as is: "Verification code 4 8 2 9 1 3, 17 seconds left".
+  // Spoken as is: "One-time code 4 8 2 9 1 3, 17 seconds left".
   string a11y_label = 8;
 }
 
@@ -793,14 +784,15 @@ message CourtyardMark {
   uint32 half = 6;
 }
 
-// Home's day-one card: the courtyard mark and the next step ("Next: Connect your apps · 1 of 4"). Drawn
-// only while day one lasts; a tap sends `selector_id`, which opens the "Your courtyard" sheet.
+// Home's day-one card: the next step ("Next: Connect your apps") and how far the member is ("1 of 4 set
+// up"). Drawn only while day one lasts, without the courtyard mark, which stands beside the vault's name
+// right above it; a tap sends `selector_id`, which opens the "Finish setting up" sheet.
 message RoomSetup {
   string title = 1;
   string body = 2;
-  CourtyardMark mark = 3;
-  reserved 4, 5, 6;
+  reserved 3, 4, 5, 6;
   string selector_id = 7;
+  string progress = 8;
 }
 
 message RoomThumb {
@@ -1051,7 +1043,7 @@ message RoomFacts {
   // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
   // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
   bool inline = 60;
-  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Locker).
+  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Chat's Locker answer).
   string copy_label = 61;
   string reveal_label = 62;
   string hide_label = 63;
@@ -1175,12 +1167,21 @@ message RoomFilePick {
   string clear_selector_id = 2;
 }
 
+// A secret being entered. What the member types is never sent back: the shell hides and shows its own text.
 message RoomSecret {
-  bool masked = 1;
+  reserved 1, 3;
+  // Empty, or text Rust put in the field itself (a drawn password), until the member types over it.
   string value = 2;
-  string reveal_selector_id = 3;
-  // Highest write-only text-change seq Rust has accepted; never contains secret text.
+  // Highest text-change seq Rust has accepted.
   uint64 accepted_seq = 4;
+  // Rises with each `value`: the shell takes a value once.
+  uint64 rev = 5;
+  // `value` is shown as it arrives.
+  bool shown = 6;
+  // The field holds several lines and shows them while they are typed.
+  bool lines = 7;
+  // Takes the saved secret away; empty when none is saved.
+  string clear_selector_id = 8;
 }
 
 message RoomField {
@@ -1556,15 +1557,16 @@ message RoomWidget {
   }
 }
 
-// Today: up to two of the events still to come, the day as the grey line, and what else there is.
-// An empty calendar keeps its grey line and carries `RoomWidget.invite`.
+// Today: up to two of the events still to come, the day as the grey line, and what else there is. With
+// none left it holds the next event, its day in `span` ("Tomorrow 9:00 AM"). Reminders draws the same on
+// a day that owes nothing. An empty calendar keeps its grey line and carries `RoomWidget.invite`.
 message RoomWidgetDay {
   reserved 1, 2;
   reserved "weekday", "day_of_month";
   repeated RoomWidgetEvent events = 3;
   // The grey line: the day, "Wed 2 Dec", and when more events follow, "Wed 2 Dec · 2 more".
   string foot = 4;
-  // Said in place of the events when none are left: "No events today", "No more events today".
+  // Said in place of the events when none is coming: "Nothing coming up".
   string nothing = 5;
 }
 
@@ -2612,6 +2614,9 @@ message ShellSaveFile {
 message ShellPickFile {
   repeated string types = 1;
   bool multiple = 2;
+  // Answer with the path of a private temporary copy that the core deletes once it has read it.
+  // The bytes never enter the vault's store and no `stage_handle` is made.
+  bool temporary = 3;
 }
 
 // The system photo picker. Answered with `ShellPicked`.

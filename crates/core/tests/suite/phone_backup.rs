@@ -3,6 +3,7 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::CoreError;
 use centraid_media::sealed::{self, CHUNK_BYTES, Class, Name};
 
 use common::*;
@@ -755,6 +756,8 @@ fn forgetting_a_gateway_revokes_this_phones_token_there() {
     let forgot = forget(&handle, &id);
     assert!(forgot.forgotten && forgot.revoked, "{forgot:?}");
     assert_eq!(tokens(&kept), 0, "the gateway forgot the token too");
+    let kept_there = status(&handle).forgotten.expect("the last gateway");
+    assert!(!kept_there.label.is_empty() && kept_there.last_ack_ms.is_some());
 
     // A GATEWAY THAT IS GONE IS FORGOTTEN ANYWAY, and the answer says its
     // token was not revoked.
@@ -1447,6 +1450,7 @@ fn short_code_pairing_resolves_sealed_envelope_and_backs_up() {
             credentials: None,
             payload: String::new(),
             short_code: code.format(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -1501,6 +1505,7 @@ fn a_code_issued_in_the_previous_hour_still_pairs() {
             credentials: None,
             payload: String::new(),
             short_code: code.format(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -1611,4 +1616,69 @@ fn an_address_that_cannot_be_published_is_not_tried_again_on_every_pass() {
 
     drain(&phone, at_home());
     assert!(relay.calls() > paired);
+}
+
+#[test]
+fn a_stopped_pairing_ends_and_leaves_no_gateway() {
+    let relay = LocalPkarrRelay::silent();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![relay.url.clone()])
+    });
+    let attempt = |attempt: u64, stop: bool| {
+        try_ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                short_code: "K7QM-4XPD".to_owned(),
+                attempt,
+                stop,
+                ..Default::default()
+            }),
+        )
+    };
+    std::thread::scope(|scope| {
+        let pairing = scope.spawn(|| attempt(7, false));
+        while relay.calls() == 0 {
+            assert!(!pairing.is_finished(), "the lookup reaches the relay");
+            std::thread::yield_now();
+        }
+        attempt(7, true).expect("a stop answers");
+        assert!(matches!(
+            pairing.join().expect("the attempt ends"),
+            Err(CoreError::Cancelled { .. })
+        ));
+    });
+    assert!(status(&phone).destinations.is_empty());
+
+    attempt(8, true).expect("a stop answers");
+    assert!(
+        matches!(attempt(8, false), Err(CoreError::Cancelled { .. })),
+        "a stop that arrives before its attempt still ends it"
+    );
+}
+
+#[test]
+fn a_stop_ends_only_the_attempt_it_names() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    let ask_with = |attempt: u64, stop: bool, credentials| {
+        let wire::response::Kind::PairPhone(paired) = ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: home.payload(),
+                attempt,
+                stop,
+                credentials,
+                ..Default::default()
+            }),
+        ) else {
+            panic!("a pairing answers");
+        };
+        paired
+    };
+    ask_with(1, true, None);
+    let paired = ask_with(2, false, None);
+    assert!(paired.destination.is_some());
+    assert_eq!(status(&phone).destinations.len(), 1);
 }

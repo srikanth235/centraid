@@ -32,11 +32,14 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.PairLaptopEvent
 import centraid.core.v1.PairLaptopState
 import centraid.core.v1.WordsPrimary
+import centraid.core.v1.WordsSaveCancelled
+import centraid.core.v1.WordsSaveConfirmed
 import centraid.core.v1.WordsSaveCopy
 import centraid.core.v1.WordsSecondary
 import centraid.core.v1.WordsShowEvent
 import centraid.core.v1.WordsShowState
 import dev.centraid.android.kit.ChoiceStack
+import dev.centraid.android.kit.ConfirmSheet
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitTonalButton
 import dev.centraid.android.kit.KitGeometry
@@ -66,8 +69,8 @@ import dev.centraid.android.kit.RowSkeleton
 
 /**
  * The owner check is Rust's (the generic `OwnerCheck` effect, which the screen
- * effects perform): ASK explains it and its primary raises it, and after a
- * refused or cancelled check ASK is drawn again with why.
+ * effects perform) and is up as the page opens; after a refused or cancelled one ASK is drawn with
+ * why and a key that raises it again. A copy is a file, behind one warning; no word is shared.
  */
 @Composable
 internal fun WordsShowScreen(
@@ -87,7 +90,7 @@ internal fun WordsShowScreen(
         onClose = { onEvent(WordsShowEvent(secondary = WordsSecondary())) },
         footer = {
             if (state.save_label.isNotEmpty() && state.words.isNotEmpty()) {
-                KitTonalButton(state.save_label, modifier = Modifier.fillMaxWidth(), testTag = "words-save-copy", iconKey = "Share") {
+                KitTonalButton(state.save_label, modifier = Modifier.fillMaxWidth(), testTag = "words-save-copy", iconKey = "Download") {
                     onEvent(WordsShowEvent(save_copy = WordsSaveCopy()))
                 }
             }
@@ -100,6 +103,13 @@ internal fun WordsShowScreen(
     ) {
         WordsHead(state.title, state.body)
         if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
+        state.save_confirm?.let { asked ->
+            ConfirmSheet(
+                confirm = asked,
+                onConfirm = { onEvent(WordsShowEvent(save_confirmed = WordsSaveConfirmed())) },
+                onDismiss = { onEvent(WordsShowEvent(save_cancelled = WordsSaveCancelled())) },
+            )
+        }
         WordsNotice(state.notice)
         if (state.phase == WordsShowState.Phase.PHASE_LOADING) {
             Box(Modifier.fillMaxWidth().testTag("words-show-loading"), contentAlignment = Alignment.Center) {

@@ -780,6 +780,7 @@ fn try_pair(
             credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
+            ..Default::default()
         }),
     )
 }

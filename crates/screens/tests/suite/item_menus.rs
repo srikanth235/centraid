@@ -191,9 +191,7 @@ fn a_locker_item_offers_neither_a_tag_nor_a_link_nor_a_share() {
     let item = "019a1111-1111-7111-8111-111111111111";
     let field = field_id_of(item, "password");
     add_login(&handle, item, "Bank", &field, "test-secret");
-    let tiles = open(&handle, "locker", true);
-    let all = first(tap(&handle, tiles.instance, "tile/all"));
-    let row = row_menu(&all, item);
+    let row = row_menu(&open(&handle, "locker", true), item);
     let detail = page_menu(&open(&handle, &format!("locker/item/{item}"), false));
     for (what, menu) in [("row", &row), ("page", &detail)] {
         well_formed(what, menu);

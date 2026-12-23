@@ -20,8 +20,7 @@ catalog! {
     plain follow_phone_store_read_failed = ("Couldn’t read from your phone. Try again.", "Couldn’t read from your phone. Try again.");
     plain locker_locked = ("Locker is locked. Unlock it and try again.", "Locker is locked. Unlock it and try again.");
     plain locker_not_saved = ("Couldn’t update Locker. Try again.", "Couldn’t update Locker. Try again.");
-    plain import_not_starred = ("Couldn’t star this item.", "Couldn’t star this item.");
-    plain import_not_saved = ("Couldn’t save this item.", "Couldn’t save this item.");
+    plain import_gone = ("That file is closed. Choose it again.", "That file is closed. Choose it again.");
     plain notify_invalid_button = ("That button does nothing.", "That button does nothing.");
 
     plain widget_health_title = ("Health", "Health");

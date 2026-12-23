@@ -84,7 +84,7 @@ private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, ti
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(SEGMENT_RADIUS))
-            .then(if (segment.selected) Modifier.background(Surface.card) else Modifier)
+            .then(if (segment.selected) Modifier.background(Surface.chosen) else Modifier)
             .clickable { onPick(segment.id) }
             .testTag("$testTag-${segment.id}")
             .clearAndSetSemantics {

@@ -9,7 +9,7 @@
 
 use super::line;
 use super::reading::{Destination, Footing};
-use crate::strings::{Locale, backup as words, backup_check, backup_home, custody, fill};
+use crate::strings::{Locale, backup as words, backup_home, custody, fill};
 
 /// How a device stands, for its row: its worst state in a few words ("Full", "Up to date").
 #[must_use]
@@ -32,11 +32,12 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
         Footing::TooOld => backup_home::row_too_old(locale),
         Footing::Moved => backup_home::row_moved(locale),
         Footing::PairAgain => words::backup_dest_pair_again(locale),
-        Footing::Behind => match destination.behind_files {
-            0 if destination.records_behind => backup_home::row_records_waiting(locale),
-            0 => backup_home::row_catching_up(locale),
-            _ => behind(locale, destination),
-        },
+        Footing::Behind if destination.behind_files == 0 && destination.records_behind => {
+            backup_home::row_records_waiting(locale)
+        }
+        Footing::Behind => {
+            photos_of(locale, destination).unwrap_or_else(|| backup_home::row_catching_up(locale))
+        }
     }
 }
 
@@ -48,22 +49,20 @@ pub fn standing_warns(destination: &Destination) -> bool {
         || !matches!(destination.footing(), Footing::Current | Footing::Behind)
 }
 
-/// What a device that refuses what it is sent is still missing ("184 photos behind"), said in
-/// grey before its amber standing ("Full"). `None` for any other device, or one missing nothing.
+/// What a device that refuses what it is sent has of the photos ("1,056 of 1,240 photos"), said in
+/// grey before its amber standing ("Full"). `None` for any other device, or one missing none.
 #[must_use]
-pub fn refused_behind(locale: Locale, destination: &Destination) -> Option<String> {
+pub fn refused_photos(locale: Locale, destination: &Destination) -> Option<String> {
     (matches!(
         destination.footing(),
         Footing::Full | Footing::TooLarge | Footing::Refusing
-    ) && destination.behind_files != 0)
-        .then(|| behind(locale, destination))
+    ))
+    .then(|| photos_of(locale, destination))
+    .flatten()
 }
 
-fn behind(locale: Locale, destination: &Destination) -> String {
-    fill(
-        &backup_home::row_behind(locale, destination.behind_files),
-        &[("count", &line::grouped(destination.behind_files))],
-    )
+fn photos_of(locale: Locale, destination: &Destination) -> Option<String> {
+    line::photo_count(locale, destination.photos_held, destination.photos_total)
 }
 
 /// "3 old files go Fri 20 Nov": deletes this phone made on a device that it holds for a
@@ -123,41 +122,34 @@ pub fn can_undo(destination: &Destination) -> bool {
         && !matches!(destination.footing(), Footing::Paused | Footing::Moved)
 }
 
-/// What the last check read, in words, never "verified": "Each check reads 64 of 1,216 stored
-/// pieces, chosen at random. Every piece gets read about once in 19 checks." `read` is the pieces
-/// the last check actually read (fewer than the usual sample when the link was metered or the
-/// budget ran out) and `stored` the pieces the newest backup holds. `None` before a check ran or
-/// with nothing stored.
+/// What a restore found before it claims anything: `label` holds the backup, `replaces` a vault on
+/// this phone goes, and `elsewhere` are the other known devices, with the date of a newer backup or
+/// empty for one that was silent. A newer backup is never spoken of without one of those.
 #[must_use]
-pub fn rate_sentence(locale: Locale, read: u64, stored: u64) -> Option<String> {
-    if read == 0 || stored == 0 {
-        return None;
+pub fn restore_ask(
+    locale: Locale,
+    label: &str,
+    replaces: bool,
+    elsewhere: &[(String, String)],
+) -> String {
+    let mut said = vec![fill(&custody::ask_body(locale), &[("label", label)])];
+    if replaces {
+        said.push(custody::restore_replaces(locale));
     }
-    // EVERY PIECE EVERY TIME is said as that, not as "once in 1 checks".
-    if read >= stored {
-        return Some(fill(
-            &backup_check::check_rate_all_body(locale),
-            &[("n", &line::grouped(stored))],
-        ));
+    for (name, newer) in elsewhere {
+        let name = if name.is_empty() {
+            custody::ask_other(locale)
+        } else {
+            name.clone()
+        };
+        said.push(if newer.is_empty() {
+            fill(&custody::ask_silent(locale), &[("name", &name)])
+        } else {
+            fill(
+                &custody::ask_newer(locale),
+                &[("name", &name), ("date", newer)],
+            )
+        });
     }
-    let once_in = stored.div_ceil(read);
-    Some(fill(
-        &backup_check::check_rate_body(locale),
-        &[
-            ("s", &line::grouped(read)),
-            ("n", &line::grouped(stored)),
-            ("m", &line::grouped(once_in)),
-        ],
-    ))
-}
-
-/// The ask a restore makes before it claims anything, when it cannot prove it holds the newest
-/// backup: one backup device, or one that listed another it could not reach. `date` is the
-/// backup's own date, `label` the device that holds it.
-#[must_use]
-pub fn restore_ask(locale: Locale, date: &str, label: &str) -> String {
-    fill(
-        &custody::ask_body(locale),
-        &[("date", date), ("label", label)],
-    )
+    said.join(" ")
 }

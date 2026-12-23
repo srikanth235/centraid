@@ -11,7 +11,8 @@ use wire::words_show_event::Kind as K;
 use wire::words_show_state::Phase;
 use words_support::*;
 
-fn opened_phone() -> Phone {
+/// The recovery key's page as a row opens it: the phone's check is already up.
+fn show_phone() -> Phone {
     let mut phone = phone(routes::show(), "ios");
     phone
         .shell
@@ -25,55 +26,31 @@ fn opened_phone() -> Phone {
     phone
 }
 
-fn show_phone() -> Phone {
-    let mut phone = opened_phone();
-    phone.send_show(K::Primary(wire::WordsPrimary {}));
-    phone
-}
-
 fn answer_check(phone: &mut Phone, outcome: Checked) {
     phone.driver.answer_effect(owner_checked(outcome));
     phone.serve();
 }
 
 #[test]
-fn opening_explains_the_check_and_asks_nothing_until_show_recovery_key_is_pressed() {
-    let mut phone = opened_phone();
-    assert!(
-        phone.pending().is_empty(),
-        "no prompt before the member asks"
-    );
-    let state = phone.show();
-    assert_eq!(state.phase, Phase::Ask as i32);
-    assert!(!state.secure && !state.finished);
-    assert_eq!(state.title, "Your recovery key");
-    assert_eq!(
-        state.body,
-        "Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen."
-    );
-    assert_eq!(state.notice, "");
-    assert_eq!(state.primary_label, "Show recovery key");
-    assert_eq!(state.secondary_label, "Cancel");
-    assert!(state.words.is_empty());
-
-    phone.send_show(K::Primary(wire::WordsPrimary {}));
+fn opening_raises_the_phones_check_at_once_and_draws_no_word_before_it_passed() {
+    let mut phone = show_phone();
     let asked = phone.pending();
     let [wire::effect::Kind::OwnerCheck(check)] = asked.as_slice() else {
         panic!("the owner check is up: {asked:?}")
     };
     assert!(check.ask);
     assert_eq!(check.reason, "Confirm it’s you to show your recovery key.");
-    let waiting = phone.show();
-    assert_eq!(waiting.title, "Your recovery key");
-    assert_eq!(waiting.primary_label, "Show recovery key");
-}
+    let state = phone.show();
+    assert_eq!(state.phase, Phase::Ask as i32);
+    assert!(!state.secure && !state.finished && state.words.is_empty());
+    assert_eq!(state.title, "Your recovery key");
+    assert_eq!(state.primary_label, "", "nothing to press under the prompt");
+    assert_eq!(state.secondary_label, "Cancel");
 
-#[test]
-fn the_x_on_the_explanation_leaves_without_a_prompt() {
-    let mut phone = opened_phone();
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
+    assert_eq!(phone.pending().len(), 1, "one check at a time");
     phone.send_show(K::Secondary(wire::WordsSecondary {}));
     assert!(phone.show().finished);
-    assert!(phone.pending().is_empty());
 }
 
 #[test]
@@ -181,18 +158,118 @@ fn verified_reads_the_store_the_words_show_on_a_secure_screen_and_saved_drops_th
     assert_eq!(state.primary_label, "I’ve saved it");
     assert_eq!(state.save_label, "Save a copy");
     assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));
-    phone.send_show(K::SaveCopy(wire::WordsSaveCopy {}));
-    let shared = phone.pending();
-    assert!(matches!(
-        shared.as_slice(),
-        [wire::effect::Kind::Share(share)] if share.text == words_a().join(" ")
-    ));
-    phone.driver.effects.clear();
     // "I'VE SAVED IT": the words are dropped, the claim recorded, then it closes.
     phone.send_show(K::Primary(wire::WordsPrimary {}));
     let state = phone.show();
     assert!(state.finished && state.words.is_empty());
     assert!(phone.shell.device.contains_key(secrets::WORDS_SAVED));
+}
+
+fn failed(cancelled: bool) -> wire::effect_result::Outcome {
+    wire::effect_result::Outcome::Failed(wire::EffectFailed {
+        reason: if cancelled { "cancelled" } else { "failed" }.to_owned(),
+        cancelled,
+        ..Default::default()
+    })
+}
+
+fn saving_phone() -> Phone {
+    let mut phone = show_phone();
+    answer_check(&mut phone, Checked::Succeeded);
+    phone.send_show(K::SaveCopy(wire::WordsSaveCopy {}));
+    phone.send_show(K::SaveConfirmed(wire::WordsSaveConfirmed {}));
+    phone
+}
+
+#[test]
+fn a_copy_is_a_file_the_member_saves_after_one_plain_warning_and_never_a_shared_text() {
+    let mut phone = show_phone();
+    answer_check(&mut phone, Checked::Succeeded);
+    phone.send_show(K::SaveConfirmed(wire::WordsSaveConfirmed {}));
+    assert!(phone.pending().is_empty(), "nothing leaves unwarned");
+    phone.send_show(K::SaveCopy(wire::WordsSaveCopy {}));
+    assert!(
+        phone.pending().is_empty(),
+        "nothing leaves before the answer"
+    );
+    let asked = phone.show().save_confirm.clone().expect("the warning");
+    assert_eq!(asked.title, "Save your recovery key to a file?");
+    assert_eq!(asked.body, "Anyone who has the file can open your backups.");
+    assert_eq!(asked.confirm_label, "Save file");
+    phone.send_show(K::SaveCancelled(wire::WordsSaveCancelled {}));
+    assert!(phone.show().save_confirm.is_none() && phone.pending().is_empty());
+    assert_eq!(phone.show().phase, Phase::Show as i32);
+
+    phone.send_show(K::SaveCopy(wire::WordsSaveCopy {}));
+    phone.send_show(K::SaveConfirmed(wire::WordsSaveConfirmed {}));
+    assert!(phone.show().save_confirm.is_none());
+    let effects = phone.pending();
+    let [wire::effect::Kind::SaveFile(file)] = effects.as_slice() else {
+        panic!("one file and nothing else")
+    };
+    assert_eq!(file.name, "Centraid recovery key.txt");
+    assert_eq!(file.media_type, "text/plain");
+    let text = String::from_utf8(file.content.clone()).expect("text");
+    let numbered: Vec<String> = words_a()
+        .iter()
+        .enumerate()
+        .map(|(at, word)| format!("{} {word}", at + 1))
+        .collect();
+    assert!(text.contains(&numbered.join("\n")), "the words in order");
+
+    phone
+        .driver
+        .answer_effect(wire::effect_result::Outcome::Done(wire::EffectDone {}));
+    phone.serve();
+    let state = phone.show();
+    assert!(state.finished && state.words.is_empty());
+    assert!(phone.shell.device.contains_key(secrets::WORDS_SAVED));
+}
+
+#[test]
+fn a_file_not_saved_claims_nothing_and_says_so_unless_the_member_cancelled() {
+    let mut cancelled = saving_phone();
+    cancelled.driver.answer_effect(failed(true));
+    assert_eq!(cancelled.show().phase, Phase::Show as i32);
+    assert_eq!(cancelled.show().notice, "");
+    assert!(!cancelled.shell.device.contains_key(secrets::WORDS_SAVED));
+
+    let mut refused = saving_phone();
+    refused.driver.answer_effect(failed(false));
+    assert_eq!(refused.show().phase, Phase::Show as i32);
+    assert_eq!(refused.show().notice, "Couldn’t save the file. Try again.");
+    assert!(!refused.shell.device.contains_key(secrets::WORDS_SAVED));
+    refused.send_show(K::SaveCopy(wire::WordsSaveCopy {}));
+    assert_eq!(refused.show().notice, "");
+}
+
+#[test]
+fn a_file_saver_that_covers_the_app_drops_the_words_but_still_hears_whether_the_file_was_saved() {
+    let leave = |phone: &mut Phone| {
+        phone
+            .driver
+            .call(wire::screen_request::Kind::Lifecycle(wire::AppLifecycle {
+                foreground: false,
+            }));
+        let state = phone.show();
+        assert!(state.words.is_empty() && state.groups.is_empty() && !state.finished);
+    };
+    let mut saved = saving_phone();
+    leave(&mut saved);
+    saved
+        .driver
+        .answer_effect(wire::effect_result::Outcome::Done(wire::EffectDone {}));
+    saved.serve();
+    assert!(saved.show().finished);
+    assert!(saved.shell.device.contains_key(secrets::WORDS_SAVED));
+
+    let mut cancelled = saving_phone();
+    leave(&mut cancelled);
+    cancelled.driver.answer_effect(failed(true));
+    let state = cancelled.show();
+    assert_eq!(state.phase, Phase::Ask as i32);
+    assert_eq!(state.primary_label, "Show recovery key");
+    assert!(state.words.is_empty());
 }
 
 #[test]

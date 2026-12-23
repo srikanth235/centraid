@@ -16,7 +16,7 @@ catalog! {
     plain count_too_many = ("Your recovery key is 24 words. There are more than 24 here.", "Your recovery key is 24 words. There are more than 24 here.");
     plain different_words = ("This phone already has a different recovery key, and its vault uses that one.", "This phone already has a different recovery key, and its vault uses that one.");
     plain done = ("Done", "Done");
-    plain endpoint_prompt = ("Type the 8-character code your backup device shows with “centraid-gateway pair”.", "Type the 8-character code your backup device shows with “centraid-gateway pair”.");
+    plain endpoint_prompt = ("Type the code your computer shows. For a new one, run “centraid-gateway pair” on it.", "Type the code your computer shows. For a new one, run “centraid-gateway pair” on it.");
     plain failed_title = ("Your vault was not made", "Your vault was not made");
     plain read_key_failed = ("Couldn’t check for a recovery key on this phone. Try again.", "Couldn’t check for a recovery key on this phone. Try again.");
     plain keep_failed = ("Couldn’t keep your recovery key on this phone. Try again.", "Couldn’t keep your recovery key on this phone. Try again.");
@@ -41,21 +41,24 @@ catalog! {
     plain rekey_pair_body = ("Type your recovery key’s 24 words, then pair with your backup device.", "Type your recovery key’s 24 words, then pair with your backup device.");
     plain rekey_primary = ("Use this key", "Use this key");
     plain rekey_title = ("Enter your recovery key", "Enter your recovery key");
-    plain restore_body = ("Type your recovery key and the 8-character code from your backup device.", "Type your recovery key and the 8-character code from your backup device.");
+    plain restore_body = ("Type your recovery key and the code from your computer.", "Type your recovery key and the code from your computer.");
     // THE STOP BEFORE A RESTORE REPLACES CHANGES NO BACKUP HOLDS (#1301, board RestoreUnsent).
     plain unsent_title = ("Changes here aren’t backed up", "Changes here aren’t backed up");
     counted unsent_body = ("{n} item on this phone has changes that never reached your backup device. If you replace this phone’s copy, those changes are gone for good.", "{n} items on this phone have changes that never reached your backup device. If you replace this phone’s copy, those changes are gone for good.");
     plain unsent_body_some = ("Some changes on this phone never reached your backup device. If you replace this phone’s copy, those changes are gone for good.", "Some changes on this phone never reached your backup device. If you replace this phone’s copy, those changes are gone for good.");
     plain unsent_row = ("Its backup from {date} doesn’t include them.", "Its backup from {date} doesn’t include them.");
-    plain unsent_device = ("Your backup device", "Your backup device");
+    plain unsent_device = ("Your computer", "Your computer");
     plain unsent_action = ("Replace anyway", "Replace anyway");
     plain offer_title = ("Newest backup won’t open", "Newest backup won’t open");
-    // A RESTORE THAT CANNOT PROVE IT HAS THE NEWEST BACKUP (#1191, E8): one backup device, or one
-    // that listed another it could not reach. The phone claims only after the member says yes.
+    // THE BACKUP A RESTORE FOUND (#1191, E8): the phone claims only after the member says yes. A
+    // newer one is spoken of only when another known device was silent or holds it (#1301).
     plain ask_title = ("Restore this backup?", "Restore this backup?");
-    plain ask_body = ("The newest backup found is from {date}, on {label}. A newer one may be on a backup device that didn’t answer. Restore this one?", "The newest backup found is from {date}, on {label}. A newer one may be on a backup device that didn’t answer. Restore this one?");
+    plain ask_body = ("This is the newest backup on {label}.", "This is the newest backup on {label}.");
+    plain ask_silent = ("{name} didn’t answer, and may have a newer one.", "{name} didn’t answer, and may have a newer one.");
+    plain ask_newer = ("{name} has a newer one, from {date}.", "{name} has a newer one, from {date}.");
+    plain ask_other = ("Another computer", "Another computer");
     plain ask_restore_action = ("Restore this one", "Restore this one");
-    plain offer_body = ("{device} has one from {date} that does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.", "{device} has one from {date} that does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.");
+    plain offer_body = ("{device} has one from {date} that does. It is {older}, so anything since is not in it.", "{device} has one from {date} that does. It is {older}, so anything since is not in it.");
     plain offer_action = ("Restore {date}", "Restore {date}");
     plain offer_another = ("Type another code", "Type another code");
     plain offer_opens = ("{date} opens.", "{date} opens.");
@@ -66,23 +69,29 @@ catalog! {
     plain restore_first_action = ("Restore my vault", "Restore my vault");
     plain restore_first_body = ("Restore your vault first, so a new vault doesn’t replace it.", "Restore your vault first, so a new vault doesn’t replace it.");
     plain restore_first_title = ("Restore your vault first", "Restore your vault first");
-    plain restore_held_body = ("Your recovery key is already on this phone, so there’s nothing to type.", "Your recovery key is already on this phone, so there’s nothing to type.");
+    plain restore_held_body = ("You only need a code from your computer.", "You only need a code from your computer.");
+    plain restore_known_body = ("{device} has your backup, so you don’t need a code.", "{device} has your backup, so you don’t need a code.");
+    plain restore_replaces = ("The backup replaces the vault on this phone.", "The backup replaces the vault on this phone.");
+    plain restore_use_code = ("Use a code instead", "Use a code instead");
+    plain restore_scanned = ("Code scanned", "Code scanned");
     plain restore_held_found = ("Recovery key found", "Recovery key found");
     plain restore_held_here = ("On this phone", "On this phone");
     plain restore_held_own_prompt = ("This vault has its own recovery key and comes back too:", "This vault has its own recovery key and comes back too:");
     plain restore_held_own_unnamed = ("A vault with its own recovery key", "A vault with its own recovery key");
     plain restore_held_title = ("Restore your vault", "Restore your vault");
-    plain restore_held_words = ("Type recovery key", "Type recovery key");
-    plain restore_nothing_held = ("Your backup device has no backup for that recovery key. Check it’s the right one.", "Your backup device has no backup for that recovery key. Check it’s the right one.");
+    plain restore_held_words = ("Type another recovery key", "Type another recovery key");
+    plain restore_nothing_held = ("{device} has no backup for that recovery key. Check it’s the right one.", "{device} has no backup for that recovery key. Check it’s the right one.");
+    plain restore_held_nothing = ("{device} has no backup for the recovery key found on this phone.", "{device} has no backup for the recovery key found on this phone.");
+    plain restore_newer_here = ("This phone has changes that aren’t in that backup, so nothing was replaced. Back up first, then restore.", "This phone has changes that aren’t in that backup, so nothing was replaced. Back up first, then restore.");
     plain restore_unfinished = ("Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.", "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.");
-    plain restore_not_taken = ("Your backup device didn’t accept the restore. Check it’s the one you paired, then try again.", "Your backup device didn’t accept the restore. Check it’s the one you paired, then try again.");
+    plain restore_not_taken = ("{device} didn’t accept the restore. Check it’s the computer you paired, then try again.", "{device} didn’t accept the restore. Check it’s the computer you paired, then try again.");
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
-    plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or type a new code.", "Couldn’t reach your backup device. Check it is on and connected, or type a new code.");
+    plain restore_unreachable = ("{device} didn’t answer. Check it’s on and connected, then try again.", "{device} didn’t answer. Check it’s on and connected, then try again.");
     // THE RESTORE IS RUNNING: first the key is checked (RestoreWorking), then the records come back (RestoreRecords).
     plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
-    plain restoring_records_title = ("Restoring your vault", "Restoring your vault");
-    plain restoring_records_body = ("Your vault is coming back. Keep the app open.", "Your vault is coming back. Keep the app open.");
+    plain restoring_records_title = ("Bringing your vault back", "Bringing your vault back");
+    plain restoring_records_body = ("Keep the app open.", "Keep the app open.");
     plain restoring_records_footer = ("Your vault opens when your records are back. Photos come after.", "Your vault opens when your records are back. Photos come after.");
     plain restore_key_label = ("Recovery key", "Recovery key");
     plain restore_key_opened = ("Opened", "Opened");
@@ -97,16 +106,20 @@ catalog! {
     plain restore_step_then = ("Then", "Then");
     // A RESTORE THAT STOPPED WITH NOTHING TO TAKE (RestoreNone, RestoreNewer, RestoreUnfinished).
     plain stopped_none_title = ("No backup here will open", "No backup here will open");
-    plain stopped_none_body = ("This version of Centraid can’t open this backup. Another backup device may hold one that opens.", "This version of Centraid can’t open this backup. Another backup device may hold one that opens.");
+    plain stopped_none_body = ("This version of Centraid can’t open this backup. If another computer has a backup, type its code.", "This version of Centraid can’t open this backup. If another computer has a backup, type its code.");
     plain stopped_none_detail = ("Its newest backup won’t open.", "Its newest backup won’t open.");
     plain stopped_newer_title = ("Update Centraid", "Update Centraid");
     plain stopped_newer_body = ("A newer Centraid made this backup. Update Centraid.", "A newer Centraid made this backup. Update Centraid.");
     plain stopped_newer_detail = ("Its newest backup was made by a newer Centraid.", "Its newest backup was made by a newer Centraid.");
     plain stopped_unfinished_detail = ("Nothing was changed on this phone.", "Nothing was changed on this phone.");
     plain stopped_close = ("Close", "Close");
-    plain restoring = ("Looking for your backup device and checking what it holds. This can take a minute.", "Looking for your backup device and checking what it holds. This can take a minute.");
+    plain restoring = ("Looking for your computer and checking what it holds. This can take a minute.", "Looking for your computer and checking what it holds. This can take a minute.");
     plain save_label = ("Save a copy", "Save a copy");
-    plain save_subject = ("Centraid recovery key", "Centraid recovery key");
+    plain save_file_name = ("Centraid recovery key.txt", "Centraid recovery key.txt");
+    plain save_warn_title = ("Save your recovery key to a file?", "Save your recovery key to a file?");
+    plain save_warn_body = ("Anyone who has the file can open your backups.", "Anyone who has the file can open your backups.");
+    plain save_warn_confirm = ("Save file", "Save file");
+    plain save_file_failed = ("Couldn’t save the file. Try again.", "Couldn’t save the file. Try again.");
     plain show_a11y = ("Your recovery key, 24 words. Save it or write it down.", "Your recovery key, 24 words. Save it or write it down.");
     plain show_again_ask_body = ("Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.", "Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.");
     plain show_again_body = ("Write these words down, in order. Anyone with them can open your vault.", "Write these words down, in order. Anyone with them can open your vault.");
@@ -120,11 +133,7 @@ catalog! {
     plain show_again_saved = ("I’ve saved it", "I’ve saved it");
     plain show_again_title = ("Your recovery key", "Your recovery key");
     plain show_again_verify_failed = ("Couldn’t confirm it’s you, so your recovery key stays hidden.", "Couldn’t confirm it’s you, so your recovery key stays hidden.");
-    plain show_body = ("Write these words down, in order. Anyone with them can open your vault.", "Write these words down, in order. Anyone with them can open your vault.");
-    plain show_own_body = ("This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.", "This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.");
     plain show_own_title = ("Recovery key for {name}", "Recovery key for {name}");
-    plain show_primary = ("I’ve saved it", "I’ve saved it");
-    plain show_title = ("Your recovery key", "Your recovery key");
     plain still_opening = ("Centraid is still opening. Try again in a moment.", "Centraid is still opening. Try again in a moment.");
     plain try_again = ("Try again", "Try again");
     plain unknown_word = ("Word {n} isn’t a recovery key word. Check the spelling.", "Word {n} isn’t a recovery key word. Check the spelling.");
@@ -135,5 +144,4 @@ catalog! {
     plain found_no_core = ("Couldn’t make a vault on this phone.", "Couldn’t make a vault on this phone.");
     plain found_not_founded = ("Couldn’t make the vault. Try again.", "Couldn’t make the vault. Try again.");
     plain found_already_held = ("This phone already holds that vault.", "This phone already holds that vault.");
-    plain save_a_copy_now = ("Save a copy. Without it, losing this phone can lose your vault.", "Save a copy. Without it, losing this phone can lose your vault.");
 }

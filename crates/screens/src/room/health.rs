@@ -256,7 +256,7 @@ fn connect_card(
         b,
         first::FirstOpen {
             app: "health",
-            icon: "Activity",
+            icon: "Heart",
             hue: "app.health",
             sentence,
             action: (Handler::Open(CONNECT.to_owned()), label, "Download"),
@@ -3741,7 +3741,7 @@ impl RoomScreen for VitalsRoom {
         }
         if page.rows.is_empty() {
             blocks_out.push(blocks::empty(
-                glyph("Activity", "app.health"),
+                glyph("Heart", "app.health"),
                 &no_readings,
                 Some(blocks::action(
                     &mut b.sel,
@@ -3767,7 +3767,7 @@ impl RoomScreen for VitalsRoom {
         }
         if shown.is_empty() && !page.rows.is_empty() {
             blocks_out.push(blocks::empty(
-                glyph("Activity", "app.health"),
+                glyph("Heart", "app.health"),
                 &words::period_empty(EN),
                 None,
             ));
@@ -4415,7 +4415,7 @@ impl RoomScreen for WorkoutKindsRoom {
         };
         if kinds.is_empty() {
             let empty = blocks::empty(
-                glyph("Activity", "app.health"),
+                glyph("Heart", "app.health"),
                 &words::kinds_empty_body(EN),
                 None,
             );

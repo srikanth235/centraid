@@ -69,6 +69,7 @@ fn unclaimed(index: u32) -> UnclaimedVaultAt {
         vault_id: "ef".repeat(32),
         own: None,
         claimed: false,
+        newer_here: false,
     }
 }
 
@@ -156,7 +157,7 @@ impl Phone {
     }
 
     fn kept(&mut self, words: Vec<String>) -> Option<Refusal> {
-        match self.run(Job::keep(words, true, true)) {
+        match self.run(Job::keep(words, true)) {
             Out::Kept(refusal) => refusal,
             other => panic!("keep answered {other:?}"),
         }
@@ -245,14 +246,7 @@ fn kept_words_are_stored_and_settled_before_the_vault_is_founded() {
         vec!["found own=None name=My vault seed=true".to_owned()]
     );
     assert!(phone.secrets.pending_filings().is_empty());
-    // SHOWN AND KEPT counts as saved; kept unshown (the keychain held it) does not.
-    assert!(phone.secrets.words_saved());
-    let mut quiet = Phone::new();
-    assert_eq!(
-        quiet.run(Job::keep(words_a(), true, false)),
-        Out::Kept(None)
-    );
-    assert!(!quiet.secrets.words_saved());
+    assert!(!phone.secrets.words_saved(), "nobody has seen them");
 }
 
 #[test]
@@ -807,6 +801,7 @@ fn an_unproven_newest_is_an_ask_and_the_yes_goes_ahead() {
             index: 0,
             taken_at_ms: 1_000,
             label: "Office Mac".to_owned(),
+            ..Default::default()
         }],
         ..RestoreAnswer::default()
     });
@@ -943,6 +938,7 @@ fn a_held_restore_offers_an_older_or_unproven_backup_and_the_yes_asks_for_it() {
             index: 0,
             taken_at_ms: 1_000,
             label: "Office Mac".to_owned(),
+            ..Default::default()
         }],
         ..RestoreAnswer::default()
     });

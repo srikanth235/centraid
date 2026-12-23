@@ -67,6 +67,11 @@ final class CourtyardMotionTests: XCTestCase {
         }
     }
 
+    func testTheHandOffSlidesThenUncoversInItsOwnTime() {
+        XCTAssertGreaterThan(CourtyardTiming.uncover, 0)
+        XCTAssertEqual(CourtyardTiming.slide + CourtyardTiming.uncover, CourtyardTiming.handoff, accuracy: 0.0001)
+    }
+
     func testReduceMotionIsThePlainChange() {
         XCTAssertNil(CourtyardMotion.animation(.easeOut(duration: 0.3), reduced: true))
         XCTAssertNotNil(CourtyardMotion.animation(.easeOut(duration: 0.3), reduced: false))

@@ -91,19 +91,9 @@ pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
 
 /// A notification drawn as the phone shows it: the app's tile, its source, title and body.
 #[must_use]
-pub fn notice(
-    sel: &mut Sel,
-    id: &str,
-    app_id: &str,
-    icon: &str,
-    source: &str,
-    title: &str,
-    body: &str,
-) -> wire::RoomBlock {
+pub fn notice(sel: &mut Sel, id: &str, source: &str, title: &str, body: &str) -> wire::RoomBlock {
     block(B::Notice(wire::RoomNotice {
         selector_id: sel.anchor(id),
-        app_id: app_id.to_owned(),
-        icon: icon.to_owned(),
         source: source.to_owned(),
         title: title.to_owned(),
         body: body.to_owned(),
@@ -139,16 +129,6 @@ pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
         tone: wire::RoomTone::Warning as i32,
         icon: icon.to_owned(),
         ..Default::default()
-    }))
-}
-
-/// "Step `reached` of `total`": a pill for each step and the words after them.
-#[must_use]
-pub fn steps(total: u32, reached: u32, label: &str) -> wire::RoomBlock {
-    block(B::Steps(wire::RoomSteps {
-        total,
-        reached,
-        label: label.to_owned(),
     }))
 }
 
@@ -894,40 +874,6 @@ pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
     block(B::Facts(wire::RoomFacts {
         facts,
         inline: true,
-        ..wire::RoomFacts::default()
-    }))
-}
-
-/// An inline card whose sealed rows carry text keys ("Show", "Hide", "Copy").
-#[must_use]
-pub fn inline_text_key_facts(
-    facts: Vec<wire::RoomFact>,
-    copy: &str,
-    reveal: &str,
-    hide: &str,
-) -> wire::RoomBlock {
-    block(B::Facts(wire::RoomFacts {
-        facts,
-        inline: true,
-        copy_label: copy.to_owned(),
-        reveal_label: reveal.to_owned(),
-        hide_label: hide.to_owned(),
-    }))
-}
-
-/// Facts whose copy, reveal and hide controls are text keys ("Copy", "Show", "Hide").
-#[must_use]
-pub fn text_key_facts(
-    facts: Vec<wire::RoomFact>,
-    copy: &str,
-    reveal: &str,
-    hide: &str,
-) -> wire::RoomBlock {
-    block(B::Facts(wire::RoomFacts {
-        facts,
-        copy_label: copy.to_owned(),
-        reveal_label: reveal.to_owned(),
-        hide_label: hide.to_owned(),
         ..wire::RoomFacts::default()
     }))
 }

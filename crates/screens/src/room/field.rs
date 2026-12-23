@@ -4,6 +4,7 @@
 //! both; the shell adopts Rust's value only when it differs and no edit above its last `seq` is
 //! unsent, so the caret never jumps.
 
+use crate::strings::{Locale, fill, shared};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
@@ -228,6 +229,10 @@ impl Fields {
             .entry(name.to_owned())
             .or_default()
             .change(seq, text, max);
+        if taken == Taken::Applied && max > 0 && text.chars().nth(max).is_some() {
+            let sentence = fill(&shared::field_cut(Locale::En), &[("n", &max.to_string())]);
+            self.refuse(name, &sentence);
+        }
         if taken == Taken::Applied && self.mentions.contains(name) {
             self.sheet = trailing_trigger(self.value(name).unwrap_or_default())
                 .map(|(trigger, query)| (name.to_owned(), trigger.to_owned(), query));
@@ -340,6 +345,10 @@ mod tests {
         fields.limit("title", 3);
         assert_eq!(fields.change("title", 1, "abcdef"), Taken::Applied);
         assert_eq!(fields.value("title"), Some("abc"));
+        assert_eq!(
+            fields.error("title"),
+            "Cut to 3 characters, the most this holds."
+        );
         assert_eq!(fields.change("title", 1, "again"), Taken::Stale);
     }
 

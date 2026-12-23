@@ -70,6 +70,7 @@ locker.counts
 locker.duplicate_item
 locker.edit_item
 locker.export
+locker.import
 locker.mark_unlock_failed
 locker.mark_unlocked
 locker.mark_used

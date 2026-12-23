@@ -110,6 +110,16 @@ pub struct Conditions {
 }
 
 impl Conditions {
+    #[must_use]
+    pub fn check_request(&self) -> wire::CheckBackupRequest {
+        wire::CheckBackupRequest {
+            rule: self.rules.rule.wire() as i32,
+            metered: self.link.metered.unwrap_or(true),
+            exclude_videos: !self.rules.include_videos,
+            ..Default::default()
+        }
+    }
+
     /// The request this pass carries. **Null becomes the expensive answer**:
     /// metered, and not charging (`phone.proto`'s own defaults for an unknown
     /// link). A guess wrong towards cheap spends a member's data plan; a guess

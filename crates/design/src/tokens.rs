@@ -295,6 +295,8 @@ pub struct LightSurfaces {
     pub sheet_card: String,
     /// A control's track (the segmented control, a search field).
     pub fill: String,
+    /// The chosen part of a segmented control, always lighter than its track.
+    pub chosen: String,
     pub line: String,
     pub border: String,
     pub stroke: String,
@@ -313,6 +315,7 @@ pub struct DarkSurfaces {
     pub sheet: String,
     pub sheet_card: String,
     pub fill: String,
+    pub chosen: String,
     pub line: String,
     pub border: String,
     pub stroke: String,
@@ -666,6 +669,7 @@ impl Tokens {
             ("surface.light.sheet", &light.sheet),
             ("surface.light.sheet_card", &light.sheet_card),
             ("surface.light.fill", &light.fill),
+            ("surface.light.chosen", &light.chosen),
             ("surface.light.line", &light.line),
             ("surface.light.border", &light.border),
             ("surface.light.stroke", &light.stroke),
@@ -676,6 +680,7 @@ impl Tokens {
             ("surface.dark.sheet", &dark.sheet),
             ("surface.dark.sheet_card", &dark.sheet_card),
             ("surface.dark.fill", &dark.fill),
+            ("surface.dark.chosen", &dark.chosen),
             ("surface.dark.line", &dark.line),
             ("surface.dark.border", &dark.border),
             ("surface.dark.stroke", &dark.stroke),
@@ -977,6 +982,27 @@ mod tests {
         assert_eq!(tokens.scale["row"].size, 16);
         assert_eq!(tokens.scale["meta"].size, 13);
         assert_eq!(tokens.scale["badge"].size, 11);
+    }
+
+    #[test]
+    fn the_chosen_part_of_a_segmented_control_is_lighter_than_its_track() {
+        let tokens = committed();
+        for (chosen, fill, ink) in [
+            (
+                &tokens.surface.light.chosen,
+                &tokens.surface.light.fill,
+                &tokens.text.light.ink,
+            ),
+            (
+                &tokens.surface.dark.chosen,
+                &tokens.surface.dark.fill,
+                &tokens.text.dark.ink,
+            ),
+        ] {
+            let on_black = |hex: &str| contrast_ratio(hex, "#000000").expect("a colour");
+            assert!(on_black(chosen) > on_black(fill), "{chosen} on {fill}");
+            assert!(contrast_ratio(ink, chosen).expect("colours") >= 4.5);
+        }
     }
 
     #[test]

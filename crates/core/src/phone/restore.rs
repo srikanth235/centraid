@@ -151,6 +151,49 @@ struct Candidate {
     slot: Option<u8>,
 }
 
+/// The backup device the vault at `held` is paired with, by its own ledger: a restore reaches it
+/// without a code, because the key alone proves the vault.
+fn paired_here(held: &Path) -> Option<Candidate> {
+    use centraid_gateway::rules::ids::Secret;
+    use centraid_gateway::rules::payload::PAYLOAD_VERSION;
+
+    if !centraid_vault::backup::state::DeviceState::path_for(held).exists() {
+        return None;
+    }
+    let row = centraid_vault::backup::state::DeviceState::open_beside(held)
+        .ok()?
+        .paired_gateway()
+        .ok()??;
+    Some(Candidate {
+        relay_custom: row.relay_custom,
+        slot: row.discovery_slot,
+        payload: PairPayload {
+            relay_custom: Some(row.relay_custom),
+            v: PAYLOAD_VERSION,
+            gw: row.gateway_id.parse().ok()?,
+            relay: row.relay_url,
+            addrs: row.addrs,
+            secret: Secret::from_bytes([0; 16]),
+            exp_ms: 0,
+            label: Some(row.label).filter(|label| !label.trim().is_empty()),
+        },
+    })
+}
+
+/// What this phone already has for a key, whose vaults are kept under `root`.
+pub(crate) fn here(root: &Path, seed: &centraid_identity::Seed) -> Result<wire::PhraseFound> {
+    let keys = centraid_identity::derive::restore_vault_keys(seed, 0).map_err(|error| {
+        CoreError::InvalidRequest {
+            detail: error.to_string(),
+        }
+    })?;
+    let held = vault_dir(root, &Keyring::of(keys)).join(HELD);
+    Ok(wire::PhraseFound {
+        vault: held.exists(),
+        device: paired_here(&held).map(|known| pair::label_of(&known.payload)),
+    })
+}
+
 fn discover_slot_candidates(
     seed: &centraid_identity::Seed,
     indices: &[u32],
@@ -250,49 +293,62 @@ fn run_controlled(
         stop.check()?;
     }
     let seed = seed_of(request)?;
-    let mut candidates = discover_slot_candidates(&seed, &request.indices, pkarr_relays, runtime);
-    if !request.payload.trim().is_empty() {
-        let payload = pair::resolve_payload(&request.payload, "", pkarr_relays, runtime, false)?;
-        let matching = candidates
-            .iter()
-            .position(|c| c.payload.gw == payload.gw)
-            .map(|at| candidates.remove(at));
-        candidates.insert(
-            0,
-            Candidate {
-                relay_custom: matching.as_ref().map_or_else(
-                    || {
-                        payload
-                            .relay_custom
-                            .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref()))
-                    },
-                    |c| c.relay_custom,
-                ),
-                slot: matching.and_then(|c| c.slot),
-                payload,
-            },
-        );
-    }
-    let mut error = None;
-    let first =
-        candidates.iter().enumerate().find_map(|(at, candidate)| {
-            match pair::first_contact(&candidate.payload, runtime) {
-                Ok(client) => Some((at, client)),
-                Err(why) => {
-                    error = Some(why);
-                    None
-                }
-            }
-        });
-    let (at, client) = first.ok_or_else(|| error.unwrap_or_else(|| CoreError::Unavailable {
-        reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
-    }))?;
-    let primary_candidate = candidates.remove(at);
-    let payload = primary_candidate.payload.clone();
     let root = vault_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
+    let known = centraid_identity::derive::restore_vault_keys(
+        &seed,
+        request.indices.first().copied().unwrap_or(0),
+    )
+    .ok()
+    .and_then(|keys| paired_here(&vault_dir(&root, &Keyring::of(keys)).join(HELD)));
+    let named = if request.payload.trim().is_empty() {
+        known.clone()
+    } else {
+        let payload = runtime.block_on(pair::resolve_payload(
+            &request.payload,
+            "",
+            pkarr_relays,
+            false,
+        ))?;
+        Some(Candidate {
+            relay_custom: payload
+                .relay_custom
+                .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref())),
+            slot: None,
+            payload,
+        })
+    };
+    let mut error = None;
+    let mut reach =
+        |candidate: &Candidate| match runtime.block_on(pair::first_contact(&candidate.payload)) {
+            Ok(client) => Some((candidate.clone(), client)),
+            Err(why) => {
+                error = Some(why);
+                None
+            }
+        };
+    // THE DEVICE THE MEMBER NAMED, OR THE ONE THIS PHONE KNOWS, IS ASKED FIRST: the lookup over the
+    // internet runs only when it did not answer.
+    let mut listed = None;
+    let first = named.as_ref().and_then(&mut reach).or_else(|| {
+        listed
+            .insert(discover_slot_candidates(
+                &seed,
+                &request.indices,
+                pkarr_relays,
+                runtime,
+            ))
+            .iter()
+            .find_map(&mut reach)
+    });
+    let (primary_candidate, client) = first.ok_or_else(|| {
+        error.unwrap_or_else(|| CoreError::Unavailable {
+            reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
+        })
+    })?;
+    let payload = primary_candidate.payload.clone();
     client.set_stop(cancellation.clone().map(|held| {
         std::sync::Arc::new(move || held.check().is_err()) as centraid_gateway::client::Stop
     }));
@@ -340,6 +396,10 @@ fn run_controlled(
         });
     }
     let scan = Scan {
+        seed: &seed,
+        known,
+        listed: std::cell::RefCell::new(listed),
+        pkarr_relays,
         payload: &payload,
         relay_custom: primary_candidate.relay_custom,
         slot: primary_candidate.slot,
@@ -417,6 +477,7 @@ fn run_controlled(
                             vault_id,
                             reason: "this phone has changes outside this backup".to_owned(),
                             claimed: false,
+                            newer_here: true,
                         });
                         true
                     }
@@ -509,6 +570,7 @@ fn run_controlled(
                     vault_id: one.keyring.vault_hex(),
                     reason: error.to_string(),
                     claimed: true,
+                    newer_here: false,
                 });
             }
             Err(ClaimFailure::Ask(ask)) => {
@@ -523,6 +585,7 @@ fn run_controlled(
                     vault_id: one.keyring.vault_hex(),
                     reason: error.to_string(),
                     claimed: false,
+                    newer_here: false,
                 });
                 first_refusal.get_or_insert(error);
             }
@@ -547,7 +610,7 @@ fn run_controlled(
     })
 }
 
-fn seed_of(request: &wire::RestoreRequest) -> Result<centraid_identity::Seed> {
+pub(crate) fn seed_of(request: &wire::RestoreRequest) -> Result<centraid_identity::Seed> {
     match (request.phrase.trim(), request.seed.as_deref()) {
         ("", Some(bytes)) => {
             let raw: [u8; 64] = bytes.try_into().map_err(|_| CoreError::InvalidRequest {
@@ -597,6 +660,12 @@ fn discard_node_cache(file: &Path) {
 }
 
 struct Scan<'a> {
+    seed: &'a centraid_identity::Seed,
+    /// The device this phone's own copy of the vault is paired with.
+    known: Option<Candidate>,
+    /// The devices the vault's own record on the internet names, once it was read.
+    listed: std::cell::RefCell<Option<Vec<Candidate>>>,
+    pkarr_relays: Option<&'a [String]>,
     payload: &'a PairPayload,
     relay_custom: bool,
     slot: Option<u8>,
@@ -897,6 +966,9 @@ impl Scan<'_> {
                         taken_at_ms: i64::try_from(restore.root.taken_at_ms).unwrap_or(i64::MAX),
                         label: pair::label_of(self.payload),
                         consent: Some(consent(head.name.as_bytes())),
+                        bytes: restore.bytes().unwrap_or(0),
+                        elsewhere: self.elsewhere(&keyring, index, head.set_at_ms)?,
+                        replaces: vault_dir(root, &keyring).join(HELD).exists(),
                     }));
                 }
                 Err(error @ CoreError::BackupUnreadable { .. }) => {
@@ -978,6 +1050,9 @@ impl Scan<'_> {
                         taken_at_ms,
                         label: pair::label_of(self.payload),
                         consent: Some(consent(head.name.as_bytes())),
+                        bytes: 0,
+                        elsewhere: Vec::new(),
+                        replaces: dir.join(HELD).exists(),
                     }));
                 }
                 let held = dir.join(HELD);
@@ -1046,6 +1121,54 @@ impl Scan<'_> {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// The other devices this vault is known to use that did not answer, or that hold a newer
+    /// backup than the one set at `newest_ms`.
+    fn elsewhere(
+        &self,
+        keyring: &Keyring,
+        index: u32,
+        newest_ms: i64,
+    ) -> Result<Vec<wire::BackupElsewhere>> {
+        let mut listed = self.listed.borrow_mut();
+        let listed = listed.get_or_insert_with(|| {
+            discover_slot_candidates(self.seed, &[index], self.pkarr_relays, self.runtime)
+        });
+        let mut asked = std::collections::BTreeSet::from([self.payload.gw.hex()]);
+        let mut found = Vec::new();
+        for other in self.known.iter().chain(listed.iter()) {
+            self.checkpoint()?;
+            if !asked.insert(other.payload.gw.hex()) {
+                continue;
+            }
+            let newer_ms = match self.newest_on(keyring, other) {
+                Ok(Some(at)) if at > newest_ms => at,
+                Ok(_) => continue,
+                Err(_) => 0,
+            };
+            found.push(wire::BackupElsewhere {
+                name: other.payload.label.clone().unwrap_or_default(),
+                newer_ms,
+            });
+        }
+        Ok(found)
+    }
+
+    /// When the newest backup of the vault on `other` was set; `None` when it holds none.
+    fn newest_on(&self, keyring: &Keyring, other: &Candidate) -> Result<Option<i64>> {
+        let client = self.runtime.block_on(pair::first_contact(&other.payload))?;
+        let Some(grant) = pair::read_grant(&client, keyring, &other.payload.gw, self.runtime)?
+        else {
+            return Ok(None);
+        };
+        client.set_token(grant.token);
+        Ok(self
+            .runtime
+            .block_on(client.head_state(&keyring.vault_id(), &other.payload.gw))
+            .map_err(pair::pairing_error)?
+            .head
+            .map(|head| head.set_at_ms))
     }
 
     fn taken_at_of(
@@ -1676,6 +1799,7 @@ mod cancellation_tests {
                     credentials: None,
                     payload: gateway.payload().to_json(),
                     short_code: String::new(),
+                    ..Default::default()
                 }),
             );
             ask(
@@ -2203,6 +2327,7 @@ mod unchecked_tests {
                 credentials: None,
                 payload: gateway.payload().to_json(),
                 short_code: String::new(),
+                ..Default::default()
             }),
         )
         .expect("pairs");

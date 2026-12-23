@@ -12,7 +12,7 @@ class BackupRootTest {
         assertTrue(isBackupRoot(Route(backup_home = BackupHomeRoute())))
         assertFalse(isBackupRoot(Route(backup_home = BackupHomeRoute(gateway_id = "gateway"))))
         assertFalse(isBackupRoot(Route(backup_home = BackupHomeRoute(options = true))))
-        assertFalse(isBackupRoot(Route(backup_home = BackupHomeRoute(guide = true))))
+        assertFalse(isBackupRoot(Route(backup_home = BackupHomeRoute(from_settings = true))))
         assertFalse(isBackupRoot(Route()))
     }
 }

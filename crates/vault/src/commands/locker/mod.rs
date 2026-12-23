@@ -50,7 +50,7 @@ pub use schema::{
 
 use custody::{mark_unlock_failed, mark_unlocked, mark_used, totp_code};
 use fields::{remove_field, set_field};
-use items::{add_item, counts, duplicate_item, edit_item, export};
+use items::{add_item, counts, duplicate_item, edit_item, export, import};
 use passkeys::{remove_passkey, set_passkey};
 
 // ---------------------------------------------------------------------------
@@ -98,6 +98,7 @@ fn item_type_of(ctx: &CommandCtx<'_, '_>, item_id: &str) -> Result<String> {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         add_item(),
+        import(),
         edit_item(),
         duplicate_item(),
         set_field(),

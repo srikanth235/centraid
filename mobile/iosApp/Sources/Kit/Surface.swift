@@ -16,6 +16,7 @@ enum Surface {
     static let card = Color(CentraidAsset.surfaceCard)
     static let sheet = Color(CentraidAsset.surfaceSheet)
     static let sheetCard = Color(CentraidAsset.surfaceSheetCard)
+    static let chosen = Color(CentraidAsset.surfaceChosen)
     static let fill = Color(CentraidAsset.surfaceFill)
     /// THE HAIRLINES, THE CARD EDGE AND THE SECONDARY TEXT STRENGTHEN UNDER INCREASED CONTRAST (#1185),
     /// one step along the tokens that exist: a row's rule takes the card edge's colour, an edge

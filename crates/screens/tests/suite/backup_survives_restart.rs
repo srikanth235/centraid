@@ -424,6 +424,10 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
     assert_eq!(first.pending_bytes, 0, "{first:?}");
 
     // THE MEMBER OPENS THE WORDS from the same running phone, after the first backup.
+    let backup = phone
+        .driver
+        .push("home", centraid_screens::backup::routes::from_settings());
+    phone.driver.serve(&mut phone.shell);
     let page = phone
         .driver
         .push("home", centraid_screens::custody::routes::show());
@@ -469,6 +473,24 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
     assert_eq!(state.words.len(), 24);
     assert_eq!(state.words[0].word, "abandon");
     assert_eq!(state.words[23].word, "art");
+
+    let key = |phone: &Phone| match &phone.driver.view(backup).kind {
+        Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
+            body: Some(wire::backup_home_state::Body::Data(data)),
+            ..
+        })) => data.key_summary.clone(),
+        other => panic!("not Backup: {other:?}"),
+    };
+    let before = key(&phone);
+    assert_ne!(before, "Saved elsewhere");
+    phone.driver.send(
+        page,
+        wire::screen_event::Kind::WordsShow(wire::WordsShowEvent {
+            kind: Some(wire::words_show_event::Kind::Primary(wire::WordsPrimary {})),
+        }),
+    );
+    phone.driver.serve(&mut phone.shell);
+    assert_eq!(key(&phone), "Saved elsewhere", "Backup reads the new copy");
 }
 
 #[test]

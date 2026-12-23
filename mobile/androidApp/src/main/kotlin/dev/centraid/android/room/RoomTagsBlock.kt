@@ -1,50 +1,50 @@
 package dev.centraid.android.room
 
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -57,9 +57,9 @@ import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomNotice
 import centraid.core.v1.RoomTags
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.CourtyardMarkView
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
-import dev.centraid.android.kit.KitTile
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.Surface
@@ -231,7 +231,7 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
     }
 }
 
-/** A notification as the phone shows it: the app's tile, the source line, the bold title and the body. */
+/** A notification as the phone shows it: Centraid's icon, the source line, the bold title and the body. */
 @Composable
 internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(18.dp)
@@ -247,10 +247,11 @@ internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) 
             .testTag(notice.selector_id.ifEmpty { "block-notice" }),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (notice.icon.isEmpty()) {
-            Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(appAccent(notice.app_id).fill))
-        } else {
-            KitTile(notice.icon, size = 36.dp, fill = appAccent(notice.app_id).fill)
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(Surface.fill),
+            contentAlignment = Alignment.Center,
+        ) {
+            CourtyardMarkView(mark = null, size = 24.dp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (notice.source.isNotEmpty()) KitText(notice.source, KitType.Meta, Surface.meta)

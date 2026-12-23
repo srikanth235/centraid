@@ -153,7 +153,7 @@ public fun KitSegmented(
                     .weight(1f)
                     .heightIn(min = 40.dp)
                     .clip(chip)
-                    .background(if (lit) Surface.card else androidx.compose.ui.graphics.Color.Transparent)
+                    .background(if (lit) Surface.chosen else androidx.compose.ui.graphics.Color.Transparent)
                     .clickable(onClick = { onSelect(key) })
                     .padding(horizontal = 6.dp)
                     .testTag("kit-segment-$key")

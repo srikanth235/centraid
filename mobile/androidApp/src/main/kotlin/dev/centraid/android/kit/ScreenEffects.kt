@@ -197,7 +197,7 @@ internal fun HostScreenEffects(
                     } else {
                         listOfNotNull(asks.file.ask(pickerTypes(pick.types)))
                     }
-                    pickedItems(context, session.core, result)
+                    if (pick.temporary) copiesToRead(context, result) else pickedItems(context, session.core, result)
                 }
                 effect.pick_photo?.camera == true -> if (mayUseCamera()) {
                     capturePhoto(context, session.core, asks.scan::ask)
@@ -370,6 +370,39 @@ private suspend fun saveRoomFile(context: Context, file: centraid.core.v1.ShellS
     }
 }
 
+/** For `ShellPickFile.temporary`: the core deletes each copy as soon as it has read it. */
+internal suspend fun copiesToRead(context: Context, uris: List<android.net.Uri>): ShellEffectResult {
+    if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+    return withContext(Dispatchers.IO) {
+        val copies = mutableListOf<File>()
+        try {
+            val items = uris.map { uri ->
+                val copy = FilesToRead.create(context).also(copies::add)
+                val input = context.contentResolver.openInputStream(uri) ?: error("unreadable")
+                input.use { source -> copy.outputStream().use { source.copyTo(it) } }
+                ShellPickedItem(
+                    path = copy.path,
+                    name = displayName(context, uri),
+                    media_type = context.contentResolver.getType(uri).orEmpty().ifBlank { "application/octet-stream" },
+                    size = copy.length(),
+                )
+            }
+            ShellEffectResult(picked = ShellPicked(items = items))
+        } catch (cancelled: CancellationException) {
+            copies.forEach(File::delete)
+            throw cancelled
+        } catch (_: Exception) {
+            copies.forEach(File::delete)
+            ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+        }
+    }
+}
+
+private fun displayName(context: Context, uri: android.net.Uri): String =
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }.orEmpty()
+
 private suspend fun pickedItems(
     context: Context,
     core: dev.centraid.core.CentraidCore,
@@ -381,9 +414,7 @@ private suspend fun pickedItems(
         try {
             val items = uris.map { uri ->
                 val resolver = context.contentResolver
-                val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
-                }.orEmpty()
+                val displayName = displayName(context, uri)
                 val mediaType = resolver.getType(uri).orEmpty().ifBlank { "application/octet-stream" }
                 if (forChat) {
                     return@map AndroidOcrExtractor.prepare(context, uri, displayName) ?: error("unreadable image")

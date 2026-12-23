@@ -8,7 +8,7 @@
 //! each secret answer into the shared cache before the job reads it.
 //!
 //! * **Making a vault** ([`Job::keep`], then [`Job::make`]): the words are
-//!   minted, shown once, THEN their seed is stored and settled, THEN the vault
+//!   minted, THEN their seed is stored and settled, THEN the vault
 //!   is founded at the next index, keyed from its first commit. A crash between
 //!   the store and the found leaves a phone that makes its vault from the same
 //!   words next time.
@@ -86,6 +86,10 @@ pub enum Restored {
         missing: Vec<String>,
     },
     Unreachable,
+    /// No device goes by the code typed.
+    WrongCode,
+    /// This phone's copy holds changes the backup does not. Nothing replaced.
+    NewerHere,
     /// The gateway answered and holds nothing for these words. Nothing stored.
     NothingHeld,
     /// The gateway would not grant this phone the vault. Nothing stored.
@@ -116,6 +120,8 @@ impl fmt::Debug for Restored {
                 write!(f, "Done(added={added}, missing={})", missing.len())
             }
             Self::Unreachable => f.write_str("Unreachable"),
+            Self::WrongCode => f.write_str("WrongCode"),
+            Self::NewerHere => f.write_str("NewerHere"),
             Self::NothingHeld => f.write_str("NothingHeld"),
             Self::NotTaken => f.write_str("NotTaken"),
             Self::Unfinished(_) => f.write_str("Unfinished"),
@@ -198,6 +204,7 @@ fn clean_words(typed: &[String]) -> Option<Vec<String>> {
 fn stopped(because: RestoreRefusal) -> Restored {
     match because {
         RestoreRefusal::Unreachable => Restored::Unreachable,
+        RestoreRefusal::WrongCode => Restored::WrongCode,
         RestoreRefusal::NotTaken => Restored::NotTaken,
         RestoreRefusal::DidNotCheck => Restored::DidNotCheck,
         RestoreRefusal::CantOpen => Restored::CantOpen,
@@ -552,14 +559,12 @@ impl Job {
         Self(Flow::Assess(Assess::default()))
     }
 
-    /// Store `words`' seed and settle it, after the member saw them (`shown`)
-    /// or while the keychain keeps them without being shown.
+    /// Store fresh `words`' seed and settle it. Nobody has seen them, so nothing is claimed saved.
     #[must_use]
-    pub fn keep(words: Vec<String>, sync: bool, shown: bool) -> Self {
+    pub fn keep(words: Vec<String>, sync: bool) -> Self {
         Self(Flow::Keep(Keep {
             words,
             sync,
-            shown,
             store: None,
         }))
     }
@@ -795,7 +800,6 @@ impl Assess {
 struct Keep {
     words: Vec<String>,
     sync: bool,
-    shown: bool,
     store: Option<Store>,
 }
 
@@ -806,7 +810,7 @@ impl Keep {
             let Some(seed) = door::seed(env.ctx, &words) else {
                 return Step::Done(Out::Kept(Some(Refusal::NotAPhrase)));
             };
-            self.store = Some(Store::new(seed, words, self.sync, self.shown));
+            self.store = Some(Store::new(seed, words, self.sync, false));
         }
         let Some(store) = self.store.as_mut() else {
             return Step::Done(Out::Kept(Some(Refusal::StoreRefused)));
@@ -945,6 +949,11 @@ impl RestoreJob {
                         && answer.unclaimed.iter().any(|vault| vault.claimed)
                     {
                         return done(Restored::Unfinished(answer.device));
+                    }
+                    if answer.vaults.is_empty()
+                        && answer.unclaimed.iter().any(|vault| vault.newer_here)
+                    {
+                        return done(Restored::NewerHere);
                     }
                     if answer.vaults.is_empty() {
                         return done(Restored::NothingHeld);
@@ -1156,6 +1165,9 @@ impl Held {
                         }
                         Ok(answer) if answer.unclaimed.iter().any(|vault| vault.claimed) => {
                             self.refuse_target(Restored::Unfinished(answer.device));
+                        }
+                        Ok(answer) if answer.unclaimed.iter().any(|vault| vault.newer_here) => {
+                            self.refuse_target(Restored::NewerHere);
                         }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {

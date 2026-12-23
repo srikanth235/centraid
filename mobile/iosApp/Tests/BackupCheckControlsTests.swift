@@ -40,6 +40,8 @@ final class BackupCheckControlsTests: XCTestCase {
             let given = try XCTUnwrap(entry["state"] as? [String: Any], name)
             var state = Centraid_Core_V1_BackupCheckState()
             state.heading = given["heading"] as? String ?? ""
+            state.standing = given["standing"] as? String ?? ""
+            state.leftOut = given["left_out"] as? String ?? ""
             state.running = given["running"] as? Bool ?? false
             state.action = action(given["action"] as? String ?? "none")
             state.actionLabel = given["action_label"] as? String ?? ""

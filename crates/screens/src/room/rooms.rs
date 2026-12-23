@@ -1388,6 +1388,14 @@ impl Rooms {
         }
     }
 
+    /// Whether a page that shows what an import file holds is still open.
+    pub fn reviews_an_import(&self) -> bool {
+        self.stacks
+            .values()
+            .flatten()
+            .any(|entry| entry.screen.key().starts_with(super::locker_import::REVIEW))
+    }
+
     pub fn lock_locker(&mut self, door: &dyn Door) -> Vec<Shown> {
         self.clear_chat_ephemeral(door);
         let tabs = self.wipe_locker_rooms(door);
@@ -1758,6 +1766,7 @@ fn confirm_cancel(room: &wire::Room) -> Option<String> {
 
 fn is_owner_prompt(tag: &str) -> bool {
     tag == "locker:unlock"
+        || tag == super::locker_import::UNLOCK
         || tag.starts_with("locker:history-reveal:")
         || tag.starts_with("chat:reveal:")
 }
@@ -1871,6 +1880,18 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
         Some(wire::room_block::Kind::Section(section)) => {
             for nested in &mut section.blocks {
                 scrub_secret_block(nested);
+            }
+        }
+        Some(wire::room_block::Kind::Form(form)) => {
+            let rows = form.repeats.iter_mut().flat_map(|repeat| &mut repeat.rows);
+            for field in form
+                .fields
+                .iter_mut()
+                .chain(rows.flat_map(|row| &mut row.fields))
+            {
+                if let Some(wire::room_field::Input::Secret(secret)) = field.input.as_mut() {
+                    secret.value.zeroize();
+                }
             }
         }
         _ => {}

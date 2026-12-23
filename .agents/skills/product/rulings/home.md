@@ -11,6 +11,8 @@ The founding person alone does not count. The first addition or import counts. O
 - Empty tiles give one quiet action. On first open an app says what it is for in one sentence and offers one key: its connection or file import where it has one, otherwise creation. The + stays for the rest (2026-12-23, #1301). Docs and Money start with files. Locker sets up the owner check before the first item. Show setup or Locked on Home without counts or contents (#1219, 2026-12-02).
 - Offer Reminders connection only on iOS. Android invites the member to write one (#1202). Ask for a permission in context once. A refusal puts one line on that app’s own page, above what the app already holds: “Centraid can’t see your contacts.” and Open Settings, without another prompt, alert or global message. It is kept across launches, since the phone ends the app when a permission changes, and the store connects by itself once the phone allows it (#1301, 2026-12-23).
 
+- A card tells an app that was never used from one that is empty now. With everything in Trash it says “No notes”, not “Write your first note”, and day one does not come back. A starter note is on no card and in no count, and Home and Notes say the same number: neither starters nor journal entries. With nothing left today, Calendar and Reminders name what comes next with its day (2026-12-23, #1301).
+
 ## What does the plus do?
 
 The plus opens one sheet, Add, with the keyboard up: a box for a note, and under it eight fixed choices in two rows that never move or scroll: Reminder, Event, Transaction, Person, Photo, Document, Health entry and Locker item (owner, locked 2026-12-23).

@@ -224,6 +224,68 @@ fn a_device_that_cannot_be_checked_says_why_and_is_no_pass() {
     );
 }
 
+#[test]
+fn photos_still_on_their_way_are_not_missing_from_the_backup() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    let late = bytes_of("a photograph taken later", 40_000);
+    let staged = stage(&phone, owned("image/heic", &late), &late);
+    add_asset(&phone, &staged, "photo");
+    drain(
+        &phone,
+        wire::DrainRequest {
+            records_only: true,
+            ..at_home()
+        },
+    );
+    assert!(!originals_backed_up(&phone), "the third photo waits");
+
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!(
+        (device.files_held, device.files_missing),
+        (2, 0),
+        "{device:?}"
+    );
+    drain(&phone, at_home());
+    assert!(originals_backed_up(&phone), "and it is still sent");
+}
+
+#[test]
+fn a_check_asked_while_a_pass_runs_goes_first_and_the_next_pass_sends_the_rest() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    for index in 0..12 {
+        let bytes = bytes_of(&format!("a later photograph {index}"), 900_000);
+        let staged = stage(&phone, owned("image/heic", &bytes), &bytes);
+        add_asset(&phone, &staged, "photo");
+    }
+
+    std::thread::scope(|scope| {
+        let pass = scope.spawn(|| try_drain(&phone, at_home()));
+        for _ in 0..3 {
+            let answer = check(&phone, at_home_check());
+            let device = only(&answer);
+            assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+            assert_eq!(device.files_missing, 0, "{device:?}");
+        }
+        let _ = pass.join().expect("the pass ends");
+    });
+    drain(&phone, at_home());
+    assert!(originals_backed_up(&phone));
+    let answer = check(&phone, at_home_check());
+    assert_eq!(only(&answer).files_held, 14, "{answer:?}");
+}
+
 /// **A DEVICE NEVER BACKED UP HAS NOTHING TO OPEN.**
 #[test]
 fn a_device_never_backed_up_has_nothing_to_open() {
