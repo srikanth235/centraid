@@ -41,6 +41,7 @@ pub struct RoomRuntime {
     vault: Mutex<Option<VaultBinding>>,
     platform: Mutex<String>,
     biometry: Mutex<String>,
+    no_camera: AtomicBool,
     first_weekday: AtomicU32,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
@@ -66,6 +67,7 @@ impl RoomRuntime {
             vault: Mutex::new(None),
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
+            no_camera: AtomicBool::new(false),
             first_weekday: AtomicU32::new(1),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
@@ -433,6 +435,10 @@ impl Door for CtxDoor<'_> {
             && super::follow::status(self, "camera_roll").is_none_or(|status| {
                 status.blocked == wire::FollowGrant::Unspecified as i32 && !status.incomplete
             })
+    }
+
+    fn has_camera(&self) -> bool {
+        !self.runtime.no_camera.load(Ordering::Acquire)
     }
 
     fn first_weekday(&self) -> u32 {
@@ -1249,6 +1255,7 @@ impl RoomHost for RoomRuntime {
                             && open.photo_delete_supported,
                         Ordering::Release,
                     );
+                    self.no_camera.store(open.no_camera, Ordering::Release);
                 }
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday

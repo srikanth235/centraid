@@ -2763,7 +2763,7 @@ impl RoomScreen for NoteAttachmentsSheet {
                 items.push(item);
             }
         }
-        let add_menu = super::attachments::add_menu(&mut b.sel);
+        let add_menu = super::attachments::add_menu(b);
         let block = blocks::attachments(items, Some(add_menu));
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)

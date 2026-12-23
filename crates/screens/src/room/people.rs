@@ -2311,7 +2311,7 @@ impl RoomScreen for PersonDetail {
                 row
             })
             .collect();
-        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        let attach_menu = super::attachments::add_menu(b);
         blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {

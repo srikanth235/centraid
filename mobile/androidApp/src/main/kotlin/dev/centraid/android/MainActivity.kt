@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
@@ -145,6 +146,7 @@ public class MainActivity : FragmentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         RoomClient.biometry = OwnerPrompt.biometryWord(this)
+        RoomClient.noCamera = !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {

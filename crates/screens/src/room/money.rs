@@ -2743,7 +2743,7 @@ impl RoomScreen for TxnDetailRoom {
                 )
             })
             .collect();
-        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        let attach_menu = super::attachments::add_menu(b);
         blocks_out.push(blocks::attachments(att_rows, Some(attach_menu)));
 
         let mut around = None;

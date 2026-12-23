@@ -12,6 +12,7 @@ import Photos
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
+import VisionKit
 @preconcurrency import HealthKit
 #endif
 
@@ -371,6 +372,7 @@ final class RoomStore: ObservableObject {
         open.photoDeleteSupported = Self.photoDeleteSupported
         open.biometry = Self.biometry
         open.firstWeekday = Self.firstWeekday
+        open.noCamera = !VNDocumentCameraViewController.isSupported
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -389,6 +391,7 @@ final class RoomStore: ObservableObject {
         open.photoDeleteSupported = Self.photoDeleteSupported
         open.biometry = Self.biometry
         open.firstWeekday = Self.firstWeekday
+        open.noCamera = !VNDocumentCameraViewController.isSupported
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)

@@ -2620,7 +2620,7 @@ impl RoomScreen for WorkoutDetailRoom {
                 )
             })
             .collect();
-        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        let attach_menu = super::attachments::add_menu(b);
         blocks_out.push(blocks::attachments(attachment_rows, Some(attach_menu)));
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {

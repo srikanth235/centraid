@@ -47,6 +47,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
+use crate::commands::edge;
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::follow::{Child, Gone, Match, OriginRow, SystemMap};
 use crate::commands::note::BODY_BUDGET_BYTES;
@@ -220,6 +221,9 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ));
     }
     if let Some(sentence) = pre_claimable(ctx, "blob", "size")? {
+        return Ok(Some(sentence));
+    }
+    if let Some(sentence) = edge::attach_refusal(ctx, Kind::Document)? {
         return Ok(Some(sentence));
     }
     folder_refusal(ctx)
@@ -447,6 +451,7 @@ struct AddDocumentInput {
     media_type: String,
     folder_id: Option<String>,
     home: Option<String>,
+    attach_to: Option<String>,
     text: Option<String>,
     original_name: Option<String>,
     file_created_at: Option<String>,
@@ -476,6 +481,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         input.expires_on.as_deref(),
     )?;
     arrival::record(ctx, &id, Kind::Document)?;
+    edge::attach(ctx, input.attach_to.as_deref(), &id)?;
     Ok(serde_json::json!({ "id": id }))
 }
 
@@ -1108,6 +1114,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "folder_id": { "type": ["string", "null"] },
                 "home": { "type": ["string", "null"],
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the top level and goes with the item." },
+                "attach_to": { "type": ["string", "null"],
+                  "description": "The item it is attached to while it stays in Docs." },
                 "text": { "type": "string", "maxLength": 200000 },
                 "original_name": { "type": ["string", "null"], "maxLength": 1000 },
                 "file_created_at": { "type": ["string", "null"] },

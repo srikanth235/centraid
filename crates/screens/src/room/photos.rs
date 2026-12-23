@@ -1847,7 +1847,7 @@ impl RoomScreen for PhotoViewer {
                         )
                     })
                     .collect();
-                let add_menu = super::attachments::add_menu(&mut b.sel);
+                let add_menu = super::attachments::add_menu(b);
                 details_blocks.push(blocks::attachments(items, Some(add_menu)));
             }
 

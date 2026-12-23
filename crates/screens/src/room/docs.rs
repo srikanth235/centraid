@@ -1084,37 +1084,38 @@ impl RoomScreen for AddDocSheet {
             Some(id) => format!("docs/new-text/in/{id}"),
             None => NEW_TEXT.to_owned(),
         };
+        let mut items = Vec::new();
+        if b.door.has_camera() {
+            items.push(blocks::menu_item(
+                &mut b.sel,
+                "add/scan",
+                &words::add_scan(EN),
+                Handler::Tag("scan".to_owned()),
+            ));
+        }
+        items.extend([
+            blocks::menu_item(
+                &mut b.sel,
+                "add/file",
+                &words::add_choose_file(EN),
+                Handler::Tag("file".to_owned()),
+            ),
+            blocks::menu_item(
+                &mut b.sel,
+                "add/text",
+                &words::add_text_doc(EN),
+                Handler::Open(text_route),
+            ),
+            blocks::menu_item(
+                &mut b.sel,
+                "add/folder",
+                &words::add_folder(EN),
+                Handler::Tag("folder".to_owned()),
+            ),
+        ]);
         let menu = blocks::menu(
             "add/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/scan",
-                        &words::add_scan(EN),
-                        Handler::Tag("scan".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/file",
-                        &words::add_choose_file(EN),
-                        Handler::Tag("file".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/text",
-                        &words::add_text_doc(EN),
-                        Handler::Open(text_route),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/folder",
-                        &words::add_folder(EN),
-                        Handler::Tag("folder".to_owned()),
-                    ),
-                ],
-            )],
+            vec![blocks::menu_section("", items)],
             &mut b.sel,
         );
         room(wire::RoomKind::Sheet, &self.key())
@@ -2367,7 +2368,7 @@ impl RoomScreen for DocDetail {
                     )
                 })
                 .collect();
-            let add = super::attachments::add_menu(&mut b.sel);
+            let add = super::attachments::add_menu(b);
             content.push(blocks::attachments(items, Some(add)));
         }
 

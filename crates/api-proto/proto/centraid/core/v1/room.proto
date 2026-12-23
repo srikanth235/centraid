@@ -2325,6 +2325,8 @@ message RoomOpen {
   string biometry = 9;
   // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
   uint32 first_weekday = 10;
+  // The phone has no camera to scan with: no screen offers one.
+  bool no_camera = 11;
 }
 
 message RoomSend {

@@ -143,6 +143,7 @@ internal class RoomClient internal constructor(
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
+                                no_camera = noCamera,
                                 first_weekday = firstWeekday(),
                             ),
                         ),
@@ -414,6 +415,7 @@ internal class RoomClient internal constructor(
                 time_zone = ZoneId.systemDefault().id,
                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                 biometry = biometry,
+                no_camera = noCamera,
                 first_weekday = firstWeekday(),
                 owner_vault_id = ownerVaultId,
             ),
@@ -751,6 +753,10 @@ internal class RoomClient internal constructor(
 
         @Volatile
         var biometry: String = ""
+
+        @Volatile
+        var noCamera: Boolean = false
+
         const val DEFAULT_TAB: String = "home"
         const val CHAT_TAB: String = "chat"
         const val APPEARANCE_KEY: String = "settings.appearance"
