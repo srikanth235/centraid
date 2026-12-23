@@ -763,7 +763,7 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
             "locker.edit_item",
             json!({ "item_id": card, "fields": [plain("expiry", "13/27")] })
         )
-        .contains("not a date")
+        .contains("not a month and year")
     );
     w.ok(
         "locker.edit_item",

@@ -1696,6 +1696,11 @@ impl crate::rooms::RoomCtx for HandleState {
                 detail: "the current Locker item has invalid field metadata".to_owned(),
             })?;
 
+        let holds = |row: &Value| {
+            ["value_text", "value_sealed", "value_blob"]
+                .iter()
+                .any(|column| row.get(column).is_some_and(|value| !value.is_null()))
+        };
         let mut fields = Vec::new();
         let mut passkeys = Vec::new();
         for value in historical_fields {
@@ -1757,7 +1762,7 @@ impl crate::rooms::RoomCtx for HandleState {
                     && value.get("value_sealed").and_then(Value::as_str).is_some()
                     && value.get("key_id").and_then(Value::as_str).is_some(),
                 changed,
-                gone: now.is_none(),
+                gone: now.is_none_or(|now| holds(value) && !holds(now)),
             });
         }
         // The private_key column is deliberately never copied to the preview type.
