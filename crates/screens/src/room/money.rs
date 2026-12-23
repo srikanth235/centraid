@@ -818,7 +818,7 @@ fn printed_mask(printed: &statement_ofx::OfxStatement) -> Option<String> {
         .collect();
     (!id.is_empty()).then(|| {
         format!(
-            "····{}",
+            "••{}",
             id[id.len().saturating_sub(4)..].iter().collect::<String>()
         )
     })
@@ -5906,7 +5906,7 @@ impl AccountsRoom {
             .and_then(|m| m.external_ref.as_deref())
             .map(|r| r.chars().filter(char::is_ascii_digit).collect::<String>())
             .filter(|digits| digits.len() >= 4)
-            .map(|digits| format!("····{}", &digits[digits.len() - 4..]));
+            .map(|digits| format!("••{}", &digits[digits.len() - 4..]));
         Ok(AccountLine {
             acc,
             balance,

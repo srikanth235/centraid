@@ -360,8 +360,8 @@ fn a_file_of_accounts_the_vault_does_not_know_lists_what_it_holds_and_the_choice
         text.contains("Choose which account these statement rows belong to."),
         "{text}"
     );
-    assert!(text.contains("Bank account\\n····4821 · USD"), "{text}");
-    assert!(text.contains("Bank account\\n····1930 · USD"), "{text}");
+    assert!(text.contains("Bank account\\n••4821 · USD"), "{text}");
+    assert!(text.contains("Bank account\\n••1930 · USD"), "{text}");
     assert_eq!(explicit_save(&preview).save_label, "Review rows");
     assert!(!explicit_save(&preview).save_enabled);
 
@@ -402,11 +402,11 @@ fn a_file_of_accounts_the_vault_knows_lists_their_names_and_masks() {
     let preview = ofx_preview(&handle, &two_account_ofx());
     let text = rendered(&preview);
     assert!(
-        text.contains("Everyday Checking\\nChecking ····4821 · USD"),
+        text.contains("Everyday Checking\\nChecking ••4821 · USD"),
         "{text}"
     );
     assert!(
-        text.contains("Rainy Day Savings\\nSavings ····1930 · USD"),
+        text.contains("Rainy Day Savings\\nSavings ••1930 · USD"),
         "{text}"
     );
     let chosen = choose(&handle, &preview, "Choose an account", "0", 1);
@@ -427,10 +427,10 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
     let text = rendered(&preview);
     assert!(text.contains("This file has two accounts"), "{text}");
     assert!(
-        text.contains("Everyday Checking\\nChecking ····4821 · USD"),
+        text.contains("Everyday Checking\\nChecking ••4821 · USD"),
         "{text}"
     );
-    assert!(text.contains("Bank account\\n····1930 · USD"), "{text}");
+    assert!(text.contains("Bank account\\n••1930 · USD"), "{text}");
     let known = choose(&handle, &preview, "Choose an account", "0", 1);
     assert!(explicit_save(&known).save_enabled, "{}", rendered(&known));
     let unknown = choose(&handle, &known, "Choose an account", "1", 2);
