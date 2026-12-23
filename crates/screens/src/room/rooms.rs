@@ -1851,6 +1851,18 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
                 scrub_secret_block(nested);
             }
         }
+        Some(wire::room_block::Kind::Form(form)) => {
+            let rows = form.repeats.iter_mut().flat_map(|repeat| &mut repeat.rows);
+            for field in form
+                .fields
+                .iter_mut()
+                .chain(rows.flat_map(|row| &mut row.fields))
+            {
+                if let Some(wire::room_field::Input::Secret(secret)) = field.input.as_mut() {
+                    secret.value.zeroize();
+                }
+            }
+        }
         _ => {}
     }
 }

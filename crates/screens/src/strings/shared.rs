@@ -524,6 +524,7 @@ catalog! {
     plain odd_change = ("Change it", "Change it");
     plain odd_anyway = ("Save anyway", "Save anyway");
     plain value_not_a_number = ("Enter a number.", "Enter a number.");
+    plain field_cut = ("Cut to {n} characters, the most this holds.", "Cut to {n} characters, the most this holds.");
     plain value_above_zero = ("Enter a number more than 0.", "Enter a number more than 0.");
     plain value_not_negative = ("Enter 0 or more.", "Enter 0 or more.");
     plain value_day_hours = ("A day has 24 hours.", "A day has 24 hours.");

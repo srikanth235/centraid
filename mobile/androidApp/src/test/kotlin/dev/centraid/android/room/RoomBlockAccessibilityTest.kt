@@ -69,7 +69,7 @@ class RoomBlockAccessibilityTest {
         }
 
         rule.onNodeWithTag("facts/copy-pin").assertContentDescriptionEquals("Copy Bank PIN")
-        rule.onNodeWithTag("facts/reveal-pin").assertTextEquals("Reveal Bank PIN")
+        rule.onNodeWithTag("facts/reveal-pin").assertContentDescriptionEquals("Reveal Bank PIN")
         rule.onNodeWithTag("trash/restore-draft").assertTextEquals("Restore")
         val spoken = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
             .fetchSemanticsNodes()

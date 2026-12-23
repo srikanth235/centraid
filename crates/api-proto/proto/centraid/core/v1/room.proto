@@ -1167,12 +1167,21 @@ message RoomFilePick {
   string clear_selector_id = 2;
 }
 
+// A secret being entered. What the member types is never sent back: the shell hides and shows its own text.
 message RoomSecret {
-  bool masked = 1;
+  reserved 1, 3;
+  // Empty, or text Rust put in the field itself (a drawn password), until the member types over it.
   string value = 2;
-  string reveal_selector_id = 3;
-  // Highest write-only text-change seq Rust has accepted; never contains secret text.
+  // Highest text-change seq Rust has accepted.
   uint64 accepted_seq = 4;
+  // Rises with each `value`: the shell takes a value once.
+  uint64 rev = 5;
+  // `value` is shown as it arrives.
+  bool shown = 6;
+  // The field holds several lines and shows them while they are typed.
+  bool lines = 7;
+  // Takes the saved secret away; empty when none is saved.
+  string clear_selector_id = 8;
 }
 
 message RoomField {

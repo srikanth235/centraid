@@ -52,7 +52,7 @@ class RoomClientSecureCacheTest {
                     ),
                 )
                 phase == centraid.core.v1.RoomLifecycle.Phase.PHASE_FOREGROUND ->
-                    listOf(secureShown(instance = 7, revision = 5, secret = "", masked = true, secureEpoch = 2))
+                    listOf(secureShown(instance = 7, revision = 5, secret = "", secureEpoch = 2))
                 else -> emptyList()
             }
             CoreOutcome.Answered(
@@ -94,7 +94,7 @@ class RoomClientSecureCacheTest {
                 room?.open_?.key == "item" -> secureShown(1, 1, "revealed", transition = RoomTransition.ROOM_TRANSITION_REPLACE)
                 room?.open_?.key == "form" -> secureShown(2, 2, "typed", transition = RoomTransition.ROOM_TRANSITION_PUSH)
                     .let { it.copy(room = it.room!!.copy(kind = RoomKind.ROOM_KIND_SHEET)) }
-                phase == RoomLifecycle.Phase.PHASE_IDLE -> secureShown(3, 3, "", masked = true)
+                phase == RoomLifecycle.Phase.PHASE_IDLE -> secureShown(3, 3, "")
                 else -> null
             }
             val left = if (phase == RoomLifecycle.Phase.PHASE_IDLE) 0L else 90_000L
@@ -204,7 +204,7 @@ class RoomClientSecureCacheTest {
                     ),
                 )
                 request?.send?.event?.tap?.selector_id == "back" -> listOf(
-                    secureShown(instance = 7, revision = 5, secret = "", masked = true),
+                    secureShown(instance = 7, revision = 5, secret = ""),
                 )
                 request?.open_?.key == "home" -> listOf(
                     RoomShown(
@@ -219,7 +219,6 @@ class RoomClientSecureCacheTest {
                         instance = 7,
                         revision = 6,
                         secret = "",
-                        masked = true,
                         transition = RoomTransition.ROOM_TRANSITION_REPLACE,
                     ),
                 )
@@ -253,12 +252,12 @@ class RoomClientSecureCacheTest {
         advanceUntilIdle()
         assertEquals(8L, client.tabs.value["locker"]?.instance)
 
-        // Pop returns a fresh masked snapshot at a greater revision.
+        // Pop returns a fresh snapshot with no secret at a greater revision.
         client.tap(8, "back")
         assertEquals(7L, client.tabs.value["locker"]?.instance)
         assertEquals(5L, client.tabs.value["locker"]?.revision)
         assertTrue(client.tabs.value["locker"]?.room?.ready != null)
-        assertTrue(client.tabs.value["locker"]?.room?.ready?.blocks?.single()?.form?.fields?.single()?.secret?.masked == true)
+        assertTrue(client.tabs.value["locker"]?.room?.ready?.blocks?.single()?.form?.fields?.single()?.secret?.value_?.isEmpty() == true)
         assertEquals("", secretValue(client.tabs.value["locker"]?.room))
 
         // Leaving the secure tab replaces its cached DTO with a value-free loading room.
@@ -275,11 +274,11 @@ class RoomClientSecureCacheTest {
         assertNotNull(client.tabs.value["locker"]?.room?.loading)
         assertNull(secretValue(client.tabs.value["locker"]?.room))
 
-        // Return is a Core open and supplies a fresh masked snapshot at a greater revision.
+        // Return is a Core open and supplies a fresh snapshot with no secret at a greater revision.
         client.open("locker-refresh", tab = "locker")
         assertEquals("locker", client.activeTab.value)
         assertEquals(6L, client.tabs.value["locker"]?.revision)
-        assertTrue(client.tabs.value["locker"]?.room?.ready?.blocks?.single()?.form?.fields?.single()?.secret?.masked == true)
+        assertTrue(client.tabs.value["locker"]?.room?.ready?.blocks?.single()?.form?.fields?.single()?.secret?.value_?.isEmpty() == true)
         assertEquals("", secretValue(client.tabs.value["locker"]?.room))
 
         // A new same-epoch, higher-revision snapshot is accepted and its owner prompt still runs.
@@ -354,7 +353,6 @@ class RoomClientSecureCacheTest {
         instance: Long,
         revision: Long,
         secret: String,
-        masked: Boolean = false,
         transition: RoomTransition = RoomTransition.ROOM_TRANSITION_RELOAD,
         secureEpoch: Long = 1,
     ) = RoomShown(
@@ -373,7 +371,7 @@ class RoomClientSecureCacheTest {
                                 RoomField(
                                     selector_id = "locker/secret/password",
                                     label = "Password",
-                                    secret = RoomSecret(masked = masked, value_ = secret),
+                                    secret = RoomSecret(value_ = secret),
                                 ),
                             ),
                         ),

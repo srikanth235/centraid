@@ -1984,13 +1984,11 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         Some(I::Toggle(toggle)) => if toggle.on { "on" } else { "off" }.to_owned(),
         Some(I::Item(pick)) => q(&pick.display),
         Some(I::File(pick)) => q(&pick.display),
-        Some(I::Secret(secret)) => {
-            if secret.masked {
-                "masked".to_owned()
-            } else {
-                q(&secret.value)
-            }
-        }
+        Some(I::Secret(secret)) => match (secret.value.is_empty(), secret.shown) {
+            (true, _) => "secret".to_owned(),
+            (false, true) => "secret given shown".to_owned(),
+            (false, false) => "secret given".to_owned(),
+        },
         _ => String::new(),
     };
     out.line(

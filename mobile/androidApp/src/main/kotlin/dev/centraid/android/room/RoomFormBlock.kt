@@ -55,12 +55,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomChange
@@ -168,9 +170,9 @@ internal fun RoomFormBlock(
         }
         val lead = if (form.lead == 0) form.fields.size else minOf(form.lead, form.fields.size)
         val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
-        if (!cards) {
-            val split = rememberLargestText()
-            formRuns(form.fields, lines.filter { it < lead }, split).forEach { run ->
+        val split = rememberLargestText()
+        val carded: @Composable (List<Int>) -> Unit = { indices ->
+            formRuns(form.fields, indices, split).forEach { run ->
                 if (run.carded) {
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
@@ -185,6 +187,9 @@ internal fun RoomFormBlock(
                     run.indices.forEach { shown(it) }
                 }
             }
+        }
+        if (!cards) {
+            carded(lines.filter { it < lead })
         } else {
             iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
                 Column(Modifier.fillMaxWidth().kitCard()) {
@@ -209,21 +214,7 @@ internal fun RoomFormBlock(
         form.repeats.forEach { repeat ->
             RoomRepeatView(repeat = repeat, onTap = onTap, onChange = onChange)
         }
-        if (form.lead > 0 && !cards) {
-            val after = lines.filter { it >= lead }
-            val rows = after.takeWhile { isRowField(form.fields[it]) }
-            if (rows.isNotEmpty()) {
-                CompositionLocalProvider(LocalRowsCard provides true) {
-                    Column(Modifier.fillMaxWidth().kitCard()) {
-                        rows.forEachIndexed { at, index ->
-                            Box(Modifier.padding(horizontal = 16.dp)) { shown(index) }
-                            if (at < rows.lastIndex) RoomHairline(startIndent = 16.dp)
-                        }
-                    }
-                }
-            }
-            after.drop(rows.size).forEach { shown(it) }
-        }
+        if (!cards) carded(lines.filter { it >= lead })
         form.autosave?.let { autosave ->
             RoomAutosaveBar(autosave = autosave, onTap = onTap)
         }
@@ -264,8 +255,8 @@ internal fun RoomFieldView(
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     val accessory = field.accessory
-    if (accessory == null || field.isAnswered()) {
-        val body = if (accessory == null) field else field.copy(note = "")
+    if (accessory == null || field.isAnswered() || field.secret != null) {
+        val body = if (field.isAnswered()) field.copy(note = "") else field
         RoomFieldBody(body, onTap, onChange, modifier, bringIntoViewBottomInset)
         return
     }
@@ -743,6 +734,29 @@ private fun RoomFilePickField(
     }
 }
 
+/** What a secret field shows of the text typed in it. The page and the app's front end it. */
+internal class SecretSight(private val lines: Boolean) {
+    var shown by mutableStateOf(lines)
+        private set
+    private var taken = 0L
+
+    fun turn() {
+        shown = !shown
+    }
+
+    fun left(text: String) {
+        shown = lines && text.isEmpty()
+    }
+
+    /** The text Rust put in the field itself, once. */
+    fun take(secret: RoomSecret, input: WriteOnlySecretInput): String? {
+        if (secret.rev <= taken || secret.value_.isEmpty() || secret.accepted_seq < input.lastSubmitted) return null
+        taken = secret.rev
+        shown = secret.shown
+        return secret.value_
+    }
+}
+
 @Composable
 private fun RoomSecretField(
     field: RoomField,
@@ -753,84 +767,121 @@ private fun RoomSecretField(
 ) {
     NoAutofill()
     val input = remember(field.selector_id) { WriteOnlySecretInput(secret.accepted_seq) }
+    val sight = remember(field.selector_id) { SecretSight(secret.lines) }
     var text by remember(field.selector_id) { mutableStateOf("") }
-    LaunchedEffect(secret.accepted_seq) { input.acknowledge(secret.accepted_seq) }
-    val writeOnlyMasked = secret.masked && secret.reveal_selector_id.isEmpty()
+    LaunchedEffect(field.selector_id, secret) {
+        sight.take(secret, input)?.let { text = it }
+        input.acknowledge(secret.accepted_seq)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { sight.left(text) }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
+    val stacked = rememberLargestText()
+    val boxed = Modifier
+        .clip(shape)
+        .background(Surface.card)
+        .border(KitGeometry.HAIRLINE, Surface.border, shape)
+        .padding(horizontal = 12.dp, vertical = 8.dp)
+    val value: @Composable (Modifier) -> Unit = { room ->
+        Column(room) {
+            if (field.label.isNotEmpty() && !LocalLabelHidden.current) KitText(field.label, KitType.Meta, Surface.meta)
+            RoomSecretInput(field, secret.lines, sight.shown, text) { next ->
+                text = next
+                onChange(RoomChange(selector_id = field.selector_id, seq = input.edit(), text = next))
+            }
+        }
+    }
+    val keys: @Composable () -> Unit = {
+        if (text.isNotEmpty()) {
+            IconKey(
+                if (sight.shown) "EyeOff" else "Eye",
+                if (sight.shown) KitWords.hide(field.label) else KitWords.reveal(field.label),
+                "${field.selector_id}-sight",
+                bordered = false,
+            ) { sight.turn() }
+        } else if (secret.clear_selector_id.isNotEmpty()) {
+            IconKey("X", "${KitWords.DELETE} ${field.label}", secret.clear_selector_id, bordered = false) {
+                onTap(secret.clear_selector_id)
+            }
+        }
+        field.accessory?.let { accessory ->
+            KitLink(
+                label = accessory.label,
+                onClick = { onTap(accessory.selector_id) },
+                modifier = Modifier.testTag(accessory.selector_id),
+            )
+        }
+    }
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
-                .then(
-                    if (LocalFlatFields.current) Modifier
-                    else Modifier
-                        .clip(shape)
-                        .background(Surface.card)
-                        .border(KitGeometry.HAIRLINE, Surface.border, shape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ),
-            verticalAlignment = Alignment.CenterVertically,
+                .then(if (LocalFlatFields.current) Modifier else boxed),
         ) {
-            if (secret.masked && !writeOnlyMasked) {
-                Text(
-                    "••••••",
-                    style = kitTextStyle(KitType.Row).copy(fontFamily = FontFamily.Monospace),
-                    color = Surface.ink,
-                    modifier = Modifier.weight(1f),
-                )
+            if (stacked) {
+                value(Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) { keys() }
             } else {
-                BasicTextField(
-                    value = text,
-                    onValueChange = { next ->
-                        text = next
-                        val seq = input.edit()
-                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = next))
-                    },
-                    singleLine = true,
-                    keyboardOptions = if (writeOnlyMasked) {
-                        KeyboardOptions(
-                            capitalization = KeyboardCapitalization.None,
-                            autoCorrectEnabled = false,
-                            keyboardType = KeyboardType.Password,
-                        )
-                    } else {
-                        KeyboardOptions(keyboardType = KeyboardType.Text)
-                    },
-                    visualTransformation = if (writeOnlyMasked) {
-                        PasswordVisualTransformation()
-                    } else {
-                        androidx.compose.ui.text.input.VisualTransformation.None
-                    },
-                    textStyle = kitTextStyle(KitType.Row).copy(
-                        fontFamily = FontFamily.Monospace,
-                        color = Surface.ink,
-                    ),
-                    cursorBrush = SolidColor(Surface.ink),
-                    modifier = Modifier.weight(1f).testTag("${field.selector_id}-secret-input"),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    value(Modifier.weight(1f))
+                    keys()
+                }
             }
-            if (secret.reveal_selector_id.isNotEmpty()) {
-                KitLink(
-                    label = if (secret.masked) {
-                        KitWords.reveal(field.label.ifBlank { KitWords.DETAILS })
-                    } else {
-                        KitWords.hide(field.label.ifBlank { KitWords.DETAILS })
-                    },
-                    onClick = { onTap(secret.reveal_selector_id) },
-                    dense = true,
-                    modifier = Modifier.testTag(secret.reveal_selector_id),
-                )
-            }
+        }
+        if (field.error.isNotEmpty()) {
+            KitText(field.error, KitType.Meta, StateColor.Red.text, Modifier.testTag("${field.selector_id}-error"))
         }
     }
 }
 
-/** Rust deliberately echoes no secret value. Its accepted sequence acknowledges input only. */
+@Composable
+private fun RoomSecretInput(
+    field: RoomField,
+    lines: Boolean,
+    shown: Boolean,
+    text: String,
+    onText: (String) -> Unit,
+) {
+    val style = kitTextStyle(KitType.Row).copy(color = Surface.ink)
+    if (lines && !shown) {
+        Text(
+            "••••••••••••",
+            style = style,
+            modifier = Modifier.semantics { contentDescription = field.label },
+        )
+        return
+    }
+    BasicTextField(
+        value = text,
+        onValueChange = onText,
+        singleLine = !lines,
+        maxLines = if (lines) 8 else 1,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Password,
+        ),
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        textStyle = style,
+        cursorBrush = SolidColor(Surface.ink),
+        decorationBox = { inner ->
+            Box {
+                if (text.isEmpty() && field.hint.isNotEmpty()) KitText(field.hint, KitType.Row, Surface.meta)
+                inner()
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = field.label }
+            .testTag("${field.selector_id}-secret-input"),
+    )
+}
+
+/** Counts the edits of one secret field; Rust answers with the newest it took. */
 internal class WriteOnlySecretInput(initialAcceptedSeq: Long = 0L) {
     private var sequence = initialAcceptedSeq
-    private var lastSubmitted = initialAcceptedSeq
+    var lastSubmitted = initialAcceptedSeq
+        private set
 
     fun edit(): Long {
         sequence = maxOf(sequence, lastSubmitted) + 1L
@@ -1013,9 +1064,6 @@ internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<Li
         cards.last().add(index)
         cards
     }
-
-private fun isRowField(field: RoomField): Boolean =
-    field.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || field.toggle?.disclosure == true || field.text?.row == true
 
 /** What the X deletes, spoken with it: the kind and the value of its row ("Delete mobile, +44 20 7946 0000"). */
 private fun repeatDeleteLabel(group: RoomFieldGroup): String {

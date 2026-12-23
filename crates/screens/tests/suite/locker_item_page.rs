@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use wire::room_block::Kind;
 use wire::shell_effect::Kind as Effect;
 
+use super::locker_form::{add_field, added};
 use super::room_support::{
-    change_flag, change_moment, change_option, change_text, command, first, open, phone, tap, text,
+    change_flag, change_moment, change_text, command, first, open, phone, tap, text,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
@@ -156,19 +157,16 @@ fn an_added_field_stands_with_the_others_and_its_code_wears_its_own_name() {
         ],
     );
     let field = |label: &str, kind: &str, value: &str| {
-        let form = open(&handle, &format!("locker/item/{ITEM}/field/new"), false);
-        change_option(&handle, form.instance, "choice/kind", kind);
-        change_text(&handle, form.instance, "field/label", label);
+        let form = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
+        let again = add_field(&handle, &form, label, kind);
+        let row = added(&again, label);
+        let entry = format!("field/{row}/value");
         if kind == "date" {
-            change_moment(&handle, form.instance, "field/value", value);
-            change_flag(&handle, form.instance, "field/remind", true);
+            change_moment(&handle, form.instance, &entry, value);
+            let id = row.strip_prefix("added/").expect("its id");
+            change_flag(&handle, form.instance, &format!("field/remind:{id}"), true);
         } else {
-            change_text(
-                &handle,
-                form.instance,
-                &format!("field/value/{kind}"),
-                value,
-            );
+            change_text(&handle, form.instance, &entry, value);
         }
         tap(&handle, form.instance, "form/save");
     };

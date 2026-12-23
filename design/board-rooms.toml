@@ -804,7 +804,16 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[LockerNew]
+reach = "manual: secure room: the owner check runs first"
+
 [LockerEditor]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerType]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerAddField]
 reach = "manual: secure room: the owner check runs first"
 
 [PhotoEditor]

@@ -139,21 +139,34 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(sync.shouldAdopt(remoteValue: "late response", acceptedSeq: 1, localText: "he"))
         XCTAssertFalse(sync.shouldAdopt(remoteValue: "he", acceptedSeq: 2, localText: "he"))
         XCTAssertTrue(sync.shouldAdopt(remoteValue: "server value", acceptedSeq: 2, localText: "he"))
+    }
 
-        var secretSync = RoomTextSync()
-        let secretSeq = secretSync.nextSeq()
-        XCTAssertFalse(secretSync.shouldAdoptSecret(
-            remoteValue: "",
-            acceptedSeq: secretSeq - 1,
-            localText: "typed secret",
-            masked: true
-        ))
-        XCTAssertFalse(secretSync.shouldAdoptSecret(
-            remoteValue: "",
-            acceptedSeq: secretSeq,
-            localText: "typed secret",
-            masked: true
-        ), "write-only acknowledgements must not clear locally typed secrets")
+    func testASecretFieldTakesRustsTextOnceAndHidesItWhenTheAppLeaves() {
+        var drawn = Centraid_Core_V1_RoomSecret()
+        drawn.acceptedSeq = 2
+        var sight = RoomSecretSight(lines: false)
+        XCTAssertFalse(sight.shown)
+        XCTAssertNil(sight.take(drawn, after: 2), "an answer with no value clears nothing typed")
+
+        drawn.value = "made-up"
+        drawn.rev = 3
+        drawn.shown = true
+        XCTAssertNil(sight.take(drawn, after: 3), "a newer edit is in flight")
+        XCTAssertEqual(sight.take(drawn, after: 2), "made-up")
+        XCTAssertTrue(sight.shown)
+        XCTAssertNil(sight.take(drawn, after: 2))
+
+        sight.left(holding: "made-up")
+        XCTAssertFalse(sight.shown)
+        sight.turn()
+        XCTAssertTrue(sight.shown)
+
+        var lines = RoomSecretSight(lines: true)
+        XCTAssertTrue(lines.shown)
+        lines.left(holding: "one\ntwo")
+        XCTAssertFalse(lines.shown)
+        lines.left(holding: "")
+        XCTAssertTrue(lines.shown)
     }
 
     func testRoomTextSyncResumesAfterTheCoresSeq() {

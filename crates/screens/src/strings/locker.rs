@@ -27,14 +27,9 @@ catalog! {
     plain wall_relock_minute = ("Locker locks 1 minute after you leave the app.", "Locker locks 1 minute after you leave the app.");
     plain shared_passwords = ("{n} logins share a password", "{n} logins share a password");
     plain shared_passwords_title = ("Shared passwords", "Shared passwords");
-    plain gen_make = ("Generate a password", "Generate a password");
-    plain gen_again = ("Generate another", "Generate another");
-    plain gen_meta = ("Fills the password field", "Fills the password field");
-    plain gen_value = ("Generated password", "Generated password");
+    plain gen_make = ("Generate", "Generate");
     plain gen_length = ("Length", "Length");
     plain gen_symbols = ("Symbols", "Symbols");
-    plain gen_symbols_on = ("On", "On");
-    plain gen_symbols_off = ("Off", "Off");
     plain wall_reason = ("Confirm it’s you to view your saved items.", "Confirm it’s you to view your saved items.");
     plain wall_unlock = ("Unlock with your face", "Unlock with your face");
     plain wall_body_fingerprint = ("Items stay hidden until you unlock with your fingerprint.", "Items stay hidden until you unlock with your fingerprint.");
@@ -63,20 +58,15 @@ catalog! {
     plain cards_empty = ("No cards yet.", "No cards yet.");
     plain wifi_empty = ("No Wi\u{2011}Fi networks yet.", "No Wi\u{2011}Fi networks yet.");
     plain shared_passwords_empty = ("No logins share a password.", "No logins share a password.");
-    plain starred_empty_title = ("No starred items", "No starred items");
-    plain starred_empty_body = ("Star an item to keep it at hand.", "Star an item to keep it at hand.");
 
-    plain filter_compromised = ("Compromised", "Compromised");
     plain chip_compromised = ("Compromised", "Compromised");
     plain chip_reprompt = ("Ask before showing", "Ask before showing");
-    plain chip_starred = ("Starred", "Starred");
 
     plain item_add = ("Add item", "Add item");
     plain item_edit = ("Edit item", "Edit item");
     plain item_type_label = ("Type", "Type");
     plain item_title_label = ("Title", "Title");
     plain item_title_required = ("Enter a title.", "Enter a title.");
-    plain item_fields_heading = ("Fields", "Fields");
     plain item_passkeys_heading = ("Passkeys", "Passkeys");
     plain item_passkey_rename = ("Rename passkey", "Rename passkey");
     plain item_passkey_name = ("Name", "Name");
@@ -86,14 +76,16 @@ catalog! {
     plain item_copied = ("Copied to clipboard.", "Copied to clipboard.");
     plain item_copy_failed = ("Couldn’t copy it. Try again.", "Couldn’t copy it. Try again.");
     plain item_passkey_remove = ("Remove passkey", "Remove passkey");
-    plain item_passkey_removed = ("Passkey removed", "Passkey removed");
     plain item_field_add = ("Add field", "Add field");
-    plain item_field_edit = ("Edit field", "Edit field");
-    plain item_field_manage = ("Manage fields", "Manage fields");
-    plain item_field_secret_replacement = ("New secret · leave blank to keep", "New secret · leave blank to keep");
-    plain item_field_label = ("Field label", "Field label");
+    plain item_field_name = ("Name", "Name");
+    plain item_fields_added = ("Added fields", "Added fields");
+    plain item_field_value_required = ("Enter a value.", "Enter a value.");
+    plain field_more = ("More details", "More details");
+    plain types_everyday = ("Everyday", "Everyday");
+    plain types_you = ("About you", "About you");
+    plain types_work = ("Money and work", "Money and work");
     plain item_field_value = ("Value", "Value");
-    plain item_field_kind = ("Field kind", "Field kind");
+    plain item_field_kind = ("Kind", "Kind");
     plain item_field_match_mode = ("Website matching", "Website matching");
     plain match_mode_default = ("Default (domain)", "Default (domain)");
     plain match_mode_domain = ("Domain", "Domain");
@@ -103,11 +95,7 @@ catalog! {
     plain match_mode_regex = ("Regular expression", "Regular expression");
     plain match_mode_never = ("Never", "Never");
     plain item_url_match_label = ("{label} · {mode}", "{label} · {mode}");
-    plain item_field_remove = ("Remove field", "Remove field");
-    plain item_field_removed = ("Field removed", "Field removed");
     plain item_change_type = ("Change type", "Change type");
-    plain item_duplicate = ("Duplicate", "Duplicate");
-    plain item_duplicated = ("Item duplicated", "Item duplicated");
     plain item_menu_edit = ("Edit", "Edit");
     plain item_menu_star = ("Star", "Star");
     plain item_menu_unstar = ("Unstar", "Unstar");
@@ -131,7 +119,7 @@ catalog! {
     plain editor_note = ("Secrets are encrypted when you save. Type to replace a secret.", "Secrets are encrypted when you save. Type to replace a secret.");
     plain editor_code_hint = ("Setup key or otpauth:// link", "Setup key or otpauth:// link");
     plain editor_secret_stored = ("Stored. Type to replace it.", "Stored. Type to replace it.");
-    plain editor_notes = ("Notes", "Notes");
+    plain editor_secret_gone = ("Removed when you save.", "Removed when you save.");
     plain editor_tags_hint = ("Separate tags with commas.", "Separate tags with commas.");
     plain editor_compromised = ("Mark as compromised", "Mark as compromised");
     plain editor_reprompt = ("Ask before showing", "Ask before showing");
@@ -140,6 +128,7 @@ catalog! {
 
     plain card_expires = ("Expires {date}", "Expires {date}");
     plain card_expired = ("Expired {date}", "Expired {date}");
+    plain month_year_wrong = ("Enter a month and year, like 08/27.", "Enter a month and year, like 08/27.");
     plain month_year_hint = ("MM/YY", "MM/YY");
 
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
@@ -170,7 +159,6 @@ catalog! {
     plain field_kind_sealed = ("Secret", "Secret");
     plain field_kind_otp = ("One-time code", "One-time code");
 
-    plain mentioned_heading = ("Mentioned in", "Mentioned in");
     plain versions_title = ("History", "History");
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");
     plain version_restored = ("Version restored", "Version restored");

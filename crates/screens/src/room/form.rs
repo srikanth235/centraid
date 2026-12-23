@@ -16,22 +16,9 @@ const EN: Locale = Locale::En;
 
 pub struct Field(wire::RoomField);
 
-pub struct TextEntry<'a> {
-    pub name: &'a str,
-    pub selector: &'a str,
-    pub label: &'a str,
-    pub kind: wire::RoomTextKind,
-    pub initial: &'a str,
-    pub max_chars: usize,
-}
-
 fn field(sel: &mut Sel, name: &str, label: &str, input: I) -> Field {
-    field_with_selector(sel, name, &format!("field/{name}"), label, input)
-}
-
-fn field_with_selector(sel: &mut Sel, name: &str, selector: &str, label: &str, input: I) -> Field {
     Field(wire::RoomField {
-        selector_id: sel.on(selector, Handler::Field(name.to_owned())),
+        selector_id: sel.on(format!("field/{name}"), Handler::Field(name.to_owned())),
         label: label.to_owned(),
         input: Some(input),
         ..wire::RoomField::default()
@@ -48,36 +35,19 @@ pub fn text(
     initial: &str,
     max_chars: usize,
 ) -> Field {
-    text_with_selector(
+    fields.limit(name, max_chars);
+    let error = fields.error(name).to_owned();
+    let state = fields.get_or(name, initial);
+    let text = field(
         sel,
-        fields,
-        TextEntry {
-            name,
-            selector: &format!("field/{name}"),
-            label,
-            kind,
-            initial,
-            max_chars,
-        },
-    )
-}
-
-/// A text field with a caller-chosen shell identity and the usual named zeroizing state.
-pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'_>) -> Field {
-    fields.limit(entry.name, entry.max_chars);
-    let error = fields.error(entry.name).to_owned();
-    let state = fields.get_or(entry.name, entry.initial);
-    let text = field_with_selector(
-        sel,
-        entry.name,
-        entry.selector,
-        entry.label,
+        name,
+        label,
         I::Text(wire::RoomText {
-            kind: entry.kind as i32,
+            kind: kind as i32,
             value: state.value().to_owned(),
             rev: state.rev(),
             accepted_seq: state.seq(),
-            max_chars: u32::try_from(entry.max_chars).unwrap_or(u32::MAX),
+            max_chars: u32::try_from(max_chars).unwrap_or(u32::MAX),
             chips: Vec::new(),
             suggest: None,
             submit_selector_id: String::new(),
@@ -227,54 +197,44 @@ pub fn file_pick(sel: &mut Sel, name: &str, label: &str, display: &str) -> Field
     )
 }
 
-/// A secret value, masked until `reveal` is taken. An unsealed value never reaches a draft.
-pub fn secret(sel: &mut Sel, name: &str, label: &str, masked: bool, value: &str) -> Field {
-    let reveal = sel.on(
-        format!("field/{name}/reveal"),
-        Handler::Tag(format!("reveal:{name}")),
-    );
+/// What a secret field holds for the shell: nothing, or text Rust put there itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Given {
+    Nothing,
+    Hidden,
+    Shown,
+}
+
+/// A secret being entered. The text typed lives in the room's zeroizing form state and is never
+/// sent back; `given` sends the shell a value the room put in the field itself.
+pub fn secret_entry(
+    sel: &mut Sel,
+    fields: &mut Fields,
+    name: &str,
+    label: &str,
+    given: Given,
+) -> Field {
+    fields.limit(name, 0);
+    let error = fields.error(name).to_owned();
+    let state = fields.get_or(name, "");
     field(
         sel,
         name,
         label,
         I::Secret(wire::RoomSecret {
-            masked,
-            value: if masked {
+            value: if given == Given::Nothing {
                 String::new()
             } else {
-                value.to_owned()
+                state.value().to_owned()
             },
-            reveal_selector_id: reveal,
-            accepted_seq: 0,
+            accepted_seq: state.seq(),
+            rev: state.rev(),
+            shown: given == Given::Shown,
+            lines: false,
+            clear_selector_id: String::new(),
         }),
     )
-}
-
-/// A write-only secret entry. The value lives in the room's zeroizing form state, while the
-/// protocol block stays masked and empty so shells never receive or echo the typed secret.
-pub fn secret_entry(
-    sel: &mut Sel,
-    fields: &mut Fields,
-    name: &str,
-    selector: &str,
-    label: &str,
-) -> Field {
-    // RoomSecret has no length/revision fields for the shell to adopt a corrected value from.
-    // Keep committed keystrokes intact and let the owning form validate its save limit.
-    fields.limit(name, 0);
-    let accepted_seq = fields.get_or(name, "").seq();
-    field_with_selector(
-        sel,
-        name,
-        selector,
-        label,
-        I::Secret(wire::RoomSecret {
-            masked: true,
-            value: String::new(),
-            reveal_selector_id: String::new(),
-            accepted_seq,
-        }),
-    )
+    .error(&error)
 }
 
 impl Field {
@@ -416,6 +376,14 @@ impl Field {
         self
     }
 
+    #[must_use]
+    pub fn several_lines(mut self) -> Self {
+        if let Some(I::Secret(secret)) = &mut self.0.input {
+            secret.lines = true;
+        }
+        self
+    }
+
     /// A paragraph that starts as one line and grows.
     #[must_use]
     pub fn lines(mut self, lines: u32) -> Self {
@@ -441,7 +409,7 @@ impl Field {
         self
     }
 
-    /// Clear control of an item or file pick.
+    /// Clear control of an item or file pick, or of a secret that holds a saved value.
     #[must_use]
     pub fn clearable(mut self, sel: &mut Sel, name: &str) -> Self {
         let id = sel.on(
@@ -451,6 +419,7 @@ impl Field {
         match &mut self.0.input {
             Some(I::Item(pick)) => pick.clear_selector_id = id,
             Some(I::File(pick)) => pick.clear_selector_id = id,
+            Some(I::Secret(secret)) => secret.clear_selector_id = id,
             _ => {}
         }
         self
