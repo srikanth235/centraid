@@ -92,7 +92,7 @@ pub fn move_item(
     Some(item)
 }
 
-fn parse_ids(path: &str) -> Option<Vec<String>> {
+pub(super) fn parse_ids(path: &str) -> Option<Vec<String>> {
     let mut ids = Vec::new();
     let mut seen = BTreeSet::new();
     for id in path.split(',') {

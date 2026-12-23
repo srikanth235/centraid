@@ -87,6 +87,8 @@ catalog! {
     plain menu_checkpoint = ("Record checkpoint", "Record checkpoint");
     plain category_sheet_title = ("Category", "Category");
     plain category_set = ("Category set", "Category set");
+    plain category_removed = ("Category removed", "Category removed");
+    plain filed_under = ("Filed under {category}", "Filed under {category}");
     plain money_out = ("Money out", "Money out");
     plain money_in = ("Money in", "Money in");
     plain field_posted = ("Posted", "Posted");
@@ -95,7 +97,6 @@ catalog! {
 
     plain shared = ("Ready to share", "Ready to share");
     plain txn_saved = ("Transaction saved", "Transaction saved");
-    plain categorized = ("Transactions categorized", "Transactions categorized");
     plain tagged = ("Tag added", "Tag added");
     plain transfer_unlinked = ("Transfer unlinked", "Transfer unlinked");
     plain statement_taken = ("Statement value kept", "Statement value kept");

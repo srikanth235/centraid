@@ -110,6 +110,7 @@ pub const CATEGORIES_RULES: &str = "money/categories-rules";
 pub const IMPORT_EXPORT: &str = "money/import-export";
 pub const TRASH: &str = "money/trash";
 const TARGET: &str = "money/target";
+const CATEGORIZE: &str = "money/categorize/";
 
 const EN: Locale = Locale::En;
 const LOCALE_TAG: &str = "en-US";
@@ -174,6 +175,10 @@ pub fn registry() -> Registry {
             {
                 return Some(Box::new(TargetSheet::new(category, (year, month))));
             }
+            if let Some(ids) = key.strip_prefix(CATEGORIZE) {
+                return super::organize::parse_ids(ids)
+                    .map(|ids| Box::new(TxnCategorySheet { ids }) as Box<dyn RoomScreen>);
+            }
             if let Some(id) = key.strip_prefix("money/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -185,7 +190,9 @@ pub fn registry() -> Registry {
                     return Some(Box::new(TxnForm::edit_txn(id.to_owned())));
                 }
                 if let Some(id) = rest.strip_suffix("/category") {
-                    return Some(Box::new(TxnCategorySheet { id: id.to_owned() }));
+                    return Some(Box::new(TxnCategorySheet {
+                        ids: vec![id.to_owned()],
+                    }));
                 }
                 return Some(Box::new(TxnDetailRoom {
                     id: rest.to_owned(),
@@ -956,7 +963,8 @@ struct ActivityRoom {
     loaded: usize,
     account_filter: Option<String>,
     category_filter: Option<String>,
-    bulk_category_id: Option<String>,
+    /// The count of commits when Categorize opened: a choice made since ends the selection.
+    categorizing: Option<u64>,
 }
 
 impl ActivityRoom {
@@ -1021,10 +1029,6 @@ impl RoomScreen for ActivityRoom {
                     .build();
             }
         };
-        if self.bulk_category_id.is_none() {
-            self.bulk_category_id = categories.first().map(|c| c.id.clone());
-        }
-
         let uncategorized_only = b.ui.is_filtered(FILTER_UNCATEGORIZED);
         let pending_only = b.ui.is_filtered(FILTER_PENDING);
         let transfers_only = b.ui.is_filtered(FILTER_TRANSFERS);
@@ -1063,6 +1067,13 @@ impl RoomScreen for ActivityRoom {
 
         let filtered = answer.rows.clone();
 
+        if self
+            .categorizing
+            .is_some_and(|opened| opened != b.door.undo_generation())
+        {
+            self.categorizing = None;
+            b.ui.select_mode(false);
+        }
         let selecting = b.ui.selecting();
         let all_ids: Vec<String> = filtered.iter().map(|t| t.id.clone()).collect();
         b.ui.list(all_ids);
@@ -1186,15 +1197,14 @@ impl RoomScreen for ActivityRoom {
 
         if selecting {
             let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-            let mut actions = Vec::new();
-            if let Some(cat_id) = &self.bulk_category_id {
-                actions.push(blocks::menu_item(
-                    &mut b.sel,
-                    "selection/categorize",
-                    &words::menu_categorize(EN),
-                    Handler::Tag(format!("bulk:categorize:{cat_id}")),
-                ));
-            }
+            let mut categorize = blocks::menu_item(
+                &mut b.sel,
+                "selection/categorize",
+                &words::menu_categorize(EN),
+                Handler::Tag("bulk:categorize".to_owned()),
+            );
+            categorize.enabled = !picked.is_empty();
+            let mut actions = vec![categorize];
             if !picked.is_empty() {
                 actions.push(blocks::menu_item(
                     &mut b.sel,
@@ -1378,21 +1388,13 @@ impl RoomScreen for ActivityRoom {
             self.category_filter = Some(id.to_owned());
             return Outcome::default();
         }
-        if let Some(cat_id) = tag.strip_prefix("bulk:categorize:") {
-            let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
+        if tag == "bulk:categorize" {
+            let ids: Vec<&str> = e.ui.picked().collect();
             if ids.is_empty() {
                 return Outcome::default();
             }
-            return match e.door.act(&Act::new(
-                "txn.categorize",
-                json!({ "ids": ids, "category_id": cat_id }),
-            )) {
-                Ok(done) => {
-                    e.ui.select_mode(false);
-                    Outcome::done(&words::categorized(EN), done.undo)
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
+            self.categorizing = Some(e.door.undo_generation());
+            return Outcome::push(&format!("{CATEGORIZE}{}", ids.join(",")));
         }
         if tag == "bulk:trash" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
@@ -2862,33 +2864,39 @@ impl RoomScreen for TxnDetailRoom {
     }
 }
 
-/// "Set a category" from a transaction's "…": No category, then each group's categories.
+/// The category for one transaction or a selection: No category, then each group's categories.
 struct TxnCategorySheet {
-    id: String,
+    ids: Vec<String>,
 }
 
 impl RoomScreen for TxnCategorySheet {
     fn key(&self) -> String {
-        format!("money/txn/{}/category", self.id)
+        match self.ids.as_slice() {
+            [id] => format!("money/txn/{id}/category"),
+            ids => format!("{CATEGORIZE}{}", ids.join(",")),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let read = read_all_app_pages(b, &reads::CATEGORIES).and_then(|categories| {
-            b.run(&reads::TXN_SPLITS, &Args::new().text("txn", &self.id))
-                .map(|answer| (categories, answer.rows))
+            let [id] = self.ids.as_slice() else {
+                return Ok((categories, None));
+            };
+            b.run(&reads::TXN_SPLITS, &Args::new().text("txn", id))
+                .map(|answer| (categories, Some(answer.rows)))
         });
         let (categories, splits) = match read {
             Ok(both) => both,
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&words::category_sheet_title(EN))
-                    .back(&mut b.sel, &words::txn_detail_title(EN))
+                    .back_from(b, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
         };
-        let current = match splits.as_slice() {
-            [one] => Some(one.category_id.as_str()),
+        let current = match splits.as_deref() {
+            Some([one]) => Some(one.category_id.as_str()),
             _ => None,
         };
         let mut blocks_out = vec![
@@ -2900,7 +2908,7 @@ impl RoomScreen for TxnCategorySheet {
                         &words::no_category_chip(EN),
                         Handler::Tag("pick:".to_owned()),
                     )
-                    .selected(splits.is_empty())
+                    .selected(splits.as_ref().is_some_and(Vec::is_empty))
                     .into_block(),
                 )
                 .into_block(),
@@ -2932,7 +2940,7 @@ impl RoomScreen for TxnCategorySheet {
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::category_sheet_title(EN))
-            .back(&mut b.sel, &words::txn_detail_title(EN))
+            .back_from(b, &words::title(EN))
             .ready(blocks_out)
             .build()
     }
@@ -2941,17 +2949,29 @@ impl RoomScreen for TxnCategorySheet {
         let Some(category) = tag.strip_prefix("pick:") else {
             return Outcome::default();
         };
-        let category = if category.is_empty() {
-            Value::Null
-        } else {
-            Value::from(category)
-        };
+        let category = (!category.is_empty()).then_some(category);
         match e.door.act(&Act::new(
             "txn.categorize",
-            json!({ "ids": [self.id], "category_id": category }),
+            json!({ "ids": self.ids, "category_id": category }),
         )) {
             Ok(done) => {
-                let mut outcome = Outcome::done(&words::category_set(EN), done.undo);
+                let title = category.and_then(|id| {
+                    let answer = e
+                        .door
+                        .reader()
+                        .ok()?
+                        .run(&reads::CATEGORY_BY_ID, &Args::new().text("id", id))
+                        .ok()?;
+                    answer.rows.into_iter().next().map(|row| row.title)
+                });
+                let sentence = match (category, title) {
+                    (None, _) => words::category_removed(EN),
+                    (Some(_), Some(title)) => {
+                        fill(&words::filed_under(EN), &[("category", &title)])
+                    }
+                    (Some(_), None) => words::category_set(EN),
+                };
+                let mut outcome = Outcome::done(&sentence, done.undo);
                 outcome.nav = super::screen::Nav::Pop;
                 outcome
             }

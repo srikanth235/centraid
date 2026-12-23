@@ -1,6 +1,9 @@
 use serde_json::json;
 
-use super::room_support::{command, first, open, phone, tap, text};
+use centraid_domain::apps::money as reads;
+use centraid_domain::read::Args;
+
+use super::room_support::{command, first, open, phone, reader, status_of, tap, text};
 
 fn seeded_transaction(handle: &centraid_core::Handle) -> String {
     let account = command(
@@ -194,4 +197,72 @@ fn spending_and_cash_flow_add_and_cash_flow_follows_the_account_and_month() {
         october.contains("Net · -$33.00") && !october.contains("$11.00"),
         "{october}"
     );
+}
+
+#[test]
+fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-categorize");
+    let first_txn = seeded_transaction(&handle);
+    let account = reader(&handle)
+        .run(&reads::TXN_BY_ID, &Args::new().text("id", &first_txn))
+        .expect("the transaction")
+        .rows[0]
+        .account_id
+        .clone();
+    let second_txn = command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-23", "amount_minor": -300, "title": "Coffee" }),
+        "coffee",
+    )["id"]
+        .as_str()
+        .expect("a transaction")
+        .to_owned();
+    let category = |title: &str| {
+        command(&handle, "category.add", json!({ "title": title }), title)["id"]
+            .as_str()
+            .expect("a category")
+            .to_owned()
+    };
+    category("Clothes");
+    let records = category("Records");
+    let filed = |txn: &str| {
+        reader(&handle)
+            .run(&reads::TXN_SPLITS, &Args::new().text("txn", txn))
+            .expect("splits")
+            .rows
+            .into_iter()
+            .map(|row| row.category_id)
+            .collect::<Vec<_>>()
+    };
+
+    let list = open(&handle, "money", true).instance;
+    let selecting = text(&first(tap(&handle, list, "filter/select")));
+    let key = selecting
+        .lines()
+        .find(|line| line.contains("#selection/categorize"))
+        .unwrap_or_else(|| panic!("no Categorize:\n{selecting}"));
+    assert!(key.contains("disabled"), "{key}");
+    for txn in [&first_txn, &second_txn] {
+        tap(&handle, list, &format!("row/{txn}"));
+    }
+    let sheet = first(tap(&handle, list, "selection/categorize"));
+    assert!(
+        filed(&first_txn).is_empty() && filed(&second_txn).is_empty(),
+        "nothing is written before a choice"
+    );
+    let back = first(tap(&handle, sheet.instance, &format!("pick/{records}")));
+    assert_eq!(filed(&first_txn), [records.clone()]);
+    assert_eq!(filed(&second_txn), [records]);
+    let said = status_of(&back).expect("it says what it did");
+    assert_eq!(said.sentence, "Filed under Records");
+    let undo = said.action_selector_id.clone();
+    assert!(
+        !text(&back).contains("selection/categorize"),
+        "{}",
+        text(&back)
+    );
+    tap(&handle, back.instance, &undo);
+    assert!(filed(&first_txn).is_empty() && filed(&second_txn).is_empty());
 }
