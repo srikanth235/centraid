@@ -1356,11 +1356,7 @@ impl RoomScreen for TrendsRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let span = self.span.unwrap_or(TrendSpan::Days30);
-        let title = if unconnected(b) {
-            home_words::app_health(EN)
-        } else {
-            words::tab_trends(EN)
-        };
+        let title = words::tab_trends(EN);
         let query = b.ui.search_term().trim().to_owned();
         if !query.is_empty() {
             return metric_search(b, TRENDS, &title, &query);
@@ -2573,13 +2569,8 @@ impl RoomScreen for WorkoutsRoom {
             String::new()
         };
         let bare = unconnected(b) && !filtering;
-        let title = if bare {
-            home_words::app_health(EN)
-        } else {
-            words::workouts_title(EN)
-        };
         let frame = room(wire::RoomKind::AppPlace, WORKOUTS)
-            .title(&title)
+            .title(&words::workouts_title(EN))
             .subtitle(&subtitle);
         let frame = if bare || selecting || (page.rows.is_empty() && !filtering) {
             frame
