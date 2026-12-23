@@ -8,7 +8,9 @@ use centraid_search::{Answer, SearchRequest};
 
 use super::blocks;
 use super::door::Door;
+use super::frame::room;
 use super::home;
+use super::screen::Build;
 use super::selector::{Handler, Sel};
 use super::ui::Ui;
 use crate::strings::{Locale, fill, shared};
@@ -135,6 +137,56 @@ impl centraid_search::Search for SyncDoor<'_> {
             )
             .map_err(|e| centraid_search::SearchError::Sqlite(e.0))
     }
+}
+
+/// What an app's results say around them.
+pub struct Results<'a> {
+    pub title: &'a str,
+    pub placeholder: &'a str,
+    pub kinds: &'a [&'a str],
+    pub mark: wire::RoomGlyph,
+    pub nothing: &'a str,
+    pub no_match: &'a str,
+}
+
+/// The page `key` while a term is typed: the results in its place, or that nothing matches.
+pub fn page(
+    b: &mut Build<'_>,
+    key: &str,
+    results: Results<'_>,
+    band: fn(&mut Build<'_>, &str) -> wire::RoomBand,
+    draw: fn(&mut Build<'_>, &str) -> Vec<wire::RoomBlock>,
+) -> Option<wire::Room> {
+    let term = b.ui.search_term().trim().to_owned();
+    if term.is_empty() {
+        return None;
+    }
+    let loaded = load(b.ui, b.door, results.kinds, &term);
+    let frame = room(wire::RoomKind::AppPlace, key)
+        .title(results.title)
+        .band(band(b, key))
+        .search(&mut b.sel, b.ui, results.placeholder);
+    if let Err(sentence) = loaded {
+        return Some(
+            frame
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build(),
+        );
+    }
+    let mut content = draw(b, &term);
+    if content.is_empty()
+        && b.ui.search_hits().is_empty()
+        && !b.ui.search_pending
+        && !b.ui.search_indexing
+    {
+        content.push(blocks::empty(
+            results.mark,
+            results.nothing,
+            &fill(results.no_match, &[("term", &term)]),
+            None,
+        ));
+    }
+    Some(frame.ready(content).build())
 }
 
 /// Build result sections with real item routes and a continuation selector.

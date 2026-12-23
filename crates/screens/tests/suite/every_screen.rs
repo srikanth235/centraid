@@ -406,6 +406,14 @@ fn looks(room: &wire::Room) -> Vec<(String, String)> {
             if ready.blocks.is_empty() && room.foot.is_none() && room.search.is_none() {
                 out.push(("blank".to_owned(), "no content".to_owned()));
             }
+            if room.search.is_none()
+                && room
+                    .band
+                    .as_ref()
+                    .is_some_and(|band| !band.search_selector_id.is_empty())
+            {
+                out.push(("dead-search".to_owned(), "Search opens nothing".to_owned()));
+            }
         }
         Some(wire::room::State::Failed(failed)) => {
             if failed.sentence.is_empty() || failed.retry_selector_id.is_empty() {

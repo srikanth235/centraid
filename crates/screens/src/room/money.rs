@@ -973,41 +973,31 @@ impl ActivityRoom {
     }
 }
 
+fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
+    search_view::page(
+        b,
+        key,
+        search_view::Results {
+            title: &words::title(EN),
+            placeholder: &words::search_placeholder(EN),
+            kinds: &["txn", "account"],
+            mark: glyph("Coin", "app.money"),
+            nothing: &words::empty_search_title(EN),
+            no_match: &words::empty_search_body(EN),
+        },
+        |b, key| money_band(&mut b.sel, key),
+        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+    )
+}
+
 impl RoomScreen for ActivityRoom {
     fn key(&self) -> String {
         MONEY.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let query = b.ui.search_term().trim().to_owned();
-        if !query.is_empty() {
-            if let Err(sentence) = search_view::load(b.ui, b.door, &["txn", "account"], &query) {
-                return room(wire::RoomKind::AppPlace, MONEY)
-                    .title(&words::title(EN))
-                    .band(money_band(&mut b.sel, MONEY))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                    .build();
-            }
-            let mut content = search_view::rows(&mut b.sel, b.ui, false);
-            if content.is_empty()
-                && b.ui.search_hits().is_empty()
-                && !b.ui.search_pending
-                && !b.ui.search_indexing
-            {
-                content.push(blocks::empty(
-                    glyph("Coin", "app.money"),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &query)]),
-                    None,
-                ));
-            }
-            return room(wire::RoomKind::AppPlace, MONEY)
-                .title(&words::title(EN))
-                .band(money_band(&mut b.sel, MONEY))
-                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                .ready(content)
-                .build();
+        if let Some(found) = search_results(b, MONEY) {
+            return found;
         }
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,
@@ -1440,6 +1430,9 @@ impl RoomScreen for SpendingRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(found) = search_results(b, SPENDING) {
+            return found;
+        }
         let now_ms = b.door.now_ms();
         let (year, month) = self.ym(now_ms);
         let (from_day, to_day) = month_bounds(year, month);
@@ -1714,7 +1707,8 @@ fn by_account_page(
             &words::new_txn_title(EN),
             Handler::Open(NEW_TXN.to_owned()),
         )
-        .band(money_band(&mut b.sel, key));
+        .band(money_band(&mut b.sel, key))
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
     if let Some(chosen) = accounts.iter().find(|acc| acc.id == account) {
         frame = frame.scope(
             &mut b.sel,
@@ -2151,6 +2145,9 @@ impl RoomScreen for CashflowRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(found) = search_results(b, CASHFLOW) {
+            return found;
+        }
         let now_ms = b.door.now_ms();
         let (end_y, end_m) = *self.year_month.get_or_insert_with(|| current_ym(now_ms));
         let account = self.account_filter.clone().unwrap_or_default();

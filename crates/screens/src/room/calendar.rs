@@ -1166,33 +1166,8 @@ impl RoomScreen for CalendarRoot {
         }
         let anchor = self.anchor_day.clone().unwrap_or_else(|| today.clone());
         let lens = b.ui.lens().unwrap_or("day").to_owned();
-        let search_term = b.ui.search_term().trim().to_owned();
-        if !search_term.is_empty() {
-            if let Err(sentence) =
-                search_view::load(b.ui, b.door, &["event", "calendar"], &search_term)
-            {
-                return room(wire::RoomKind::AppPlace, CALENDAR)
-                    .title(&words::app_title(EN))
-                    .band(calendar_band(b, CALENDAR))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                    .build();
-            }
-            let mut content = search_view::rows(&mut b.sel, b.ui, false);
-            if content.is_empty() {
-                content.push(blocks::empty(
-                    glyph("Search", ""),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &search_term)]),
-                    None,
-                ));
-            }
-            return room(wire::RoomKind::AppPlace, CALENDAR)
-                .title(&words::app_title(EN))
-                .band(calendar_band(b, CALENDAR))
-                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                .ready(content)
-                .build();
+        if let Some(found) = search_results(b, CALENDAR) {
+            return found;
         }
 
         let days = match lens.as_str() {
@@ -2136,6 +2111,23 @@ impl RoomScreen for CalendarRoot {
     }
 }
 
+fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
+    search_view::page(
+        b,
+        key,
+        search_view::Results {
+            title: &words::app_title(EN),
+            placeholder: &words::search_placeholder(EN),
+            kinds: &["event", "calendar"],
+            mark: glyph("Search", ""),
+            nothing: &words::empty_search_title(EN),
+            no_match: &words::empty_search_body(EN),
+        },
+        calendar_band,
+        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+    )
+}
+
 #[derive(Default)]
 struct CalendarsPage {
     ids: Vec<String>,
@@ -2147,6 +2139,9 @@ impl RoomScreen for CalendarsPage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(found) = search_results(b, CALENDARS) {
+            return found;
+        }
         let calendars = match b.run(&reads::CALENDARS, &Args::new()) {
             Ok(ans) => ans.rows,
             Err(err) => {
@@ -2282,6 +2277,7 @@ impl RoomScreen for CalendarsPage {
                 Handler::Open(NEW_CALENDAR.to_owned()),
             )
             .band(calendar_band(b, CALENDARS))
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(content)
             .build()
     }

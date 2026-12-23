@@ -1226,6 +1226,27 @@ impl RoomScreen for NotesList {
     }
 }
 
+fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
+    search_view::page(
+        b,
+        key,
+        search_view::Results {
+            title: &words::title(EN),
+            placeholder: &words::search_placeholder(EN),
+            kinds: &["note", "notebook"],
+            mark: glyph("Search", "notes"),
+            nothing: &words::empty_search_title(EN),
+            no_match: &words::empty_search_body(EN),
+        },
+        |b, key| notes_band(&mut b.sel, key),
+        |b, term| {
+            let mut found = search_view::rows(&mut b.sel, b.ui, false);
+            say_why(b, &mut found, term);
+            found
+        },
+    )
+}
+
 #[derive(Default)]
 struct NotebooksList {
     import: ImportHold,
@@ -1239,6 +1260,9 @@ impl RoomScreen for NotebooksList {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if let Some(page) = self.import.page(b, NOTEBOOKS) {
             return page;
+        }
+        if let Some(found) = search_results(b, NOTEBOOKS) {
+            return found;
         }
         let books = match b.run(&reads::NOTEBOOKS, &Args::new()) {
             Ok(answer) => answer.rows,
@@ -1341,6 +1365,7 @@ impl RoomScreen for NotebooksList {
                 Handler::Open(NEW_NOTEBOOK.to_owned()),
             )
             .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(content)
             .build()
     }
@@ -1716,6 +1741,9 @@ impl RoomScreen for JournalList {
         if let Some(page) = self.import.page(b, JOURNAL) {
             return page;
         }
+        if let Some(found) = search_results(b, JOURNAL) {
+            return found;
+        }
         let notebooks = notebook_titles(b);
         let answer = match b.pages(&reads::JOURNAL, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
@@ -1783,6 +1811,7 @@ impl RoomScreen for JournalList {
                 Handler::Open(new_today),
             )
             .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()

@@ -989,6 +989,23 @@ impl RoomScreen for DocsList {
     }
 }
 
+fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
+    search_view::page(
+        b,
+        key,
+        search_view::Results {
+            title: &words::title(EN),
+            placeholder: &words::search_placeholder(EN),
+            kinds: &["document", "folder"],
+            mark: glyph("Search", "docs"),
+            nothing: &words::empty_search_title(EN),
+            no_match: &words::empty_search_body(EN),
+        },
+        docs_band,
+        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+    )
+}
+
 struct StarredList {
     loaded: usize,
 }
@@ -999,6 +1016,9 @@ impl RoomScreen for StarredList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(found) = search_results(b, STARRED) {
+            return found;
+        }
         let answer = match b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
@@ -1047,6 +1067,7 @@ impl RoomScreen for StarredList {
             .subtitle(&words::docs_count(EN, total));
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
@@ -1197,6 +1218,9 @@ impl RoomScreen for FoldersList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(found) = search_results(b, FOLDERS) {
+            return found;
+        }
         let folders = match b.run(&reads::FOLDERS, &Args::new()) {
             Ok(answer) => answer.rows,
             Err(err) => {
@@ -1273,6 +1297,7 @@ impl RoomScreen for FoldersList {
             .subtitle(&words::folders_count(EN, folders.len() as u64));
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()

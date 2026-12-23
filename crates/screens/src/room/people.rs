@@ -899,6 +899,22 @@ impl RoomScreen for TouchPage {
         if let Some(pending) = &self.pending_import {
             return import_page(b, TOUCH, pending);
         }
+        if let Some(found) = search_view::page(
+            b,
+            TOUCH,
+            search_view::Results {
+                title: &words::title(EN),
+                placeholder: &words::search_placeholder(EN),
+                kinds: &["person", "list"],
+                mark: glyph("Users", ""),
+                nothing: &words::empty_search_title(EN),
+                no_match: &words::empty_search_body(EN),
+            },
+            people_band,
+            |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        ) {
+            return found;
+        }
         let mut frame = room(wire::RoomKind::AppPlace, TOUCH)
             .title(&words::title(EN))
             .key(
@@ -908,7 +924,8 @@ impl RoomScreen for TouchPage {
                 "Plus",
                 &words::add_person(EN),
                 Handler::Open(NEW_PERSON.to_owned()),
-            );
+            )
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
         frame = frame.band(people_band(b, TOUCH));
         let read = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE)
             .and_then(|roster| {

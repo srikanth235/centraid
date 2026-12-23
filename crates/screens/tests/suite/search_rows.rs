@@ -220,3 +220,45 @@ fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one()
     );
     assert!(!text.contains("Heading only"), "{text}");
 }
+
+#[test]
+fn a_search_from_any_tab_of_an_app_finds_the_same_things_and_a_miss_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tab-search");
+    add_photo(&handle, "Harbour", 1);
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Harbour walk", "body": "Low tide", "format": "plain" }),
+    );
+    command(
+        &handle,
+        "container.create",
+        json!({ "kind": "calendar", "title": "Harbour club" }),
+        "calendar",
+    );
+    made(&handle, "person.add", json!({ "title": "Harbour master" }));
+    made(
+        &handle,
+        "account.add",
+        json!({ "title": "Harbour bank", "type": "checking", "currency": "USD" }),
+    );
+    for key in [
+        "photos/collections",
+        "notes/journal",
+        "notes/notebooks",
+        "calendar/calendars",
+        "people/touch",
+        "money/spending",
+        "money/cashflow",
+    ] {
+        let found = searched(&handle, key, "harbour");
+        assert!(
+            found.contains(&format!("key=\"{key}\"")) && found.contains("Harbour"),
+            "{key}: {found}"
+        );
+        assert!(!found.contains("Nothing matches"), "{key}: {found}");
+        let missed = searched(&handle, key, "zzyzx");
+        assert!(missed.contains("Nothing matches"), "{key}: {missed}");
+    }
+}

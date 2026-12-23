@@ -991,6 +991,8 @@ fn reason_highlights(reason: &str, term: &str) -> Vec<wire::RoomHighlight> {
     found
 }
 
+const SEARCHED: &[&str] = &["photo", "album", "place"];
+
 fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
     let hits: Vec<_> = b.ui.search_hits().to_vec();
     let mut tiles = Vec::new();
@@ -1320,8 +1322,7 @@ impl RoomScreen for LibraryPage {
 
         let rows = answer.rows;
         if !term.is_empty()
-            && let Err(sentence) =
-                search_view::load(b.ui, b.door, &["photo", "album", "place"], &term)
+            && let Err(sentence) = search_view::load(b.ui, b.door, SEARCHED, &term)
         {
             return room(wire::RoomKind::AppPlace, PHOTOS)
                 .title(&words::title(EN))
@@ -3085,6 +3086,22 @@ impl RoomScreen for Collections {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(found) = search_view::page(
+            b,
+            COLLECTIONS,
+            search_view::Results {
+                title: &words::collections_title(EN),
+                placeholder: &words::search_placeholder(EN),
+                kinds: SEARCHED,
+                mark: glyph("Search", "photos"),
+                nothing: &words::empty_search_title(EN),
+                no_match: &words::empty_search_body(EN),
+            },
+            photos_band,
+            |b, term| search_content(b, term, false),
+        ) {
+            return found;
+        }
         let read = b
             .run(&reads::SHELF_COUNTS, &Args::new())
             .and_then(|shelves| {
@@ -3202,6 +3219,7 @@ impl RoomScreen for Collections {
         room(wire::RoomKind::AppPlace, COLLECTIONS)
             .title(&words::collections_title(EN))
             .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(content)
             .build()
     }
