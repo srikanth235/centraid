@@ -11,7 +11,7 @@ private class Swap(val from: Int, val until: Int, val shown: String)
 internal class NoteCheck(val from: Int, val checked: Boolean)
 
 /** The width the box takes in front of the line's words. */
-internal const val NOTE_CHECK_SLOT = "\u2003\u2003"
+internal const val NOTE_CHECK_SLOT = "\u2003"
 
 internal val NOTE_CHECKLIST_MARK = Regex("(?m)^- \\[([ xX])] ")
 internal val NOTE_LIST_MARK = Regex("(?m)^( *)([-*]|\\d+\\.) (?!\\[[ xX]] )")
