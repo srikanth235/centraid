@@ -100,6 +100,7 @@ pub const CASHFLOW: &str = "money/cashflow";
 pub const NEW_TXN: &str = "money/new";
 pub const IMPORT_CSV: &str = "money/import-csv";
 pub const ACCOUNTS: &str = "money/accounts";
+const CSV_NEW_ACCOUNT: &str = "new";
 pub const NEW_ACCOUNT: &str = "money/account/new";
 pub const BUDGETS: &str = "money/budgets";
 pub const RULES: &str = "money/rules";
@@ -4077,6 +4078,7 @@ struct CsvImportRoom {
     loaded: bool,
     account_id: String,
     account_picked: bool,
+    adding_account: Option<Option<String>>,
     profile_account_id: String,
     saved_profile: Option<statement_csv::SavedProfile>,
     remember_layout: bool,
@@ -4100,6 +4102,7 @@ impl Default for CsvImportRoom {
             loaded: false,
             account_id: String::new(),
             account_picked: false,
+            adding_account: None,
             profile_account_id: String::new(),
             saved_profile: None,
             remember_layout: false,
@@ -4300,6 +4303,16 @@ impl RoomScreen for CsvImportRoom {
                 .or_else(|| accounts.first().map(|account| account.id.clone()))
                 .unwrap_or_default();
         }
+        if let Some(before) = self.adding_account.clone() {
+            let added = last_used_account(b.door)
+                .filter(|id| Some(id) != before.as_ref())
+                .filter(|id| accounts.iter().any(|account| &account.id == id));
+            if let Some(added) = added {
+                self.account_id = added;
+                self.account_picked = true;
+                self.adding_account = None;
+            }
+        }
         if self.profile_account_id != self.account_id {
             self.saved_profile = if self.account_id.is_empty() {
                 None
@@ -4446,8 +4459,19 @@ impl RoomScreen for CsvImportRoom {
             .and_then(|index| printed.get(index))
             .is_some_and(|(_, known)| known.is_none());
         let show_account = !is_ofx || printed.len() <= 1 || chosen_unknown;
-        if show_account {
-            let options = accounts
+        if show_account && accounts.is_empty() {
+            file_blocks.push(
+                blocks::row(
+                    &mut b.sel,
+                    "csv/new_account",
+                    &words::new_account_title(EN),
+                    Handler::Tag("csv:new_account".to_owned()),
+                )
+                .add()
+                .into_block(),
+            );
+        } else if show_account {
+            let mut options: Vec<wire::RoomOption> = accounts
                 .iter()
                 .map(|account| {
                     blocks::option(
@@ -4457,6 +4481,11 @@ impl RoomScreen for CsvImportRoom {
                     )
                 })
                 .collect();
+            options.push(blocks::option(
+                CSV_NEW_ACCOUNT,
+                &words::new_account_title(EN),
+                false,
+            ));
             file_blocks.push(blocks::choice_block(blocks::choice(
                 &mut b.sel,
                 "csv/account",
@@ -4516,14 +4545,7 @@ impl RoomScreen for CsvImportRoom {
 
         let mut can_import = false;
         let mut new_row_count = 0_u64;
-        if let Some(error) = parse_error {
-            blocks_out.push(blocks::empty(
-                glyph("Upload", "app.money"),
-                &words::csv_title(EN),
-                &error,
-                None,
-            ));
-        }
+        let mut waits_for = parse_error.unwrap_or_else(|| words::csv_need_statement(EN));
         if let Some(parsed) = statement {
             self.import_source = parsed.source.as_str().to_owned();
             self.import_checkpoint = parsed.checkpoint.clone();
@@ -4532,6 +4554,7 @@ impl RoomScreen for CsvImportRoom {
                 .as_ref()
                 .and_then(statement_csv::CsvProfile::to_saved);
             if let Some(question) = parsed.question.as_ref() {
+                waits_for = words::csv_need_date_order(EN);
                 blocks_out.push(blocks::prose(&words::csv_choose_date_order(EN)));
                 let options = question
                     .options
@@ -4631,6 +4654,11 @@ impl RoomScreen for CsvImportRoom {
                     );
                 }
                 can_import = !self.import_rows.is_empty() && !self.account_id.is_empty();
+                waits_for = if self.import_rows.is_empty() {
+                    words::csv_need_rows(EN)
+                } else {
+                    words::csv_need_account(EN)
+                };
             }
             if parsed
                 .warnings
@@ -4650,6 +4678,9 @@ impl RoomScreen for CsvImportRoom {
                     ],
                     "csv:sign_choice",
                 )));
+                if can_import {
+                    waits_for = words::csv_need_sign(EN);
+                }
                 can_import = false;
             }
             show_remember_layout = self.import_layout.is_some() && self.import_source == "csv";
@@ -4676,14 +4707,12 @@ impl RoomScreen for CsvImportRoom {
         } else {
             words::csv_import_rows(EN, new_row_count)
         };
-        let explanation = if has_input && can_import {
-            if new_row_count == 0 {
-                words::csv_no_new_rows_explanation(EN)
-            } else {
-                words::csv_new_rows_explanation(EN)
-            }
+        let explanation = if !can_import {
+            waits_for
+        } else if new_row_count == 0 {
+            words::csv_no_new_rows_explanation(EN)
         } else {
-            words::csv_nothing_saved(EN)
+            words::csv_new_rows_explanation(EN)
         };
         if !form_fields.is_empty() {
             blocks_out.push(form::form(form_fields, Vec::new(), Save::None));
@@ -4823,8 +4852,16 @@ impl RoomScreen for CsvImportRoom {
                     _ => Outcome::refuse(&shared::attachment_unavailable(EN)),
                 }
             }
+            "csv:new_account" => {
+                self.adding_account = Some(last_used_account(e.door));
+                Outcome::push(NEW_ACCOUNT)
+            }
             "csv:account" => {
                 if let Input::Option(option) = input {
+                    if option == CSV_NEW_ACCOUNT {
+                        self.adding_account = Some(last_used_account(e.door));
+                        return Outcome::push(NEW_ACCOUNT);
+                    }
                     self.import_result = None;
                     self.account_id.clone_from(option);
                     self.account_picked = true;

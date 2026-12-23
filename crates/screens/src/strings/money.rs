@@ -204,7 +204,11 @@ catalog! {
     plain csv_check_for_changes = ("Check for changes", "Check for changes");
     plain csv_no_new_rows_explanation = ("No new rows. Existing matches will be checked for changes.", "No new rows. Existing matches will be checked for changes.");
     plain csv_new_rows_explanation = ("New rows will be added. Existing matches will be checked for changes.", "New rows will be added. Existing matches will be checked for changes.");
-    plain csv_nothing_saved = ("Nothing is saved until you import.", "Nothing is saved until you import.");
+    plain csv_need_statement = ("Choose an account in this file first.", "Choose an account in this file first.");
+    plain csv_need_date_order = ("Choose the date order first.", "Choose the date order first.");
+    plain csv_need_sign = ("Choose which amounts are money out first.", "Choose which amounts are money out first.");
+    plain csv_need_account = ("Choose an account to import into.", "Choose an account to import into.");
+    plain csv_need_rows = ("No rows in this file can be read.", "No rows in this file can be read.");
     plain csv_start_over = ("Start over", "Start over");
     plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
     plain csv_remember_note = ("Saved only if you turn this on and import.", "Saved only if you turn this on and import.");

@@ -367,8 +367,9 @@ fn a_file_of_accounts_the_vault_does_not_know_lists_what_it_holds_and_the_choice
 
     let chosen = choose(&handle, &preview, "Choose an account", "1", 1);
     let text = rendered(&chosen);
-    assert!(
-        text.contains("No account matches this statement. Choose where it goes."),
+    assert_eq!(
+        foot_note(&chosen),
+        "No account matches this statement. Choose where it goes.",
         "{text}"
     );
 
@@ -434,8 +435,9 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
     assert!(explicit_save(&known).save_enabled, "{}", rendered(&known));
     let unknown = choose(&handle, &known, "Choose an account", "1", 2);
     let text = rendered(&unknown);
-    assert!(
-        text.contains("No account matches this statement. Choose where it goes."),
+    assert_eq!(
+        foot_note(&unknown),
+        "No account matches this statement. Choose where it goes.",
         "{text}"
     );
     assert!(!explicit_save(&unknown).save_enabled, "{text}");
@@ -508,4 +510,89 @@ fn ambiguous_dates_ask_and_choose_nothing_for_the_member() {
         !text.contains("id=\"mdy\" selected") && !text.contains("id=\"dmy\" selected"),
         "no order may be chosen for the member: {text}"
     );
+}
+
+#[test]
+fn an_import_with_no_account_makes_one_and_goes_on_with_the_same_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-first-account");
+
+    let empty = csv_preview(&handle, &csv("004", ""));
+    assert!(!explicit_save(&empty).save_enabled);
+    assert_eq!(foot_note(&empty), "Choose an account to import into.");
+
+    for (name, currency, row) in [
+        ("Wallet", "INR", "csv/new_account"),
+        ("Purse", "EUR", "csv/account"),
+    ] {
+        let form = last(send_all(
+            &handle,
+            empty.instance,
+            if row == "csv/new_account" {
+                tap(row)
+            } else {
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: row.to_owned(),
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Option("new".to_owned())),
+                })
+            },
+        ));
+        assert!(
+            rendered(&form).contains("New account"),
+            "{}",
+            rendered(&form)
+        );
+        for (field, value) in [("title", name), ("currency", currency)] {
+            send_all(
+                &handle,
+                form.instance,
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: format!("field/{field}"),
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Text(value.to_owned())),
+                }),
+            );
+        }
+        let shown = send_all(&handle, form.instance, tap("form/save"));
+        let back = shown
+            .shown
+            .iter()
+            .find(|room| room.instance == empty.instance)
+            .expect("the import page is drawn again");
+        let text = rendered(back);
+        assert!(text.contains(name), "{text}");
+        assert!(
+            text.contains("Train fare"),
+            "the file is still loaded: {text}"
+        );
+        assert!(
+            text.contains(currency) || currency == "INR" || text.contains('€'),
+            "{text}"
+        );
+        assert!(explicit_save(back).save_enabled, "{text}");
+        assert_eq!(explicit_save(back).save_label, "Import 1 new row");
+    }
+}
+
+#[test]
+fn a_greyed_import_always_says_what_it_waits_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-reasons");
+    account(&handle, None);
+    for (file, reason) in [
+        (
+            "Date,Description,Amount\n03/04/2026,Train fare,-12.34\n",
+            "Choose the date order first.",
+        ),
+        (
+            "Date,Description,Amount\n2026-10-08,Train fare,12.34\n2026-10-09,Tea,3.00\n",
+            "Choose which amounts are money out first.",
+        ),
+        ("Name\nTea\n", "This doesn’t look like a bank statement."),
+    ] {
+        let shown = csv_preview(&handle, file);
+        assert!(!explicit_save(&shown).save_enabled, "{}", rendered(&shown));
+        assert_eq!(foot_note(&shown), reason, "{}", rendered(&shown));
+    }
 }
