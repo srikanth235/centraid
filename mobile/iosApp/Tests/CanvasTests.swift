@@ -69,6 +69,27 @@ final class CanvasTests: XCTestCase {
         XCTAssertLessThan(KitType.ampm.size, KitType.hour.size)
     }
 
+    func testASmallAmountShowsAsALineAndNothingAsNothing() {
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 99.9, value: 1), 2)
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 100.1, value: -1), 2)
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 60, value: 40), 40)
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 100, value: 0), 0)
+    }
+
+    func testATapPicksTheBarUnderTheFinger() {
+        var chart = Centraid_Core_V1_RoomChart()
+        chart.series = [Centraid_Core_V1_RoomChartSeries.with { series in
+            series.mark = .bar
+            series.points = (0..<3).map { at in
+                Centraid_Core_V1_RoomChartPoint.with { $0.id = "day-\(at)"; $0.x = Double(at); $0.y = Double(at + 1) }
+            }
+        }]
+        let layout = ChartLayout.build(from: chart)
+        let size = CGSize(width: 300, height: 196)
+        XCTAssertEqual(layout.nearestPointID(at: CGPoint(x: 150, y: 190), in: size), "day-1")
+        XCTAssertEqual(layout.nearestPointID(at: CGPoint(x: 290, y: 20), in: size), "day-2")
+    }
+
     func testChartLayoutStackedAndGroupedBars() {
         var p1 = Centraid_Core_V1_RoomChartPoint()
         p1.id = "s1-d1"

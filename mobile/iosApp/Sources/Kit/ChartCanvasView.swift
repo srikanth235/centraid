@@ -120,6 +120,11 @@ struct ChartBarRect: Equatable, Sendable {
     let slotCount: Int
     let yBase: Double
     let yTop: Double
+
+    /// A small amount still shows as a line; nothing shows as nothing.
+    static func height(from baseY: CGFloat, to topY: CGFloat, value: Double) -> CGFloat {
+        value == 0 ? 0 : max(abs(topY - baseY), 2)
+    }
 }
 
 struct ChartLegendItem: Equatable, Sendable, Identifiable {
@@ -672,6 +677,9 @@ struct ChartCanvasView: View {
 
             }
             .contentShape(Rectangle())
+            .onTapGesture { location in
+                scrub(at: location, in: proxy.size, verticalPadding: verticalPadding)
+            }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
@@ -759,9 +767,9 @@ struct ChartCanvasView: View {
             let left = groupLeft + CGFloat(bar.slotIndex) * (barWidth + gap)
             let y1 = yOf(bar.yBase)
             let y2 = yOf(bar.yTop)
-            let top = min(y1, y2)
-            guard abs(y2 - y1) >= 0.5 else { continue }
-            let height = abs(y2 - y1)
+            let height = ChartBarRect.height(from: y1, to: y2, value: bar.yTop - bar.yBase)
+            guard height > 0 else { continue }
+            let top = bar.yTop > bar.yBase ? y1 - height : y1
             let rect = CGRect(x: left, y: top, width: barWidth, height: height)
             let radius = min(3, barWidth / 2, height / 2)
             let baseColor = seriesColors[bar.seriesIndex]
