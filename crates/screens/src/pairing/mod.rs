@@ -25,7 +25,7 @@ pub mod matching;
 /// The pairing screen's route name.
 pub const LAPTOP: &str = "pair.laptop";
 
-/// The setup steps a member follows on their computer, drawn by Backup and by the pairing page.
+/// The setup steps a member follows on their computer.
 #[must_use]
 pub fn guide(locale: crate::strings::Locale) -> wire::SetupGuide {
     use crate::strings::pairing as words;
@@ -61,7 +61,7 @@ pub fn registry(secrets: &VaultSecrets) -> Registry {
 pub mod routes {
     use super::{LAPTOP, wire};
 
-    /// The pairing screen. It takes no argument.
+    /// The pairing screen, open on pairing.
     #[must_use]
     pub fn laptop() -> wire::Route {
         wire::Route {

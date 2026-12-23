@@ -18,7 +18,7 @@ use centraid_vault::time::FireZone;
 
 use super::line::{CLOCK_TOLERANCE_MS, STALE_MS};
 use super::reading::Reading;
-use crate::kit::civil::long_day;
+use crate::kit::civil::{long_day, plus_days, relative_day, short_day};
 use crate::strings::{Locale, backup_check as words, fill};
 
 /// The Android channel: its own, so a member can silence it without silencing reminders.
@@ -164,6 +164,20 @@ fn notices_from(
 
 /// `Monday 9 November`, in the member's zone.
 pub(super) fn since_day(locale: Locale, zone: &str, ms: i64) -> String {
+    long_day(locale, &local_day(zone, ms))
+}
+
+/// "today", "yesterday", else "Fri 20 Nov".
+pub(super) fn day_words(locale: Locale, zone: &str, ms: i64, read_at_ms: i64) -> String {
+    let (day, today) = (local_day(zone, ms), local_day(zone, read_at_ms));
+    if day == today || plus_days(&today, -1).as_deref() == Some(&day) {
+        relative_day(locale, &day, &today).to_lowercase()
+    } else {
+        short_day(locale, &day)
+    }
+}
+
+pub(super) fn local_day(zone: &str, ms: i64) -> String {
     let Some(zone) = FireZone::named(zone)
         .or_else(|_| FireZone::named("UTC"))
         .ok()
@@ -171,10 +185,7 @@ pub(super) fn since_day(locale: Locale, zone: &str, ms: i64) -> String {
         return String::new();
     };
     let wall = zone.wall_clock(ms);
-    long_day(
-        locale,
-        &format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day),
-    )
+    format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day)
 }
 
 #[cfg(test)]

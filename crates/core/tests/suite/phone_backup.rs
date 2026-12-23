@@ -756,6 +756,8 @@ fn forgetting_a_gateway_revokes_this_phones_token_there() {
     let forgot = forget(&handle, &id);
     assert!(forgot.forgotten && forgot.revoked, "{forgot:?}");
     assert_eq!(tokens(&kept), 0, "the gateway forgot the token too");
+    let kept_there = status(&handle).forgotten.expect("the last gateway");
+    assert!(!kept_there.label.is_empty() && kept_there.last_ack_ms.is_some());
 
     // A GATEWAY THAT IS GONE IS FORGOTTEN ANYWAY, and the answer says its
     // token was not revoked.

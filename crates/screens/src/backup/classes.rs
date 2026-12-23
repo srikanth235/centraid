@@ -86,8 +86,17 @@ fn row(
             ),
             None => words::backup_dest_acked_never(locale),
         }
-    } else if aggregate.total == 0 {
+    } else if aggregate.total == 0 && (class != Class::Originals || reading.photos_total == 0) {
         String::new()
+    } else if class == Class::Originals && reading.photos_total > 0 {
+        super::line::photos(locale, reading)
+            .filter(|_| !withdrawn)
+            .unwrap_or_else(|| {
+                fill(
+                    &words::backup_photos_all(locale, reading.photos_total),
+                    &[("count", &grouped(reading.photos_total))],
+                )
+            })
     } else if all || withdrawn || aggregate.held == aggregate.total {
         counted(locale, class, aggregate.total)
     } else {
@@ -102,7 +111,7 @@ fn row(
         let template = if class == Class::Thumbnails {
             words::backup_class_previews_part(locale)
         } else {
-            words::backup_class_originals_part(locale)
+            words::backup_class_files_part(locale)
         };
         fill(
             &template,
@@ -168,18 +177,18 @@ fn row(
     }
 }
 
-/// "1,240 photos", "1,282 photos and files".
+/// "1,240 previews", "12 files".
 fn counted(locale: Locale, class: Class, count: u64) -> String {
     let template = if class == Class::Thumbnails {
         words::backup_class_previews_count(locale, count)
     } else {
-        words::backup_class_originals_count(locale, count)
+        words::backup_class_files(locale, count)
     };
     fill(&template, &[("count", &grouped(count))])
 }
 
 /// What waits and why. A wait on the backup device, or on its refusal, names the device the member
-/// gave it ("184 waiting for Office Mac"); the card's callout says what to do about it.
+/// gave it ("Waiting for Office Mac"); the card's callout says what to do about it.
 fn waiting_notes(locale: Locale, aggregate: &ClassRow, fed: &[&Destination]) -> Vec<String> {
     use wire::WaitReason as R;
     let mut reasons: Vec<&(i32, u64)> = aggregate
@@ -190,23 +199,19 @@ fn waiting_notes(locale: Locale, aggregate: &ClassRow, fed: &[&Destination]) -> 
     reasons.sort_by_key(|(reason, _)| super::line::reason_rank(*reason));
     reasons
         .into_iter()
-        .map(|(reason, count)| {
-            let count = grouped(*count);
-            match (R::try_from(*reason), fed.first()) {
+        .map(
+            |(reason, count)| match (R::try_from(*reason), fed.first()) {
                 (Ok(R::Gateway | R::Refused | R::RefusedOther | R::TooLarge), Some(device)) => {
                     fill(
                         &backup_home::device_waiting(locale),
-                        &[
-                            ("count", &count),
-                            ("name", &super::line::device_name(locale, device)),
-                        ],
+                        &[("name", &super::line::device_name(locale, device))],
                     )
                 }
                 _ => fill(
-                    &super::line::row_words(locale, *reason),
-                    &[("count", &count)],
+                    &super::line::waiting_words(locale, *reason, *count),
+                    &[("count", &grouped(*count))],
                 ),
-            }
-        })
+            },
+        )
         .collect()
 }

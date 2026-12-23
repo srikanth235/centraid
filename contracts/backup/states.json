@@ -170,32 +170,36 @@
       "undo": true
     },
     {
-      "name": "a_full_device_says_what_it_is_missing_first",
+      "name": "a_full_device_says_what_it_has_first",
       "device": {
         "label": "Office Mac",
         "last_ack_ms": 1794560000000,
         "reach": "refused",
-        "behind_files": 184
+        "behind_files": 184,
+        "photos_held": 1056,
+        "photos_total": 1240
       },
       "standing": "Full",
-      "refused_behind": "184 photos behind",
       "warns": true,
       "notes": [],
-      "undo": false
+      "undo": false,
+      "refused_photos": "1,056 of 1,240 photos"
     },
     {
-      "name": "a_device_that_refuses_a_file_as_too_large_says_what_it_is_missing_first",
+      "name": "a_device_that_refuses_a_file_as_too_large_says_what_it_has_first",
       "device": {
         "label": "Office Mac",
         "last_ack_ms": 1794560000000,
         "reach": "too_large",
-        "behind_files": 184
+        "behind_files": 184,
+        "photos_held": 1056,
+        "photos_total": 1240
       },
       "standing": "A file is too large for it",
-      "refused_behind": "184 photos behind",
       "warns": true,
       "notes": [],
-      "undo": false
+      "undo": false,
+      "refused_photos": "1,056 of 1,240 photos"
     },
     {
       "name": "a_full_device_missing_nothing_says_only_full",
@@ -210,24 +214,41 @@
       "undo": false
     },
     {
-      "name": "one_photo_behind",
+      "name": "one_photo_to_go",
       "device": {
         "label": "Office Mac",
         "last_ack_ms": 1794560000000,
-        "behind_files": 1
+        "behind_files": 1,
+        "photos_held": 155,
+        "photos_total": 156
       },
-      "standing": "1 photo behind",
+      "standing": "155 of 156 photos",
       "notes": [],
       "undo": false
     },
     {
-      "name": "many_photos_behind",
+      "name": "most_photos_to_go",
       "device": {
         "label": "Office Mac",
         "last_ack_ms": 1794560000000,
-        "behind_files": 1184
+        "behind_files": 160,
+        "photos_held": 21,
+        "photos_total": 156
       },
-      "standing": "1,184 photos behind",
+      "standing": "21 of 156 photos",
+      "notes": [],
+      "undo": false
+    },
+    {
+      "name": "records_and_photos_held_but_a_file_to_go",
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "behind_files": 2,
+        "photos_held": 156,
+        "photos_total": 156
+      },
+      "standing": "Catching up",
       "notes": [],
       "undo": false
     }
@@ -374,7 +395,9 @@
             "held": 1282
           }
         ],
-        "pending_writes": 1
+        "pending_writes": 1,
+        "photos_total": 1240,
+        "photos_held": 1240
       },
       "sentence": "New edits are not backed up.",
       "status": "New edits are not backed up.",
@@ -431,44 +454,14 @@
             "held": 1282
           }
         ],
-        "discovery_pending": 1
+        "discovery_pending": 1,
+        "photos_total": 1241,
+        "photos_held": 1240
       },
-      "sentence": "Photos are still being found.",
-      "status": "Photos are still being found.",
+      "sentence": "1,240 of 1,241 photos backed up.",
+      "status": "1,240 of 1,241 photos backed up.",
       "detail": "Last backup 2 minutes ago",
       "tone": "attention"
-    }
-  ],
-  "rate": [
-    {
-      "name": "the_usual_sample",
-      "read": 64,
-      "stored": 1216,
-      "sentence": "Each check reads 64 of the 1,216 stored pieces, chosen at random. On average a piece is read once in 19 checks."
-    },
-    {
-      "name": "a_metered_link_states_the_smaller_sample",
-      "read": 8,
-      "stored": 1216,
-      "sentence": "Each check reads 8 of the 1,216 stored pieces, chosen at random. On average a piece is read once in 152 checks."
-    },
-    {
-      "name": "a_small_vault_is_read_whole",
-      "read": 64,
-      "stored": 40,
-      "sentence": "Each check reads all 40 stored pieces."
-    },
-    {
-      "name": "before_a_check_ran_nothing_is_said",
-      "read": 0,
-      "stored": 1216,
-      "sentence": null
-    },
-    {
-      "name": "with_nothing_stored_nothing_is_said",
-      "read": 8,
-      "stored": 0,
-      "sentence": null
     }
   ],
   "restore_ask": [
@@ -529,7 +522,9 @@
             "total": 1282,
             "held": 1282
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1240
       },
       "rows": [
         {
@@ -548,7 +543,7 @@
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files",
+          "detail": "1,240 photos",
           "note": "",
           "status": "Backed up",
           "attention": false
@@ -608,7 +603,9 @@
               }
             ]
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1120
       },
       "rows": [
         {
@@ -627,8 +624,8 @@
         },
         {
           "name": "Photos and files",
-          "detail": "1,162 of 1,282 backed up",
-          "note": "120 waiting for Wi-Fi",
+          "detail": "1,120 of 1,240 photos",
+          "note": "Waiting for Wi-Fi",
           "status": "Waiting",
           "attention": true
         }
@@ -693,7 +690,9 @@
               }
             ]
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1028
       },
       "rows": [
         {
@@ -705,15 +704,15 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
-          "note": "184 waiting for Mac mini",
+          "detail": "1,056 of 1,240 previews",
+          "note": "Waiting for Mac mini",
           "status": "Waiting",
           "attention": true
         },
         {
           "name": "Photos and files",
-          "detail": "1,070 of 1,282 backed up",
-          "note": "212 waiting for Mac mini",
+          "detail": "1,028 of 1,240 photos",
+          "note": "Waiting for Mac mini",
           "status": "Waiting",
           "attention": true
         }
@@ -778,7 +777,9 @@
               }
             ]
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1056
       },
       "rows": [
         {
@@ -790,15 +791,15 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
-          "note": "184 waiting for Home computer",
+          "detail": "1,056 of 1,240 previews",
+          "note": "Waiting for Home computer",
           "status": "Waiting",
           "attention": true
         },
         {
           "name": "Photos and files",
-          "detail": "1,098 of 1,282 backed up",
-          "note": "184 waiting for Home computer",
+          "detail": "1,056 of 1,240 photos",
+          "note": "Waiting for Home computer",
           "status": "Waiting",
           "attention": true
         }
@@ -855,7 +856,9 @@
             "total": 1282,
             "held": 1282
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1240
       },
       "rows": [
         {
@@ -874,7 +877,7 @@
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files",
+          "detail": "1,240 photos",
           "note": "1 video, 100 KB, left out",
           "status": "Backed up",
           "attention": false
@@ -931,7 +934,9 @@
             "held": 1282
           }
         ],
-        "pending_writes": 1
+        "pending_writes": 1,
+        "photos_total": 1240,
+        "photos_held": 1240
       },
       "rows": [
         {
@@ -950,7 +955,7 @@
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files",
+          "detail": "1,240 photos",
           "note": "",
           "status": "Backed up",
           "attention": false
@@ -1007,7 +1012,9 @@
             "held": 1282
           }
         ],
-        "discovery_pending": 500
+        "discovery_pending": 500,
+        "photos_total": 1740,
+        "photos_held": 1240
       },
       "rows": [
         {
@@ -1026,7 +1033,7 @@
         },
         {
           "name": "Photos and files",
-          "detail": "1,282 photos and files",
+          "detail": "1,240 of 1,740 photos",
           "note": "",
           "status": "Finding photos",
           "attention": false
@@ -1094,7 +1101,9 @@
               }
             ]
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1056
       },
       "rows": [
         {
@@ -1106,15 +1115,15 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
-          "note": "184 waiting for Office Mac",
+          "detail": "1,056 of 1,240 previews",
+          "note": "Waiting for Office Mac",
           "status": "Waiting",
           "attention": true
         },
         {
           "name": "Photos and files",
-          "detail": "1,098 of 1,282 backed up",
-          "note": "184 waiting for Office Mac",
+          "detail": "1,056 of 1,240 photos",
+          "note": "Waiting for Office Mac",
           "status": "Waiting",
           "attention": true
         }
@@ -1181,12 +1190,14 @@
             "reason": "wifi",
             "count": 120
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1120
       },
       "sentence": "Backed up 2 minutes ago.",
-      "status": "Backed up 2 min ago. 120 photos waiting for Wi-Fi.",
+      "status": "1,120 of 1,240 photos backed up. Waiting for Wi-Fi.",
       "waiting": [
-        "120 photos waiting for Wi-Fi."
+        "Waiting for Wi-Fi."
       ]
     },
     {
@@ -1238,7 +1249,9 @@
             "total": 1282,
             "held": 1282
           }
-        ]
+        ],
+        "photos_total": 1240,
+        "photos_held": 1240
       },
       "sentence": "Backed up 2 minutes ago.",
       "status": "Backed up 2 min ago",

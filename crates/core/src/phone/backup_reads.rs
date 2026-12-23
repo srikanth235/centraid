@@ -60,10 +60,10 @@ pub(crate) fn status(handle: &HandleState) -> Result<wire::LoadResponse> {
     Ok(wire::LoadResponse {
         answer: Some(wire::AppQueryResponse {
             answer: Some(wire::app_query_response::Answer::ShellBackupStatus(
-                wire::ShellBackupStatus {
+                Box::new(wire::ShellBackupStatus {
                     status: Some(standing),
                     now_ms,
-                },
+                }),
             )),
         }),
         tables: vec![TABLE.to_owned(), "blob".to_owned()],

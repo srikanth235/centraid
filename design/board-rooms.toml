@@ -229,6 +229,21 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [PairDeviceFailed]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[PairDeviceWorking]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupPaired]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupInSettings]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupForgetting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupForgotten]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [BackupCheckRunning]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
@@ -744,6 +759,9 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [BackupCheckKept]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
+[BackupCheckOpens]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [BackupCheckFailed]

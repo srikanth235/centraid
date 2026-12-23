@@ -65,6 +65,8 @@ message Route {
     // ---- the kit (900-999) ----
     TransferRoute transfer = 901;
     // The full preview of one earlier version (#1185), pushed from a row of the list.
+    // ---- pairing (1400-1449, lane H2) ----
+    PairLaptopRoute pair_laptop = 1400;
     // ---- backup (1450-1499, lane H2) ----
     BackupHomeRoute backup_home = 1450;
     BackupCheckRoute backup_check = 1451;
@@ -160,8 +162,19 @@ message BackupHomeRoute {
   string gateway_id = 1;
   // Backup options.
   bool options = 2;
-  // The computer setup guide.
-  bool guide = 3;
+  // 3 was `guide`: the setup guide is the pairing screen's own (`PairLaptopRoute.guide`).
+  reserved 3;
+  reserved "guide";
+  // Opened from Settings: the page stands over Settings and Back returns there.
+  bool from_settings = 4;
+}
+
+// `pair.laptop`: pair a backup device.
+message PairLaptopRoute {
+  // Open on the computer setup guide; its key goes on to pairing in the same place.
+  bool guide = 1;
+  // Opened from the Backup page inside Settings.
+  bool from_settings = 2;
 }
 
 // `backup.check`: Check my backup (#1188, B6), pushed from Backup. No arguments.

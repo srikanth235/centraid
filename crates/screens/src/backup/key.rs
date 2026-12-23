@@ -29,6 +29,8 @@ pub struct KeyCustody {
     /// What would synchronise the key ("iCloud Keychain", "Google backup"); empty when the
     /// platform's store does not take one.
     pub place: String,
+    /// The same, short enough for a key ("iCloud").
+    pub place_short: String,
 }
 
 impl KeyCustody {
@@ -76,6 +78,11 @@ impl KeyCustody {
                 words::key_place_android(locale)
             } else {
                 words::key_place_ios(locale)
+            },
+            place_short: if android {
+                words::key_short_android(locale)
+            } else {
+                words::key_short_ios(locale)
             },
         }
     }

@@ -68,6 +68,9 @@ pub struct Destination {
     /// HOW IT STANDS AGAINST THE VAULT (#1188, NB1): files it has not acknowledged whole, and
     /// the plaintext bytes of those.
     pub behind_files: u64,
+    /// Photos it holds whole, of all there are ([`Reading::photos_total`]).
+    pub photos_held: u64,
+    pub photos_total: u64,
     pub behind_bytes: u64,
     /// Its head names no snapshot, or an older one than this phone took.
     pub records_behind: bool,
@@ -167,6 +170,13 @@ pub struct Reading {
     pub content_confirmed: u64,
     pub pending_writes: u64,
     pub discovery_pending: u64,
+    /// Every photo once, those still to come in from the camera roll among them, and of those the
+    /// ones the backup device holds.
+    pub photos_total: u64,
+    pub photos_held: u64,
+    /// The backup device last forgotten, and when it last acknowledged a backup; only while none is
+    /// paired.
+    pub forgotten: Option<(String, Option<i64>)>,
     /// Sealed bytes waiting to move.
     pub pending_bytes: u64,
     /// What the spool holds on this phone right now.
@@ -201,8 +211,6 @@ pub struct Reading {
     /// THIS PHONE'S VAULT IS DAMAGED (#1191, V21): the quick check at open or before a head found
     /// it, so no new backup is made and the restore door is offered.
     pub damaged: bool,
-    /// What the last read-back read: `(pieces read, pieces stored)` (E10); `None` before one ran.
-    pub sample: Option<(u64, u64)>,
 }
 
 impl Reading {
@@ -268,6 +276,8 @@ impl Reading {
                     pair_again: destination.pair_again,
                     held_bytes: destination.held_bytes,
                     behind_files: destination.behind_files,
+                    photos_held: status.photos_held,
+                    photos_total: status.photos_total,
                     behind_bytes: destination.behind_bytes,
                     records_behind: destination.records_behind,
                     reach: destination.reach,
@@ -300,6 +310,12 @@ impl Reading {
             content_confirmed: status.content_confirmed,
             pending_writes: status.pending_writes,
             discovery_pending: status.discovery_pending,
+            photos_total: status.photos_total,
+            photos_held: status.photos_held,
+            forgotten: status
+                .forgotten
+                .as_ref()
+                .map(|gateway| (gateway.label.clone(), gateway.last_ack_ms)),
             pending_bytes: status.pending_bytes,
             spool_bytes: status.spool_bytes,
             waiting,
@@ -320,12 +336,6 @@ impl Reading {
             // A DAMAGED VAULT IS NOT IN THE STATUS: it is the open error `VAULT_DAMAGED`, and the
             // vault does not open, so no reading is made of it.
             damaged: false,
-            // THE LAST READ-BACK: 0 of 0 is "none has run".
-            sample: status
-                .destinations
-                .first()
-                .filter(|d| d.sample_checked > 0 && d.sample_of > 0)
-                .map(|d| (u64::from(d.sample_checked), u64::from(d.sample_of))),
         }
     }
 }

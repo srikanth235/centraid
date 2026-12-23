@@ -839,6 +839,36 @@ fn summary_counters_follow_blob_size_tier_confirmation_exclusion_and_deletion() 
 }
 
 #[test]
+fn a_photo_is_counted_once_whatever_it_is_made_of() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let vault = centraid_vault::Vault::create(dir.path().join("vault.db")).expect("a vault");
+    vault.found("Household", "Ada").expect("founds");
+    let still = PlaintextHash::of(b"still");
+    let motion = PlaintextHash::of(b"motion");
+    centraid_vault::testdoor::seed_shared_live_photo(
+        &vault,
+        (still, 12),
+        (motion, 13),
+        vault.clock().now_ms(),
+    )
+    .expect("a photo and a live photo of one still");
+    let (_state_dir, state) = open();
+    state.reconcile_from_vault(&vault).expect("reconciles");
+    let photos = || {
+        let tiers = state.blob_status().expect("status").tiers;
+        (
+            tiers.iter().map(|tier| tier.photos).sum::<u64>(),
+            tiers.iter().map(|tier| tier.photos_held).sum::<u64>(),
+        )
+    };
+    assert_eq!(photos(), (2, 0));
+    state.mark_blob_confirmed(&motion, true).expect("held");
+    assert_eq!(photos(), (2, 0));
+    state.mark_blob_confirmed(&still, true).expect("held");
+    assert_eq!(photos(), (2, 2));
+}
+
+#[test]
 fn discovery_persists_metadata_before_progress_and_version_changes_requeue() {
     let (_dir, state) = open();
     let mut candidate = DiscoveryCandidate {

@@ -909,10 +909,19 @@ internal fun WordsCallout(text: String, state: StateColor, testTag: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun WordsNotice(notice: String) {
     if (notice.isEmpty()) return
-    WordsCallout(notice, StateColor.Red, testTag = "words-notice")
+    // A MESSAGE BRINGS ITSELF INTO VIEW, clear of the keyboard.
+    val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(notice) {
+        kotlinx.coroutines.delay(200)
+        requester.bringIntoView()
+    }
+    Box(Modifier.bringIntoViewRequester(requester)) {
+        WordsCallout(notice, StateColor.Red, testTag = "words-notice")
+    }
 }
 
 @Composable

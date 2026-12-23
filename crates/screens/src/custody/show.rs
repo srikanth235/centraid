@@ -110,15 +110,25 @@ impl Show {
             keeper,
         };
         let progress = self.runner.begin(job, &env);
-        self.progressed(progress)
+        self.progressed(progress, ctx)
     }
 
-    fn progressed(&mut self, progress: Progress) -> Vec<wire::Effect> {
+    fn progressed(&mut self, progress: Progress, ctx: &Ctx) -> Vec<wire::Effect> {
         if matches!(progress.out, Some(Out::Done)) && !self.finished {
             if self.saving {
-                // THE CLAIM IS RECORDED, so the Backup tab's re-read on close
-                // sees it.
                 self.close();
+                ctx.post(
+                    crate::backup::HOME,
+                    wire::ScreenEvent {
+                        kind: Some(wire::screen_event::Kind::BackupHome(
+                            wire::BackupHomeEvent {
+                                kind: Some(wire::backup_home_event::Kind::Retry(
+                                    wire::backup_home_event::Retry {},
+                                )),
+                            },
+                        )),
+                    },
+                );
             } else {
                 self.loaded();
             }
@@ -334,7 +344,7 @@ impl Screen for Show {
                     keeper,
                 };
                 match self.runner.answered(&result, &env) {
-                    Some(progress) => self.progressed(progress),
+                    Some(progress) => self.progressed(progress, ctx),
                     None => Vec::new(),
                 }
             }

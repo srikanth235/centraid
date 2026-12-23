@@ -28,7 +28,7 @@ fn query(handle: &Handle) -> (wire::ShellBackupStatus, Vec<String>) {
     else {
         panic!("backup-status answers as the shell's backup status");
     };
-    (answer, loaded.tables)
+    (*answer, loaded.tables)
 }
 
 /// The tables the change events queued so far name.

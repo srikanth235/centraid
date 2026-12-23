@@ -314,7 +314,7 @@ impl Settings {
                             words::settings_backup(locale),
                             self.backup_meta(ctx),
                             "Backup",
-                            Some(backup::routes::home()),
+                            Some(backup::routes::from_settings()),
                             "",
                         ),
                         // EVERYTHING BUT LOCKER as one archive: the kit's export page, behind the owner

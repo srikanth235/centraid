@@ -163,6 +163,8 @@ message BackupDevicePage {
   // "Forget"; empty on a vault that moved (the core refuses it).
   string forget_label = 2;
   Confirm forget_confirm = 3;
+  // The device is being forgotten: `forget_label` says so and takes no press.
+  bool forgetting = 4;
 }
 
 // ONE CLASS'S PART OF THE BACKUP (#1209), finished: "In this backup" draws one per class, in
@@ -238,8 +240,9 @@ message BackupHomeData {
   // optimisation list).
   string battery_sentence = 16;
   string battery_label = 17;
-  // What the last act did, or why it could not: one clause, never a toast.
-  string notice = 18;
+  // 18 was `notice`, a sentence under the card: what the last act did is `status`.
+  reserved 18;
+  reserved "notice";
   // The phone will not wake Centraid in the background, and what that means.
   string background_notice = 19;
 
@@ -296,9 +299,9 @@ message BackupHomeData {
   string check_status = 49;
   // Whether that verdict found something wrong, so the row's line is drawn as a warning.
   bool check_warning = 50;
-  // WHAT THE LAST CHECK READ, at the rate it reads at (#1191): "Each check reads 64 of the 1,216
-  // stored pieces ...". Drawn under `check_status`; empty before a check ran.
-  string check_rate = 51;
+  // 51 was `check_rate`, how much of the stored backup one check reads.
+  reserved 51;
+  reserved "check_rate";
   // MOVING THE RECOVERY KEY ASKS FIRST (owner, 2026-11-30, board BackupKeyMove): set while the
   // member has tapped the keychain link and not yet answered. "Move" sends `KeyMoveConfirmed`,
   // Cancel or a swipe away `KeyMoveCancelled`.
@@ -330,8 +333,13 @@ message BackupHomeData {
   string rules_footnote = 71;
   string include_videos_detail = 72;
   string storage_heading = 73;
-  // Set on the setup guide (`BackupHomeRoute.guide`): draw it, not the list.
-  optional SetupGuide guide = 74;
+  // 74 was `guide`: the setup guide is the pairing screen's own (`PairLaptopState.guide`).
+  reserved 74;
+  reserved "guide";
+  // What the last act did, or why it could not, over the page above the bar.
+  StatusLine status = 75;
+  // The page this one stands over ("Settings", "Backup"), for its back key. Empty on the Backup tab.
+  string back_label = 76;
 }
 
 message BackupCard {
@@ -427,6 +435,24 @@ message BackupHomeEvent {
     UsePhonePressed use_phone_pressed = 15;
     UsePhoneConfirmed use_phone_confirmed = 16;
     UsePhoneCancelled use_phone_cancelled = 17;
+    // RUNTIME-ORIGINATED: the pairing screen posts it once the member said the numbers match.
+    Paired paired = 18;
+    // RUNTIME-ORIGINATED: a device's own page posts it to the list once the device is forgotten.
+    Forgot forgot = 19;
+  }
+
+  message Forgot {
+    string label = 1;
+    // The backup device took this phone off as well.
+    bool revoked = 2;
+    // For the Backup page inside Settings, not the one behind the band.
+    bool from_settings = 3;
+  }
+
+  message Paired {
+    // The backup device's name.
+    string label = 1;
+    bool from_settings = 2;
   }
 
   message UsePhonePressed {}

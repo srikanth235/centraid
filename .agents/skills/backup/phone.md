@@ -4,7 +4,7 @@
 
 Seal the whole vault on the phone. Keep gateway credentials in the device secret store, out of core storage and logs ([#1191](../../../crates/core-ffi/CONTRACT.md)). Android uses that store's hardware key once per process, to unwrap the key that seals every entry, because some chips serve a limited number of operations per boot (#1301, 2026-12-22). Pairing proves control of a vault key. Someone who sees the one-time secret could spend it first on another vault. Preserve the safety number so the member can detect this.
 
-Keep vault-derived files out of iOS system backups. The member can choose encrypted Keychain sync for the recovery key. Explain the consequence and require confirmation before moving it (2026-11-30). Neither phone says whether iCloud Keychain or Google backup is on, so a synced key is never called saved and never counts as a copy (#1301). Clear recovery words on exit or success.
+Keep vault-derived files out of iOS system backups. The member can choose encrypted Keychain sync for the recovery key. Explain the consequence and require confirmation before moving it (2026-11-30). Neither phone says whether iCloud Keychain or Google backup is on, so a synced key is never called saved and never counts as a copy (#1301). Offer to keep the key off iCloud only while its words are on this phone: turning the sync off anywhere else would remove the only readable copy (#1301, 2026-12-23). Clear recovery words on exit or success.
 
 ## Losing a phone
 
@@ -23,4 +23,4 @@ When the vault or its key cannot be read, the member may restore a separate copy
 - Backup must keep working on a full phone without blocking edits. Stream a consistent snapshot with bounded memory. Check free space where staging actually needs it, including restore checks (2026-12-10, #1273).
 - Warn before deletion if any original lacks confirmation, including one half of a Live Photo. A failed lookup counts as unconfirmed. The member may still delete (#1209). Permanent deletion removes the phone copy immediately. Sealed copies age out with retained backups.
 - Free up space requires whole confirmed originals, a verified forward checkpoint and a successful check in the last seven days on the same proven history. Keep the last 30 days, protected items and bytes still needed locally. Explain that opening a released original needs a reachable gateway.
-- Forgetting a gateway removes the phone's association only. Pair again to reconnect. A [camera-roll deletion](../product/rulings/photos.md) also requires a separate decision about what Centraid keeps.
+- Forgetting a gateway removes the phone's association only. The sealed copy stays there, and Backup and Home say so with its day until the member pairs again, so nobody takes the phone for backed up (#1301, 2026-12-23). A [camera-roll deletion](../product/rulings/photos.md) also requires a separate decision about what Centraid keeps.

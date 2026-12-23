@@ -690,9 +690,26 @@ impl DeviceState {
     pub fn forget_gateway(&self, gateway_id: &str) -> Result<()> {
         let tx = self.connection.unchecked_transaction()?;
         tx.execute("INSERT INTO discovery_removal(slot,gateway_id) SELECT discovery_slot,gateway_id FROM gateway WHERE gateway_id=?1 AND discovery_slot IS NOT NULL ON CONFLICT(slot) DO UPDATE SET gateway_id=excluded.gateway_id",[gateway_id])?;
+        tx.execute(
+            "INSERT INTO forgotten_gateway(slot,label,last_ack_ms) SELECT 0,label,conf_ms FROM gateway WHERE gateway_id=?1
+             ON CONFLICT(slot) DO UPDATE SET label=excluded.label,last_ack_ms=excluded.last_ack_ms",
+            [gateway_id],
+        )?;
         tx.execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The gateway last forgotten: its name and when it last acknowledged a backup.
+    pub fn forgotten_gateway(&self) -> Result<Option<(String, Option<i64>)>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT label,last_ack_ms FROM forgotten_gateway",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
     }
 
     pub fn discovery_removals(&self) -> Result<Vec<(u8, String)>> {

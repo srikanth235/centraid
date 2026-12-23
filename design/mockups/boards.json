@@ -131,6 +131,11 @@
             {"name": "BackupConnecting", "title": "4b · Connecting before a backup"},
             {"name": "PairDeviceScan", "title": "2c · Pair by scanning a QR code instead"},
             {"name": "PairDeviceFailed", "title": "2d · Pair, and the code did not work"},
+            {"name": "PairDeviceWorking", "title": "2e · Pairing, and it can be stopped (#1301)"},
+            {"name": "BackupPaired", "title": "3c · Backup, right after pairing (#1301)"},
+            {"name": "BackupInSettings", "title": "Backup, opened from Settings (#1301)"},
+            {"name": "BackupForgetting", "title": "Backup device, while it is being forgotten (#1301)"},
+            {"name": "BackupForgotten", "title": "Backup, after the backup device was forgotten (#1301)"},
             {"name": "BackupCheckRunning", "title": "4 · Check my backup, running (#1188)"},
             {"name": "BackupCheckRepair", "title": "4 · Check my backup, a fresh copy on its way"},
             {"name": "HomeBackupPhotosWaiting", "title": "Home, backed up, photos waiting (#1209)"},
@@ -314,6 +319,7 @@
             {"name": "PhotoEditedCopy", "title": "5 · Add an edited copy"},
             {"name": "PersonEditorMention", "title": "Edit person · @ in How you met"},
             {"name": "PersonEditorMentionRole", "title": "Edit person · @ in Role"},
+            {"name": "BackupCheckOpens", "title": "Check my backup, everything read (#1301)"},
             {"name": "BackupCheckKept", "title": "Check my backup, last result kept (#1188)"}
           ]
         },

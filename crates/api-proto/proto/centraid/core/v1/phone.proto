@@ -725,6 +725,19 @@ message BackupStatusResponse {
   uint64 gateway_tries = 23;
   // The check in hand, while one runs.
   optional CheckProgress checking = 24;
+  // HOW MANY PHOTOS THERE ARE, videos among them, each once: those in the vault and those still to
+  // come in from the camera roll, less the videos left out. And of those, how many the gateway
+  // acknowledged whole; none while nothing is paired.
+  uint64 photos_total = 25;
+  uint64 photos_held = 26;
+  // The gateway last forgotten, while none is paired: it still keeps what it was sent.
+  optional ForgottenGateway forgotten = 27;
+}
+
+message ForgottenGateway {
+  string label = 1;
+  // When it last acknowledged a backup, on its own clock. Absent: never.
+  optional int64 last_ack_ms = 2;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).

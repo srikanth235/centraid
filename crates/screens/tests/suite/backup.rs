@@ -90,7 +90,7 @@ fn an_unpaired_vault_offers_pairing_not_a_status_and_no_dead_primary() {
     assert_eq!(data.devices_heading, "");
     // PAIRING IS THE PAGE'S ONE THING TO DO, and it is a route the shell pushes.
     assert_eq!(card.action(), wire::BackupCardAction::Pair);
-    assert_eq!(data.add_destination, Some(routes::add_destination()));
+    assert_eq!(data.add_destination, Some(routes::add_destination(false)));
     assert_eq!(card.action_label, "Pair a backup device");
     // A phone with no key has no key section.
     assert_eq!(data.key_heading, "");

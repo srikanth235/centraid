@@ -51,7 +51,7 @@ import dev.centraid.android.kit.WholeTokensText
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.unitsJoined
 import dev.centraid.android.kit.StateColor
-import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.StatusLine
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.tokenSp
@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.BackupAppRow
 import centraid.core.v1.BackupHomeData
@@ -133,14 +134,23 @@ internal fun BackupHomeScreen(
             return@ReadStateView
         }
         data.device?.let { device ->
-            BackupDevicePageView(data.title, device, onEvent, onBack)
+            BackupDevicePageView(data, device, onEvent, onBack)
             return@ReadStateView
         }
-        val guide = data.guide
-        if (guide != null) {
-            SetupGuideView(guide, KitWords.backTo(data.title), onBack, Modifier.testTag("backup-guide")) { data.add_destination?.let(onOpen) }
+        if (data.back_label.isEmpty()) {
+            // THE BACKUP PLACE stands on the band: no way back, and its message over the foot.
+            Box(Modifier.fillMaxSize()) {
+                BackupPage(data, onEvent, onOpen)
+                StatusLine(data.status, Modifier.align(Alignment.BottomCenter))
+            }
         } else {
-            BackupPage(data, onEvent, onOpen)
+            PushedPage(
+                title = data.title,
+                parentTitle = data.back_label,
+                onBack = onBack,
+                titleTag = "backup-title",
+                statusLine = { StatusLine(data.status) },
+            ) { BackupPage(data, onEvent, onOpen) }
         }
     }
 }
@@ -167,12 +177,14 @@ private fun BackupPage(
             .testTag("backup-screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            model.title,
-            style = centraidType("title"),
-            color = Surface.ink,
-            modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
-        )
+        if (model.back_label.isEmpty()) {
+            Text(
+                model.title,
+                style = centraidType("title"),
+                color = Surface.ink,
+                modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
+            )
+        }
         // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
         val covered = LocalUnderSheet.current
         model.key_prompt?.takeIf { !covered }?.let { prompt ->
@@ -204,7 +216,6 @@ private fun BackupPage(
         }
         if (!model.options_page) {
             model.card?.let { card -> StatusCard(card, model, onEvent, onOpen) }
-            if (model.notice.isNotEmpty()) Sentence(model.notice, "backup-notice")
         }
         model.use_phone?.let { asked ->
             ConfirmSheet(
@@ -229,7 +240,7 @@ private fun BackupPage(
         // with Settings when Settings mends it (BackupNotifyOff).
         if (model.notify_off.isNotEmpty()) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(horizontal = 14.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(horizontal = TextEdge, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Sentence(model.notify_off, "backup-notify-off", amber = true)
@@ -277,6 +288,7 @@ private fun BackupPage(
                     }
                 }
                 if (model.check_label.isNotEmpty()) {
+                    if (model.key_heading.isNotEmpty()) RowRule()
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -298,19 +310,12 @@ private fun BackupPage(
                                     modifier = Modifier.testTag("backup-check-status"),
                                 )
                             }
-                            if (model.check_rate.isNotEmpty()) {
-                                Text(
-                                    model.check_rate,
-                                    style = centraidType("annotLabel"),
-                                    color = Surface.meta,
-                                    modifier = Modifier.testTag("backup-check-rate"),
-                                )
-                            }
                         }
                         CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
                     }
                 }
                 if (model.restore_label.isNotEmpty()) {
+                    if (model.key_heading.isNotEmpty() || model.check_label.isNotEmpty()) RowRule()
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -335,6 +340,10 @@ private fun BackupPage(
 }
 
 internal val CardRadius = 16.dp
+
+/** Where words start in a Backup card: at [TextEdge], or [TileEdge] in a card whose rows lead with a tile. */
+private val TextEdge = 16.dp
+private val TileEdge = 56.dp
 
 internal val LocalUnderSheet = androidx.compose.runtime.compositionLocalOf { false }
 
@@ -409,27 +418,27 @@ private fun OptionsPage(model: BackupHomeData, batteryHeld: Boolean, onEvent: (B
     if (model.rule_choices.isNotEmpty()) {
         Group(model.travel_heading) {
             model.rule_choices.forEachIndexed { index, choice ->
-                if (index > 0) RowRule()
+                if (index > 0) RowRule(TextEdge)
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 44.dp)
                         .clickable { onEvent(BackupHomeEvent(rule_chosen = BackupHomeEvent.RuleChosen(stored = choice.stored))) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = TextEdge, vertical = 8.dp)
                         .testTag("backup-rule-" + choice.stored)
                         .semantics(mergeDescendants = true) { if (choice.picked) this.selected = true },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    RuleMark(choice.picked)
                     Column(Modifier.weight(1f)) {
                         Text(choice.label, style = centraidType("body"), color = Surface.ink)
                         Sentence(choice.sentence)
                     }
+                    RuleMark(choice.picked)
                 }
             }
         }
-        Box(Modifier.padding(horizontal = 4.dp)) { Sentence(model.rules_footnote) }
+        Box(Modifier.padding(horizontal = TextEdge)) { Sentence(model.rules_footnote) }
     }
     if (model.include_videos_label.isNotEmpty()) {
         Group("") {
@@ -441,7 +450,7 @@ private fun OptionsPage(model: BackupHomeData, batteryHeld: Boolean, onEvent: (B
                         role = Role.Switch,
                         onValueChange = { onEvent(BackupHomeEvent(set_include_videos = BackupHomeEvent.SetIncludeVideos(include = it))) },
                     )
-                    .padding(horizontal = 16.dp).testTag("backup-include-videos"),
+                    .padding(horizontal = TextEdge).testTag("backup-include-videos"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -453,19 +462,21 @@ private fun OptionsPage(model: BackupHomeData, batteryHeld: Boolean, onEvent: (B
             }
         }
     }
-    if (model.posture.isNotEmpty()) Box(Modifier.padding(horizontal = 4.dp)) { Sentence(model.posture, "backup-posture") }
-    if (model.background_notice.isNotEmpty()) Sentence(model.background_notice, "backup-background-notice")
+    if (model.posture.isNotEmpty()) Box(Modifier.padding(horizontal = TextEdge)) { Sentence(model.posture, "backup-posture") }
+    if (model.background_notice.isNotEmpty()) {
+        Box(Modifier.padding(horizontal = TextEdge)) { Sentence(model.background_notice, "backup-background-notice") }
+    }
     if (batteryHeld) {
-        Sentence(model.battery_sentence)
+        Box(Modifier.padding(horizontal = TextEdge)) { Sentence(model.battery_sentence) }
         if (model.battery_label.isNotEmpty()) {
             OutlineButton(label = model.battery_label, testTag = "backup-battery") { openBatterySettings(context) }
         }
     }
     if (model.key_line.isNotEmpty()) {
         Group(model.storage_heading) {
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("backup-key-line")) { Sentence(model.key_line) }
+            Box(Modifier.padding(horizontal = TextEdge, vertical = 12.dp).testTag("backup-key-line")) { Sentence(model.key_line) }
             if (model.key_sync_label.isNotEmpty()) {
-                RowRule()
+                RowRule(TextEdge)
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -473,7 +484,7 @@ private fun OptionsPage(model: BackupHomeData, batteryHeld: Boolean, onEvent: (B
                         .clickable(role = Role.Button) {
                             onEvent(BackupHomeEvent(set_key_sync = BackupHomeEvent.SetKeySync(on = !model.key_synced)))
                         }
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = TextEdge)
                         .testTag("backup-key-sync"),
                     contentAlignment = Alignment.CenterStart,
                 ) { Text(model.key_sync_label, style = centraidType("body"), color = appAccent("").text) }
@@ -521,16 +532,16 @@ private fun openBatterySettings(context: Context) {
     }
 }
 
-/** ONE GROUP: its name in the small caps rung over one card of rows. */
+/** ONE GROUP: its name over one card of rows. */
 @Composable
 private fun Group(heading: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (heading.isNotEmpty()) {
             Text(
-                heading.uppercase(),
+                heading,
                 style = kitTextStyle(KitType.Group),
                 color = Surface.meta,
-                modifier = Modifier.padding(start = 4.dp, top = 12.dp).semantics { heading() },
+                modifier = Modifier.padding(start = TextEdge, top = 12.dp).semantics { heading() },
             )
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card)) { content() }
@@ -538,8 +549,8 @@ private fun Group(heading: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun RowRule() {
-    Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(CentraidGeometry.HAIRLINE.dp).background(Surface.line))
+private fun RowRule(start: Dp = TileEdge) {
+    Box(Modifier.fillMaxWidth().padding(start = start).height(CentraidGeometry.HAIRLINE.dp).background(Surface.line))
 }
 
 /** THE RULE'S CHOICE MARK: a ring, filled with a check when picked. */
@@ -625,10 +636,10 @@ private fun Sentence(text: String, testTag: String? = null, centred: Boolean = f
 
 /** A DEVICE'S OWN PAGE: its row, then the one destructive action behind a confirm (BackupDevice). The SwiftUI twin is `devicePage`. */
 @Composable
-private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, onEvent: (BackupHomeEvent) -> Unit, onBack: () -> Unit) {
+private fun BackupDevicePageView(model: BackupHomeData, device: BackupDevicePage, onEvent: (BackupHomeEvent) -> Unit, onBack: () -> Unit) {
     val row = device.row ?: return
     val confirming = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    PushedPage(title = row.label, parentTitle = parentTitle, onBack = onBack) {
+    PushedPage(title = row.label, parentTitle = model.back_label, onBack = onBack, statusLine = { StatusLine(model.status) }) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -639,7 +650,7 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(14.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(horizontal = TextEdge, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("body"), Surface.ink)
@@ -653,17 +664,23 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
                 }
             }
             if (device.forget_label.isNotEmpty()) {
-                Box(
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(CardRadius))
                         .background(Surface.card)
-                        .clickable { confirming.value = true }
+                        .clickable(enabled = !device.forgetting) { confirming.value = true }
                         .testTag("backup-forget-" + row.gateway_id),
-                    contentAlignment = Alignment.Center,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(device.forget_label, style = centraidType("body"), color = StateColor.Red.text)
+                    if (device.forgetting) KitSpinner("")
+                    Text(
+                        device.forget_label,
+                        style = centraidType("body"),
+                        color = if (device.forgetting) Surface.meta else StateColor.Red.text,
+                    )
                 }
             }
         }

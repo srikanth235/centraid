@@ -129,6 +129,12 @@ pub(super) fn the_line(door: &dyn super::door::Door) -> Result<Line, String> {
     ))
 }
 
+/// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
+pub(super) fn photos_coming(door: &dyn super::door::Door) -> Option<String> {
+    let status = status_of(door).ok()?;
+    line::photos_coming(EN, &reading::Reading::from_wire(&status))
+}
+
 pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
     match wire::backup_line::Tone::try_from(tone) {
         Ok(wire::backup_line::Tone::Urgent) => wire::RoomTone::Warning,
@@ -406,7 +412,7 @@ impl RoomScreen for Settings {
             return outcome;
         }
         if tag == OPEN_BACKUP {
-            return open_backup();
+            return open_backup_page(crate::backup::routes::from_settings());
         }
         if tag == OPEN_EXPORT {
             return Outcome::effect(
@@ -572,18 +578,20 @@ impl RoomScreen for ShowDetails {
     }
 }
 
-/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab, Home's
-/// status line and Settings' Backup row all open it.
+/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab and Home's
+/// status line select it, and Settings' Backup row opens it inside Settings.
 pub const OPEN_BACKUP: &str = "backup:open";
 const OPEN_EXPORT: &str = "settings:export";
 
 #[must_use]
 pub fn open_backup() -> Outcome {
+    open_backup_page(crate::backup::routes::home())
+}
+
+fn open_backup_page(route: wire::Route) -> Outcome {
     Outcome::effect(
         "backup:opened",
-        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-            route: Some(crate::backup::routes::home()),
-        }),
+        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen { route: Some(route) }),
     )
 }
 

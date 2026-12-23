@@ -18,13 +18,13 @@ pub enum Refusal {
     Unreachable,
     /// `INVALID_REQUEST`: not a pairing code, or a version this build cannot read.
     NotACode,
-    /// `PAIRING_CODE_EXPIRED`: the code's hour ran out by the phone's clock.
-    Expired,
-    /// `PAIRING_CODE_NOT_FOUND`: no gateway answered to the code on Pkarr or the network.
+    /// `PAIRING_CODE_NOT_FOUND`: nothing answered to the code, by either way of looking.
     NotFound,
-    /// `UNAUTHORIZED`: the gateway answered and did not take the code (spent,
-    /// or never minted).
+    /// The code does not work: `PAIRING_CODE_EXPIRED`, its hour ran out; `UNAUTHORIZED`, the gateway
+    /// did not take it (spent, or never minted).
     NotTaken,
+    /// `CANCELLED`: the member stopped the attempt.
+    Stopped,
     /// `VAULT_MOVED`: another phone holds this vault now, and pairing would
     /// have taken it over with this phone's older copy. The way back is a
     /// restore from the words, never a pairing.
@@ -66,7 +66,7 @@ pub enum Source {
 
 /// Ask the core to pair with the gateway the code names. Answered as
 /// `OffThreadDone` under [`super::laptop::PAIR_TAG`].
-pub fn pair(ctx: &Ctx, source: &Source, saved: Vec<wire::GatewayToken>) {
+pub fn pair(ctx: &Ctx, attempt: u64, source: &Source, saved: Vec<wire::GatewayToken>) {
     let (payload, short_code) = match source {
         Source::Code(code) => (String::new(), code.clone()),
         Source::Text(text) => (text.clone(), String::new()),
@@ -77,9 +77,20 @@ pub fn pair(ctx: &Ctx, source: &Source, saved: Vec<wire::GatewayToken>) {
             credentials: Some(wire::WriterCredentials { saved }),
             payload,
             short_code,
-            ..Default::default()
+            attempt,
+            stop: false,
         }),
     );
+}
+
+/// Stop a pairing. Its own answer comes back under [`super::laptop::PAIR_TAG`]: cancelled, or
+/// paired when the code had already been sent.
+pub fn stop(attempt: u64) -> VaultRequest {
+    VaultRequest::PairPhone(wire::PairRequest {
+        attempt,
+        stop: true,
+        ..Default::default()
+    })
 }
 
 /// The verdict in a pairing's off-thread answer. Anything this build does not
@@ -123,9 +134,9 @@ fn refusal_of(done: &wire::OffThreadDone) -> Refusal {
     };
     match error.code() {
         wire::ErrorCode::InvalidRequest => Refusal::NotACode,
-        wire::ErrorCode::PairingCodeExpired => Refusal::Expired,
         wire::ErrorCode::PairingCodeNotFound => Refusal::NotFound,
-        wire::ErrorCode::Unauthorized => Refusal::NotTaken,
+        wire::ErrorCode::PairingCodeExpired | wire::ErrorCode::Unauthorized => Refusal::NotTaken,
+        wire::ErrorCode::Cancelled => Refusal::Stopped,
         wire::ErrorCode::VaultMoved => Refusal::Moved,
         _ => Refusal::Unreachable,
     }

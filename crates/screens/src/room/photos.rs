@@ -1518,6 +1518,11 @@ impl RoomScreen for LibraryPage {
 
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
             sentence
+        } else if let Some(coming) = (!selecting && term.is_empty() && !only_starred)
+            .then(|| super::shell::photos_coming(b.door))
+            .flatten()
+        {
+            coming
         } else if total > 0 && !selecting {
             words::photos_count(EN, u64::from(total))
         } else if rows.is_empty()

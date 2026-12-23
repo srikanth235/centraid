@@ -489,15 +489,6 @@ final class ShellModel: ObservableObject {
         screens?.popped(tab: old.tab, instance: instance)
     }
 
-    /// `words.show` finished: "I'VE SAVED IT" quiets the recovery key's warning
-    /// (R-ONBOARD-10), so the Backup place reads again.
-    func wordsShowFinished() {
-        guard let screens, let backup = screens.entries(of: RustScreens.backupTab).first?.instance else { return }
-        var event = Centraid_Core_V1_BackupHomeEvent()
-        event.retry = .init()
-        screens.send(backup, .backupHome(event))
-    }
-
     // MARK: Lifecycle
 
     /// THE APP CAME FORWARD OR LEFT: Rust hears it (the Locker relocks on leaving,

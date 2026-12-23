@@ -96,6 +96,21 @@ pub fn status(
             Act::None,
         );
     }
+    if device.is_none()
+        && let Some((name, at)) = line::kept_copy(reading)
+    {
+        return warning(
+            backup_home::card_stopped(locale),
+            fill(
+                &backup_home::card_stopped_reason(locale),
+                &[
+                    ("name", name),
+                    ("day", &super::stale::day_words(locale, zone, at, now_ms)),
+                ],
+            ),
+            Act::Pair,
+        );
+    }
     let Some(device) = device else {
         return warning(
             backup_home::unpaired_title(locale),
@@ -225,17 +240,23 @@ fn fraction(done: u64, total: u64) -> f32 {
 }
 
 fn going(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
-    let sentence = if reading.pending_bytes == 0 {
-        fill(&backup_home::card_running(locale), &[("name", name)])
-    } else {
-        let size = bytes(reading.pending_bytes);
-        match reading.waiting_for(R::Wifi) {
-            0 => fill(&backup_home::card_running_left(locale), &[("size", &size)]),
-            photos => fill(
-                &backup_home::card_running_wifi(locale, photos),
-                &[("size", &size), ("count", &line::grouped(photos))],
-            ),
+    let size = bytes(reading.pending_bytes);
+    let sentence = match line::photos(locale, reading) {
+        _ if reading.pending_bytes == 0 && reading.discovery_pending == 0 => {
+            fill(&backup_home::card_running(locale), &[("name", name)])
         }
+        Some(photos) if reading.waiting_for(R::Wifi) > 0 => fill(
+            &backup_home::card_running_photos_wifi(locale),
+            &[("photos", &photos)],
+        ),
+        Some(photos) if reading.pending_bytes == 0 => {
+            fill(&backup_home::card_photos(locale), &[("photos", &photos)])
+        }
+        Some(photos) => fill(
+            &backup_home::card_running_photos(locale),
+            &[("photos", &photos), ("size", &size)],
+        ),
+        None => fill(&backup_home::card_running_left(locale), &[("size", &size)]),
     };
     let mut built = card(
         backup_home::card_backing_up(locale),
@@ -351,30 +372,32 @@ fn waiting(locale: Locale, reading: &Reading, when: &str, now_ms: i64) -> wire::
         && rows[0].reason == wire::backup_waiting_row::Reason::Wifi as i32
         && reading.records_held();
     let old = line::backlog_old(reading, now_ms, false);
+    let photos = line::photos(locale, reading);
     let (title, sentence) = if wifi_only {
-        let photos = rows[0].count;
-        let count = line::grouped(photos);
-        let sentence = match reading
+        let oldest = reading
             .oldest_waiting_ms
-            .filter(|at| now_ms - at >= HOUR_MS)
-        {
-            Some(at) => {
-                let age = line::span(locale, now_ms - at);
-                fill(
-                    &backup_home::card_wifi_oldest(locale, photos),
-                    &[("count", &count), ("age", &age), ("when", when)],
-                )
-            }
-            None => fill(
-                &backup_home::card_wifi(locale, photos),
-                &[("count", &count), ("when", when)],
+            .filter(|at| now_ms - at >= HOUR_MS);
+        let sentence = match (&photos, oldest) {
+            (Some(photos), Some(at)) => fill(
+                &backup_home::card_wifi_oldest(locale),
+                &[
+                    ("photos", photos),
+                    ("age", &line::span(locale, now_ms - at)),
+                    ("when", when),
+                ],
             ),
+            (Some(photos), None) => fill(
+                &backup_home::card_wifi(locale),
+                &[("photos", photos), ("when", when)],
+            ),
+            (None, _) => fill(&backup_home::card_wifi_files(locale), &[("when", when)]),
         };
         (backup_home::card_waiting_wifi(locale), sentence)
     } else {
-        let said = rows
-            .iter()
-            .map(|row| row.sentence.as_str())
+        let said = photos
+            .map(|photos| fill(&backup_home::card_photos(locale), &[("photos", &photos)]))
+            .into_iter()
+            .chain(rows.iter().map(|row| row.sentence.clone()))
             .collect::<Vec<_>>()
             .join(" ");
         let sentence = if said.is_empty() || !reading.records_held() {
@@ -415,10 +438,16 @@ fn finding(locale: Locale, reading: &Reading) -> String {
     .into_iter()
     .flatten()
     .collect();
+    let photos = line::photos(locale, reading).unwrap_or_default();
+    let named = [("photos", photos.as_str())];
     let why = match parts.as_slice() {
-        [] => return backup_home::card_finding(locale),
+        _ if photos.is_empty() => return backup_home::card_finding(locale),
+        [] => return fill(&backup_home::card_photos(locale), &named),
         [one] => one.clone(),
         [a, b, ..] => fill(&backup_home::card_and(locale), &[("a", a), ("b", b)]),
     };
-    fill(&backup_home::card_finding_because(locale), &[("why", &why)])
+    fill(
+        &backup_home::card_photos_because(locale),
+        &[("photos", &photos), ("why", &why)],
+    )
 }

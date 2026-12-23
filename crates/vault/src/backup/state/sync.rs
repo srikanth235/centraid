@@ -52,6 +52,8 @@ pub struct TierStatus {
     pub held: u64,
     pub total_bytes: u64,
     pub held_bytes: u64,
+    pub photos: u64,
+    pub photos_held: u64,
     pub oldest_pending_ms: Option<i64>,
     pub forbid_metered: u64,
     pub os_pending: u64,
@@ -241,6 +243,7 @@ fn refresh_policy(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
                        ELSE NOT EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1)
                          OR EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND (is_video=0 OR is_sealed=1 OR owner_kind<>2)) END,
           forbid_metered=EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND is_video=1 AND is_sealed=0),
+          photos=(SELECT count(*) FROM blob_owner WHERE hash=?1 AND owner_kind=2 AND slot='blob'),
           priority_ts_ms=COALESCE((SELECT max(priority_ts_ms) FROM blob_owner WHERE hash=?1),0)
          WHERE hash=?1",
         [hash.as_bytes().as_slice()],
@@ -606,7 +609,7 @@ impl DeviceState {
 
     pub fn blob_status(&self) -> Result<BlobStatus> {
         let mut out = BlobStatus::default();
-        let mut statement=self.connection.prepare("SELECT tier,total,held,total_bytes,held_bytes,forbid_metered,excluded_count,excluded_bytes,os_pending,local_count,waiting_wifi,waiting_direct,waiting_cloud,waiting_unreadable FROM sync_stats ORDER BY tier")?;
+        let mut statement=self.connection.prepare("SELECT tier,total,held,total_bytes,held_bytes,forbid_metered,excluded_count,excluded_bytes,os_pending,local_count,waiting_wifi,waiting_direct,waiting_cloud,waiting_unreadable,photos,photos_held FROM sync_stats ORDER BY tier")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let tier = usize::from(row.get::<_, u8>(0)?);
@@ -626,6 +629,8 @@ impl DeviceState {
                 waiting_direct: unsigned(row.get(11)?),
                 waiting_cloud: unsigned(row.get(12)?),
                 waiting_unreadable: unsigned(row.get(13)?),
+                photos: unsigned(row.get(14)?),
+                photos_held: unsigned(row.get(15)?),
             };
             out.excluded_count += unsigned(row.get(6)?);
             out.excluded_bytes += unsigned(row.get(7)?);

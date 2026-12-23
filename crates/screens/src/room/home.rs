@@ -793,9 +793,14 @@ fn backup_status(line: Option<shell::Line>) -> (String, wire::RoomTone, String) 
         let tone = status_tone(line.tone, reading.restoring.as_ref());
         return (line.status, tone, String::new());
     }
-    if crate::backup::line::pair_owed(&reading, now) {
+    let stopped = crate::backup::line::kept_copy(&reading).is_some();
+    if stopped || crate::backup::line::pair_owed(&reading, now) {
         (
-            home_words::home_backup_unpaired_status(EN),
+            if stopped {
+                line.status
+            } else {
+                home_words::home_backup_unpaired_status(EN)
+            },
             wire::RoomTone::Seam,
             home_words::home_backup_unpaired_action(EN),
         )
@@ -1174,6 +1179,30 @@ mod tests {
             source: wire::ContentSource::Store as i32,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn home_says_backups_stopped_once_the_backup_device_was_forgotten() {
+        let said = |last_ack_ms| {
+            let reading = crate::backup::reading::Reading::from_wire(&wire::BackupStatusResponse {
+                forgotten: Some(wire::ForgottenGateway {
+                    label: "Study computer".to_owned(),
+                    last_ack_ms,
+                }),
+                ..Default::default()
+            });
+            let line = crate::backup::line::line(EN, Some(&reading), false, false, 2_000);
+            backup_status(Some((line, reading, 2_000)))
+        };
+        assert_eq!(
+            said(Some(1_000)),
+            (
+                "Not backing up".to_owned(),
+                wire::RoomTone::Seam,
+                "Pair".to_owned()
+            )
+        );
+        assert_eq!(said(None).0, "", "nothing was ever backed up there");
     }
 
     #[test]
