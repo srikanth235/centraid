@@ -1030,10 +1030,9 @@ impl RoomScreen for SmartListPage {
         } else if smart == "today" {
             let today_view = view::load(b.door, TODAY_VIEW, true);
             let lists: std::collections::BTreeMap<String, String> = b
-                .run(&reads::LISTS, &Args::new())
-                .map(|answer| {
-                    answer
-                        .rows
+                .all(&reads::LISTS, &Args::new())
+                .map(|lists| {
+                    lists
                         .into_iter()
                         .map(|list| (list.id, list.title))
                         .collect()
@@ -1496,7 +1495,7 @@ fn capture_key(page: frame::Frame, sel: &mut Sel, open: bool) -> frame::Frame {
     }
 }
 
-/// Answers the inline row's own tags; `None` for any other tag.
+/// Answers the inline row's own tags, and keeps what is written in it until it is added.
 fn capture_on(
     open: &mut bool,
     e: &mut Event<'_>,
@@ -1659,7 +1658,7 @@ impl RoomScreen for TaskListDetail {
         let limit = self.loaded.max(50);
         let read = (|| {
             let page = b.reload(&reads::IN_LIST, &list_args, limit)?;
-            let sections = b.run(&reads::SECTIONS, &list_args)?.rows;
+            let sections = b.all(&reads::SECTIONS, &list_args)?;
             let subtasks = b.run(&reads::LIST_SUBTASKS, &list_args)?.rows;
             let done_count = b
                 .run(&reads::LIST_DONE_COUNT, &list_args)?

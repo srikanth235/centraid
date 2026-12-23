@@ -338,6 +338,26 @@ impl Reader {
         self.answer(read, args, None, n)
     }
 
+    /// Every row of a paged read, a page at a time: for a lookup, or a menu that holds each choice.
+    ///
+    /// # Errors
+    /// As [`Self::run`], or a cursor that does not move on.
+    pub fn all<R>(&self, read: &Read<R>, args: &Args) -> Result<Vec<R>> {
+        let mut rows = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let page = self.answer(read, args, after.as_deref(), read.decl.bound)?;
+            rows.extend(page.rows);
+            if page.next.is_none() {
+                return Ok(rows);
+            }
+            if page.next == after {
+                return Err(ReadError::StaleCursor);
+            }
+            after = page.next;
+        }
+    }
+
     fn answer<R>(
         &self,
         read: &Read<R>,

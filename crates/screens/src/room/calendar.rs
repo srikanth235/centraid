@@ -14,7 +14,7 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::reminders::{LIST_ICONS as STYLE_ICONS, color_options};
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler};
 use crate::kit::civil::{self, days_to_ymd, ymd_to_days};
@@ -78,7 +78,7 @@ const MAX_CALENDAR_ROWS: usize = 10_000;
 pub fn registry() -> Registry {
     Registry::new()
         .exact(CALENDAR, || Box::new(CalendarRoot::default()))
-        .exact(CALENDARS, || Box::new(CalendarsPage::default()))
+        .exact(CALENDARS, || Box::new(CalendarsPage { loaded: 50 }))
         .exact(NEW_EVENT, || Box::new(EventForm::new_event(None)))
         .with(Box::new(|key| {
             let day = key.strip_prefix(QUICK_ADD)?.strip_prefix('/')?;
@@ -601,10 +601,7 @@ pub(super) fn widget_events(b: &mut Build<'_>, day: &str) -> Result<Vec<WidgetEv
             events.push(event);
         }
     }
-    let colours = b
-        .run(&reads::CALENDARS, &Args::new())
-        .map(|answer| answer.rows)
-        .unwrap_or_default();
+    let colours = b.all(&reads::CALENDARS, &Args::new()).unwrap_or_default();
     let mut today: Vec<(u32, WidgetEvent)> = Vec::new();
     for event in &events {
         let Some((starts, ends, label, all_day)) = event_segment(event, day, b.door) else {
@@ -2136,9 +2133,8 @@ impl RoomScreen for CalendarRoot {
     }
 }
 
-#[derive(Default)]
 struct CalendarsPage {
-    ids: Vec<String>,
+    loaded: usize,
 }
 
 impl RoomScreen for CalendarsPage {
@@ -2147,8 +2143,22 @@ impl RoomScreen for CalendarsPage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let calendars = match b.run(&reads::CALENDARS, &Args::new()) {
-            Ok(ans) => ans.rows,
+        let hidden = hidden_calendars(b.door);
+        let read = b
+            .pages(&reads::CALENDARS, &Args::new(), self.loaded, LastPage::Keep)
+            .and_then(|calendars| {
+                let hidden_count = if hidden.is_empty() {
+                    0
+                } else {
+                    b.all(&reads::CALENDARS, &Args::new())?
+                        .iter()
+                        .filter(|cal| hidden.contains(&cal.id))
+                        .count()
+                };
+                Ok((calendars, b.live_of_kind("calendar")?, hidden_count))
+            });
+        let (calendars, count, hidden_count) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, CALENDARS)
                     .title(&words::tab_calendars(EN))
@@ -2157,13 +2167,7 @@ impl RoomScreen for CalendarsPage {
                     .build();
             }
         };
-        self.ids = calendars.iter().map(|cal| cal.id.clone()).collect();
-        let hidden = hidden_calendars(b.door);
-        let hidden_count = calendars
-            .iter()
-            .filter(|cal| hidden.contains(&cal.id))
-            .count();
-        let mut subtitle = words::calendars_count(EN, calendars.len() as u64);
+        let mut subtitle = words::calendars_count(EN, count);
         if hidden_count > 0 {
             subtitle = format!(
                 "{subtitle} · {}",
@@ -2173,10 +2177,10 @@ impl RoomScreen for CalendarsPage {
                 )
             );
         }
-        if calendars.is_empty() {
+        if calendars.rows.is_empty() {
             subtitle = String::new();
         }
-        let content = if calendars.is_empty() {
+        let content = if calendars.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Calendar", ""),
                 &words::empty_calendars_title(EN),
@@ -2191,6 +2195,7 @@ impl RoomScreen for CalendarsPage {
             )]
         } else {
             let rows: Vec<wire::RoomBlock> = calendars
+                .rows
                 .iter()
                 .map(|cal| {
                     let founding = cal.id == DEFAULT_CALENDAR_ID;
@@ -2244,8 +2249,7 @@ impl RoomScreen for CalendarsPage {
                     row.into_block()
                 })
                 .collect();
-            let any_hidden = calendars.iter().any(|cal| hidden.contains(&cal.id));
-            let (all_label, all_tag) = if any_hidden {
+            let (all_label, all_tag) = if hidden_count > 0 {
                 (shared::show_all(EN), SHOW_ALL_TAG)
             } else {
                 (words::calendars_hide_all(EN), HIDE_ALL_TAG)
@@ -2257,15 +2261,18 @@ impl RoomScreen for CalendarsPage {
                 "",
                 Handler::Tag(all_tag.to_owned()),
             );
+            let mut sec = blocks::section(
+                &mut b.sel,
+                "section/calendars",
+                &words::calendars_on_phone(EN),
+            )
+            .trailing(all)
+            .blocks(rows);
+            if calendars.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/calendars/more");
+            }
             vec![
-                blocks::section(
-                    &mut b.sel,
-                    "section/calendars",
-                    &words::calendars_on_phone(EN),
-                )
-                .trailing(all)
-                .blocks(rows)
-                .into_block(),
+                sec.into_block(),
                 blocks::prose(&words::calendars_hidden_note(EN)),
             ]
         };
@@ -2298,14 +2305,28 @@ impl RoomScreen for CalendarsPage {
             save_hidden(e.door, &hidden);
             return Outcome::default();
         }
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         match tag {
             SHOW_ALL_TAG => {
                 save_hidden(e.door, &std::collections::BTreeSet::new());
                 return Outcome::default();
             }
             HIDE_ALL_TAG => {
-                save_hidden(e.door, &self.ids.iter().cloned().collect());
-                return Outcome::default();
+                let calendars = e.door.reader().and_then(|reader| {
+                    reader
+                        .all(&reads::CALENDARS, &Args::new())
+                        .map_err(super::door::Refused::unread)
+                });
+                return match calendars {
+                    Ok(calendars) => {
+                        save_hidden(e.door, &calendars.into_iter().map(|cal| cal.id).collect());
+                        Outcome::default()
+                    }
+                    Err(refused) => Outcome::refuse(&refused.0),
+                };
             }
             _ => {}
         }
@@ -4229,9 +4250,8 @@ impl OccurrenceTimeForm {
             .next()
             .ok_or_else(|| words::error_not_found(EN))?;
         let calendar = b
-            .run(&reads::CALENDARS, &Args::new())
+            .all(&reads::CALENDARS, &Args::new())
             .map_err(|error| error.0)?
-            .rows
             .into_iter()
             .find(|calendar| Some(calendar.id.as_str()) == event.calendar_id.as_deref());
         let reminders = b
@@ -5214,8 +5234,8 @@ impl RoomScreen for EventForm {
         if let Some(sheet) = &self.sheet {
             return sheet.room(b, &self.key());
         }
-        let calendars = match b.run(&reads::CALENDARS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let calendars = match b.all(&reads::CALENDARS, &Args::new()) {
+            Ok(calendars) => calendars,
             Err(error) => {
                 return room(wire::RoomKind::Editor, &self.key())
                     .title(&words::edit_event(EN))

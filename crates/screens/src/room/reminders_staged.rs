@@ -24,6 +24,7 @@ const STATE: &str = "capture.staged";
 const NOTES: &str = "capture_notes";
 const TIMES: [&str; 3] = ["09:00", "13:00", "18:00"];
 const LIST_ROWS: usize = 4;
+const LIST_MENU: &str = "capture_list";
 const INBOX: &str = "inbox";
 const DRAFT: &str = "quick_task";
 
@@ -237,6 +238,20 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
         staged.linking = false;
         save(&mut b.ui.fields, &staged);
     }
+    let lists = if staged.panel == "list" {
+        b.all(&reads::LISTS, &Args::new()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if let Some(field) = b.ui.fields.get_mut(LIST_MENU)
+        && let Some(list) = lists.iter().find(|list| list.id == field.value())
+    {
+        staged.list = list.id.clone();
+        staged.list_name = list.title.clone();
+        staged.panel.clear();
+        field.set(String::new());
+        save(&mut b.ui.fields, &staged);
+    }
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     let mut out = Vec::new();
     let key = |b: &mut Build<'_>, name: &str, label: String, icon: &str, on: bool| {
@@ -277,15 +292,12 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
                 staged.list.clone()
             };
             let mut choices = vec![(INBOX.to_owned(), crate::strings::reminders::inbox_title(EN))];
-            if let Ok(answer) = b.run(&reads::LISTS, &Args::new()) {
-                choices.extend(
-                    answer
-                        .rows
-                        .into_iter()
-                        .take(LIST_ROWS)
-                        .map(|list| (list.id, list.title)),
-                );
-            }
+            choices.extend(
+                lists
+                    .iter()
+                    .take(LIST_ROWS)
+                    .map(|list| (list.id.clone(), list.title.clone())),
+            );
             for (id, title) in choices {
                 let selected = chosen == id || (chosen.is_empty() && id == INBOX);
                 out.push(
@@ -298,6 +310,24 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::Roo
                     .picking(selected)
                     .into_block(),
                 );
+            }
+            if lists.len() > LIST_ROWS {
+                let options = lists
+                    .iter()
+                    .map(|list| blocks::option(&list.id, &list.title, chosen == list.id))
+                    .collect();
+                let every = form::choice(
+                    &mut b.sel,
+                    LIST_MENU,
+                    &words::field_list(EN),
+                    wire::RoomChoiceStyle::Menu,
+                    options,
+                );
+                out.push(form::form(
+                    vec![every.build()],
+                    Vec::new(),
+                    form::Save::None,
+                ));
             }
         }
         _ => {}

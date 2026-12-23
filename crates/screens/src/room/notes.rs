@@ -54,9 +54,14 @@ pub fn registry() -> Registry {
                 ..NotesList::default()
             })
         })
-        .exact(NOTEBOOKS, || Box::new(NotebooksList::default()))
+        .exact(NOTEBOOKS, || {
+            Box::new(NotebooksList {
+                import: ImportHold::default(),
+                loaded: 50,
+            })
+        })
         .exact(JOURNAL, || Box::new(JournalList::default()))
-        .exact(TAGS, || Box::new(TagsList))
+        .exact(TAGS, || Box::new(TagsList { loaded: 50 }))
         .exact(NEW_NOTE, || Box::new(NoteEditor::new_note(None, None)))
         .exact(NEW_NOTEBOOK, || Box::new(NewNotebookForm::default()))
         .exact(TRASH, || Box::new(NotesTrash::default()))
@@ -128,7 +133,10 @@ pub fn registry() -> Registry {
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(MergeTagPick { id: id.to_owned() }));
+                    return Some(Box::new(MergeTagPick {
+                        id: id.to_owned(),
+                        loaded: 50,
+                    }));
                 }
                 return Some(Box::new(TagDetail {
                     id: rest.to_owned(),
@@ -648,10 +656,9 @@ fn tally_of(head: &str) -> Option<(usize, usize)> {
 }
 
 fn notebook_titles(b: &mut Build<'_>) -> BTreeMap<String, String> {
-    b.run(&reads::NOTEBOOKS, &Args::new())
-        .map(|answer| {
-            answer
-                .rows
+    b.all(&reads::NOTEBOOKS, &Args::new())
+        .map(|books| {
+            books
                 .into_iter()
                 .filter(|book| !book.title.trim().is_empty())
                 .map(|book| (book.id, book.title))
@@ -1223,9 +1230,9 @@ impl RoomScreen for NotesList {
     }
 }
 
-#[derive(Default)]
 struct NotebooksList {
     import: ImportHold,
+    loaded: usize,
 }
 
 impl RoomScreen for NotebooksList {
@@ -1237,8 +1244,11 @@ impl RoomScreen for NotebooksList {
         if let Some(page) = self.import.page(b, NOTEBOOKS) {
             return page;
         }
-        let books = match b.run(&reads::NOTEBOOKS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let read = b
+            .pages(&reads::NOTEBOOKS, &Args::new(), self.loaded, LastPage::Keep)
+            .and_then(|books| Ok((books, b.live_of_kind("notebook")?)));
+        let (books, book_count) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, NOTEBOOKS)
                     .title(&words::notebooks_title(EN))
@@ -1248,9 +1258,9 @@ impl RoomScreen for NotebooksList {
             }
         };
 
-        let count_str = words::notebooks_count(EN, books.len() as u64);
+        let count_str = words::notebooks_count(EN, book_count);
         let mut content = Vec::new();
-        if books.is_empty() {
+        if books.rows.is_empty() {
             let add = blocks::action(
                 &mut b.sel,
                 "empty/add",
@@ -1266,6 +1276,7 @@ impl RoomScreen for NotebooksList {
             ));
         } else {
             let rows: Vec<_> = books
+                .rows
                 .iter()
                 .map(|book| {
                     let id = &book.id;
@@ -1314,15 +1325,16 @@ impl RoomScreen for NotebooksList {
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/notebooks",
-                    &words::section_notebooks(EN),
-                )
-                .blocks(rows)
-                .into_block(),
-            );
+            let mut sec = blocks::section(
+                &mut b.sel,
+                "section/notebooks",
+                &words::section_notebooks(EN),
+            )
+            .blocks(rows);
+            if books.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/notebooks/more");
+            }
+            content.push(sec.into_block());
         }
 
         let band = notes_band(&mut b.sel, NOTEBOOKS);
@@ -1343,6 +1355,10 @@ impl RoomScreen for NotebooksList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         self.import.on(e, tag, input).unwrap_or_default()
     }
 }
@@ -1905,7 +1921,7 @@ impl RoomScreen for JournalEntryForm {
                 dirty: typed,
                 drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Back,
+                cancel: Handler::Tag("cancel".to_owned()),
             },
         );
         let block = form::form(
@@ -2227,8 +2243,8 @@ impl RoomScreen for NoteEditor {
                 .map_or(0, |att| att.rows.len() as u64)
                 + assets_blocks.len() as u64;
             counts.linked = b
-                .run(&entity_reads::LINKED, &Args::new().text("id", &id))
-                .map_or(0, |links| links.rows.len() as u64)
+                .all(&entity_reads::LINKED, &Args::new().text("id", &id))
+                .map_or(0, |links| links.len() as u64)
                 + outgoing_links(b, &id).len() as u64;
             counts.tags = b
                 .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
@@ -2952,7 +2968,9 @@ impl RoomScreen for MissingNoteSheet {
     }
 }
 
-struct TagsList;
+struct TagsList {
+    loaded: usize,
+}
 
 impl RoomScreen for TagsList {
     fn key(&self) -> String {
@@ -2960,8 +2978,11 @@ impl RoomScreen for TagsList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let tags = match b.run(&reads::TAGS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let read = b
+            .pages(&reads::TAGS, &Args::new(), self.loaded, LastPage::Keep)
+            .and_then(|tags| Ok((tags, b.live_of_kind("tag")?)));
+        let (tags, tag_count) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TAGS)
                     .title(&words::tags_title(EN))
@@ -2970,9 +2991,9 @@ impl RoomScreen for TagsList {
                     .build();
             }
         };
-        let count_str = words::tags_count(EN, tags.len() as u64);
+        let count_str = words::tags_count(EN, tag_count);
         let mut content = Vec::new();
-        if tags.is_empty() {
+        if tags.rows.is_empty() {
             let select = blocks::action(
                 &mut b.sel,
                 "empty/select",
@@ -2988,6 +3009,7 @@ impl RoomScreen for TagsList {
             ));
         } else {
             let rows: Vec<_> = tags
+                .rows
                 .iter()
                 .map(|tag| {
                     let id = &tag.id;
@@ -3031,11 +3053,12 @@ impl RoomScreen for TagsList {
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/tags", &words::section_tags(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
+            let mut sec =
+                blocks::section(&mut b.sel, "section/tags", &words::section_tags(EN)).blocks(rows);
+            if tags.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/tags/more");
+            }
+            content.push(sec.into_block());
         }
         room(wire::RoomKind::PushedPage, TAGS)
             .title(&words::tags_title(EN))
@@ -3046,6 +3069,10 @@ impl RoomScreen for TagsList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         if tag == "select-notes" {
             return Outcome::replace(SELECT_NOTES);
         }
@@ -3082,10 +3109,10 @@ fn delete_tag_now(e: &mut Event<'_>, id: &str, leave: bool) -> Outcome {
     else {
         return Outcome::refuse(&words::tag_not_found(EN));
     };
-    let Ok(worn) = reader.run(&reads::TAG_WEARERS, &Args::new().text("tag", id)) else {
+    let Ok(worn) = reader.all(&reads::TAG_WEARERS, &Args::new().text("tag", id)) else {
         return Outcome::refuse(&shared::read_failed(EN));
     };
-    let ids: Vec<String> = worn.rows.into_iter().map(|row| row.id).collect();
+    let ids: Vec<String> = worn.into_iter().map(|row| row.id).collect();
     if ids.len() > 200 {
         return Outcome::refuse(&words::tag_too_widely_worn(EN));
     }
@@ -3339,10 +3366,10 @@ impl RoomScreen for RenameForm {
             if matches!(self.what, Renamed::Tag)
                 && let Some(other) = e.door.reader().ok().and_then(|reader| {
                     reader
-                        .run(&reads::TAGS, &Args::new())
+                        .all(&reads::TAGS, &Args::new())
                         .ok()
-                        .and_then(|answer| {
-                            answer.rows.into_iter().find(|tag| {
+                        .and_then(|tags| {
+                            tags.into_iter().find(|tag| {
                                 tag.id != self.id
                                     && centraid_vault::model::fold_label(&tag.title)
                                         == centraid_vault::model::fold_label(&name)
@@ -3372,6 +3399,7 @@ impl RoomScreen for RenameForm {
 
 struct MergeTagPick {
     id: String,
+    loaded: usize,
 }
 
 impl RoomScreen for MergeTagPick {
@@ -3386,11 +3414,17 @@ impl RoomScreen for MergeTagPick {
             .and_then(|a| a.rows.into_iter().next())
             .map(|t| t.title)
             .unwrap_or_default();
-        let tags = b
-            .run(&reads::TAGS, &Args::new())
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let others: Vec<_> = tags.into_iter().filter(|t| t.id != self.id).collect();
+        let tags = b.pages(&reads::TAGS, &Args::new(), self.loaded, LastPage::Keep);
+        let tags = match tags {
+            Ok(tags) => tags,
+            Err(err) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::merge_tag_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let others: Vec<_> = tags.rows.into_iter().filter(|t| t.id != self.id).collect();
         let mut content = Vec::new();
         if others.is_empty() {
             content.push(blocks::empty(
@@ -3414,16 +3448,23 @@ impl RoomScreen for MergeTagPick {
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/targets", &heading)
-                    .blocks(rows)
-                    .into_block(),
-            );
+            let mut sec = blocks::section(&mut b.sel, "section/targets", &heading).blocks(rows);
+            if tags.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/targets/more");
+            }
+            content.push(sec.into_block());
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::merge_tag_title(EN))
             .ready(content)
             .build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+        }
+        Outcome::default()
     }
 }
 
@@ -3445,8 +3486,8 @@ impl RoomScreen for MergeTagConfirm {
             .map(|t| t.title)
             .unwrap_or_default();
         let uses = b
-            .run(&reads::TAG_WEARERS, &Args::new().text("tag", &self.from))
-            .map_or(0, |a| a.rows.len() as u64);
+            .all(&reads::TAG_WEARERS, &Args::new().text("tag", &self.from))
+            .map_or(0, |worn| worn.len() as u64);
         let into_title = b
             .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.into))
             .ok()

@@ -256,3 +256,76 @@ fn a_quiet_calendar_list_reaches_a_far_event_and_then_ends() {
         "two quiet stretches cost a few doubling steps, not {asked}"
     );
 }
+
+/// Asks for every page until none follows: the last picture, and how many pages were asked for.
+fn to_the_end(handle: &Handle, mut shown: wire::RoomShown) -> (wire::RoomShown, usize) {
+    let mut asked = 0;
+    while let Some(next) = next_page(&shown) {
+        shown = last(send(handle, &shown, tap(&next)));
+        asked += 1;
+    }
+    (shown, asked)
+}
+
+#[test]
+fn every_list_of_containers_opens_and_reaches_its_last_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-containers");
+    for (kind, page, row, many) in [
+        ("notebook", "notes/notebooks", "row #book/", "120 notebooks"),
+        ("folder", "docs/folders", "row #folder/", "120 folders"),
+        (
+            "calendar",
+            "calendar/calendars",
+            "row #cal/",
+            "121 calendars",
+        ),
+        ("album", "photos/collections", "shelf \"Place ", ""),
+    ] {
+        containers(&handle, kind, 120);
+        let first = open(&handle, page);
+        assert_eq!(count(&first, row), 50, "{}", rendered(&first));
+        assert!(rendered(&first).contains(many), "{}", rendered(&first));
+        let (all, asked) = to_the_end(&handle, first);
+        let founding = usize::from(kind == "calendar");
+        assert_eq!(count(&all, row), 120 + founding, "{page}");
+        assert_eq!(asked, 2, "{page}");
+    }
+    let form = open(&handle, "calendar/new");
+    let form = rendered(&form);
+    for index in 0..120 {
+        assert!(form.contains(&format!("\"Place {index:03}\"")), "{form}");
+    }
+}
+
+#[test]
+fn every_tag_and_everything_tied_to_a_note_is_reached() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-tied");
+    let ids = notes(&handle, 60);
+    for (index, id) in ids.iter().enumerate().skip(1) {
+        command(
+            &handle,
+            "tag.add",
+            json!({ "ids": [id], "label": format!("word {index:03}") }),
+            &format!("tag-{index}"),
+        );
+        command(
+            &handle,
+            "link.add",
+            json!({ "a": ids[0], "b": id }),
+            &format!("link-{index}"),
+        );
+    }
+    let (tags, asked) = to_the_end(&handle, open(&handle, "notes/tags"));
+    assert_eq!(count(&tags, "row #tag/"), 59, "{}", rendered(&tags));
+    assert_eq!(asked, 1);
+
+    let details = open(&handle, &format!("notes/note/{}/linked", ids[0]));
+    assert_eq!(
+        count(&details, "row #linked/"),
+        59,
+        "{}",
+        rendered(&details)
+    );
+}

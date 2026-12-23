@@ -33,15 +33,17 @@ const AROUND_PAGE: usize = 25;
 const AROUND_ALL: &str = "around:all";
 const AROUND_SECTION: &str = "around";
 const AROUND_NEXT: &str = "next:around";
+const MENTIONED_SECTION: &str = "mentioned";
+const MENTIONED_NEXT: &str = "next:mentioned";
 
 /// # Errors
 /// The sentence of the read that failed.
 pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected, String> {
     let links = b
-        .run(&entity_reads::LINKED, &Args::new().text("id", id))
+        .all(&entity_reads::LINKED, &Args::new().text("id", id))
         .map_err(|refused| refused.0)?;
     let mut rows = Vec::new();
-    for target_id in links.rows {
+    for target_id in links {
         let Some(target) = b
             .run(
                 &entity_reads::META_BY_ID,
@@ -78,7 +80,12 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
     }
     let linked = (!rows.is_empty()).then(|| blocks::linked(rows));
     let mentions = b
-        .run(&entity_reads::MENTIONED_IN, &Args::new().text("id", id))
+        .pages(
+            &entity_reads::MENTIONED_IN,
+            &Args::new().text("id", id),
+            entity_reads::MENTIONED_IN.decl.bound + b.ui.mentions_loaded,
+            super::screen::LastPage::Keep,
+        )
         .map_err(|refused| refused.0)?;
     let mentioned = (!mentions.rows.is_empty()).then(|| {
         let rows = mentions
@@ -101,7 +108,17 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
                 .build()
             })
             .collect();
-        blocks::mentioned_in(&shared::footer_mentioned(EN), rows)
+        let next_page_selector_id = if mentions.next.is_some() {
+            b.sel.next_page("mentioned/more", MENTIONED_SECTION)
+        } else {
+            String::new()
+        };
+        blocks::block(wire::room_block::Kind::MentionedIn(wire::RoomMentionedIn {
+            heading: shared::footer_mentioned(EN),
+            items: rows,
+            next_page_selector_id,
+            ..Default::default()
+        }))
     });
     let unlinked = unlinked_mentions(b, id);
     let around = around(b, id)?;
@@ -490,6 +507,10 @@ pub(super) fn kind_word(kind: &str) -> String {
 pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outcome> {
     if tag == AROUND_ALL || tag == AROUND_NEXT {
         e.ui.around_loaded += AROUND_PAGE;
+        return Some(Outcome::default());
+    }
+    if tag == MENTIONED_NEXT {
+        e.ui.mentions_loaded += entity_reads::MENTIONED_IN.decl.bound;
         return Some(Outcome::default());
     }
     let act = if let Some(note) = tag.strip_prefix("mention:add:") {

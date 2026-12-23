@@ -677,16 +677,16 @@ pub const PERSON_DATE_COUNTS_BY_MD: Read<PersonDateCount> = read(
 pub const CALENDARS: Read<CalendarRow> = read(
     ReadDecl {
         name: "calendar.calendars",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'calendar' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'calendar' AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &[],
         across: &["grouping", "entity"],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     CalendarRow::of,
 );

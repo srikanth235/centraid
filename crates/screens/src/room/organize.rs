@@ -425,7 +425,7 @@ impl RoomScreen for TagSheet {
 }
 
 const FIRST_SHOWN: usize = 2;
-const PAGE: usize = entity::CONTAINERS_BY_KIND_PAGE.decl.bound;
+const PAGE: usize = entity::CONTAINERS_BY_KIND.decl.bound;
 const CONTAINERS: &str = "organize/move";
 
 impl RoomScreen for MoveTo {
@@ -492,7 +492,7 @@ impl RoomScreen for MoveTo {
             if let Some(kind) = container {
                 let args = Args::new().text("kind", kind);
                 let answer = match b.pages(
-                    &entity::CONTAINERS_BY_KIND_PAGE,
+                    &entity::CONTAINERS_BY_KIND,
                     &args,
                     self.loaded,
                     LastPage::Keep,

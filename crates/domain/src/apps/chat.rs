@@ -1,7 +1,7 @@
 use rusqlite::Row;
 
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, desc_real, param, read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc_id, desc_int, desc_real, param, read,
 };
 
 use super::{id, instant, opt_blob_hash, opt_id, opt_instant};
@@ -501,16 +501,16 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
 pub const CONCEPTS_BY_KIND: Read<ConceptRow> = read(
     ReadDecl {
         name: "chat.concepts_by_kind",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, c.kind, c.key, e.title \
               FROM grouping c JOIN entity e ON e.id = c.id \
-              WHERE c.kind = :kind AND e.deleted_at IS NULL \
-              ORDER BY c.key ASC LIMIT 101",
+              WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.key > :after_key \
+              ORDER BY c.key ASC LIMIT :n",
         params: &[param("kind", ParamTy::Text)],
         reads: &["grouping"],
         across: &["entity"],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("key", "after_key")],
     },
     ConceptRow::of,
 );

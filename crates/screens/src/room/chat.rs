@@ -39,7 +39,12 @@ pub fn registry() -> Registry {
         .exact(THREADS, || Box::new(DrawerRoom::default()))
         .exact(SETTINGS, || Box::new(ChatSettingsRoom))
         .exact(REMOVE_MODEL, || Box::new(RemoveModelConfirm::default()))
-        .exact(CONCEPTS, || Box::new(ConceptsRoom))
+        .exact(CONCEPTS, || {
+            Box::new(ConceptsRoom {
+                touches_loaded: 50,
+                relations_loaded: 50,
+            })
+        })
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
         .exact(TRASH, || Box::new(ChatTrash::default()))
         .exact(TRASH_EMPTY, || Box::new(EmptyChatTrashConfirm))
@@ -67,7 +72,10 @@ pub fn registry() -> Registry {
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(ConceptMergePick { id: id.to_owned() }));
+                    return Some(Box::new(ConceptMergePick {
+                        id: id.to_owned(),
+                        loaded: 50,
+                    }));
                 }
             }
             if let Some(id) = key
@@ -1752,7 +1760,10 @@ fn all_thread_ids(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused
     }
 }
 
-struct ConceptsRoom;
+struct ConceptsRoom {
+    touches_loaded: usize,
+    relations_loaded: usize,
+}
 
 impl RoomScreen for ConceptsRoom {
     fn key(&self) -> String {
@@ -1760,20 +1771,32 @@ impl RoomScreen for ConceptsRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let touch_kinds = b
-            .run(
+        let read = b
+            .pages(
                 &reads::CONCEPTS_BY_KIND,
                 &Args::new().text("kind", "touch_kind"),
+                self.touches_loaded,
+                LastPage::Keep,
             )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let relations = b
-            .run(
-                &reads::CONCEPTS_BY_KIND,
-                &Args::new().text("kind", "relation"),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
+            .and_then(|touch_kinds| {
+                let relations = b.pages(
+                    &reads::CONCEPTS_BY_KIND,
+                    &Args::new().text("kind", "relation"),
+                    self.relations_loaded,
+                    LastPage::Keep,
+                )?;
+                Ok((touch_kinds, relations))
+            });
+        let (touch_kinds, relations) = match read {
+            Ok(read) => read,
+            Err(err) => {
+                return room(wire::RoomKind::PushedPage, CONCEPTS)
+                    .title(&words::concepts_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
 
         let make_rows = |sel: &mut Sel, list: &[reads::ConceptRow]| -> Vec<wire::RoomBlock> {
             list.iter()
@@ -1811,30 +1834,32 @@ impl RoomScreen for ConceptsRoom {
                 .collect()
         };
 
-        let touch_rows = make_rows(&mut b.sel, &touch_kinds);
-        let rel_rows = make_rows(&mut b.sel, &relations);
+        let touch_rows = make_rows(&mut b.sel, &touch_kinds.rows);
+        let rel_rows = make_rows(&mut b.sel, &relations.rows);
         let mut blocks_out = Vec::new();
         if !touch_rows.is_empty() {
-            blocks_out.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/touch_kinds",
-                    &words::touch_kinds_heading(EN),
-                )
-                .blocks(touch_rows)
-                .into_block(),
-            );
+            let mut sec = blocks::section(
+                &mut b.sel,
+                "section/touch_kinds",
+                &words::touch_kinds_heading(EN),
+            )
+            .blocks(touch_rows);
+            if touch_kinds.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/touch_kinds/more");
+            }
+            blocks_out.push(sec.into_block());
         }
         if !rel_rows.is_empty() {
-            blocks_out.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/relations",
-                    &words::relations_heading(EN),
-                )
-                .blocks(rel_rows)
-                .into_block(),
-            );
+            let mut sec = blocks::section(
+                &mut b.sel,
+                "section/relations",
+                &words::relations_heading(EN),
+            )
+            .blocks(rel_rows);
+            if relations.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/relations/more");
+            }
+            blocks_out.push(sec.into_block());
         }
 
         room(wire::RoomKind::PushedPage, CONCEPTS)
@@ -1842,6 +1867,16 @@ impl RoomScreen for ConceptsRoom {
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        let loaded = match tag {
+            "next:section/touch_kinds" => &mut self.touches_loaded,
+            "next:section/relations" => &mut self.relations_loaded,
+            _ => return Outcome::default(),
+        };
+        *loaded = loaded.saturating_add(50);
+        Outcome::default()
     }
 }
 
@@ -1931,6 +1966,7 @@ impl RoomScreen for ConceptRenameForm {
 
 struct ConceptMergePick {
     id: String,
+    loaded: usize,
 }
 
 impl RoomScreen for ConceptMergePick {
@@ -1945,11 +1981,23 @@ impl RoomScreen for ConceptMergePick {
             .and_then(|a| a.rows.into_iter().next())
             .map(|m| m.kind)
             .unwrap_or_else(|| "touch_kind".to_owned());
-        let siblings = b
-            .run(&reads::CONCEPTS_BY_KIND, &Args::new().text("kind", &kind))
-            .map(|a| a.rows)
-            .unwrap_or_default();
+        let siblings = match b.pages(
+            &reads::CONCEPTS_BY_KIND,
+            &Args::new().text("kind", &kind),
+            self.loaded,
+            LastPage::Keep,
+        ) {
+            Ok(siblings) => siblings,
+            Err(err) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::concept_merge_pick_title(EN))
+                    .back(&mut b.sel, &words::concepts_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
         let rows: Vec<wire::RoomBlock> = siblings
+            .rows
             .iter()
             .filter(|c| c.id != self.id)
             .map(|c| {
@@ -1962,19 +2010,27 @@ impl RoomScreen for ConceptMergePick {
                 .into_block()
             })
             .collect();
+        let mut sec = blocks::section(
+            &mut b.sel,
+            "section/targets",
+            &words::concept_merge_pick_title(EN),
+        )
+        .blocks(rows);
+        if siblings.next.is_some() {
+            sec = sec.next_page(&mut b.sel, "section/targets/more");
+        }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::concept_merge_pick_title(EN))
             .back(&mut b.sel, &words::concepts_title(EN))
-            .ready(vec![
-                blocks::section(
-                    &mut b.sel,
-                    "section/targets",
-                    &words::concept_merge_pick_title(EN),
-                )
-                .blocks(rows)
-                .into_block(),
-            ])
+            .ready(vec![sec.into_block()])
             .build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+        }
+        Outcome::default()
     }
 }
 

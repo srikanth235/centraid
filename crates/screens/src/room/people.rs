@@ -213,6 +213,7 @@ pub fn registry() -> Registry {
                     return Some(Box::new(TouchKindSheet {
                         person_id: id.to_owned(),
                         kinds: Vec::new(),
+                        loaded: 50,
                     }));
                 }
                 if let Some((id, source)) = rest.split_once("/with/") {
@@ -2595,6 +2596,7 @@ impl RoomScreen for PersonDetail {
 struct TouchKindSheet {
     person_id: String,
     kinds: Vec<chat_reads::ConceptRow>,
+    loaded: usize,
 }
 
 impl RoomScreen for TouchKindSheet {
@@ -2623,11 +2625,13 @@ impl RoomScreen for TouchKindSheet {
                 )])
                 .build();
         };
-        let kinds = match b.run(
+        let kinds = match b.pages(
             &chat_reads::CONCEPTS_BY_KIND,
             &Args::new().text("kind", "touch_kind"),
+            self.loaded,
+            LastPage::Keep,
         ) {
-            Ok(answer) => answer.rows,
+            Ok(kinds) => kinds,
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&words::catch_up(EN))
@@ -2636,8 +2640,10 @@ impl RoomScreen for TouchKindSheet {
                     .build();
             }
         };
-        self.kinds.clone_from(&kinds);
-        let rows: Vec<wire::RoomBlock> = kinds
+        let more = kinds.next.is_some();
+        self.kinds = kinds.rows;
+        let rows: Vec<wire::RoomBlock> = self
+            .kinds
             .iter()
             .map(|kind| {
                 blocks::row(
@@ -2650,18 +2656,22 @@ impl RoomScreen for TouchKindSheet {
                 .into_block()
             })
             .collect();
+        let mut sec = blocks::section(&mut b.sel, "section/kinds", "").blocks(rows);
+        if more {
+            sec = sec.next_page(&mut b.sel, "section/kinds/more");
+        }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::catch_up(EN))
             .back(&mut b.sel, &person.title)
-            .ready(vec![
-                blocks::section(&mut b.sel, "section/kinds", "")
-                    .blocks(rows)
-                    .into_block(),
-            ])
+            .ready(vec![sec.into_block()])
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         let Some(id) = tag.strip_prefix("touch-kind:") else {
             return Outcome::default();
         };

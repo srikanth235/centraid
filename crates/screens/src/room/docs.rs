@@ -815,14 +815,8 @@ impl RoomScreen for DocsList {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let term = b.ui.search_term().trim().to_owned();
         self.labels = b
-            .run(&centraid_domain::apps::notes::TAGS, &Args::new())
-            .map(|answer| {
-                answer
-                    .rows
-                    .into_iter()
-                    .map(|tag| (tag.id, tag.title))
-                    .collect()
-            })
+            .all(&centraid_domain::apps::notes::TAGS, &Args::new())
+            .map(|tags| tags.into_iter().map(|tag| (tag.id, tag.title)).collect())
             .unwrap_or_default();
         let mut filters = Filters::of(b.ui, b.door.now_ms());
         filters.label = self
@@ -1189,6 +1183,7 @@ fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> 
 
 struct FoldersList {
     loaded: usize,
+    folders_loaded: usize,
 }
 
 impl RoomScreen for FoldersList {
@@ -1197,8 +1192,16 @@ impl RoomScreen for FoldersList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let folders = match b.run(&reads::FOLDERS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let read = b
+            .pages(
+                &reads::FOLDERS,
+                &Args::new(),
+                self.folders_loaded,
+                LastPage::Keep,
+            )
+            .and_then(|folders| Ok((folders, b.live_of_kind("folder")?)));
+        let (folders, folder_count) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
                     .title(&words::browse_title(EN))
@@ -1221,7 +1224,7 @@ impl RoomScreen for FoldersList {
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let mut content = Vec::new();
-        if folders.is_empty() && loose.rows.is_empty() {
+        if folders.rows.is_empty() && loose.rows.is_empty() {
             let add = blocks::action(
                 &mut b.sel,
                 "empty/add",
@@ -1236,13 +1239,19 @@ impl RoomScreen for FoldersList {
                 Some(add),
             ));
         } else {
-            if !folders.is_empty() {
-                let rows: Vec<_> = folders.iter().map(|f| folder_row(b, f, true)).collect();
-                content.push(
+            if !folders.rows.is_empty() {
+                let rows: Vec<_> = folders
+                    .rows
+                    .iter()
+                    .map(|f| folder_row(b, f, true))
+                    .collect();
+                let mut sec =
                     blocks::section(&mut b.sel, "section/folders", &words::section_folders(EN))
-                        .blocks(rows)
-                        .into_block(),
-                );
+                        .blocks(rows);
+                if folders.next.is_some() {
+                    sec = sec.next_page(&mut b.sel, "section/folders/more");
+                }
+                content.push(sec.into_block());
             }
             if !loose.rows.is_empty() {
                 let rows: Vec<_> = loose
@@ -1270,7 +1279,7 @@ impl RoomScreen for FoldersList {
         let band = docs_band(b, FOLDERS);
         let place = room(wire::RoomKind::AppPlace, FOLDERS)
             .title(&words::browse_title(EN))
-            .subtitle(&words::folders_count(EN, folders.len() as u64));
+            .subtitle(&words::folders_count(EN, folder_count));
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
@@ -1281,6 +1290,10 @@ impl RoomScreen for FoldersList {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(out) = handle_more_or_nav(e, tag) {
             return out;
+        }
+        if tag == "next:section/folders" {
+            self.folders_loaded = self.folders_loaded.saturating_add(50);
+            return Outcome::default();
         }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
@@ -1296,6 +1309,7 @@ impl RoomScreen for FoldersList {
 struct FolderDetail {
     id: String,
     loaded: usize,
+    folders_loaded: usize,
 }
 
 impl RoomScreen for FolderDetail {
@@ -1323,17 +1337,20 @@ impl RoomScreen for FolderDetail {
             .and_then(|i| path.get(i))
             .map_or_else(|| words::browse_title(EN), |(_, name)| name.clone());
 
-        let subfolders = b
-            .run(&reads::SUBFOLDERS, &Args::new().text("folder", &self.id))
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let docs = match b.pages(
-            &reads::IN_FOLDER,
-            &Args::new().text("folder", &self.id),
-            self.loaded,
-            LastPage::Trim,
-        ) {
-            Ok(answer) => answer,
+        let home = Args::new().text("folder", &self.id);
+        let read = b
+            .pages(
+                &reads::SUBFOLDERS,
+                &home,
+                self.folders_loaded,
+                LastPage::Keep,
+            )
+            .and_then(|folders| {
+                let docs = b.pages(&reads::IN_FOLDER, &home, self.loaded, LastPage::Trim)?;
+                Ok((folders, docs))
+            });
+        let (subfolders, docs) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&title)
@@ -1348,7 +1365,7 @@ impl RoomScreen for FolderDetail {
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let add_in_folder = format!("docs/add/in/{}", self.id);
         let mut content = Vec::new();
-        if subfolders.is_empty() && docs.rows.is_empty() {
+        if subfolders.rows.is_empty() && docs.rows.is_empty() {
             let add = blocks::action(
                 &mut b.sel,
                 "empty/add",
@@ -1363,13 +1380,17 @@ impl RoomScreen for FolderDetail {
                 Some(add),
             ));
         } else {
-            if !subfolders.is_empty() {
-                let rows: Vec<_> = subfolders.iter().map(|f| folder_row(b, f, true)).collect();
-                content.push(
-                    blocks::section(&mut b.sel, "section/folders", "")
-                        .blocks(rows)
-                        .into_block(),
-                );
+            if !subfolders.rows.is_empty() {
+                let rows: Vec<_> = subfolders
+                    .rows
+                    .iter()
+                    .map(|f| folder_row(b, f, true))
+                    .collect();
+                let mut sec = blocks::section(&mut b.sel, "section/folders", "").blocks(rows);
+                if subfolders.next.is_some() {
+                    sec = sec.next_page(&mut b.sel, "section/folders/more");
+                }
+                content.push(sec.into_block());
             }
             if !docs.rows.is_empty() {
                 let rows: Vec<_> = docs
@@ -1408,12 +1429,12 @@ impl RoomScreen for FolderDetail {
                 selector_id,
             });
         }
-        let caption = if subfolders.is_empty() && docs.rows.is_empty() {
+        let caption = if subfolders.rows.is_empty() && docs.rows.is_empty() {
             String::new()
         } else {
             words::docs_count(EN, count)
         };
-        let subtitle = if subfolders.is_empty() && docs.rows.is_empty() {
+        let subtitle = if subfolders.rows.is_empty() && docs.rows.is_empty() {
             trail
         } else {
             fill(
@@ -1435,6 +1456,10 @@ impl RoomScreen for FolderDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "next:section/folders" {
+            self.folders_loaded = self.folders_loaded.saturating_add(50);
+            return Outcome::default();
+        }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
@@ -1450,9 +1475,14 @@ impl RoomScreen for FolderDetail {
 pub fn registry() -> Registry {
     Registry::new()
         .exact(DOCS, || Box::new(DocsList::default()))
-        .exact(FOLDERS, || Box::new(FoldersList { loaded: 50 }))
+        .exact(FOLDERS, || {
+            Box::new(FoldersList {
+                loaded: 50,
+                folders_loaded: 50,
+            })
+        })
         .exact(STARRED, || Box::new(StarredList { loaded: 50 }))
-        .exact(FOLLOWED, || Box::new(FollowedFoldersPage))
+        .exact(FOLLOWED, || Box::new(FollowedFoldersPage { loaded: 50 }))
         .exact(ADD_SHEET, || Box::new(AddDocSheet { folder_id: None }))
         .exact(NEW_FOLDER, || Box::new(NewFolderForm::new(None)))
         .exact(NEW_TEXT, || Box::new(TextDocForm::new_doc(None)))
@@ -1480,6 +1510,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(FolderDetail {
                     id: rest.to_owned(),
                     loaded: 50,
+                    folders_loaded: 50,
                 }));
             }
             if let Some(rest) = key.strip_prefix("docs/doc/") {
@@ -2098,15 +2129,22 @@ fn mentioned_in(
     mentioned: Option<wire::RoomBlock>,
 ) -> Option<wire::RoomBlock> {
     use wire::room_block::Kind;
-    let mut rows = Vec::new();
-    for block in [linked, mentioned].into_iter().flatten() {
-        match block.kind {
-            Some(Kind::Linked(held)) => rows.extend(held.items),
-            Some(Kind::MentionedIn(held)) => rows.extend(held.items),
-            _ => {}
-        }
-    }
-    (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_mentioned(EN), rows))
+    let mut rows = match linked.and_then(|block| block.kind) {
+        Some(Kind::Linked(held)) => held.items,
+        _ => Vec::new(),
+    };
+    let mut held = match mentioned.and_then(|block| block.kind) {
+        Some(Kind::MentionedIn(held)) => held,
+        _ => wire::RoomMentionedIn::default(),
+    };
+    rows.append(&mut held.items);
+    (!rows.is_empty()).then(|| {
+        blocks::block(Kind::MentionedIn(wire::RoomMentionedIn {
+            heading: shared::footer_mentioned(EN),
+            items: rows,
+            ..held
+        }))
+    })
 }
 
 fn doc_menu(
@@ -2571,7 +2609,9 @@ impl RoomScreen for DocDetail {
     }
 }
 
-struct FollowedFoldersPage;
+struct FollowedFoldersPage {
+    loaded: usize,
+}
 
 impl RoomScreen for FollowedFoldersPage {
     fn key(&self) -> String {
@@ -2579,8 +2619,13 @@ impl RoomScreen for FollowedFoldersPage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let origins = match b.run(&reads::FOLLOWED_FOLDERS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let origins = match b.pages(
+            &reads::FOLLOWED_FOLDERS,
+            &Args::new(),
+            self.loaded,
+            LastPage::Keep,
+        ) {
+            Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::Sheet, FOLLOWED)
                     .title(&words::followed_title(EN))
@@ -2588,12 +2633,8 @@ impl RoomScreen for FollowedFoldersPage {
                     .build();
             }
         };
-        let live: Vec<_> = origins
-            .into_iter()
-            .filter(|origin| origin.retired_at.is_none())
-            .collect();
         let mut content = Vec::new();
-        if live.is_empty() {
+        if origins.rows.is_empty() {
             content.push(blocks::empty(
                 glyph("Folder", "docs"),
                 &words::empty_followed_title(EN),
@@ -2601,7 +2642,8 @@ impl RoomScreen for FollowedFoldersPage {
                 None,
             ));
         } else {
-            let rows: Vec<_> = live
+            let rows: Vec<_> = origins
+                .rows
                 .iter()
                 .map(|origin| {
                     let held = origin
@@ -2619,13 +2661,24 @@ impl RoomScreen for FollowedFoldersPage {
                     .into_block()
                 })
                 .collect();
-            content.extend(rows);
+            let mut sec = blocks::section(&mut b.sel, "section/followed", "").blocks(rows);
+            if origins.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/followed/more");
+            }
+            content.push(sec.into_block());
             content.push(blocks::prose(&words::followed_body(EN)));
         }
         room(wire::RoomKind::Sheet, FOLLOWED)
             .title(&words::followed_title(EN))
             .ready(content)
             .build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+        }
+        Outcome::default()
     }
 }
 

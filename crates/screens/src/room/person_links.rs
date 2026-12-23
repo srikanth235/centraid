@@ -350,8 +350,8 @@ impl Picker {
     fn linked(&self, b: &mut Build<'_>) -> BTreeSet<String> {
         match self.tie {
             Tie::LinkedTo => b
-                .run(&entity_reads::LINKED, &Args::new().text("id", &self.id))
-                .map(|answer| answer.rows.into_iter().collect())
+                .all(&entity_reads::LINKED, &Args::new().text("id", &self.id))
+                .map(|linked| linked.into_iter().collect())
                 .unwrap_or_default(),
             _ => b
                 .run(
