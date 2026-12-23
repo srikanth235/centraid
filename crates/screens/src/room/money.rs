@@ -2236,26 +2236,22 @@ impl RoomScreen for BudgetSheet {
         };
         let (next_y, next_m) = shift_ym(ym.0, ym.1, 1);
 
-        let facts = blocks::figure_block(wire::RoomFigure {
-            columns: vec![
-                wire::RoomFigureColumn {
-                    label: words::budget_average(EN),
-                    value: fmt_minor(self.average, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                },
-                wire::RoomFigureColumn {
-                    label: words::budget_spent(EN),
-                    value: fmt_minor(this.spent, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                },
-                wire::RoomFigureColumn {
-                    label: words::budget_carried(EN),
-                    value: fmt_minor(carried_in, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                },
-            ],
-            ..Default::default()
-        });
+        let mut lines: Vec<wire::RoomBlock> = [
+            (
+                "budget/average-line",
+                words::budget_average(EN),
+                self.average,
+            ),
+            ("budget/spent", words::budget_spent(EN), this.spent),
+            ("budget/carried", words::budget_carried(EN), carried_in),
+        ]
+        .into_iter()
+        .map(|(id, label, amount)| {
+            blocks::still_row(&mut b.sel, id, &label)
+                .amount(&fmt_minor(amount, &currency), wire::RoomTone::Neutral)
+                .into_block()
+        })
+        .collect();
         fields.push(
             self.edit
                 .field(
@@ -2285,18 +2281,20 @@ impl RoomScreen for BudgetSheet {
             self.edit.valid() && amount > 0 && this.budget != Some((amount, carry)),
             self.typed && (amount, carry) != prefill,
         );
-        let preview = blocks::still_row(&mut b.sel, "budget/next", &month_title(next_y, next_m))
-            .meta(&if carry {
-                words::budget_next_carries(EN)
-            } else {
-                words::budget_next_plain(EN)
-            })
-            .amount(&fmt_minor(next, &currency), wire::RoomTone::Neutral)
-            .into_block();
+        lines.push(
+            blocks::still_row(&mut b.sel, "budget/next", &month_title(next_y, next_m))
+                .meta(&if carry {
+                    words::budget_next_carries(EN)
+                } else {
+                    words::budget_next_plain(EN)
+                })
+                .amount(&fmt_minor(next, &currency), wire::RoomTone::Neutral)
+                .into_block(),
+        );
         let mut content = vec![
             form::ready_to_type(form::form(fields, Vec::new(), save), this.budget.is_none()),
             blocks::section(&mut b.sel, "section/month", &month_title(ym.0, ym.1))
-                .blocks(vec![facts, preview])
+                .blocks(lines)
                 .into_block(),
         ];
         if this.budget.is_some() {
@@ -6519,27 +6517,18 @@ impl RoomScreen for AccountDetailRoom {
             .trash(trash_handler)
             .build();
 
-        let mut hero = blocks::hero(&acc.title)
-            .noun(&account_type_label(&acc.account_type))
-            .line(&fmt_minor(balance, &acc.currency))
-            .line(&acc.currency);
+        let mut about = vec![account_type_label(&acc.account_type), acc.currency.clone()];
         if archived {
-            hero = hero.chip(blocks::chip(
-                &words::archived_chip(EN),
-                wire::RoomTone::Neutral,
-            ));
+            about.insert(0, words::archived_chip(EN));
         }
 
         let today = b.door.today();
-        let mut blocks_out = vec![
-            hero.block(),
-            blocks::figure(
-                &words::account_balance_label(EN),
-                &fmt_minor(balance, &acc.currency),
-                &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
-                wire::RoomTone::Neutral,
-            ),
-        ];
+        let mut blocks_out = vec![blocks::figure(
+            &words::account_balance_label(EN),
+            &fmt_minor(balance, &acc.currency),
+            &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
+            wire::RoomTone::Neutral,
+        )];
 
         if let Statement::Off(gap) = &statement {
             let row = blocks::row(
@@ -6612,6 +6601,7 @@ impl RoomScreen for AccountDetailRoom {
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&acc.title)
+            .subtitle(&about.join(" · "))
             .back(&mut b.sel, &words::accounts_title(EN))
             .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
             .ready(blocks_out)
