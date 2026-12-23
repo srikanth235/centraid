@@ -1203,6 +1203,22 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
             .expect("name")
             .ends_with("2026-03-04.csv")
     );
+    let early = id_of(
+        &w.ok(
+            "workout.log",
+            json!({"type": "run", "starts": "2026-03-05T22:00:00Z", "offset_min": 330}),
+        ),
+        "id",
+    );
+    let (out, _) = file(&w, json!({"what": "workouts", "id": early}));
+    assert!(
+        out["name"]
+            .as_str()
+            .expect("name")
+            .ends_with("2026-03-06.csv"),
+        "{}",
+        out["name"]
+    );
     // nothing was written
     assert_eq!(
         w.count_where("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &walk),
