@@ -3055,10 +3055,7 @@ mod notification_ask {
         let mut page = opened(Some(wire::NotificationPermission::Denied));
         let data = page.data();
         assert!(data.notify_ask.is_none());
-        assert_eq!(
-            data.notify_off,
-            "Notifications are off. Turn them on in Settings."
-        );
+        assert_eq!(data.notify_off, "Notifications are off.");
         assert_eq!(data.notify_settings_label, "Open Settings");
         page.effects.clear();
         page.say(wire::backup_home_event::Kind::NotifyOpenSettings(

@@ -13,6 +13,7 @@ An error a member has to decode is a product defect (owner, 2026-12-22, #1301). 
 - Avoid “unavailable”, “invalid”, “refused”, “failed” and “could not be”. They describe the system and leave the member nothing to do. For a wrong entry, say what to enter.
 - Internal text never reaches a screen: field names, IDs, schema messages and log details become a plain sentence, and the detail stays in the log. When the cause is unknown, admit only that it didn’t work and offer “Try again”.
 - One cause has one sentence everywhere it appears.
+- A line beside an Open Settings key says only what is off: “Notifications are off.” A line without the key also says to turn it on in Settings.
 
 ## Vocabulary
 
