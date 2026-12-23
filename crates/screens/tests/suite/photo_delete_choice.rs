@@ -128,6 +128,27 @@ fn a_photo_the_camera_roll_holds_asks_before_it_is_deleted() {
 }
 
 #[test]
+fn deleting_from_the_phone_asks_the_shell_with_the_true_size_of_the_photo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "delete-choice-size");
+    let photo = add_photo(&handle, Some("library-item-6"), "from-roll");
+    let viewer = viewer_of(&handle, &photo, true);
+    let asked = last(send(&handle, &viewer, tap("viewer/verb/trash")));
+    let response = send(&handle, &asked, tap("delete/both"));
+    let items = response
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            Some(wire::shell_effect::Kind::PhotoDelete(delete)) => Some(&delete.items),
+            _ => None,
+        })
+        .expect("the phone is asked to delete");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].os_ref, "library-item-6");
+    assert_eq!(items[0].byte_size, TINY_PNG.len() as u64);
+}
+
+#[test]
 fn the_question_follows_the_access_the_core_holds_when_the_shell_said_yes_at_launch() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "delete-choice-access");

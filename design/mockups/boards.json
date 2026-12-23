@@ -292,6 +292,7 @@
             {"name": "TaskEditorMore", "title": "1 · Edit reminder, More details open"},
             {"name": "PersonEditor", "title": "2 · Edit person"},
             {"name": "LockerEditor", "title": "3 · Edit item"},
+            {"name": "LockerDateField", "title": "3 · Edit item · a date field"},
             {"name": "PhotoEditor", "title": "5 · Crop and rotate"},
             {"name": "MoneyTransaction", "title": "6 · Set a category"},
             {"name": "PhotoEditedCopy", "title": "5 · Add an edited copy"},

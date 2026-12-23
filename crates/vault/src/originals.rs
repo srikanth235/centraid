@@ -43,6 +43,7 @@ use std::collections::BTreeSet;
 
 use crate::error::Result;
 use crate::file::Vault;
+use rusqlite::OptionalExtension as _;
 
 /// A count and the bytes it adds up to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -202,6 +203,19 @@ pub fn never_freed(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTre
     let mut never = kept_hashes(vault, kept_albums)?;
     never.extend(vault.read(crate::blob::sealed_hashes)?);
     Ok(never)
+}
+
+pub fn size_of(vault: &Vault, hash: &[u8; 32]) -> Result<Option<u64>> {
+    vault.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT size FROM blob WHERE hash = ?1",
+                [hash.as_slice()],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .and_then(|size| u64::try_from(size).ok()))
+    })
 }
 
 /// The asset rows whose bytes, or whose preview or thumbnail, are any of `hashes` (64 lowercase

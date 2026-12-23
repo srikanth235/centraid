@@ -881,7 +881,7 @@ pub const PHOTOS: Read<Titled> =
 pub const DOCS: Read<Titled> = by_edge!(
     "people.with_docs",
     "about",
-    " AND e.kind = 'document' AND e.parent_id IS NULL"
+    " AND e.kind = 'document' AND (e.parent_id IS NULL OR e.parent_kind = 'folder')"
 );
 
 pub const NOTES: Read<Titled> = read(

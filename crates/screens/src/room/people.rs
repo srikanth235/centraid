@@ -2227,7 +2227,7 @@ impl RoomScreen for PersonDetail {
                 format!("{kind_word} · {}", day_words(at))
             };
             vault_rows.push(
-                blocks::still_row(&mut b.sel, &format!("with/{item_id}"), title)
+                item_row(&mut b.sel, &format!("with/{item_id}"), title, kind, item_id)
                     .meta(&meta)
                     .into_block(),
             );
@@ -2272,8 +2272,14 @@ impl RoomScreen for PersonDetail {
             }
             for note in notes.rows.iter().take(PREVIEW_LIMIT) {
                 note_rows.push(
-                    blocks::still_row(&mut b.sel, &format!("with/notes/{}", note.id), &note.title)
-                        .into_block(),
+                    item_row(
+                        &mut b.sel,
+                        &format!("with/notes/{}", note.id),
+                        &note.title,
+                        "note",
+                        &note.id,
+                    )
+                    .into_block(),
                 );
             }
         }
@@ -2744,8 +2750,23 @@ impl RoomScreen for WithSection {
         };
 
         let mut sec = blocks::section(&mut b.sel, "section/with", &heading);
+        let kind = match self.source.as_str() {
+            "events" => "event",
+            "notes" => "note",
+            "photos" => "photo",
+            "payments" => "txn",
+            "workouts" => "workout",
+            "catch_ups" => "touch",
+            _ => "document",
+        };
         for (item_id, title, meta) in items {
-            let mut row = blocks::still_row(&mut b.sel, &format!("row/{item_id}"), &title);
+            let mut row = item_row(
+                &mut b.sel,
+                &format!("row/{item_id}"),
+                &title,
+                kind,
+                &item_id,
+            );
             if !meta.is_empty() {
                 row = row.meta(&meta);
             }
@@ -4556,6 +4577,15 @@ impl Default for PeopleTrash {
 
 fn short_day(iso: &str) -> &str {
     iso.get(..10).unwrap_or(iso)
+}
+
+fn item_row(sel: &mut Sel, id: &str, title: &str, kind: &str, item_id: &str) -> blocks::Row {
+    let route = super::home::route_for_entity(kind, item_id);
+    if route == super::shell::HOME {
+        blocks::still_row(sel, id, title)
+    } else {
+        blocks::row(sel, id, title, Handler::Open(route))
+    }
 }
 
 /// A person's avatar: their initials on the identity hue of their id, so a person keeps one colour.

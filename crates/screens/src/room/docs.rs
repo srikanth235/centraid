@@ -2342,18 +2342,6 @@ impl RoomScreen for DocDetail {
                 wire::RoomFactKind::Text,
             ));
         }
-        if let Ok(labels) = b.run(
-            &centraid_domain::apps::notes::NOTE_TAGS,
-            &Args::new().text("id", &self.id),
-        ) && !labels.rows.is_empty()
-        {
-            let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
-            facts.push(blocks::fact(
-                &words::fact_tags(EN),
-                &titles.join(" · "),
-                wire::RoomFactKind::Text,
-            ));
-        }
         content.push(blocks::inline_facts(facts));
         let mut detail_facts = Vec::new();
         if let Some(created) = doc

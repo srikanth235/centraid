@@ -19,6 +19,7 @@ pub struct LockerItemSummary {
     pub at: String,
     pub username: Option<String>,
     pub has_code: bool,
+    pub card_expiry: Option<String>,
 }
 
 impl LockerItemSummary {
@@ -34,6 +35,7 @@ impl LockerItemSummary {
             at: instant(row, "at")?,
             username: row.get("username")?,
             has_code: row.get::<_, i64>("has_code")? != 0,
+            card_expiry: row.get("card_expiry")?,
         })
     }
 }
@@ -154,6 +156,21 @@ impl LockerExpiryAlert {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockerFieldReminder {
+    pub id: String,
+    pub field_id: String,
+}
+
+impl LockerFieldReminder {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            field_id: id(row, "field_id")?,
+        })
+    }
+}
+
 pub const ITEMS: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.items",
@@ -163,7 +180,9 @@ pub const ITEMS: Read<LockerItemSummary> = read(
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
                      EXISTS (SELECT 1 FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code \
+                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
               FROM entity e JOIN locker_item l ON l.id = e.id \
               WHERE e.kind = 'locker_item' AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
@@ -186,7 +205,9 @@ pub const ITEMS_BY_TYPE: Read<LockerItemSummary> = read(
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
                      EXISTS (SELECT 1 FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code \
+                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
               FROM locker_item l INDEXED BY locker_item_by_type \
               JOIN entity e ON e.id = l.id \
               WHERE l.type = :item_type AND e.deleted_at IS NULL AND l.id < :a \
@@ -209,7 +230,9 @@ pub const STARRED: Read<LockerItemSummary> = read(
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
                      EXISTS (SELECT 1 FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code \
+                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
               FROM entity e JOIN locker_item l ON l.id = e.id \
               WHERE e.kind = 'locker_item' AND e.starred_at IS NOT NULL \
                 AND e.deleted_at IS NULL AND (e.starred_at, e.id) < (:a, :b) \
@@ -298,6 +321,24 @@ pub const EXPIRY_ALERTS: Read<LockerExpiryAlert> = read(
     LockerExpiryAlert::of,
 );
 
+pub const FIELD_REMINDERS: Read<LockerFieldReminder> = read(
+    ReadDecl {
+        name: "locker.field_reminders",
+        shape: Shape::BoundedChild,
+        sql: "SELECT r.id, r.field_id \
+              FROM reminder r INDEXED BY reminder_key \
+              WHERE r.entity_id = :item_id AND ifnull(r.date_id, x'') = x'' \
+                AND r.field_id IS NOT NULL \
+              ORDER BY ifnull(r.field_id, x'') ASC, r.offset_min ASC LIMIT 201",
+        params: &[param("item_id", ParamTy::Id)],
+        reads: &["reminder"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    LockerFieldReminder::of,
+);
+
 pub const TRASH: Read<Trashed> = trash!("locker.trash", "'locker_item'");
 
 /// Locker home's "Recently used": the three items used last.
@@ -310,7 +351,9 @@ pub const RECENTLY_USED: Read<LockerItemSummary> = read(
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
                      EXISTS (SELECT 1 FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code \
+                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
               FROM locker_item l INDEXED BY locker_item_by_used CROSS JOIN entity e ON e.id = l.id \
               WHERE l.last_used_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND (l.last_used_at, l.id) < (:a, :b) \
@@ -407,6 +450,7 @@ pub const READS: &[ReadDecl] = &[
     FIELDS_OF_ITEM.decl,
     PASSKEYS_OF_ITEM.decl,
     EXPIRY_ALERTS.decl,
+    FIELD_REMINDERS.decl,
     TRASH.decl,
     COUNTS.decl,
     RECENTLY_USED.decl,

@@ -1230,3 +1230,23 @@ fn settings_says_only_on_this_phone_only_when_the_key_is_nowhere_else() {
     assert!(said(false, Some(true)));
     assert!(said(true, Some(false)));
 }
+
+#[test]
+fn a_home_that_cannot_be_read_keeps_settings_and_the_mark() {
+    let door = Recorder::default();
+    let mut rooms = Rooms::new(centraid_screens::room::home::registry());
+    let opened = rooms.open(&door, "home", "home", true).expect("Home opens");
+    assert!(matches!(
+        opened.room.state,
+        Some(wire::room::State::Failed(_))
+    ));
+    let header = opened.room.header.as_ref().expect("a header");
+    let settings: Vec<&str> = header
+        .keys
+        .iter()
+        .map(|key| key.selector_id.as_str())
+        .collect();
+    assert_eq!(settings, ["tile/settings"]);
+    let lockup = header.lockup.as_ref().expect("the mark");
+    assert_eq!(lockup.courtyard_selector_id, "home/courtyard");
+}

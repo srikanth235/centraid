@@ -194,7 +194,13 @@ impl Sel {
                     | Handler::FilterClear
                     | Handler::Lens(_)
             ) || matches!(handler, Handler::Tag(tag) if tag.starts_with("tab:") || tag.starts_with("nav:"))
+                || matches!(handler, Handler::Open(route) if route == super::shell::SETTINGS || route == super::setup::COURTYARD)
         });
+    }
+
+    #[must_use]
+    pub fn handles(&self, id: &str) -> bool {
+        self.handlers.contains_key(id)
     }
 
     /// Claim `id` for something that is addressed but does nothing on its own (a scroll anchor, a

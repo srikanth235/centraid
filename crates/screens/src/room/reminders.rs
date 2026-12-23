@@ -1528,8 +1528,9 @@ fn capture_on(
             Some(Outcome::default())
         }
         CAPTURE_DONE => {
-            *open = false;
-            Some(added(e).1)
+            let outcome = added(e).1;
+            *open = outcome.status.as_ref().is_some_and(|status| status.refused);
+            Some(outcome)
         }
         CAPTURE_ADD => {
             let (id, outcome) = added(e);
@@ -4886,5 +4887,55 @@ mod day_alert_tests {
             .map(|option| option.label)
             .collect();
         assert_eq!(labels, ["On the day, 09:00"]);
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use crate::room::door::{Done, Door, Refused};
+    use crate::room::selector::Act;
+    use crate::room::ui::Ui;
+
+    struct Refusing;
+
+    impl Door for Refusing {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            Err(Refused("not saved".to_owned()))
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!("a capture does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_refused_save_from_the_check_keeps_the_row_open_with_what_was_typed() {
+        let mut ui = Ui::default();
+        ui.fields.reset(QUICK, "buy milk");
+        let mut open = true;
+        let mut event = Event {
+            ui: &mut ui,
+            door: &Refusing,
+        };
+        let outcome = capture_on(
+            &mut open,
+            &mut event,
+            CAPTURE_DONE,
+            &Input::Tap,
+            Landing::Inbox,
+        )
+        .expect("the check is the row's own");
+        assert!(outcome.status.expect("said").refused);
+        assert!(open);
+        assert_eq!(ui.fields.value(QUICK), Some("buy milk"));
     }
 }

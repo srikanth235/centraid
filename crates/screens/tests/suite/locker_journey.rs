@@ -6,10 +6,12 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_screens::room::snapshot;
 use centraid_vault::commands::locker::field_id_of;
+use serde_json::json;
 
 use super::room_support::{
-    add_login, background, cancelled, first, foreground, open, owner_answer, owner_prompt, passed,
-    phone, refused, tap, text, unlock_wall,
+    add_login, background, cancelled, change_flag, change_moment, change_option, change_text,
+    command, first, foreground, open, owner_answer, owner_prompt, passed, phone, reader, refused,
+    tap, text, unlock_wall,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
@@ -322,4 +324,99 @@ fn a_starred_item_wears_its_star_beside_the_name() {
         hero(&open(&handle, &format!("locker/item/{ITEM}"), false)),
         "Starred"
     );
+}
+
+#[test]
+fn a_card_expiry_is_worded_as_the_card_shows_it_and_can_be_reminded() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-expiry");
+    handle.locker_unlock().expect("unlock to seed");
+    command(
+        &handle,
+        "locker.add_item",
+        json!({
+            "item_id": ITEM,
+            "type": "card",
+            "title": "Travel card",
+            "fields": [{ "field_key": "expiry", "value": "2027-08" }]
+        }),
+        "seed-card",
+    );
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    let home = unlock_wall(&handle, &wall, passed());
+
+    let list = first(tap(&handle, home.instance, "tile/cards"));
+    assert!(
+        text(&list).contains("Card · Expires 08/27"),
+        "{}",
+        text(&list)
+    );
+    let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
+    assert!(text(&detail).contains("08/27"), "{}", text(&detail));
+    assert!(!text(&detail).contains("2027-08"), "{}", text(&detail));
+
+    let editor = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
+    assert!(text(&editor).contains("08/27"), "{}", text(&editor));
+    change_flag(&handle, editor.instance, "field/remind:expiry", true);
+    tap(&handle, editor.instance, "form/save");
+    let field = field_id_of(ITEM, "expiry");
+    assert_eq!(reminded(&handle), [(field.clone(), 0)]);
+    let alerts = open(&handle, "locker/alerts", false);
+    assert!(
+        text(&alerts).contains("An item in Locker expires soon"),
+        "{}",
+        text(&alerts)
+    );
+
+    let editor = open(
+        &handle,
+        &format!("locker/item/{ITEM}/field/{field}/edit"),
+        false,
+    );
+    change_flag(&handle, editor.instance, "field/remind", false);
+    tap(&handle, editor.instance, "form/save");
+    assert!(reminded(&handle).is_empty());
+}
+
+#[test]
+fn a_custom_date_field_takes_a_picked_day_and_a_reminder() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-date-field");
+    handle.locker_unlock().expect("unlock to seed");
+    let password = field_id_of(ITEM, "password");
+    add_login(&handle, ITEM, "GitHub", &password, SECRET);
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    let _home = unlock_wall(&handle, &wall, passed());
+
+    let form = open(&handle, &format!("locker/item/{ITEM}/field/new"), false);
+    change_option(&handle, form.instance, "choice/kind", "date");
+    change_text(&handle, form.instance, "field/label", "Renews");
+    let picked = first(change_moment(
+        &handle,
+        form.instance,
+        "field/value",
+        "2027-01-05",
+    ));
+    assert!(text(&picked).contains("5 Jan 2027"), "{}", text(&picked));
+    change_flag(&handle, form.instance, "field/remind", true);
+    tap(&handle, form.instance, "form/save");
+
+    assert_eq!(reminded(&handle).len(), 1);
+    let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
+    assert!(text(&detail).contains("5 Jan 2027"), "{}", text(&detail));
+}
+
+fn reminded(handle: &centraid_core::Handle) -> Vec<(String, i64)> {
+    reader(handle)
+        .run(
+            &centraid_domain::apps::locker::EXPIRY_ALERTS,
+            &centraid_domain::read::Args::new(),
+        )
+        .expect("expiry alerts")
+        .rows
+        .into_iter()
+        .map(|row| (row.field_id, row.offset_min))
+        .collect()
 }

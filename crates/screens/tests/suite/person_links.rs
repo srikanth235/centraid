@@ -233,3 +233,70 @@ fn an_empty_touch_tab_keeps_its_filter_key_beside_add() {
         "{drawn}"
     );
 }
+
+#[test]
+fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-vault-rows");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
+        "create-doc",
+    );
+    let folder = command(
+        &handle,
+        "container.create",
+        json!({ "kind": "folder", "title": "Home papers" }),
+        "create-folder",
+    )["id"]
+        .as_str()
+        .expect("the folder")
+        .to_owned();
+    command(
+        &handle,
+        "entity.move",
+        json!({ "ids": [DOC], "parent": folder }),
+        "move-doc",
+    );
+    let maya = person(&handle, "Maya");
+    command(
+        &handle,
+        "edge.add",
+        json!({ "from": DOC, "to": maya, "rel": "about" }),
+        "about",
+    );
+
+    let page = open(&handle, &format!("person/{maya}"), false);
+    assert!(text(&page).contains("In your vault"), "{}", text(&page));
+    let opened = first(tap(&handle, page.instance, &format!("with/{DOC}")));
+    assert_eq!(opened.room.expect("a room").key, format!("docs/doc/{DOC}"));
+}
+
+#[test]
+fn a_documents_tag_is_drawn_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "doc-tag-once");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
+        "create-doc",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({ "ids": [DOC], "label": "Household" }),
+        "tag-doc",
+    );
+
+    let page = open(&handle, &format!("docs/doc/{DOC}"), false);
+    let drawn = text(&page);
+    assert_eq!(drawn.matches("Household").count(), 1, "{drawn}");
+}

@@ -2009,11 +2009,13 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         }
         sel.fail_closed();
         if let Some(header) = room.header.as_mut() {
-            header.keys.clear();
+            header.keys.retain(|key| sel.handles(&key.selector_id));
             header.filter = None;
             if let Some(lockup) = header.lockup.as_mut() {
                 lockup.landed_selector_id.clear();
-                lockup.courtyard_selector_id.clear();
+                if !sel.handles(&lockup.courtyard_selector_id) {
+                    lockup.courtyard_selector_id.clear();
+                }
             }
         }
         if let Some(band) = room.band.as_mut() {

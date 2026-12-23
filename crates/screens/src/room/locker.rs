@@ -12,8 +12,11 @@ use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
-use crate::strings::{Locale, fill, home as home_words, locker as words, shared};
-use centraid_vault::commands::locker::{BuiltIn, FIELD_KINDS, ITEM_TYPES, URL_MATCH_MODES};
+use crate::strings::{Locale, calendar, fill, home as home_words, locker as words, people, shared};
+use centraid_vault::commands::locker::schema::is_month_key;
+use centraid_vault::commands::locker::{
+    BuiltIn, FIELD_KINDS, ITEM_TYPES, URL_MATCH_MODES, expiry_display, field_id_of,
+};
 use centraid_vault::lookups::LockerType;
 
 pub const LOCKER: &str = "locker";
@@ -32,6 +35,99 @@ fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
     let mut outcome = Outcome::done(sentence, done.undo);
     outcome.nav = super::screen::Nav::Pop;
     outcome
+}
+
+fn stored_date(value: &str) -> String {
+    if value.len() == 7 {
+        return expiry_display(value).unwrap_or_else(|| value.to_owned());
+    }
+    match (value.get(..10), value.get(..4)) {
+        (Some(day), Some(year)) => fill(
+            &words::item_day_year(EN),
+            &[
+                ("day", &crate::kit::civil::short_date(EN, day)),
+                ("year", year),
+            ],
+        ),
+        _ => value.to_owned(),
+    }
+}
+
+fn reminds(field_key: Option<&str>) -> bool {
+    field_key.is_none_or(|key| matches!(key, "expiry" | "expires"))
+}
+
+fn date_entry(b: &mut Build<'_>, name: &str, label: &str, value: &str) -> wire::RoomField {
+    form::moment(
+        &mut b.sel,
+        b.door.hour_cycle(),
+        name,
+        label,
+        wire::RoomMoment {
+            kind: wire::RoomMomentKind::Day as i32,
+            value: value.to_owned(),
+            display: if value.is_empty() {
+                String::new()
+            } else {
+                stored_date(value)
+            },
+            clearable: true,
+            ..wire::RoomMoment::default()
+        },
+    )
+    .hint(&calendar::quick_choose_date(EN))
+    .build()
+}
+
+fn remind_toggle(b: &mut Build<'_>, name: &str, on: bool) -> wire::RoomField {
+    form::toggle(&mut b.sel, name, &people::remind_me(EN), on)
+        .hint(&super::reminders::alert_label(0, true, b.door.hour_cycle()))
+        .build()
+}
+
+fn field_reminders(b: &mut Build<'_>, item_id: &str) -> BTreeMap<String, Vec<String>> {
+    let mut reminders: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if let Ok(answer) = b.run(
+        &reads::FIELD_REMINDERS,
+        &Args::new().text("item_id", item_id),
+    ) {
+        for row in answer.rows {
+            reminders.entry(row.field_id).or_default().push(row.id);
+        }
+    }
+    reminders
+}
+
+fn set_field_reminder(
+    e: &mut Event<'_>,
+    item_id: &str,
+    field_id: &str,
+    held: &[String],
+    wanted: bool,
+) -> Result<(), String> {
+    if wanted && held.is_empty() {
+        e.door
+            .act(&Act::new(
+                "reminder.add",
+                json!({ "entity_id": item_id, "field_id": field_id, "offset_min": 0 }),
+            ))
+            .map_err(|refused| refused.0)?;
+    }
+    if !wanted {
+        for id in held {
+            e.door
+                .act(&Act::new("reminder.remove", json!({ "id": id })))
+                .map_err(|refused| refused.0)?;
+        }
+    }
+    Ok(())
+}
+
+fn own_dates(own: &OwnFields) -> impl Iterator<Item = &BuiltIn> {
+    own.before
+        .iter()
+        .chain(&own.after)
+        .filter(|field| field.kind == "date" && reminds(Some(field.key)))
 }
 
 #[must_use]
@@ -327,8 +423,18 @@ fn item_row(
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
-    let meta = match item.username.as_deref().filter(|name| !name.is_empty()) {
-        Some(name) => format!("{} · {name}", type_label(&item.item_type)),
+    let expires = item
+        .card_expiry
+        .as_deref()
+        .map(|date| fill(&words::card_expires(EN), &[("date", &stored_date(date))]));
+    let meta = match item
+        .username
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or(expires)
+    {
+        Some(detail) => format!("{} · {detail}", type_label(&item.item_type)),
         None => type_label(&item.item_type),
     };
     let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
@@ -1017,7 +1123,7 @@ impl RoomScreen for LockerDetailRoom {
                 }
                 "date" => blocks::fact(
                     &label,
-                    f.value_text.as_deref().unwrap_or_default(),
+                    &stored_date(f.value_text.as_deref().unwrap_or_default()),
                     wire::RoomFactKind::Date,
                 ),
                 kind => blocks::fact_actions(
@@ -1440,6 +1546,8 @@ struct LockerItemForm {
     plain: BTreeMap<String, String>,
     /// The secrets that hold a saved value, by key.
     stored: std::collections::BTreeSet<String>,
+    reminders: BTreeMap<String, Vec<String>>,
+    remind: BTreeMap<String, bool>,
     /// The item's first address: its row id and value.
     address: Option<(String, String)>,
     url_match_mode: Option<String>,
@@ -1599,6 +1707,8 @@ impl LockerItemForm {
             was_reprompt: false,
             plain: BTreeMap::new(),
             stored: std::collections::BTreeSet::new(),
+            reminders: BTreeMap::new(),
+            remind: BTreeMap::new(),
             address: None,
             url_match_mode: None,
             was_url_match_mode: None,
@@ -1723,8 +1833,19 @@ impl LockerItemForm {
             } else if centraid_vault::commands::locker::is_sealed_kind(&field.kind) {
                 self.stored.insert(key);
             } else if let Some(value) = field.value_text {
+                let value = if is_month_key(&self.item_type, &key) {
+                    expiry_display(&value).unwrap_or(value)
+                } else {
+                    value
+                };
                 b.ui.fields.reset(&key, &value);
                 self.plain.insert(key, value);
+            }
+        }
+        self.reminders = field_reminders(b, id);
+        for key in self.plain.keys() {
+            if self.reminders.contains_key(&field_id_of(id, key)) {
+                self.remind.insert(key.clone(), true);
             }
         }
         self.tags = tags.rows.into_iter().map(|tag| tag.title).collect();
@@ -1924,7 +2045,12 @@ impl RoomScreen for LockerItemForm {
                     secret.hint(&hint).build()
                 };
             }
-            form::text(
+            let month = is_month_key(&self.item_type, field.key);
+            if field.kind == "date" && !month {
+                let value = b.ui.fields.get_or(field.key, "").value().to_owned();
+                return date_entry(b, field.key, label, &value);
+            }
+            let text = form::text(
                 &mut b.sel,
                 &mut b.ui.fields,
                 field.key,
@@ -1932,11 +2058,31 @@ impl RoomScreen for LockerItemForm {
                 kind,
                 "",
                 centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES,
-            )
-            .build()
+            );
+            if month {
+                text.hint(&words::month_year_hint(EN)).build()
+            } else {
+                text.build()
+            }
+        };
+        let remind_after = |b: &mut Build<'_>, field: &BuiltIn| {
+            (field.kind == "date"
+                && reminds(Some(field.key))
+                && b.ui
+                    .fields
+                    .value(field.key)
+                    .is_some_and(|value| !value.trim().is_empty()))
+            .then(|| {
+                remind_toggle(
+                    b,
+                    &format!("remind:{}", field.key),
+                    self.remind.get(field.key).copied().unwrap_or(false),
+                )
+            })
         };
         for field in &own.before {
             entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
+            entries.extend(remind_after(b, field));
         }
         if let Some(url) =
             centraid_vault::commands::locker::schema::built_in(&self.item_type, "url")
@@ -1963,6 +2109,7 @@ impl RoomScreen for LockerItemForm {
         }
         for field in &own.after {
             entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
+            entries.extend(remind_after(b, field));
         }
         if centraid_vault::commands::locker::schema::built_in(&self.item_type, "url").is_some() {
             entries.push(
@@ -2054,8 +2201,16 @@ impl RoomScreen for LockerItemForm {
             }
             return Outcome::default();
         }
+        if let Input::Moment(day) = input {
+            e.ui.fields.reset(tag, day.clone());
+            self.dirty = true;
+            return Outcome::default();
+        }
         if let Input::Flag(on) = input {
-            if tag == "compromised" {
+            if let Some(key) = tag.strip_prefix("remind:") {
+                self.remind.insert(key.to_owned(), *on);
+                self.dirty = true;
+            } else if tag == "compromised" {
                 self.compromised = *on;
                 self.dirty = true;
             } else if tag == "reprompt" {
@@ -2146,6 +2301,18 @@ impl RoomScreen for LockerItemForm {
             Ok(done) => done,
             Err(refused) => return Outcome::refuse(&refused.0),
         };
+        for field in own_dates(&self.own_fields()) {
+            let typed = e.ui.fields.value(field.key).unwrap_or_default().trim();
+            if typed.is_empty() {
+                continue;
+            }
+            let wanted = self.remind.get(field.key).copied().unwrap_or(false);
+            let field_id = field_id_of(&item_id, field.key);
+            let held = self.reminders.get(&field_id).cloned().unwrap_or_default();
+            if let Err(sentence) = set_field_reminder(e, &item_id, &field_id, &held, wanted) {
+                return Outcome::refuse(&sentence);
+            }
+        }
         let typed = Self::typed_tags(e);
         let added = typed
             .iter()
@@ -2334,6 +2501,10 @@ struct AddFieldForm {
     label: String,
     value: String,
     match_mode: Option<String>,
+    field_key: Option<String>,
+    month: bool,
+    reminders: Vec<String>,
+    remind: bool,
     loaded: bool,
     dirty: bool,
 }
@@ -2348,6 +2519,10 @@ impl AddFieldForm {
             label: String::new(),
             value: String::new(),
             match_mode: None,
+            field_key: None,
+            month: false,
+            reminders: Vec::new(),
+            remind: false,
             loaded: true,
             dirty: false,
         }
@@ -2362,6 +2537,10 @@ impl AddFieldForm {
             label: String::new(),
             value: String::new(),
             match_mode: None,
+            field_key: None,
+            month: false,
+            reminders: Vec::new(),
+            remind: false,
             loaded: false,
             dirty: false,
         }
@@ -2393,6 +2572,20 @@ impl RoomScreen for AddFieldForm {
                 if !matches!(self.kind.as_str(), "sealed" | "otp") {
                     self.value = field.value_text.unwrap_or_default();
                 }
+                self.month = field.field_key.as_deref().is_some_and(|key| {
+                    b.run(&reads::ITEM_BY_ID, &Args::new().text("id", &self.item_id))
+                        .ok()
+                        .and_then(|answer| answer.rows.into_iter().next())
+                        .is_some_and(|item| is_month_key(&item.item_type, key))
+                });
+                if self.month {
+                    self.value = expiry_display(&self.value).unwrap_or_else(|| self.value.clone());
+                }
+                self.field_key = field.field_key;
+                self.reminders = field_reminders(b, &self.item_id)
+                    .remove(&field.id)
+                    .unwrap_or_default();
+                self.remind = !self.reminders.is_empty();
             }
             self.loaded = true;
         }
@@ -2405,7 +2598,7 @@ impl RoomScreen for AddFieldForm {
             &mut b.sel,
             "choice/kind",
             &words::item_field_kind(EN),
-            wire::RoomChoiceStyle::Segmented,
+            wire::RoomChoiceStyle::Menu,
             false,
             kind_options,
             "field:kind",
@@ -2427,6 +2620,7 @@ impl RoomScreen for AddFieldForm {
                 words::item_field_value(EN)
             };
         let value_selector = format!("field/value/{}", self.kind);
+        let dated = self.kind == "date" && !self.month;
         let value = if matches!(self.kind.as_str(), "sealed" | "otp") {
             form::secret_entry(
                 &mut b.sel,
@@ -2448,8 +2642,19 @@ impl RoomScreen for AddFieldForm {
                     max_chars: centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES,
                 },
             )
+        };
+        let value = if self.month {
+            value.hint(&words::month_year_hint(EN))
+        } else {
+            value
         }
         .build();
+        let shown = b.ui.fields.get_or("value", &self.value).value().to_owned();
+        let value = if dated {
+            date_entry(b, "value", &value_label, &shown)
+        } else {
+            value
+        };
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -2463,6 +2668,9 @@ impl RoomScreen for AddFieldForm {
             },
         );
         let mut form_fields = vec![label, value];
+        if self.kind == "date" && reminds(self.field_key.as_deref()) && !shown.trim().is_empty() {
+            form_fields.push(remind_toggle(b, "remind", self.remind));
+        }
         if self.kind == "url" {
             form_fields.push(
                 form::choice(
@@ -2510,6 +2718,16 @@ impl RoomScreen for AddFieldForm {
             return Outcome::default();
         }
         if matches!(input, Input::Text(_)) {
+            self.dirty = true;
+            return Outcome::default();
+        }
+        if let Input::Moment(day) = input {
+            e.ui.fields.reset("value", day.clone());
+            self.dirty = true;
+            return Outcome::default();
+        }
+        if let ("remind", Input::Flag(on)) = (tag, input) {
+            self.remind = *on;
             self.dirty = true;
             return Outcome::default();
         }
@@ -2577,10 +2795,19 @@ impl RoomScreen for AddFieldForm {
                 .as_deref()
                 .map_or(Value::Null, |mode| Value::String(mode.to_owned()));
         }
-        match e.door.act(&Act::new("locker.set_field", input)) {
-            Ok(done) => committed_pop(done, &words::item_field_saved(EN)),
-            Err(refused) => Outcome::refuse(&refused.0),
+        let done = match e.door.act(&Act::new("locker.set_field", input)) {
+            Ok(done) => done,
+            Err(refused) => return Outcome::refuse(&refused.0),
+        };
+        if self.kind == "date" && reminds(self.field_key.as_deref()) {
+            let wanted = self.remind && !value.is_empty();
+            if let Err(sentence) =
+                set_field_reminder(e, &self.item_id, &field_id, &self.reminders, wanted)
+            {
+                return Outcome::refuse(&sentence);
+            }
         }
+        committed_pop(done, &words::item_field_saved(EN))
     }
 }
 
@@ -2883,6 +3110,7 @@ impl RoomScreen for LockerVersionPreviewRoom {
         let protected_file = words::item_file_hidden(EN);
         let mut fields = Vec::new();
         for field in &preview.fields {
+            let shown_date = stored_date(field.value.as_deref().unwrap_or_default());
             let has_secret = (field.kind == "sealed" && field.revealable) || field.kind == "otp";
             let secret_file = field.kind == "file";
             let target = (self.seq, field.id.clone());
@@ -2892,6 +3120,8 @@ impl RoomScreen for LockerVersionPreviewRoom {
                     MASK
                 } else if secret_file {
                     &protected_file
+                } else if field.kind == "date" {
+                    &shown_date
                 } else {
                     field.value.as_deref().unwrap_or_default()
                 },

@@ -144,6 +144,9 @@ catalog! {
     plain code_copy = ("Copy", "Copy");
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");
 
+    plain card_expires = ("Expires {date}", "Expires {date}");
+    plain month_year_hint = ("MM/YY", "MM/YY");
+
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
     plain alerts_empty_title = ("No expiry alerts", "No expiry alerts");
     plain alerts_empty_body = ("Add a date field with a reminder to track expiry.", "Add a date field with a reminder to track expiry.");

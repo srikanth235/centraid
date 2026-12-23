@@ -1353,7 +1353,7 @@ pub const MAX_LIBRARY_REFS: usize = 200;
 /// bytes; the ledger's refusal, or a vault that will not read.
 pub fn library_refs(
     plane: &Plane,
-    _vault: &Vault,
+    vault: &Vault,
     request: &wire::LibraryRefsRequest,
 ) -> Result<wire::LibraryRefsResponse> {
     if request.content_hashes.len() > MAX_LIBRARY_REFS {
@@ -1372,11 +1372,10 @@ pub fn library_refs(
             let Some(os_ref) = local.os_ref.clone() else {
                 continue;
             };
-            let row = state.blob_row(&hash).map_err(plane_error)?;
             items.push(wire::Releasable {
                 content_hash: raw.clone(),
                 os_ref,
-                size: row.map_or(0, |row| row.size),
+                size: centraid_vault::originals::size_of(vault, hash.as_bytes())?.unwrap_or(0),
                 media_type: state
                     .blob_media_type(&hash)
                     .map_err(plane_error)?
