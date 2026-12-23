@@ -1,7 +1,7 @@
 use rusqlite::Row;
 
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc_id, desc_int, desc_real, param, read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, desc_real, param, read,
 };
 
 use super::{id, instant, opt_blob_hash, opt_id, opt_instant};
@@ -133,25 +133,6 @@ impl MessageAttachmentRow {
             entity_kind: row.get("entity_kind")?,
             entity_title: row.get("entity_title")?,
             entity_deleted_at: opt_instant(row, "entity_deleted_at")?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConceptRow {
-    pub id: String,
-    pub kind: String,
-    pub key: String,
-    pub title: String,
-}
-
-impl ConceptRow {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: id(row, "id")?,
-            kind: row.get("kind")?,
-            key: row.get("key")?,
-            title: row.get("title")?,
         })
     }
 }
@@ -483,21 +464,22 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
     MessageAttachmentRow::of,
 );
 
-pub const CONCEPTS_BY_KIND: Read<ConceptRow> = read(
+/// A few chosen chats, as the chats list shows them.
+pub const THREADS_OF: Read<ThreadSummary> = read(
     ReadDecl {
-        name: "chat.concepts_by_kind",
-        shape: Shape::PagedList,
-        sql: "SELECT c.id, c.kind, c.key, e.title \
-              FROM grouping c JOIN entity e ON e.id = c.id \
-              WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.key > :after_key \
-              ORDER BY c.key ASC LIMIT :n",
-        params: &[param("kind", ParamTy::Text)],
-        reads: &["grouping"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("key", "after_key")],
+        name: "chat.threads_of",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at \
+              FROM entity e JOIN thread t ON t.id = e.id \
+              WHERE e.id IN (:h1, :h2, :h3, :h4, :h5, :h6, :h7, :h8, :h9, :h10) \
+                AND e.deleted_at IS NULL LIMIT 11",
+        params: super::cards::IDS,
+        reads: &["entity", "thread"],
+        across: &[],
+        bound: super::cards::BATCH,
+        cursor: &[],
     },
-    ConceptRow::of,
+    ThreadSummary::of,
 );
 
 pub const READS: &[ReadDecl] = &[
@@ -505,6 +487,7 @@ pub const READS: &[ReadDecl] = &[
     PINNED.decl,
     RECENT.decl,
     THREAD_BY_ID.decl,
+    THREADS_OF.decl,
     MESSAGES.decl,
     EXCHANGE.decl,
     VERSIONS.decl,
@@ -514,5 +497,4 @@ pub const READS: &[ReadDecl] = &[
     PROPOSAL_TURN.decl,
     MESSAGE_CARDS.decl,
     MESSAGE_ATTACHMENTS.decl,
-    CONCEPTS_BY_KIND.decl,
 ];

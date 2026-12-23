@@ -45,7 +45,6 @@ final class ChatShellTests: XCTestCase {
 
     @MainActor func testOnlyChatTrashLeavesTheCompactBar() {
         XCTAssertTrue(RoomView.compactChatPage("chat/settings"))
-        XCTAssertTrue(RoomView.compactChatPage("chat/concepts"))
         XCTAssertFalse(RoomView.compactChatPage("chat/trash"))
         XCTAssertFalse(RoomView.compactChatPage("notes/trash"))
     }

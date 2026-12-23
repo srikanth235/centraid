@@ -290,7 +290,6 @@ catalog! {
     plain load_this_rule = ("this rule", "this rule");
     plain load_this_tag = ("this tag", "this tag");
     plain load_this_transaction = ("this transaction", "this transaction");
-    plain load_this_word = ("this word", "this word");
     plain load_this_workout = ("this workout", "this workout");
     plain load_this_workout_kind = ("this kind of workout", "this kind of workout");
     plain load_transactions = ("your transactions", "your transactions");

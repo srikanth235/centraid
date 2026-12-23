@@ -1180,6 +1180,39 @@ reach = "manual: needs an item id, typed text or a staged state"
 [NotesAboutPage]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[NoteTextStyle]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoteProperties]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleArrived]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleDoubles]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleListPage]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonPicker]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonPickerNone]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonMergePick]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PersonMergeConfirm]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[PeopleRelations]
+room = "people/relations"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [PeopleMoreContacts]
 reach = "manual: needs an item id, typed text or a staged state"
 

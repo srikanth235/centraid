@@ -1,5 +1,5 @@
-//! One picker links an item to a person (and a Locker item to an account, a place or a person):
-//! a tap adds the link, a tap on one already linked takes it off, and the search narrows the list.
+//! The picker of people puts them on a document with Done and takes them off again. "Link to…" adds
+//! a link with a tap and takes one off with another.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
@@ -41,7 +41,7 @@ fn people_on(handle: &centraid_core::Handle, id: &str, rel: &str) -> Vec<String>
 }
 
 #[test]
-fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
+fn the_person_picker_searches_and_done_puts_a_person_on_and_takes_them_off() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "person-picker");
     handle
@@ -75,7 +75,7 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
             _ => None,
         })
         .expect("the search form");
-    assert!(field.save.is_none(), "{drawn}");
+    assert!(field.save.is_some(), "Done saves the ticks: {drawn}");
     let search = &field.fields[0];
     assert_eq!(
         search.label, "",
@@ -101,6 +101,7 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
 
     let picker = open(&handle, &route, false);
     tap(&handle, picker.instance, &format!("pick/{maya}"));
+    tap(&handle, picker.instance, "form/save");
     assert_eq!(people_on(&handle, DOC, "about"), vec![maya.clone()]);
 
     let picker = open(&handle, &route, false);
@@ -110,6 +111,7 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
         "a person already linked wears a mark: {drawn}"
     );
     tap(&handle, picker.instance, &format!("pick/{maya}"));
+    tap(&handle, picker.instance, "form/save");
     assert!(
         people_on(&handle, DOC, "about").is_empty(),
         "a tap on a linked person takes the link off"

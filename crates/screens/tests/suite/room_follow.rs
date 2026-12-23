@@ -1445,7 +1445,7 @@ fn contacts_with_points(points: &[(&str, &str)]) -> serde_json::Value {
 }
 
 fn person_page(handle: &Handle, title: &str) -> (String, wire::RoomShown) {
-    let id = read(handle, &people_reads::LIST, &Args::new())
+    let id = read(handle, &people_reads::PICKS, &Args::new())
         .into_iter()
         .find(|person| person.title == title)
         .expect("the person is held")

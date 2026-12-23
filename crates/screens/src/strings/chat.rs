@@ -75,12 +75,6 @@ catalog! {
     plain clear_action = ("Move all chats to Trash", "Move all chats to Trash");
     plain cleared = ("Chats cleared", "Chats cleared");
 
-    plain concepts_title = ("Kinds and relations", "Kinds and relations");
-    plain touch_kinds_heading = ("Catch-up kinds", "Catch-up kinds");
-    plain relations_heading = ("Relations", "Relations");
-    plain concept_rename = ("Rename", "Rename");
-    plain concept_merge = ("Merge into…", "Merge into…");
-    plain concept_merge_pick_title = ("Merge into", "Merge into");
     plain setup_check_again = ("Check again", "Check again");
     plain guide_open_meta = ("Open", "Open");
     plain latest = ("Jump to latest message", "Jump to latest message");

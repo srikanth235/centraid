@@ -69,6 +69,7 @@ mod paging;
 mod pairing;
 mod passes_platform;
 mod people_import;
+mod people_picker;
 mod people_touch_kinds;
 mod permission_words;
 mod person_edit_form;

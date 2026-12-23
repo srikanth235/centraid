@@ -581,7 +581,7 @@ fn origin_system(system: &str) -> &str {
     }
 }
 
-fn held_count(b: &mut Build<'_>, origin: &str, kind: &str) -> Result<i64, String> {
+pub(super) fn held_count(b: &mut Build<'_>, origin: &str, kind: &str) -> Result<i64, String> {
     use centraid_domain::read::Args;
     let answer = b
         .run(
