@@ -107,6 +107,7 @@ struct StatusLineView: View {
                             .padding(.vertical, stacked ? 4 : 0)
                             .frame(minHeight: 28)
                             .background(Surface.ink, in: KitPillShape())
+                            .padding(.vertical, stacked ? 8 : 0)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
@@ -126,7 +127,7 @@ struct StatusLineView: View {
                     line
                 }
             }
-            .modifier(KitStatusPill(acts: !status.actionLabel.isEmpty && onAct != nil, refused: status.refused))
+            .modifier(KitStatusPill(acts: !stacked && !status.actionLabel.isEmpty && onAct != nil, refused: status.refused))
             .offset(drag)
             .opacity(1 - min(0.6, StatusLineDismiss.distance(drag) / 120))
             .frame(maxWidth: .infinity)
