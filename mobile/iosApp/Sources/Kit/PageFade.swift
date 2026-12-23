@@ -78,7 +78,6 @@ private struct PageFades: ViewModifier {
                 }
                 .opacity(top.under ? 1 : 0)
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
             .overlay(alignment: .bottom) {
                 if hasBar {
@@ -88,7 +87,6 @@ private struct PageFades: ViewModifier {
                         ground.ignoresSafeArea(edges: .bottom).frame(height: 1)
                     }
                     .allowsHitTesting(false)
-                    .accessibilityHidden(true)
                 }
             }
     }
