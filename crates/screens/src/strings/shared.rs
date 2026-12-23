@@ -114,7 +114,6 @@ catalog! {
     plain kit_unflag = ("Unflag", "Unflag");
     plain kit_select = ("Select", "Select");
     plain selection_select_all = ("Select all", "Select all");
-    plain kit_show_more = ("Show more", "Show more");
     plain month_01 = ("January", "January");
     plain month_02 = ("February", "February");
     plain month_03 = ("March", "March");
@@ -205,6 +204,7 @@ catalog! {
     plain weekday_wed = ("Wed", "Wed");
     plain yesterday = ("Yesterday", "Yesterday");
     plain read_failed = ("Couldn’t load this. Try again.", "Couldn’t load this. Try again.");
+    plain next_page_failed = ("Couldn’t load the rest. Try again.", "Couldn’t load the rest. Try again.");
     plain core_request_failed = ("Something went wrong. Try again.", "Something went wrong. Try again.");
     plain read_refresh_failed = ("Couldn’t refresh. Showing what was here before.", "Couldn’t refresh. Showing what was here before.");
     plain read_more_failed = ("Couldn’t load the rest. Try again.", "Couldn’t load the rest. Try again.");
@@ -290,7 +290,6 @@ catalog! {
     plain link_it = ("Link it", "Link it");
     plain around_heading = ("Around this", "Around this");
     plain show_all = ("Show all", "Show all");
-    plain show_more = ("Show more", "Show more");
     plain link_unavailable = ("Couldn’t add this link.", "Couldn’t add this link.");
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");

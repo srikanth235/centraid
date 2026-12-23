@@ -417,6 +417,9 @@ struct PhotoGridCanvasView: View {
             ZStack(alignment: .bottom) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        if grid.library, !grid.nextPageFailed.isEmpty {
+                            NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+                        }
                         ForEach(sectionLayouts) { section in
                             VStack(alignment: .leading, spacing: 6) {
                                 if !section.heading.isEmpty {
@@ -455,11 +458,8 @@ struct PhotoGridCanvasView: View {
                                 )
                             })
                         }
-                        if !grid.library, !grid.nextPageSelectorID.isEmpty {
-                            ShowMoreFooter(visible: true) {
-                                callbacks.tap(grid.nextPageSelectorID)
-                            }
-                            .onAppear { callbacks.tap(grid.nextPageSelectorID) }
+                        if !grid.library {
+                            NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
                         }
                         Color.clear
                             .frame(height: 0)
@@ -559,8 +559,9 @@ struct PhotoGridCanvasView: View {
         let section = sectionLayouts[at]
         if topSectionID != section.id { topSectionID = section.id }
         if scrollState?.date != section.date { scrollState?.date = section.date }
-        if !grid.nextPageSelectorID.isEmpty, at == 0, top > -viewport, pagedFor != section.id {
-            pagedFor = section.id
+        if !grid.nextPageSelectorID.isEmpty, grid.nextPageFailed.isEmpty, at == 0, top > -viewport,
+           pagedFor != grid.nextPageSelectorID {
+            pagedFor = grid.nextPageSelectorID
             callbacks.tap(grid.nextPageSelectorID)
         }
     }

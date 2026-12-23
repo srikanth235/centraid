@@ -172,7 +172,7 @@ private struct ChatDrawerBlocks: View {
         }
         VStack(spacing: 0) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
                     ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                         if index != footIndex { blockView(block) }
@@ -231,16 +231,10 @@ private struct ChatDrawerBlocks: View {
                     .padding(.top, 14)
                     .padding(.bottom, 4)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, inner in
-                    if case .row(let row)? = inner.kind {
-                        threadRow(row)
-                            .onAppear {
-                                if index == section.blocks.count - 1, !section.nextPageSelectorID.isEmpty {
-                                    callbacks.tap(section.nextPageSelectorID)
-                                }
-                            }
-                    }
+                ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, inner in
+                    if case .row(let row)? = inner.kind { threadRow(row) }
                 }
+                NextPageFoot(selectorID: section.nextPageSelectorID, failed: section.nextPageFailed, onTap: callbacks.tap)
             }
         default:
             RoomBlockView(block: block, callbacks: callbacks)

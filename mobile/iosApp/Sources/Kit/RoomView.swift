@@ -890,7 +890,7 @@ private struct CanvasHeight: ViewModifier {
     }
 }
 
-private struct RoomReadyContent: View {
+struct RoomReadyContent: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
     var head: AnyView? = nil
     let search: Centraid_Core_V1_RoomSearch?
@@ -908,6 +908,7 @@ private struct RoomReadyContent: View {
         !dynamicTypeSize.isAccessibilitySize
             && (scrollHeight == 0 || CGFloat(railSections.count) * railRowHeight <= scrollHeight)
     }
+    @State private var hasPaged = false
 
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
@@ -955,7 +956,7 @@ private struct RoomReadyContent: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     Group {
-                        if eagerColumnContent {
+                        if hasPaged || growsInPlace || eagerColumnContent {
                             VStack(spacing: 0) { columnContent }
                         } else {
                             LazyVStack(spacing: 0) { columnContent }
@@ -971,6 +972,9 @@ private struct RoomReadyContent: View {
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .clearBottomScrollEdge()
+                .onChange(of: growsInPlace, initial: true) { _, grows in
+                    if grows { hasPaged = true }
+                }
                 .onAppear { applyRestore(using: proxy) }
                 .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
                     applyRestore(using: proxy)
@@ -1059,13 +1063,26 @@ private struct RoomReadyContent: View {
         return false
     }
 
+    /// A lazy column moves the member down by the height of the rows a paged block gains, so such a page is laid
+    /// out whole. A form is too: its chooser can start paging while its field is being typed in.
+    private var growsInPlace: Bool {
+        blocks.contains { block in
+            switch block.kind {
+            case .section(let section)?: !section.nextPageSelectorID.isEmpty
+            case .mentionedIn(let mentioned)?: !mentioned.nextPageSelectorID.isEmpty
+            case .trash?, .form?: true
+            default: false
+            }
+        }
+    }
+
     private var eagerColumnContent: Bool {
         guard search == nil else { return false }
         if containsHealthMetrics(blocks) { return true }
         var hasChoice = false
         for block in blocks {
             guard case .section(let section)? = block.kind, section.style == .eyebrow,
-                  section.nextPageSelectorID.isEmpty, !section.rail else { return false }
+                  !section.rail else { return false }
             for child in section.blocks {
                 switch child.kind {
                 case .choice?: hasChoice = true

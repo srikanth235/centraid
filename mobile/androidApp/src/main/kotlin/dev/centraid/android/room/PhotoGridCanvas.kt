@@ -100,7 +100,6 @@ import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.clearContentImageCachePath
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
-import dev.centraid.android.kit.KitLink
 import dev.centraid.android.kit.KitSegmented
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
@@ -120,6 +119,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val GRID_GAP = 2.dp
+private const val ROWS_AHEAD = 8
 private const val PHOTO_DISMISS_PULL_PX = 300f
 private const val LIBRARY_EDGE = 288
 
@@ -354,19 +354,21 @@ internal fun PhotoGridCanvas(
             val tileBounds = remember { HashMap<String, androidx.compose.ui.geometry.Rect>() }
             var listOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
             var pendingFromNewest by remember { mutableStateOf<Int?>(null) }
-            var pagedAt by remember { mutableStateOf(-1) }
             if (grid.library) {
                 LaunchedEffect(state, rows) {
                     snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                         .distinctUntilChanged()
-                        .collect { last ->
-                            rows.getOrNull(last)?.date?.let { dateState?.value = it }
-                            if (grid.next_page_selector_id.isNotEmpty() && last >= rows.size - 8 && pagedAt != rows.size) {
-                                pagedAt = rows.size
-                                onTap(grid.next_page_selector_id)
-                            }
-                        }
+                        .collect { last -> rows.getOrNull(last)?.date?.let { dateState?.value = it } }
                 }
+            }
+            val nextPage = rememberNextPageAsk(grid.next_page_selector_id, grid.next_page_failed, onTap)
+            val unread = grid.next_page_failed.isNotEmpty()
+            LaunchedEffect(state, rows, nextPage) {
+                snapshotFlow {
+                    val info = state.layoutInfo
+                    val last = info.visibleItemsInfo.lastOrNull()?.index
+                    last != null && info.totalItemsCount == rows.size && last >= rows.size - ROWS_AHEAD
+                }.collect { near -> if (near) nextPage.nearEnd() }
             }
             LaunchedEffect(rows, pendingFromNewest) {
                 val target = pendingFromNewest ?: return@LaunchedEffect
@@ -404,7 +406,7 @@ internal fun PhotoGridCanvas(
                     }
                 }
             }
-            val footerHeight = (if (grid.next_page_selector_id.isNotEmpty()) 60.dp else 0.dp) + 60.dp
+            val footerHeight = (if (unread) 60.dp else 0.dp) + 60.dp
             val estimatedContentHeight = remember(rows, footerHeight) { (rows.sumOf { item ->
             when (item) {
                 is PhotoGridLayoutItem.Heading -> 46.0
@@ -541,16 +543,8 @@ internal fun PhotoGridCanvas(
                     }
                 }
             }
-            if (!grid.library && grid.next_page_selector_id.isNotEmpty()) {
-                item(key = "photo-more") {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        KitLink(
-                            label = KitWords.SHOW_MORE,
-                            onClick = { onTap(grid.next_page_selector_id) },
-                            modifier = Modifier.testTag(grid.next_page_selector_id),
-                        )
-                    }
-                }
+            if (unread) {
+                item(key = "photo-unread") { NextPageFailed(grid.next_page_selector_id, grid.next_page_failed, onTap) }
             }
             }
             val scrubber = grid.scrubber

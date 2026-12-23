@@ -509,10 +509,16 @@ impl Section {
         self
     }
 
-    /// More rows follow: the shell sends a tap on this selector when the last row scrolls into view.
+    /// More rows follow: the shell sends one tap on this selector as the member nears the end.
     #[must_use]
     pub fn next_page(mut self, sel: &mut Sel, id: &str) -> Self {
-        self.0.next_page_selector_id = sel.on(id, Handler::NextPage(self.0.selector_id.clone()));
+        self.0.next_page_selector_id = sel.next_page(id, &self.0.selector_id);
+        self
+    }
+
+    #[must_use]
+    pub fn next_page_failed(mut self) -> Self {
+        self.0.next_page_failed = shared::next_page_failed(EN);
         self
     }
 
@@ -1432,7 +1438,7 @@ pub fn trash(
             link: true,
             ..action
         }),
-        next_page_selector_id: String::new(),
+        ..Default::default()
     }
 }
 
@@ -1478,7 +1484,6 @@ pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wi
         heading: shared::footer_attachments(EN),
         items,
         add,
-        next_page_selector_id: String::new(),
         empty,
     }))
 }
@@ -1490,11 +1495,7 @@ pub fn linked(items: Vec<wire::RoomRow>) -> wire::RoomBlock {
     } else {
         shared::footer_linked_to(EN)
     };
-    block(B::Linked(wire::RoomLinked {
-        heading,
-        items,
-        next_page_selector_id: String::new(),
-    }))
+    block(B::Linked(wire::RoomLinked { heading, items }))
 }
 
 #[must_use]
@@ -1502,7 +1503,7 @@ pub fn mentioned_in(heading: &str, items: Vec<wire::RoomRow>) -> wire::RoomBlock
     block(B::MentionedIn(wire::RoomMentionedIn {
         heading: heading.to_owned(),
         items,
-        next_page_selector_id: String::new(),
+        ..Default::default()
     }))
 }
 

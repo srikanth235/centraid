@@ -716,6 +716,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", q(&section.heading)),
                     ("count", q(&section.count_label)),
                     ("next", sel(&section.next_page_selector_id)),
+                    ("next_failed", q(&section.next_page_failed)),
                     ("rail", flag(section.rail)),
                     ("ruled", set(section.ruled)),
                     (
@@ -1115,6 +1116,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[
                     ("", q(&trash.heading)),
                     ("next", sel(&trash.next_page_selector_id)),
+                    ("next_failed", q(&trash.next_page_failed)),
                 ],
             );
             for row in &trash.rows {
@@ -1167,14 +1169,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Menu(menu) => menu_of(out, depth, menu),
         B::Attachments(attachments) => {
-            out.line(
-                depth,
-                "attachments",
-                &[
-                    ("", q(&attachments.heading)),
-                    ("next", sel(&attachments.next_page_selector_id)),
-                ],
-            );
+            out.line(depth, "attachments", &[("", q(&attachments.heading))]);
             for row in &attachments.items {
                 row_of(out, depth + 1, row, "row");
             }
@@ -1183,14 +1178,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Linked(linked) => {
-            out.line(
-                depth,
-                "linked",
-                &[
-                    ("", q(&linked.heading)),
-                    ("next", sel(&linked.next_page_selector_id)),
-                ],
-            );
+            out.line(depth, "linked", &[("", q(&linked.heading))]);
             for row in &linked.items {
                 row_of(out, depth + 1, row, "row");
             }
@@ -1202,6 +1190,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[
                     ("", q(&mentioned.heading)),
                     ("next", sel(&mentioned.next_page_selector_id)),
+                    ("next_failed", q(&mentioned.next_page_failed)),
                 ],
             );
             for row in &mentioned.items {
@@ -1559,7 +1548,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     if grid.selecting { " selecting" } else { "" },
                     if grid.in_page { " in_page" } else { "" }
                 ),
-                &[("next", sel(&grid.next_page_selector_id))],
+                &[
+                    ("next", sel(&grid.next_page_selector_id)),
+                    ("next_failed", q(&grid.next_page_failed)),
+                ],
             );
             for section in &grid.sections {
                 out.line(

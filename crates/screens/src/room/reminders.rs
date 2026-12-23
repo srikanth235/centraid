@@ -11,7 +11,7 @@ use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::reminders_staged as staged;
 use super::reminders_view as view;
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
@@ -3638,9 +3638,6 @@ struct TaskForm {
     location_proximity: String,
     loaded_location: (String, String, String, String, String),
     location_error: Option<String>,
-    parent_lists_after: Option<String>,
-    parent_lists_previous: Vec<Option<String>>,
-    parent_lists_next: Option<String>,
 }
 
 impl TaskForm {
@@ -3676,9 +3673,6 @@ impl TaskForm {
             location_proximity: String::new(),
             loaded_location: Default::default(),
             location_error: None,
-            parent_lists_after: None,
-            parent_lists_previous: Vec::new(),
-            parent_lists_next: None,
         }
     }
 
@@ -3819,14 +3813,6 @@ impl TaskForm {
             &words::inbox_title(EN),
             self.parent_id.is_none(),
         )];
-        // Keep the chosen list visible while paging through other lists.
-        if let Some(parent_id) = self.parent_id.as_deref()
-            && !lists.iter().any(|list| list.id == parent_id)
-            && let Ok(answer) = b.run(&reads::LIST_BY_ID, &Args::new().text("id", parent_id))
-            && let Some(list) = answer.rows.into_iter().next()
-        {
-            opts.push(blocks::option(&list.id, &list.title, true));
-        }
         for l in lists {
             opts.push(blocks::option(
                 &l.id,
@@ -4277,18 +4263,10 @@ impl RoomScreen for TaskForm {
         }
 
         let lists = if self.is_subtask {
-            self.parent_lists_next = None;
             Vec::new()
         } else {
-            let mut args = Args::new();
-            if let Some(after) = &self.parent_lists_after {
-                args = args.after(after.clone());
-            }
-            match b.run(&reads::LISTS, &args) {
-                Ok(answer) => {
-                    self.parent_lists_next = answer.next;
-                    answer.rows
-                }
+            match b.pages(&reads::LISTS, &Args::new(), usize::MAX, LastPage::Keep) {
+                Ok(answer) => answer.rows,
                 Err(err) => return self.failed(b, &err.0),
             }
         };
@@ -4426,34 +4404,6 @@ impl RoomScreen for TaskForm {
                 Err(sentence) => return self.failed(b, &sentence),
             }
         }
-        if !self.is_subtask {
-            if self.parent_lists_next.is_some() {
-                room_blocks.push(
-                    blocks::section(&mut b.sel, "parent-lists/paging", &words::field_list(EN))
-                        .trailing(blocks::action(
-                            &mut b.sel,
-                            "parent-lists:next",
-                            &shared::kit_show_more(EN),
-                            "ChevronDown",
-                            Handler::Tag("parent-lists:next".to_owned()),
-                        ))
-                        .into_block(),
-                );
-            }
-            if !self.parent_lists_previous.is_empty() {
-                room_blocks.push(
-                    blocks::section(&mut b.sel, "parent-lists/previous", &words::field_list(EN))
-                        .trailing(blocks::action(
-                            &mut b.sel,
-                            "parent-lists:previous",
-                            &shared::back(EN),
-                            "ChevronUp",
-                            Handler::Tag("parent-lists:previous".to_owned()),
-                        ))
-                        .into_block(),
-                );
-            }
-        }
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::edit_task(EN))
             .ready(room_blocks)
@@ -4479,17 +4429,6 @@ impl RoomScreen for TaskForm {
             return outcome;
         }
         match tag {
-            "parent-lists:next" => {
-                if let Some(next) = self.parent_lists_next.take() {
-                    self.parent_lists_previous
-                        .push(self.parent_lists_after.replace(next));
-                }
-                Outcome::default()
-            }
-            "parent-lists:previous" => {
-                self.parent_lists_after = self.parent_lists_previous.pop().flatten();
-                Outcome::default()
-            }
             "title" => {
                 if let Input::Text(text) = input {
                     let read = extract_typed_date(
@@ -4744,9 +4683,7 @@ impl RoomScreen for RemindersTrash {
                 Some(empty_action),
             );
             if ans.next.is_some() {
-                trash.next_page_selector_id = b
-                    .sel
-                    .on("trash/more", Handler::NextPage("trash".to_owned()));
+                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
             }
             blocks::trash_block(trash)
         };

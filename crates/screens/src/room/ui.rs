@@ -2,7 +2,7 @@
 //! checked filter items, the root lens, how far the room is scrolled and its text fields. The
 //! builder reads it; events change it; keep-my-place saves and restores part of it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
@@ -61,6 +61,7 @@ pub struct Ui {
     search_after: Option<PageCursor>,
     search_next: Option<PageCursor>,
     search_page_loaded: bool,
+    pub search_page_failed: bool,
     search_hits: Vec<Target>,
     search_corrected: String,
     selecting: bool,
@@ -71,6 +72,7 @@ pub struct Ui {
     scroll: Option<Scroll>,
     pub fields: Fields,
     pub around_loaded: usize,
+    pub(super) page_turns: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -241,6 +243,7 @@ impl Ui {
         self.search_after = None;
         self.search_next = None;
         self.search_page_loaded = false;
+        self.search_page_failed = false;
         self.search_hits.clear();
     }
 
@@ -271,6 +274,18 @@ impl Ui {
         };
         self.search_after = Some(next);
         self.search_page_loaded = false;
+        self.search_page_failed = false;
+        true
+    }
+
+    /// A page after the first could not be read: the results stay and the same page is offered again.
+    pub fn keep_after_failed_page(&mut self) -> bool {
+        if self.search_after.is_none() {
+            return false;
+        }
+        self.search_next.clone_from(&self.search_after);
+        self.search_page_loaded = true;
+        self.search_page_failed = true;
         true
     }
 
@@ -282,6 +297,7 @@ impl Ui {
             self.search_after = None;
             self.search_next = None;
             self.search_page_loaded = false;
+            self.search_page_failed = false;
             self.search_hits.clear();
             self.search_corrected.clear();
         }
@@ -293,6 +309,7 @@ impl Ui {
         self.search_after = None;
         self.search_next = None;
         self.search_page_loaded = false;
+        self.search_page_failed = false;
         self.search_hits.clear();
         self.search_corrected.clear();
         self.search_pending = false;

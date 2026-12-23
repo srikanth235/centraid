@@ -149,6 +149,7 @@ pub struct Sel {
     handlers: BTreeMap<String, Handler>,
     errors: Vec<RoomError>,
     rows: Vec<String>,
+    pub(super) page_turns: BTreeMap<String, u32>,
 }
 
 impl Sel {
@@ -172,6 +173,16 @@ impl Sel {
         }
         self.handlers.insert(id.clone(), handler);
         id
+    }
+
+    /// Claim the selector of `section`'s next page. Every page has its own, so a tap that arrives
+    /// twice asks once.
+    pub fn next_page(&mut self, id: &str, section: &str) -> String {
+        let id = match self.page_turns.get(section) {
+            Some(turn) => format!("{id}/{turn}"),
+            None => id.to_owned(),
+        };
+        self.on(id, Handler::NextPage(section.to_owned()))
     }
 
     /// Claim `id` for `handler`, or hand an id already claimed to it.

@@ -249,6 +249,9 @@ struct Entry {
     outbox: Vec<wire::ShellEffect>,
     asked: u64,
     discard: Option<Handler>,
+    /// The next page being asked for, and the one whose read failed: a tap on that one reads it again.
+    turning: Option<String>,
+    unread: Option<String>,
 }
 
 // The backup ledger publishes progress while the member types. Clearing search on
@@ -423,6 +426,8 @@ impl Rooms {
             outbox: Vec::new(),
             asked: 0,
             discard: None,
+            turning: None,
+            unread: None,
         };
         rebuild(&mut entry, door)?;
         self.next += 1;
@@ -1704,6 +1709,9 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
     let Some(handler) = entry.handlers.get(selector).cloned() else {
         return Then::Nothing;
     };
+    if let Handler::NextPage(section) = &handler {
+        return next_page(entry, selector, section, input, door);
+    }
     let undo_allowed = entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation == Some(door.undo_generation());
     entry.status = None;
@@ -1912,11 +1920,54 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             _ => Then::Go(Nav::Pop),
         },
         Handler::Tag(tag) => own(entry, &tag, input, door),
-        Handler::NextPage(section) if is_search_section(&section) => {
-            entry.ui.advance_search_page();
-            Then::Rebuild
+        Handler::NextPage(section) => next_page(entry, selector, &section, input, door),
+    }
+}
+
+/// The shell asks by itself, so a status line stays where it is.
+fn next_page(
+    entry: &mut Entry,
+    selector: &str,
+    section: &str,
+    input: &Input,
+    door: &dyn Door,
+) -> Then {
+    entry.turning = Some(selector.to_owned());
+    if entry.unread.take().as_deref() == Some(selector) {
+        return Then::Rebuild;
+    }
+    let turn = entry.ui.page_turns.entry(section.to_owned()).or_default();
+    *turn = turn.wrapping_add(1);
+    if is_search_section(section) {
+        if entry.ui.search_page_failed {
+            door.search_cancel(entry.ui.search_channel);
         }
-        Handler::NextPage(section) => own(entry, &format!("next:{section}"), input, door),
+        entry.ui.advance_search_page();
+        return Then::Rebuild;
+    }
+    own(entry, &format!("next:{section}"), input, door)
+}
+
+/// Say under the rows already shown that the page `asked` picks out could not be read.
+fn say_unread(blocks: &mut [wire::RoomBlock], asked: &impl Fn(&str) -> bool) {
+    use wire::room_block::Kind as B;
+    for block in blocks {
+        let (selector, failed) = match block.kind.as_mut() {
+            Some(B::Section(section)) => {
+                say_unread(&mut section.blocks, asked);
+                (
+                    &section.next_page_selector_id,
+                    &mut section.next_page_failed,
+                )
+            }
+            Some(B::Trash(trash)) => (&trash.next_page_selector_id, &mut trash.next_page_failed),
+            Some(B::PhotoGrid(grid)) => (&grid.next_page_selector_id, &mut grid.next_page_failed),
+            Some(B::MentionedIn(rows)) => (&rows.next_page_selector_id, &mut rows.next_page_failed),
+            _ => continue,
+        };
+        if asked(selector) {
+            *failed = crate::strings::shared::next_page_failed(crate::strings::Locale::En);
+        }
     }
 }
 
@@ -1956,6 +2007,7 @@ fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
 }
 
 fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
+    let turning = entry.turning.take();
     if entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation != Some(door.undo_generation())
     {
@@ -2003,6 +2055,17 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     }
     let preserve_status_on_read_failure =
         std::mem::take(&mut entry.preserve_status_on_read_failure);
+    entry.unread = None;
+    if let Some(asked) = turning
+        && !opening
+        && (read_failed || matches!(room.state, Some(wire::room::State::Failed(_))))
+        && let Some(wire::room::State::Ready(ready)) =
+            entry.last.as_mut().and_then(|last| last.state.as_mut())
+    {
+        say_unread(&mut ready.blocks, &|selector| selector == asked);
+        entry.unread = Some(asked);
+        return Ok(());
+    }
     if read_failed {
         if !preserve_status_on_read_failure {
             entry.status = None;
@@ -2068,6 +2131,14 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         }
     }
     let mut handlers = sel.finish()?;
+    if entry.ui.search_page_failed
+        && let Some(wire::room::State::Ready(ready)) = room.state.as_mut()
+    {
+        say_unread(
+            &mut ready.blocks,
+            &|selector| matches!(handlers.get(selector), Some(Handler::NextPage(section)) if is_search_section(section)),
+        );
+    }
     keep_a_way_out(&mut room, &mut handlers);
     if room.kind() == wire::RoomKind::PushedPage
         && !entry.over_own_root
@@ -2264,6 +2335,127 @@ mod hue_tests {
                 .ready(Vec::new())
                 .build()
         }
+    }
+
+    #[derive(Default)]
+    struct PagedSearchDoor {
+        jobs: std::cell::RefCell<Vec<Option<centraid_search::page::PageCursor>>>,
+        failing: std::cell::Cell<bool>,
+    }
+
+    impl Door for PagedSearchDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn search_latest(
+            &self,
+            job: &centraid_search::runner::Job,
+        ) -> Option<centraid_search::runner::Status> {
+            let after = job.request.page.after.clone();
+            self.jobs.borrow_mut().push(after.clone());
+            Some(centraid_search::runner::Status::Ready(
+                if self.failing.get() {
+                    Err("unreadable".to_owned())
+                } else {
+                    let page = if after.is_some() { "second" } else { "first" };
+                    Ok(centraid_search::runner::Batch {
+                        page: centraid_search::Page {
+                            rows: vec![centraid_search::Target {
+                                id: page.to_owned(),
+                                entity: "note".to_owned(),
+                                title: page.to_owned(),
+                                ..Default::default()
+                            }],
+                            next: after.is_none().then(|| centraid_search::page::PageCursor {
+                                sort_key: "first".to_owned(),
+                                pk: "first".to_owned(),
+                            }),
+                        },
+                        corrected: String::new(),
+                        indexing: false,
+                        scope: String::new(),
+                    })
+                },
+            ))
+        }
+    }
+
+    struct PagedSearch;
+
+    impl RoomScreen for PagedSearch {
+        fn key(&self) -> String {
+            "paged-search".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.ui.set_term("lisbon");
+            let built = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key());
+            match crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon") {
+                Ok(()) => {
+                    let rows = crate::room::search_view::rows(&mut b.sel, b.ui, false);
+                    built.ready(rows).build()
+                }
+                Err(error) => built.failed(&mut b.sel, &error, "Try again").build(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_page_of_results_keeps_the_first_and_is_read_again_on_a_tap() {
+        let mut rooms = Rooms::new(Registry::new().exact("paged-search", || Box::new(PagedSearch)));
+        let door = PagedSearchDoor::default();
+        let mut shown = rooms
+            .open(&door, "paged-search", "main", true)
+            .expect("the first results");
+        let results = |room: &wire::Room| match &room.state {
+            Some(wire::room::State::Ready(ready)) => match ready.blocks[0].kind.as_ref() {
+                Some(wire::room_block::Kind::Section(section)) => section.clone(),
+                other => panic!("not a section: {other:?}"),
+            },
+            other => panic!("not ready: {other:?}"),
+        };
+        let mut ask = |shown: &super::Shown, door: &PagedSearchDoor| {
+            let selector_id = results(&shown.room).next_page_selector_id;
+            let event = wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap { selector_id })),
+            };
+            rooms
+                .event(door, shown.instance, &event)
+                .expect("the tap is taken")
+                .expect("the room is shown")
+        };
+
+        door.failing.set(true);
+        shown = ask(&shown, &door);
+        let kept = results(&shown.room);
+        assert_eq!(kept.blocks.len(), 1);
+        assert_eq!(kept.next_page_failed, "Couldn’t load the rest. Try again.");
+        assert_eq!(door.jobs.borrow().len(), 2, "no retry by itself");
+
+        door.failing.set(false);
+        shown = ask(&shown, &door);
+        let all = results(&shown.room);
+        assert_eq!(all.blocks.len(), 2);
+        assert!(all.next_page_failed.is_empty() && all.next_page_selector_id.is_empty());
+        let jobs = door.jobs.borrow();
+        assert_eq!(jobs.len(), 3);
+        assert_eq!(
+            jobs[1], jobs[2],
+            "the page that failed is the one read again"
+        );
     }
 
     #[test]

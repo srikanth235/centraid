@@ -33,26 +33,62 @@ struct OptionalIdentifier: ViewModifier {
     }
 }
 
-/// THE NEXT PAGE, ASKED FOR. A paged list's foot: shown only while the data
-/// names a next cursor, and quiet while a page-one re-read is in flight (the
-/// kit's `PagedList` refuses a next page then anyway).
-struct ShowMoreFooter: View {
-    let visible: Bool
-    var loading: Bool = false
-    var label: String = KitWords.SHOW_MORE
-    let onMore: () -> Void
+/// The end of a paged list. It asks by where it is, since a stack can lay out every row at once, and it asks
+/// once: Rust gives every page its own selector and says when one could not be read.
+struct NextPageFoot: View {
+    let selectorID: String
+    let failed: String
+    let onTap: (String) -> Void
+
+    @State private var asked = ""
 
     var body: some View {
-        if visible {
-            HStack {
-                Spacer()
-                KitOutlineButton(label: label, action: onMore)
-                    .disabled(loading)
-                    .accessibilityIdentifier("kit-show-more")
-                Spacer()
+        if selectorID.isEmpty {
+            EmptyView()
+        } else if failed.isEmpty {
+            GeometryReader { place in
+                Color.clear
+                    .onGeometryChange(for: CGRect?.self) { $0.bounds(of: .scrollView) } action: { visible in
+                        if Self.nears(visible: visible) { ask(from: place) }
+                    }
+                    .onAppear { ask(from: place) }
             }
-            .padding(.vertical, 12)
+            .frame(height: 0)
+            .accessibilityHidden(true)
+            .id(selectorID)
+            .onDisappear { if asked == selectorID { asked = "" } }
+        } else {
+            NextPageFailed(selectorID: selectorID, failed: failed, onTap: onTap)
         }
+    }
+
+    /// Whether the list's end, at zero, is in the scroll view's visible part or within half of it.
+    nonisolated static func nears(visible: CGRect?) -> Bool {
+        guard let visible else { return true }
+        guard visible.height > 0 else { return false }
+        return (visible.minY - visible.height / 2 ... visible.maxY + visible.height / 2).contains(0)
+    }
+
+    /// A lazy stack can report a new foot where the old one was, so the place is read again once it has settled.
+    private func ask(from place: GeometryProxy) {
+        guard asked != selectorID else { return }
+        DispatchQueue.main.async {
+            guard asked != selectorID, Self.nears(visible: place.bounds(of: .scrollView)) else { return }
+            asked = selectorID
+            onTap(selectorID)
+        }
+    }
+}
+
+struct NextPageFailed: View {
+    let selectorID: String
+    let failed: String
+    let onTap: (String) -> Void
+
+    var body: some View {
+        KitLink(label: failed, identifier: selectorID) { onTap(selectorID) }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 }
 

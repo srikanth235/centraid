@@ -1,0 +1,258 @@
+//! A long list hands out one page at a time: once each, and again after a page that could not be read.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::Handle;
+use serde_json::json;
+use wire::room_block::Kind as B;
+
+use super::promise_support::{
+    command, last, open, phone, rendered, send, send_all, tap, text_change,
+};
+
+const FAILED: &str = "Couldn’t load the rest. Try again.";
+
+pub fn next_page(shown: &wire::RoomShown) -> Option<String> {
+    let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref()?.state else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| {
+        let selector = match block.kind.as_ref()? {
+            B::Section(section) => &section.next_page_selector_id,
+            B::Trash(trash) => &trash.next_page_selector_id,
+            B::PhotoGrid(grid) => &grid.next_page_selector_id,
+            B::MentionedIn(rows) => &rows.next_page_selector_id,
+            _ => return None,
+        };
+        (!selector.is_empty()).then(|| selector.clone())
+    })
+}
+
+fn count(shown: &wire::RoomShown, prefix: &str) -> usize {
+    rendered(shown)
+        .lines()
+        .filter(|line| line.trim_start().starts_with(prefix))
+        .count()
+}
+
+fn containers(handle: &Handle, kind: &str, many: usize) {
+    for index in 0..many {
+        command(
+            handle,
+            "container.create",
+            json!({ "kind": kind, "title": format!("Place {index:03}") }),
+            &format!("{kind}-{index}"),
+        );
+    }
+}
+
+fn notes(handle: &Handle, many: usize) -> Vec<String> {
+    (0..many)
+        .map(|index| {
+            command(
+                handle,
+                "note.create",
+                json!({ "title": format!("Note {index:03}"), "body": "long list" }),
+                &format!("note-{index}"),
+            )["id"]
+                .as_str()
+                .expect("note id")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// While `run` runs the vault file cannot be opened, so every read is refused.
+fn while_unreadable<R>(handle: &Handle, run: impl FnOnce() -> R) -> R {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("the vault path");
+    let away = path.with_extension("away");
+    std::fs::rename(&path, &away).expect("the vault moves away");
+    let answer = run();
+    std::fs::rename(&away, &path).expect("the vault comes back");
+    answer
+}
+
+#[test]
+fn a_page_is_handed_out_once_however_often_it_is_asked_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-once");
+    notes(&handle, 120);
+    let shown = open(&handle, "notes");
+    assert_eq!(count(&shown, "row #note/"), 50, "{}", rendered(&shown));
+
+    let asked = next_page(&shown).expect("more notes follow");
+    let second = last(send(&handle, &shown, tap(&asked)));
+    assert_eq!(count(&second, "row #note/"), 100);
+    let again = send_all(&handle, shown.instance, tap(&asked));
+    assert!(again.shown.is_empty(), "the same page is not read twice");
+
+    let third = last(send(
+        &handle,
+        &second,
+        tap(&next_page(&second).expect("a last page")),
+    ));
+    assert_eq!(count(&third, "row #note/"), 120);
+    assert_eq!(next_page(&third), None);
+}
+
+#[test]
+fn a_page_that_cannot_be_read_keeps_the_rows_and_waits_for_a_tap() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-failed");
+    notes(&handle, 120);
+    let shown = open(&handle, "notes");
+    let asked = next_page(&shown).expect("more notes follow");
+
+    let (failed, still) = while_unreadable(&handle, || {
+        let failed = last(send(&handle, &shown, tap(&asked)));
+        let still = last(send(&handle, &failed, tap(&asked)));
+        (failed, still)
+    });
+    for room in [&failed, &still] {
+        assert_eq!(count(room, "row #note/"), 50, "{}", rendered(room));
+        assert_eq!(rendered(room).matches(FAILED).count(), 1);
+        assert_eq!(next_page(room), Some(asked.clone()));
+    }
+
+    let read = last(send(&handle, &still, tap(&asked)));
+    assert_eq!(count(&read, "row #note/"), 100, "one page, not two");
+    assert!(!rendered(&read).contains(FAILED));
+    assert_ne!(next_page(&read), Some(asked));
+}
+
+#[test]
+fn trash_pages_the_same_way() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-trash");
+    let ids = notes(&handle, 60);
+    command(&handle, "entity.trash", json!({ "ids": ids }), "trash");
+    let shown = open(&handle, "notes/trash");
+    let asked = next_page(&shown).expect("more follow");
+    let failed = while_unreadable(&handle, || last(send(&handle, &shown, tap(&asked))));
+    assert!(rendered(&failed).contains(FAILED), "{}", rendered(&failed));
+    let all = last(send(&handle, &failed, tap(&asked)));
+    assert_eq!(
+        rendered(&all).matches("\"Note ").count(),
+        60,
+        "{}",
+        rendered(&all)
+    );
+    assert_eq!(next_page(&all), None);
+}
+
+#[test]
+fn show_all_on_the_move_sheet_reaches_every_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-move");
+    containers(&handle, "notebook", 120);
+    let note = notes(&handle, 1).remove(0);
+    let folded = open(&handle, &format!("move-to/{note}"));
+    let places = "row #organize/move/";
+    let top = usize::from(rendered(&folded).contains("#organize/move/top"));
+    assert_eq!(count(&folded, places) - top, 2, "{}", rendered(&folded));
+    assert_eq!(
+        next_page(&folded),
+        None,
+        "nothing loads behind a folded list"
+    );
+
+    let mut shown = last(send(&handle, &folded, tap("organize/show-all")));
+    assert!(!rendered(&shown).contains("Show all"));
+    let mut asked = 0;
+    while let Some(next) = next_page(&shown) {
+        shown = last(send(&handle, &shown, tap(&next)));
+        asked += 1;
+    }
+    assert_eq!(count(&shown, places) - top, 120);
+    assert_eq!(asked, 2);
+}
+
+#[test]
+fn a_reminder_offers_every_list() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-lists");
+    containers(&handle, "task_list", 120);
+    let task = command(&handle, "task.add", json!({ "title": "Errand" }), "task")["id"]
+        .as_str()
+        .expect("task id")
+        .to_owned();
+    let form = open(&handle, &format!("reminders/task/{task}/edit"));
+    assert_eq!(
+        rendered(&form).matches("\"Place ").count(),
+        120,
+        "{}",
+        rendered(&form)
+    );
+}
+
+#[test]
+fn guests_add_pages_to_the_people_already_shown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-guests");
+    for index in 0..45 {
+        command(
+            &handle,
+            "person.add",
+            json!({ "title": format!("Lee {index:02}") }),
+            &format!("person-{index}"),
+        );
+    }
+    let form = open(&handle, "calendar/new/2026-12-31/1410");
+    let mut shown = last(send(&handle, &form, text_change("field/guest", 1, "Lee")));
+    let asked = next_page(&shown).expect("more people follow");
+    shown = while_unreadable(&handle, || last(send(&handle, &shown, tap(&asked))));
+    assert!(rendered(&shown).contains(FAILED), "{}", rendered(&shown));
+    let mut counts = vec![count(&shown, "row #guest/person/")];
+    while let Some(next) = next_page(&shown) {
+        shown = last(send(&handle, &shown, tap(&next)));
+        counts.push(count(&shown, "row #guest/person/"));
+    }
+    assert_eq!(counts, [20, 40, 45], "{}", rendered(&shown));
+
+    let narrowed = last(send(
+        &handle,
+        &shown,
+        text_change("field/guest", 2, "Lee 07"),
+    ));
+    assert_eq!(count(&narrowed, "row #guest/person/"), 1);
+}
+
+#[test]
+fn a_quiet_calendar_list_reaches_a_far_event_and_then_ends() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-list");
+    let empty = open(&handle, "calendar");
+    let lens = rendered(&empty)
+        .split_whitespace()
+        .find_map(|word| {
+            word.strip_prefix('#')
+                .filter(|id| id.ends_with("/list"))
+                .map(str::to_owned)
+        })
+        .expect("the List view");
+    let mut shown = last(send(&handle, &empty, tap(&lens)));
+    command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Far away", "starts": "2027-03-20T10:00", "ends": "2027-03-20T11:00",
+                "timing": "floating" }),
+        "far",
+    );
+    shown = last(send(&handle, &shown, tap(&lens)));
+    let mut asked = 0;
+    while let Some(next) = next_page(&shown) {
+        shown = last(send(&handle, &shown, tap(&next)));
+        asked += 1;
+        assert!(asked < 20, "{}", rendered(&shown));
+    }
+    assert!(
+        rendered(&shown).contains("Far away"),
+        "{}",
+        rendered(&shown)
+    );
+    assert!(
+        asked <= 10,
+        "two quiet stretches cost a few doubling steps, not {asked}"
+    );
+}

@@ -4280,9 +4280,7 @@ impl RoomScreen for HealthTrash {
             ));
             let mut trash = blocks::trash(blocks::glyph("Gym", "health"), rows, empty_action);
             if page.next.is_some() {
-                trash.next_page_selector_id = b
-                    .sel
-                    .on("trash/next", Handler::NextPage("trash".to_owned()));
+                trash.next_page_selector_id = b.sel.next_page("trash/next", "trash");
             }
             vec![blocks::trash_block(trash)]
         };

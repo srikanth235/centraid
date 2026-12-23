@@ -209,10 +209,12 @@ fn walk_pages<R>(
 
 impl<'a> Build<'a> {
     pub fn new(ui: &'a mut Ui, door: &'a dyn Door, depth: usize) -> Self {
+        let mut sel = Sel::new();
+        sel.page_turns.clone_from(&ui.page_turns);
         Self {
             depth,
             parent: None,
-            sel: Sel::new(),
+            sel,
             ui,
             door,
             reader: None,

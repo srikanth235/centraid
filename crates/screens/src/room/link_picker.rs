@@ -31,7 +31,8 @@ pub struct Connected {
 const AROUND_SHOWN: usize = 3;
 const AROUND_PAGE: usize = 25;
 const AROUND_ALL: &str = "around:all";
-const AROUND_MORE: &str = "around:more";
+const AROUND_SECTION: &str = "around";
+const AROUND_NEXT: &str = "next:around";
 
 /// # Errors
 /// The sentence of the read that failed.
@@ -223,15 +224,31 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
             .build(),
         );
     }
-    if more {
-        let (tag, label) = if b.ui.around_loaded == 0 {
-            (AROUND_ALL, shared::show_all(EN))
-        } else {
-            (AROUND_MORE, shared::show_more(EN))
-        };
-        rows.push(blocks::row(&mut b.sel, tag, &label, Handler::Tag(tag.to_owned())).build());
+    if rows.is_empty() {
+        return Ok(None);
     }
-    Ok((!rows.is_empty()).then(|| blocks::mentioned_in(&shared::around_heading(EN), rows)))
+    let mut next_page_selector_id = String::new();
+    if more && b.ui.around_loaded == 0 {
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                AROUND_ALL,
+                &shared::show_all(EN),
+                Handler::Tag(AROUND_ALL.to_owned()),
+            )
+            .build(),
+        );
+    } else if more {
+        next_page_selector_id = b.sel.next_page("around/more", AROUND_SECTION);
+    }
+    Ok(Some(blocks::block(wire::room_block::Kind::MentionedIn(
+        wire::RoomMentionedIn {
+            heading: shared::around_heading(EN),
+            items: rows,
+            next_page_selector_id,
+            ..Default::default()
+        },
+    ))))
 }
 
 struct Day {
@@ -471,7 +488,7 @@ pub(super) fn kind_word(kind: &str) -> String {
 }
 
 pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outcome> {
-    if tag == AROUND_ALL || tag == AROUND_MORE {
+    if tag == AROUND_ALL || tag == AROUND_NEXT {
         e.ui.around_loaded += AROUND_PAGE;
         return Some(Outcome::default());
     }

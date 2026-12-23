@@ -79,7 +79,9 @@ fn load_inner(
         }
         centraid_search::runner::Status::Ready(Err(_)) => {
             ui.search_pending = false;
-            return Err(unavailable());
+            if !ui.keep_after_failed_page() {
+                return Err(unavailable());
+            }
         }
     }
     Ok(())
@@ -595,7 +597,7 @@ pub(super) fn decorate(
     } else {
         ask_row(sel, ui.search_term())
     };
-    search.feedback = if ui.search_pending {
+    search.feedback = if ui.search_pending && ui.search_after().is_none() {
         shared::search_searching(EN)
     } else if ui.search_indexing {
         shared::search_indexing(EN)

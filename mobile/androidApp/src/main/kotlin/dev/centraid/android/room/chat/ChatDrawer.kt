@@ -64,6 +64,7 @@ import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.rememberReducedMotion
+import dev.centraid.android.room.NextPageFoot
 import dev.centraid.android.room.RoomBlockView
 import dev.centraid.android.room.RoomRowBlock
 import dev.centraid.android.room.RoomDropdownMenu
@@ -235,9 +236,7 @@ private fun DrawerSection(section: RoomSection, onTap: (String) -> Unit) {
             )
         }
         section.blocks.forEach { block -> block.row?.let { DrawerRow(it, onTap) } }
-        if (section.next_page_selector_id.isNotEmpty()) {
-            DrawerAction(RoomAction(selector_id = section.next_page_selector_id, label = KitWords.SHOW_MORE, enabled = true, icon = "ChevronDown"), bold = false, onTap)
-        }
+        NextPageFoot(section.next_page_selector_id, section.next_page_failed, onTap)
     }
 }
 

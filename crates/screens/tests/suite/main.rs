@@ -45,6 +45,7 @@ mod more_sheets;
 mod notes_import;
 mod off_thread;
 mod one_byte_formatter;
+mod paging;
 mod pairing;
 mod passes_platform;
 mod people_import;

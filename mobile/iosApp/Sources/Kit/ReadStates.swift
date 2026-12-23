@@ -453,7 +453,7 @@ struct DeniedGate: View {
 }
 
 /// A SECONDARY VERB: text in ink over a hairline outline, 44pt tall. The
-/// kit's Retry, empty action and Show more all draw this, so none of them
+/// kit's Retry and empty action both draw this, so none of them
 /// competes with a screen's one ink button.
 ///
 /// **IT HUGS ITS LABEL** and sits on the leading edge of the text above it.

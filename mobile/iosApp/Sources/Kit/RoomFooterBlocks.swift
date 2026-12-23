@@ -35,9 +35,6 @@ struct RoomAttachmentsBlock: View {
             } else {
                 FooterCard(rows: attachments.items, onTap: onTap)
             }
-            if !attachments.nextPageSelectorID.isEmpty {
-                ShowMoreFooter(visible: true) { onTap(attachments.nextPageSelectorID) }
-            }
         }
     }
 }
@@ -87,9 +84,6 @@ struct RoomLinkedBlock: View {
                 FooterCard(rows: linked.items, onTap: onTap)
                     .padding(.top, linked.heading.isEmpty ? 16 : 0)
             }
-            if !linked.nextPageSelectorID.isEmpty {
-                ShowMoreFooter(visible: true) { onTap(linked.nextPageSelectorID) }
-            }
         }
     }
 }
@@ -112,9 +106,7 @@ struct RoomMentionedInBlock: View {
             if !mentioned.items.isEmpty {
                 FooterCard(rows: mentioned.items, onTap: onTap)
             }
-            if !mentioned.nextPageSelectorID.isEmpty {
-                ShowMoreFooter(visible: true) { onTap(mentioned.nextPageSelectorID) }
-            }
+            NextPageFoot(selectorID: mentioned.nextPageSelectorID, failed: mentioned.nextPageFailed, onTap: onTap)
         }
     }
 }

@@ -75,13 +75,6 @@ internal fun RoomAttachmentsBlock(
         } else {
             RoomGroupedItems(block.items, onTap)
         }
-        if (block.next_page_selector_id.isNotEmpty()) {
-            KitLink(
-                label = KitWords.SHOW_MORE,
-                onClick = { onTap(block.next_page_selector_id) },
-                modifier = Modifier.testTag(block.next_page_selector_id),
-            )
-        }
     }
 }
 
@@ -103,13 +96,6 @@ internal fun RoomLinkedBlock(
         if (block.items.isNotEmpty()) {
             RoomGroupedItems(block.items, onTap)
         }
-        if (block.next_page_selector_id.isNotEmpty()) {
-            KitLink(
-                label = KitWords.SHOW_MORE,
-                onClick = { onTap(block.next_page_selector_id) },
-                modifier = Modifier.testTag(block.next_page_selector_id),
-            )
-        }
     }
 }
 
@@ -126,13 +112,7 @@ internal fun RoomMentionedInBlock(
         if (block.items.isNotEmpty()) {
             RoomGroupedItems(block.items, onTap)
         }
-        if (block.next_page_selector_id.isNotEmpty()) {
-            KitLink(
-                label = KitWords.SHOW_MORE,
-                onClick = { onTap(block.next_page_selector_id) },
-                modifier = Modifier.testTag(block.next_page_selector_id),
-            )
-        }
+        NextPageFoot(block.next_page_selector_id, block.next_page_failed, onTap)
     }
 }
 

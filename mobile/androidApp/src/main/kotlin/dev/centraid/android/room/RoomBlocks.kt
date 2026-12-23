@@ -741,15 +741,7 @@ internal fun RoomSectionBlock(
                 }
             }
         }
-        if (section.next_page_selector_id.isNotEmpty()) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                KitLink(
-                    label = KitWords.SHOW_MORE,
-                    onClick = { onTap(section.next_page_selector_id) },
-                    modifier = Modifier.testTag(section.next_page_selector_id),
-                )
-            }
-        }
+        NextPageFoot(section.next_page_selector_id, section.next_page_failed, onTap)
     }
 }
 
@@ -2428,6 +2420,7 @@ internal fun RoomTrashBlock(
                 }
             }
         }
+        NextPageFoot(trash.next_page_selector_id, trash.next_page_failed, onTap)
         trash.empty_trash?.let { emptyAction ->
             KitText(
                 emptyAction.label,
@@ -2438,13 +2431,6 @@ internal fun RoomTrashBlock(
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .wrapContentHeight()
                     .testTag(emptyAction.selector_id.ifEmpty { "trash-empty" }),
-            )
-        }
-        if (trash.next_page_selector_id.isNotEmpty()) {
-            KitLink(
-                label = KitWords.SHOW_MORE,
-                onClick = { onTap(trash.next_page_selector_id) },
-                modifier = Modifier.testTag(trash.next_page_selector_id),
             )
         }
     }

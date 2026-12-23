@@ -1,6 +1,6 @@
 //! Shared kind-aware Move and Tag destinations for lists that select records.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity, notes};
@@ -10,7 +10,7 @@ use serde_json::json;
 use super::blocks;
 use super::form;
 use super::frame::room;
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, shared};
 use centraid_vault::model::fold_label;
@@ -310,18 +310,16 @@ pub fn registry() -> Registry {
             let route = key.strip_prefix("move-to/")?;
             Some(Box::new(MoveTo {
                 ids: parse_ids(route)?,
-                loaded: BTreeMap::new(),
-                next: BTreeMap::new(),
-                expanded: BTreeSet::new(),
+                loaded: PAGE,
+                expanded: false,
             }))
         }))
 }
 
 struct MoveTo {
     ids: Vec<String>,
-    loaded: BTreeMap<String, usize>,
-    next: BTreeMap<String, String>,
-    expanded: BTreeSet<String>,
+    loaded: usize,
+    expanded: bool,
 }
 
 struct TagSheet {
@@ -427,30 +425,8 @@ impl RoomScreen for TagSheet {
 }
 
 const FIRST_SHOWN: usize = 2;
-
-impl MoveTo {
-    fn fold(
-        &self,
-        sel: &mut Sel,
-        key: &str,
-        mut rows: Vec<wire::RoomBlock>,
-    ) -> Vec<wire::RoomBlock> {
-        if self.expanded.contains(key) || rows.len() <= FIRST_SHOWN {
-            return rows;
-        }
-        rows.truncate(FIRST_SHOWN);
-        rows.push(
-            blocks::row(
-                sel,
-                &format!("organize/expand/{key}"),
-                &shared::kit_show_more(EN),
-                Handler::Tag(format!("expand:{key}")),
-            )
-            .into_block(),
-        );
-        rows
-    }
-}
+const PAGE: usize = entity::CONTAINERS_BY_KIND_PAGE.decl.bound;
+const CONTAINERS: &str = "organize/move";
 
 impl RoomScreen for MoveTo {
     fn key(&self) -> String {
@@ -458,7 +434,6 @@ impl RoomScreen for MoveTo {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        self.next.clear();
         let mut kinds = Vec::with_capacity(self.ids.len());
         for id in &self.ids {
             let meta = match b.run(&entity::META_BY_ID, &Args::new().text("id", id)) {
@@ -495,83 +470,9 @@ impl RoomScreen for MoveTo {
             }
 
             let mut move_rows = Vec::new();
-            let mut seen_targets = BTreeSet::new();
             // Only containers are destinations; a record that sits under another record (a photo
             // on a note, a subtask) is attached from that record, never moved to it from here.
-            let container_homes = common_homes.into_iter().filter(|home| is_container(home));
-            for home in container_homes {
-                let first_of_home = move_rows.len();
-                let mut args = Args::new().text("kind", home);
-                let key = format!("move:{home}");
-                let mut cursor = None;
-                let page_count = self.loaded.get(&key).copied().unwrap_or(1);
-                for _ in 0..page_count {
-                    if let Some(after) = cursor.clone() {
-                        args = Args::new().text("kind", home).after(after);
-                    }
-                    let answer = match b.run(&entity::CONTAINERS_BY_KIND_PAGE, &args) {
-                        Ok(answer) => answer,
-                        Err(error) => {
-                            return room(wire::RoomKind::PushedPage, &self.key())
-                                .title(&shared::organize(EN))
-                                .back_from(b, &shared::back(EN))
-                                .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                                .build();
-                        }
-                    };
-                    cursor = answer.next;
-                    for container in answer.rows {
-                        if self.ids.contains(&container.id)
-                            || !seen_targets.insert(container.id.clone())
-                        {
-                            continue;
-                        }
-                        let initial: String = container
-                            .title
-                            .chars()
-                            .take(1)
-                            .flat_map(char::to_uppercase)
-                            .collect();
-                        move_rows.push(
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("organize/move/{}", container.id),
-                                &container.title,
-                                Handler::Act(Act::new(
-                                    "entity.move",
-                                    json!({ "ids": &self.ids, "parent": container.id }),
-                                )),
-                            )
-                            .mark(blocks::initials_mark(
-                                &initial,
-                                centraid_design::identity_hue_key(&container.id),
-                                false,
-                            ))
-                            .chevron()
-                            .into_block(),
-                        );
-                    }
-                    if cursor.is_none() {
-                        break;
-                    }
-                    args = Args::new().text("kind", home);
-                }
-                let own = move_rows.split_off(first_of_home);
-                let own = self.fold(&mut b.sel, &key, own);
-                move_rows.extend(own);
-                if let Some(cursor) = cursor {
-                    self.next.insert(key.clone(), cursor);
-                    move_rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("organize/more/{key}"),
-                            &shared::kit_show_more(EN),
-                            Handler::Tag(format!("more:{key}")),
-                        )
-                        .into_block(),
-                    );
-                }
-            }
+            let container = common_homes.into_iter().find(|home| is_container(home));
             if declarations
                 .iter()
                 .all(|declaration| declaration.home.top && !declaration.home.sits_in.is_empty())
@@ -587,13 +488,76 @@ impl RoomScreen for MoveTo {
                     .into_block(),
                 );
             }
-            if !move_rows.is_empty() {
-                content.push(
-                    blocks::section(&mut b.sel, "organize/move", &shared::move_to(EN))
-                        .style(wire::RoomSectionStyle::Eyebrow)
-                        .blocks(move_rows)
+            let mut more = false;
+            if let Some(kind) = container {
+                let args = Args::new().text("kind", kind);
+                let answer = match b.pages(
+                    &entity::CONTAINERS_BY_KIND_PAGE,
+                    &args,
+                    self.loaded,
+                    LastPage::Keep,
+                ) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        return room(wire::RoomKind::PushedPage, &self.key())
+                            .title(&shared::organize(EN))
+                            .back_from(b, &shared::back(EN))
+                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                let mut containers = answer.rows;
+                containers.retain(|container| !self.ids.contains(&container.id));
+                let folded =
+                    !self.expanded && (containers.len() > FIRST_SHOWN || answer.next.is_some());
+                if folded {
+                    containers.truncate(FIRST_SHOWN);
+                }
+                more = answer.next.is_some() && !folded;
+                move_rows.extend(containers.into_iter().map(|container| {
+                    let initial: String = container
+                        .title
+                        .chars()
+                        .take(1)
+                        .flat_map(char::to_uppercase)
+                        .collect();
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("organize/move/{}", container.id),
+                        &container.title,
+                        Handler::Act(Act::new(
+                            "entity.move",
+                            json!({ "ids": &self.ids, "parent": container.id }),
+                        )),
+                    )
+                    .mark(blocks::initials_mark(
+                        &initial,
+                        centraid_design::identity_hue_key(&container.id),
+                        false,
+                    ))
+                    .chevron()
+                    .into_block()
+                }));
+                if folded {
+                    move_rows.push(
+                        blocks::row(
+                            &mut b.sel,
+                            "organize/show-all",
+                            &shared::show_all(EN),
+                            Handler::Tag("show-all".to_owned()),
+                        )
                         .into_block(),
-                );
+                    );
+                }
+            }
+            if !move_rows.is_empty() {
+                let mut section = blocks::section(&mut b.sel, CONTAINERS, &shared::move_to(EN))
+                    .style(wire::RoomSectionStyle::Eyebrow)
+                    .blocks(move_rows);
+                if more {
+                    section = section.next_page(&mut b.sel, "organize/more");
+                }
+                content.push(section.into_block());
             }
         }
 
@@ -610,14 +574,10 @@ impl RoomScreen for MoveTo {
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(section) = tag.strip_prefix("expand:") {
-            self.expanded.insert(section.to_owned());
-        }
-        if let Some(section) = tag.strip_prefix("more:")
-            && self.next.contains_key(section)
-        {
-            let page_count = self.loaded.entry(section.to_owned()).or_insert(1);
-            *page_count = page_count.saturating_add(1);
+        if tag == "show-all" {
+            self.expanded = true;
+        } else if tag.strip_prefix("next:") == Some(CONTAINERS) {
+            self.loaded = self.loaded.saturating_add(PAGE);
         }
         Outcome::default()
     }
@@ -625,7 +585,15 @@ impl RoomScreen for MoveTo {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_move, can_organize, can_tag};
+    use super::{can_move, can_organize, can_tag, is_container};
+
+    #[test]
+    fn every_kind_moves_into_one_kind_of_container() {
+        for decl in centraid_domain::KINDS {
+            let homes = decl.home.sits_in.iter().filter(|home| is_container(home));
+            assert!(homes.count() <= 1, "{}", decl.id);
+        }
+    }
 
     #[test]
     fn move_and_tag_options_follow_kind_and_home_capabilities() {

@@ -1054,10 +1054,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
     let mut content = Vec::new();
     if !tiles.is_empty() {
         let next_page_selector_id = if has_more && rows.is_empty() {
-            b.sel.on(
-                "search/more",
-                Handler::NextPage("search/section/photo".to_owned()),
-            )
+            b.sel.next_page("search/more", "search/section/photo")
         } else {
             String::new()
         };
@@ -1439,7 +1436,7 @@ impl RoomScreen for LibraryPage {
                 restore_line = Some(restoring.sentence);
             }
             let next_page = if answer.next.is_some() {
-                b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
+                b.sel.next_page("grid/more", "grid")
             } else {
                 String::new()
             };
@@ -1475,6 +1472,7 @@ impl RoomScreen for LibraryPage {
                 selecting,
                 library: true,
                 in_page: false,
+                ..Default::default()
             }));
         }
 
@@ -2676,7 +2674,7 @@ impl RoomScreen for AlbumDetail {
                 |id| b.ui.is_picked(id),
             );
             let next_page = if members.next.is_some() {
-                b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
+                b.sel.next_page("grid/more", "grid")
             } else {
                 String::new()
             };
@@ -2842,7 +2840,7 @@ impl RoomScreen for AddPhotosToAlbum {
                 });
             }
             let next_page_selector_id = if library.next.is_some() {
-                b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
+                b.sel.next_page("grid/more", "grid")
             } else {
                 String::new()
             };
@@ -3334,7 +3332,7 @@ impl RoomScreen for ShelfPage {
                 |_| false,
             );
             let next_page = if answer.next.is_some() {
-                b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
+                b.sel.next_page("grid/more", "grid")
             } else {
                 String::new()
             };
@@ -4727,9 +4725,7 @@ impl RoomScreen for PhotosTrash {
             );
             let mut trash = blocks::trash(blocks::glyph("Image", "photos"), rows, Some(empty_btn));
             if answer.next.is_some() {
-                trash.next_page_selector_id = b
-                    .sel
-                    .on("trash/more", Handler::NextPage("trash".to_owned()));
+                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
             }
             content.push(blocks::trash_block(trash));
         }

@@ -98,8 +98,8 @@ fn show_all_lists_every_item_in_place_and_goes_away_and_a_new_visit_shows_three(
     let mut opened = last(send(&handle, &shown, tap("around:all")));
     assert_eq!(around(&opened).len(), 25, "{}", rendered(&opened));
     assert!(!rendered(&opened).contains("Show all"));
-    while rendered(&opened).contains("Show more") {
-        opened = last(send(&handle, &opened, tap("around:more")));
+    while let Some(next) = super::paging::next_page(&opened) {
+        opened = last(send(&handle, &opened, tap(&next)));
     }
     let all = around(&opened);
     assert_eq!(all.len(), 60, "{}", rendered(&opened));
@@ -176,8 +176,8 @@ fn five_hundred_notes_in_a_day_show_the_true_closest_and_page_in_order_without_g
 
     let mut opened = last(send(&handle, &shown, tap("around:all")));
     assert_eq!(around(&opened).len(), 25, "one page, not the day");
-    while rendered(&opened).contains("Show more") {
-        opened = last(send(&handle, &opened, tap("around:more")));
+    while let Some(next) = super::paging::next_page(&opened) {
+        opened = last(send(&handle, &opened, tap(&next)));
     }
     let titles = around(&opened);
     let expected: Vec<String> = (0..500).map(|index| format!("Note {index:03}")).collect();
@@ -217,8 +217,8 @@ fn a_day_with_more_reminders_and_transactions_than_one_read_takes_still_opens() 
     let shown = page(&handle, &here);
     assert_eq!(around(&shown).len(), 3, "{}", rendered(&shown));
     let mut opened = last(send(&handle, &shown, tap("around:all")));
-    while rendered(&opened).contains("Show more") {
-        opened = last(send(&handle, &opened, tap("around:more")));
+    while let Some(next) = super::paging::next_page(&opened) {
+        opened = last(send(&handle, &opened, tap(&next)));
     }
     assert_eq!(around(&opened).len(), 12, "{}", rendered(&opened));
 }

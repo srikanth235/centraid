@@ -84,7 +84,6 @@ public object KitWords {
     public const val VIEWER_UNREADABLE: String = "Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app."
     public const val VIEWER_CUT: String = "Only the start is shown. Share the file to get all of it."
     public const val SHARE_IN_FAILED_ONE: String = "Couldn’t add 1 shared item."
-    public const val SHOW_MORE: String = "Show more"
     public const val SNOOZE: String = "Snooze"
     public const val TODAY: String = "Today"
     public const val TRASH_PURGE: String = "Delete forever"

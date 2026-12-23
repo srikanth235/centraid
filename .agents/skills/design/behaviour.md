@@ -10,6 +10,8 @@ Keep the title in the top row (2026-11-09). Follow the shared [app frame](../../
 
 Search opens in place from the band and restores the previous view on close. Explain an empty result with the query and offer Ask about except in Locker (#1097). Distinguish a failed read and incomplete indexing. Follow [search scope and recall](../product/rulings/connect-find.md). A refused permission gets a local path to Settings.
 
+A long list, grid, chooser or set of results loads its next rows as the member nears the end, with no button, because a button in the middle of a list is work the phone can do (owner, 2026-12-22, #1301). If the next rows can’t be read, keep the rows already shown and end the list with one line to tap, “Couldn’t load the rest. Try again.” Never retry by itself. A short preview inside a page keeps “Show all”: one tap opens it and the rest then loads as above. A native menu holds every choice from the start.
+
 ## What will be saved?
 
 - Inherit the place the member started from. The keyboard opens by itself only where typing is the purpose: quick add, search, a note or text document, and the tag field. A form or sheet opens without it, and the first tap on a field raises it. Rust owns the choice (`focused` on the field or editor). Keep the field visible above the keyboard. Reuse one keyboard toolbar, attachment picker and inline Add pattern. Offer optional fields under More details. Keep empty subsections quiet. Give a genuinely empty page one useful next step. Use a menu for long or numerous choices (#1284, 2026-12-12).

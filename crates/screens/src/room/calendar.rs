@@ -59,8 +59,10 @@ fn more_label(hidden: usize) -> String {
     }
 }
 
-/// List's first window, and each page it grows by.
+/// List's first window, and the least it grows by. Each quiet stretch doubles the next step, and
+/// List ends after a quiet year.
 const LIST_DAYS: i64 = 14;
+const LIST_QUIET_DAYS: i64 = 366;
 pub const TRASH: &str = "calendar/trash";
 
 const EN: Locale = Locale::En;
@@ -1140,6 +1142,7 @@ struct CalendarRoot {
     lens_loaded: bool,
     /// Days List shows beyond its first two weeks, grown a page at a time.
     list_more_days: i64,
+    list_quiet_days: i64,
 }
 
 impl RoomScreen for CalendarRoot {
@@ -1902,18 +1905,26 @@ impl RoomScreen for CalendarRoot {
             ));
         }
 
+        self.list_quiet_days = day_sections
+            .last()
+            .and_then(|(day, _)| days.iter().position(|shown| shown == day))
+            .map_or(days.len(), |at| days.len() - 1 - at)
+            .try_into()
+            .unwrap_or(LIST_QUIET_DAYS);
+        let list_goes_on = self.list_quiet_days < LIST_QUIET_DAYS;
+
         let mut content = Vec::new();
         let show_first = lens == "day" && self.anchor_day.is_none() && !first::holds(b, "event");
         if !show_first {
             if !list_view {
                 content.push(blocks::calendar_grid(grid));
             } else if day_sections.is_empty() {
-                content.push(
-                    blocks::section(&mut b.sel, "section/list", "")
-                        .block(blocks::prose(&words::list_empty(EN)))
-                        .next_page(&mut b.sel, "section/list/more")
-                        .into_block(),
-                );
+                let mut section = blocks::section(&mut b.sel, "section/list", "")
+                    .block(blocks::prose(&words::list_empty(EN)));
+                if list_goes_on {
+                    section = section.next_page(&mut b.sel, "section/list/more");
+                }
+                content.push(section.into_block());
             }
             let last = day_sections.len();
             for (index, (date, rows)) in day_sections.into_iter().enumerate() {
@@ -1922,7 +1933,7 @@ impl RoomScreen for CalendarRoot {
                     blocks::section(&mut b.sel, &id, &crate::kit::civil::short_day(EN, &date))
                         .style(wire::RoomSectionStyle::Day)
                         .blocks(rows);
-                if index + 1 == last {
+                if index + 1 == last && list_goes_on {
                     section = section.next_page(&mut b.sel, &format!("{id}/more"));
                 }
                 content.push(section.into_block());
@@ -2023,7 +2034,7 @@ impl RoomScreen for CalendarRoot {
         }
         let lens = e.ui.lens().unwrap_or("day").to_owned();
         if tag.starts_with("next:section/") {
-            self.list_more_days += LIST_DAYS;
+            self.list_more_days += self.list_quiet_days.max(LIST_DAYS);
             return Outcome::default();
         }
         if matches!(tag, "cal:prev" | "cal:next" | "cal:today") {
@@ -3843,8 +3854,9 @@ struct EventForm {
     guest_person_id: Option<String>,
     guest_person_title: Option<String>,
     guest_search_query: String,
-    guest_search_after: Option<PageCursor>,
     guest_search_next: Option<PageCursor>,
+    guest_page_due: bool,
+    guest_page_failed: bool,
     guest_results: Vec<(String, String)>,
     repeat: String,
     /// The rule behind "custom": loaded, or built by the Custom repeat sheet.
@@ -4976,6 +4988,31 @@ impl RepeatSheet {
 }
 
 impl EventForm {
+    fn read_guest_page(&mut self, b: &Build<'_>, query: String) {
+        if !std::mem::take(&mut self.guest_page_due) {
+            return;
+        }
+        let mut request = SearchRequest::across(vec!["person".to_owned()], query, 20);
+        if let Some(after) = self.guest_search_next.clone() {
+            request.page = PageRequest::after(20, after);
+        }
+        match b.door.search_page(&request) {
+            Ok(SearchAnswer::Data { page, .. }) => {
+                for person in page.rows {
+                    if !self.guest_results.iter().any(|(id, _)| *id == person.id) {
+                        self.guest_results.push((person.id, person.title));
+                    }
+                }
+                self.guest_search_next = page.next;
+                self.guest_page_failed = false;
+            }
+            Ok(SearchAnswer::Denied(_)) | Err(_) => {
+                self.guest_page_failed = true;
+                self.guest_page_due = self.guest_results.is_empty();
+            }
+        }
+    }
+
     fn blank() -> Self {
         Self {
             editing_id: None,
@@ -5003,8 +5040,9 @@ impl EventForm {
             guest_person_id: None,
             guest_person_title: None,
             guest_search_query: String::new(),
-            guest_search_after: None,
             guest_search_next: None,
+            guest_page_due: false,
+            guest_page_failed: false,
             guest_results: Vec::new(),
             repeat: "none".to_owned(),
             rule: None,
@@ -5614,8 +5652,10 @@ impl RoomScreen for EventForm {
             };
             if query != self.guest_search_query {
                 self.guest_search_query.clone_from(&query);
-                self.guest_search_after = None;
                 self.guest_search_next = None;
+                self.guest_results.clear();
+                self.guest_page_due = true;
+                self.guest_page_failed = false;
             }
             fields.push(
                 form::text(
@@ -5631,53 +5671,31 @@ impl RoomScreen for EventForm {
                 .build(),
             );
             let mut guest_people: Vec<wire::RoomBlock> = Vec::new();
-            self.guest_results.clear();
             if !query.is_empty() {
-                let mut request = SearchRequest::across(vec!["person".to_owned()], query, 20);
-                if let Some(after) = self.guest_search_after.clone() {
-                    request.page = PageRequest::after(20, after);
-                }
-                match b.door.search_page(&request) {
-                    Ok(SearchAnswer::Data { page, .. }) => {
-                        self.guest_search_next = page.next;
-                        for person in page.rows {
-                            self.guest_results
-                                .push((person.id.clone(), person.title.clone()));
-                            guest_people.push(
-                                blocks::row(
-                                    &mut b.sel,
-                                    &format!("guest/person/{}", person.id),
-                                    &person.title,
-                                    Handler::Tag(format!("guest/person/{}", person.id)),
-                                )
-                                .selected(self.guest_person_id.as_deref() == Some(&person.id))
-                                .into_block(),
-                            );
-                        }
-                    }
-                    Ok(SearchAnswer::Denied(_)) | Err(_) => {
-                        guest_people.push(blocks::prose(&shared::read_failed(EN)));
-                    }
-                }
+                self.read_guest_page(b, query);
+                guest_people.extend(self.guest_results.iter().map(|(id, title)| {
+                    let selector = format!("guest/person/{id}");
+                    blocks::row(&mut b.sel, &selector, title, Handler::Tag(selector.clone()))
+                        .selected(self.guest_person_id.as_ref() == Some(id))
+                        .into_block()
+                }));
                 if guest_people.is_empty() {
-                    guest_people.push(blocks::prose(&words::guest_no_people_found(EN)));
+                    guest_people.push(blocks::prose(&if self.guest_page_failed {
+                        shared::read_failed(EN)
+                    } else {
+                        words::guest_no_people_found(EN)
+                    }));
                 }
-                if self.guest_search_next.is_some() {
-                    guest_people.push(
-                        blocks::row(
-                            &mut b.sel,
-                            "guest/people/next",
-                            &shared::kit_show_more(EN),
-                            Handler::Tag("guest/people/next".to_owned()),
-                        )
-                        .into_block(),
-                    );
-                }
-                additional_blocks.push(
+                let mut people =
                     blocks::section(&mut b.sel, "guest/people", &words::section_guest_people(EN))
-                        .blocks(guest_people)
-                        .into_block(),
-                );
+                        .blocks(guest_people);
+                if self.guest_search_next.is_some() {
+                    people = people.next_page(&mut b.sel, "guest/people/next");
+                    if self.guest_page_failed {
+                        people = people.next_page_failed();
+                    }
+                }
+                additional_blocks.push(people.into_block());
             }
         }
         b.ui.fields.takes_mentions("notes");
@@ -6001,10 +6019,8 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "guest/people/next" => {
-                if let Some(next) = self.guest_search_next.take() {
-                    self.guest_search_after = Some(next);
-                }
+            "next:guest/people" => {
+                self.guest_page_due = self.guest_search_next.is_some();
                 Outcome::default()
             }
             tag if tag.starts_with("guest/person/") => {

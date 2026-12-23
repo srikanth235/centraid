@@ -959,12 +959,7 @@ struct RoomSectionBlock: View {
                     }
                 }
             }
-            if !section.nextPageSelectorID.isEmpty {
-                ShowMoreFooter(visible: true) {
-                    callbacks.tap(section.nextPageSelectorID)
-                }
-                .onAppear { callbacks.tap(section.nextPageSelectorID) }
-            }
+            NextPageFoot(selectorID: section.nextPageSelectorID, failed: section.nextPageFailed, onTap: callbacks.tap)
         }
     }
 }
@@ -2787,20 +2782,20 @@ struct RoomTrashBlock: View {
             }
             if !trash.rows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(trash.rows.enumerated()), id: \.offset) { index, row in
-                        TrashRowView(row: row, accent: Surface.ink, onTap: onTap)
-                            .overlay(alignment: .bottom) {
-                                if index + 1 < trash.rows.count {
-                                    KitHairline(inset: KitRowDivider.start(inset: 14, marks: row.hasMark ? [30] : []))
+                    VStack(spacing: 0) {
+                        ForEach(Array(trash.rows.enumerated()), id: \.offset) { index, row in
+                            TrashRowView(row: row, accent: Surface.ink, onTap: onTap)
+                                .overlay(alignment: .bottom) {
+                                    if index + 1 < trash.rows.count {
+                                        KitHairline(inset: KitRowDivider.start(inset: 14, marks: row.hasMark ? [30] : []))
+                                    }
                                 }
-                            }
+                        }
                     }
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    NextPageFoot(selectorID: trash.nextPageSelectorID, failed: trash.nextPageFailed, onTap: onTap)
                 }
-                .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
-            if !trash.nextPageSelectorID.isEmpty {
-                ShowMoreFooter(visible: true) { onTap(trash.nextPageSelectorID) }
             }
             if trash.hasEmptyTrash, !trash.emptyTrash.label.isEmpty {
                 Button { onTap(trash.emptyTrash.selectorID) } label: {

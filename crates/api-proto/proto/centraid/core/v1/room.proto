@@ -961,7 +961,10 @@ message RoomSection {
   string count_label = 3;
   RoomAction trailing = 4;
   repeated RoomBlock blocks = 5;
+  // Set while more rows follow. The shell taps it once when the end nears; each page has its own.
   string next_page_selector_id = 6;
+  // The line said when the next page could not be read: the shell waits for a tap on it, and never asks again by itself.
+  string next_page_failed = 67;
   RoomSectionStyle style = 19;
   // An app's results on Search: the heading in the app's colour, in words, not small caps.
   string hue_key = 50;
@@ -980,7 +983,7 @@ message RoomSection {
   // A hairline across the top of a pinned section: the foot of an earlier-version page.
   bool ruled = 66;
   // Its blocks stand in one card under the heading, the member's own words as well as rows.
-  bool grouped = 67;
+  bool grouped = 68;
 }
 
 // How a section's heading reads. UNSPECIFIED: the group heading, a sentence in ink. TITLE: a page heading in
@@ -1617,6 +1620,7 @@ message RoomTrash {
   repeated RoomTrashRow rows = 3;
   RoomAction empty_trash = 4;
   string next_page_selector_id = 5;
+  string next_page_failed = 6;
 }
 
 enum RoomConfirmClass {
@@ -1639,25 +1643,27 @@ message RoomConfirm {
 }
 
 message RoomAttachments {
+  reserved 4;
+  reserved "next_page_selector_id";
   string heading = 1;
   repeated RoomRow items = 2;
   RoomMenu add = 3;
-  string next_page_selector_id = 4;
   // The one quiet line when nothing is attached.
   string empty = 5;
 }
 
 message RoomLinked {
-  reserved 3;
+  reserved 3, 4;
+  reserved "next_page_selector_id";
   string heading = 1;
   repeated RoomRow items = 2;
-  string next_page_selector_id = 4;
 }
 
 message RoomMentionedIn {
   string heading = 1;
   repeated RoomRow items = 2;
   string next_page_selector_id = 3;
+  string next_page_failed = 4;
 }
 
 enum RoomSaysSource {
@@ -2028,6 +2034,7 @@ message RoomPhotoGrid {
   bool library = 8;
   // A few tiles inside a scrolling page, as tall as their rows, with what follows right under them.
   bool in_page = 9;
+  string next_page_failed = 10;
 }
 
 // The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,

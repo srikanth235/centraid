@@ -2693,9 +2693,7 @@ impl RoomScreen for DocsTrash {
             );
             let mut trash = blocks::trash(blocks::glyph("FileText", "docs"), rows, Some(empty_btn));
             if answer.next.is_some() {
-                trash.next_page_selector_id = b
-                    .sel
-                    .on("trash/more", Handler::NextPage("trash".to_owned()));
+                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
             }
             content.push(blocks::trash_block(trash));
         }
