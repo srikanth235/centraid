@@ -1,26 +1,64 @@
 import SwiftUI
 
+/// Where a drawn note was tapped, in the words of one of its lines. The drawn lines and the text the
+/// member edits are two views of the same text; this carries the place from one to the other.
+struct ProseTap: Equatable {
+    let line: Int
+    let words: String
+    let point: CGPoint
+    let top: CGFloat
+}
+
+@MainActor
+final class ProsePlaces {
+    static let space = "kit-prose"
+
+    var frames: [Int: CGRect] = [:]
+    var frame = CGRect.zero
+    var tap: ProseTap?
+
+    /// The line under `point`, or nil below the last one.
+    func hit(_ point: CGPoint, _ lines: [Centraid_Core_V1_RoomRichLine]) -> ProseTap? {
+        let drawn = frames.filter { lines.indices.contains($0.key) }
+        func distance(_ frame: CGRect) -> CGFloat { max(frame.minY - point.y, point.y - frame.maxY, 0) }
+        guard let bottom = drawn.values.map(\.maxY).max(), point.y <= bottom,
+              let (line, frame) = drawn.min(by: { (distance($0.value), $0.key) < (distance($1.value), $1.key) })
+        else { return nil }
+        return ProseTap(
+            line: line,
+            words: lines[line].spans.first?.text ?? "",
+            point: CGPoint(x: point.x - frame.minX, y: min(max(point.y, frame.minY), frame.maxY) - frame.minY),
+            top: self.frame.minY + frame.minY
+        )
+    }
+}
+
 struct KitEditProse: ViewModifier {
     let lines: [Centraid_Core_V1_RoomRichLine]
     let label: String
-    let edit: () -> Void
+    var places = ProsePlaces()
+    let edit: (ProseTap?) -> Void
+
+    private var holdsControls: Bool {
+        lines.contains { line in line.kind == .check || line.spans.contains { !$0.selectorID.isEmpty } }
+    }
 
     func body(content: Content) -> some View {
-        if lines.contains(where: { line in
-            line.kind == .check || line.spans.contains { !$0.selectorID.isEmpty }
-        }) {
-            content
-                .contentShape(Rectangle())
-                .onTapGesture(perform: edit)
+        let page = content
+            .coordinateSpace(.named(ProsePlaces.space))
+            .contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .named(ProsePlaces.space)) { edit(places.hit($0, lines)) }
+        if holdsControls {
+            page
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(label)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction(.default) { edit() }
+                .accessibilityAction(.default) { edit(nil) }
         } else {
-            Button(action: edit) {
-                content.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            page
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default) { edit(nil) }
         }
     }
 }
@@ -30,6 +68,7 @@ struct KitEditProse: ViewModifier {
 /// colour of the app they open (a person's as a mention, a title nothing carries in red).
 struct KitRichText: View {
     let lines: [Centraid_Core_V1_RoomRichLine]
+    var places: ProsePlaces?
     let onTap: (String) -> Void
 
     @Environment(\.appAccent) private var accent
@@ -37,8 +76,8 @@ struct KitRichText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                lineView(line)
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                lineView(line, index)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -55,10 +94,10 @@ struct KitRichText: View {
     }
 
     @ViewBuilder
-    private func lineView(_ line: Centraid_Core_V1_RoomRichLine) -> some View {
+    private func lineView(_ line: Centraid_Core_V1_RoomRichLine, _ index: Int) -> some View {
         switch line.kind {
         case .heading:
-            words(line, strong: line.level > 2)
+            words(line, index, strong: line.level > 2)
                 .kitType(line.level <= 2 ? .section : .row)
                 .foregroundStyle(Surface.ink)
                 .padding(.top, 6)
@@ -68,25 +107,25 @@ struct KitRichText: View {
                 Text(line.kind == .numbered ? line.marker : "•")
                     .kitType(.row)
                     .foregroundStyle(Surface.meta)
-                words(line).kitType(.row).foregroundStyle(Surface.ink)
+                words(line, index).kitType(.row).foregroundStyle(Surface.ink)
             }
             .padding(.leading, CGFloat(line.depth) * 20)
         case .check:
-            checkLine(line)
+            checkLine(line, index)
         case .quote:
             HStack(spacing: 10) {
                 Rectangle().fill(Surface.line).frame(width: 3)
-                words(line).kitType(.row).foregroundStyle(Surface.body)
+                words(line, index).kitType(.row).foregroundStyle(Surface.body)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .blank:
             Color.clear.frame(height: 6)
         default:
-            words(line).kitType(.row).foregroundStyle(Surface.ink)
+            words(line, index).kitType(.row).foregroundStyle(Surface.ink)
         }
     }
 
-    private func checkLine(_ line: Centraid_Core_V1_RoomRichLine) -> some View {
+    private func checkLine(_ line: Centraid_Core_V1_RoomRichLine, _ index: Int) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Button {
                 if !line.toggleSelectorID.isEmpty { onTap(line.toggleSelectorID) }
@@ -103,7 +142,7 @@ struct KitRichText: View {
             .accessibilityAddTraits(.isToggle)
             .modifier(OptionalIdentifier(identifier: line.toggleSelectorID))
 
-            words(line)
+            words(line, index)
                 .kitType(.row)
                 .strikethrough(line.done)
                 .foregroundStyle(line.done ? Surface.meta : Surface.ink)
@@ -114,7 +153,19 @@ struct KitRichText: View {
     }
 
     @ViewBuilder
-    private func words(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool = false) -> some View {
+    private func words(_ line: Centraid_Core_V1_RoomRichLine, _ index: Int, strong: Bool = false) -> some View {
+        if let places {
+            drawnWords(line, strong: strong)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ProsePlaces.space)) } action: {
+                    places.frames[index] = $0
+                }
+        } else {
+            drawnWords(line, strong: strong)
+        }
+    }
+
+    @ViewBuilder
+    private func drawnWords(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool) -> some View {
         if line.spans.contains(where: { Self.isChip($0.kind) }) {
             RichChipFlow(spans: line.spans, strong: strong, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap)
                 .frame(maxWidth: .infinity, alignment: .leading)

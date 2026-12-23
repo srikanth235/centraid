@@ -2412,7 +2412,7 @@ struct RoomProseBlock: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .modifier(KitEditProse(lines: prose.rich, label: KitWords.DOC_EDITOR_BODY) {
+        .modifier(KitEditProse(lines: prose.rich, label: KitWords.DOC_EDITOR_BODY) { _ in
             onTap(prose.editSelectorID)
         })
         .modifier(RoomOptionalA11y(label: prose.text.isEmpty ? KitWords.DOC_EDITOR_BODY : ""))

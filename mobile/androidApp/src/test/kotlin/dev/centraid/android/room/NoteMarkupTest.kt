@@ -150,4 +150,20 @@ class NoteMarkupTest {
         assertEquals(NOTE_CHECK_SLOT + "Milk", NoteMarkup(raw, 6..6).shown)
         assertEquals(raw, NoteMarkup(raw, 3..3).shown)
     }
+
+    @Test
+    fun aPlaceInADrawnLineIsThatPlaceInTheSource() {
+        val source = "# Plan\n\n- [ ] Pack **two** hats\nBook [[Ferry]] now"
+        assertEquals("# ".length, noteOffsetAt(source, 0, "Plan", 0))
+        assertEquals("# Pl".length, noteOffsetAt(source, 0, "Plan", 2))
+        assertEquals("# Plan\n\n- [ ] Pack **two** ha".length, noteOffsetAt(source, 2, "Pack ", "Pack two ha".length))
+        assertEquals("# Plan\n\n- [ ] Pack **two** hats\nBook [[Fer".length, noteOffsetAt(source, 3, "Book ", "Book Fer".length))
+        assertEquals(source.length, noteOffsetAt(source, 9, "gone", 0))
+    }
+
+    @Test
+    fun aPastedLineBreakInATitleIsASpace() {
+        val pasted = noteTitle(TextFieldValue("Trip\r\nto Lisbon", TextRange(6)))
+        assertEquals(TextFieldValue("Trip to Lisbon", TextRange(5)), pasted)
+    }
 }

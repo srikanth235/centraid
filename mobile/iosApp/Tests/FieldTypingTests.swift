@@ -85,6 +85,87 @@ final class FieldTypingTests: XCTestCase {
         }
         XCTAssertEqual(input.selectedRange, NSRange(location: typed.count, length: 0))
     }
+
+    func testNextGoesFromTheTitleToTheStartOfTheText() throws {
+        let page = NotePage()
+        page.editor.focused = false
+        page.draw(["Rake the bed"])
+        let window = try host(NoteHost(page: page))
+        turn(0.5)
+        let title = try XCTUnwrap(find(UITextView.self, "editor-title", in: window))
+        title.becomeFirstResponder()
+        title.insertText(" plan")
+        XCTAssertEqual(page.heard.last?.title, "Garden plan")
+        title.insertText("\n")
+        turn(0.5)
+
+        let input = try XCTUnwrap(find(UITextView.self, "editor-body", in: window))
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertEqual(input.selectedRange, NSRange(location: 0, length: 0))
+        XCTAssertEqual(title.text, "Garden plan")
+        XCTAssertFalse(page.heard.contains { $0.title.contains("\n") })
+    }
+
+    func testAPastedLineBreakInATitleIsASpace() {
+        XCTAssertEqual(NoteTitle.oneParagraph("Garden\r\n\nplan"), "Garden plan")
+        XCTAssertFalse(NoteTitle.asksForTheText("Garden\nplan", after: "Garden"))
+        XCTAssertTrue(NoteTitle.asksForTheText("Garden\n", after: "Garden"))
+    }
+
+    func testATapFindsTheDrawnLineAndNothingBelowTheLastOne() throws {
+        let page = NotePage()
+        page.draw(["Rake the bed", "Plant six melons"])
+        let places = ProsePlaces()
+        let window = try host(KitRichText(lines: page.editor.rich, places: places, onTap: { _ in })
+            .coordinateSpace(.named(ProsePlaces.space)))
+        turn(0.5)
+        defer { window.isHidden = true }
+        let row = try XCTUnwrap(places.frames[1])
+        let tap = try XCTUnwrap(places.hit(CGPoint(x: row.minX + 4, y: row.midY), page.editor.rich))
+        XCTAssertEqual(tap.line, 1)
+        XCTAssertEqual(tap.words, "Plant six melons")
+        XCTAssertEqual(tap.point.x, 4, accuracy: 0.5)
+        XCTAssertNil(places.hit(CGPoint(x: 0, y: row.maxY + 1), page.editor.rich))
+    }
+
+    func testTheCursorGoesToTheTappedLineAndThatLineStaysWhereItWas() throws {
+        let places = ProsePlaces()
+        let focus = Focus()
+        let window = try host(LongText(places: places, focus: focus))
+        turn(0.5)
+        let input = try XCTUnwrap(find(UITextView.self, "long-body", in: window))
+        let line = try XCTUnwrap(NoteCaret.line(30, in: LongText.words as NSString))
+        places.tap = ProseTap(line: 30, words: "Row 31", point: CGPoint(x: 0, y: 6), top: 300)
+        focus.on = true
+        turn(0.5)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertEqual(input.selectedRange, NSRange(location: line.location + 2, length: 0))
+        let start = try XCTUnwrap(input.position(from: input.beginningOfDocument, offset: line.location + 2))
+        XCTAssertEqual(input.convert(input.caretRect(for: start), to: nil).minY, 300, accuracy: 2)
+    }
+}
+
+@MainActor
+private final class Focus: ObservableObject {
+    @Published var on = false
+}
+
+private struct LongText: View {
+    static let words = (1...60).map { "- Row \($0) of the plan" }.joined(separator: "\n")
+
+    let places: ProsePlaces
+    @ObservedObject var focus: Focus
+    @State private var caret: CGRect?
+    @State private var selection = NSRange(location: 0, length: 0)
+
+    var body: some View {
+        ScrollView {
+            NoteBodyTextEditor(
+                text: Self.words, selection: selection, onEdit: { _, _ in }, onSelect: { selection = $0 },
+                isFocused: $focus.on, accessibilityID: "long-body", caret: $caret, places: places
+            )
+        }
+    }
 }
 
 @MainActor
@@ -95,6 +176,13 @@ private final class NotePage: ObservableObject {
         $0.focused = true
     }
     var heard: [Centraid_Core_V1_RoomNoteEdited] = []
+
+    func draw(_ lines: [String]) {
+        editor.body = lines.joined(separator: "\n")
+        editor.rich = lines.map { words in
+            .with { $0.spans = [.with { $0.text = words }] }
+        }
+    }
 
     func answer(_ edit: Centraid_Core_V1_RoomNoteEdited) {
         editor.title = edit.title
