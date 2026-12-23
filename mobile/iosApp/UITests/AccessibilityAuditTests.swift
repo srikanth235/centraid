@@ -158,8 +158,8 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
-                let month = app.el("header/month")
-                let rootHeader = root.name == "Calendar" && month.exists ? month : app.el("kit-header-title")
+                let period = app.el("header/period")
+                let rootHeader = root.name == "Calendar" && period.exists ? period : app.el("kit-header-title")
                 let rootTitle = rootHeader.label
                 XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
                 app.el("band/more").tap()
