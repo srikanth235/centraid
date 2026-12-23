@@ -1228,6 +1228,14 @@ struct RoomRowBlock: View {
         }
     }
 
+    private var inlineChips: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
+                RoomChipView(chip: chip, onTap: onTap)
+            }
+        }
+    }
+
     private var rowBody: some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let alignCheck = !stacked && !markSelectorID.isEmpty
@@ -1277,7 +1285,7 @@ struct RoomRowBlock: View {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
-                    HStack(spacing: 6) {
+                    let words = HStack(spacing: 6) {
                         if row.repeats {
                             CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12, grows: true)
                         }
@@ -1290,11 +1298,20 @@ struct RoomRowBlock: View {
                             metaLine(metaText)
                                 .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
                         }
-                        if row.chipsInline {
-                            ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
-                                RoomChipView(chip: chip, onTap: onTap)
+                    }
+                    if row.chipsInline, !row.chips.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                words
+                                inlineChips
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                words
+                                inlineChips
                             }
                         }
+                    } else {
+                        words
                     }
                 }
             }

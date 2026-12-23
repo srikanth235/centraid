@@ -106,6 +106,7 @@ pub struct MentionRow {
     pub to_id: Option<String>,
     pub target_title: Option<String>,
     pub target_kind: Option<String>,
+    pub in_trash: bool,
 }
 
 impl MentionRow {
@@ -116,6 +117,7 @@ impl MentionRow {
             to_id: opt_id(row, "to_id")?,
             target_title: row.get("target_title")?,
             target_kind: row.get("target_kind")?,
+            in_trash: row.get("in_trash")?,
         })
     }
 }
@@ -213,6 +215,72 @@ pub const OWN_COUNT: Read<i64> = read(
         cursor: &[],
     },
     |row| row.get(0),
+);
+
+pub const STARRED_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.starred_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity e INDEXED BY entity_starred \
+              WHERE e.kind = 'note' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+pub const JOURNAL_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.journal_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM note n INDEXED BY note_by_journal CROSS JOIN entity e ON e.id = n.id \
+              WHERE n.journal_on IS NOT NULL AND e.deleted_at IS NULL",
+        params: &[],
+        reads: &["note", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+/// How many notes [`ABOUT_KIND`] pages through.
+pub const ABOUT_KIND_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.about_kind_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity e INDEXED BY entity_live_kind CROSS JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND n.journal_on IS NULL AND e.deleted_at IS NULL \
+                AND EXISTS (SELECT 1 FROM edge x JOIN entity t ON t.id = x.to_id \
+                            WHERE x.from_id = e.id AND x.rel = 'about' AND t.kind = :kind \
+                              AND t.deleted_at IS NULL)",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity", "note", "edge"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+/// The note last put in Trash under this title: what a `[[link]]` that names nothing may mean.
+pub const TRASHED_BY_TITLE: Read<Item> = read(
+    ReadDecl {
+        name: "notes.trashed_by_title",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, title, deleted_at AS at FROM entity INDEXED BY entity_by_title \
+              WHERE kind = 'note' AND deleted_at IS NOT NULL AND title = :title COLLATE NOCASE \
+              ORDER BY deleted_at DESC, title DESC, id DESC LIMIT 2",
+        params: &[param("title", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Item::of,
 );
 
 /// The newest of [`OWN_COUNT`]'s notes, for Home's card.
@@ -410,8 +478,9 @@ pub const MENTIONS: Read<MentionRow> = read(
         name: "notes.mentions",
         shape: Shape::BoundedChild,
         sql: "SELECT m.token_index AS ordinal, m.wikilink, x.target_id AS to_id, \
-                     e.title AS target_title, e.kind AS target_kind \
-              FROM mention m LEFT JOIN mention_match x ON x.token_id=m.token_id LEFT JOIN entity e ON e.id = x.target_id AND e.deleted_at IS NULL \
+                     e.title AS target_title, e.kind AS target_kind, \
+                     e.deleted_at IS NOT NULL AS in_trash \
+              FROM mention m LEFT JOIN mention_match x ON x.token_id=m.token_id LEFT JOIN entity e ON e.id = x.target_id \
               WHERE m.source_id = :id AND m.slot = '' AND m.token_index IS NOT NULL \
               ORDER BY m.token_index ASC LIMIT 201",
         params: &[param("id", ParamTy::Id)],
@@ -581,6 +650,10 @@ pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook'");
 pub const READS: &[ReadDecl] = &[
     LIST.decl,
     OWN_COUNT.decl,
+    STARRED_COUNT.decl,
+    JOURNAL_COUNT.decl,
+    ABOUT_KIND_COUNT.decl,
+    TRASHED_BY_TITLE.decl,
     NEWEST_OWN.decl,
     LIST_BY_TITLE.decl,
     STARRED.decl,

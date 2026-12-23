@@ -417,10 +417,10 @@ final class CanvasTests: XCTestCase {
         XCTAssertNil(NoteTriggerDetector.detect(in: "item#3 and #1"))
     }
 
-    func testMentionsAndHashTagsShareOneSpanReading() {
+    func testAHashTagInANoteStaysWords() {
         let text = "Ask [[Lia Moreno]] and @Tomás about #road-trip, not # Heading or a#b"
         let found = NoteMentionSpans.ranges(in: text).map { (text as NSString).substring(with: $0) }
-        XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás", "#road-trip"])
+        XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás"])
     }
 
     func testMarkupHidesUntilTheCaretIsInsideTheToken() {
@@ -463,6 +463,22 @@ final class CanvasTests: XCTestCase {
         }
     }
 
+    func testTheStyleMenuTicksWhatTheSelectionStandsIn() throws {
+        for row in try NoteFormattingFixture.load().styles {
+            let on = NoteMarkdownFormat.styles(in: row.body, selection: NSRange(location: row.start, length: row.end - row.start))
+            XCTAssertEqual(Set(on.map(\.rawValue)), Set(row.on), row.body)
+        }
+    }
+
+    func testAListLineIsReadWithItsDepthAndMark() {
+        let text = "- [ ] box\n10. ten\n  - in\nplain"
+        let words = text as NSString
+        let lists = NoteMarkup.plan(for: text, caret: NSRange(location: 0, length: 0)).lists
+        XCTAssertEqual(lists.map { words.substring(with: $0.marker) }, ["10.", "-"])
+        XCTAssertEqual(lists.map(\.indent.length), [0, 2])
+        XCTAssertEqual(words.substring(with: lists[1].line), "  - in\n")
+    }
+
     func testNoteSuggestionsAtTheCaret() throws {
         let cases = try NoteFormattingFixture.load().suggestions
         XCTAssertFalse(cases.isEmpty)
@@ -503,6 +519,12 @@ private struct NoteFormattingFixture: Decodable {
         let italic: [String]
     }
 
+    struct Styles: Decodable {
+        let body: String
+        let start, end: Int
+        let on: [String]
+    }
+
     struct Suggestion: Decodable {
         let body: String
         let caret: Int
@@ -512,6 +534,7 @@ private struct NoteFormattingFixture: Decodable {
     let edits: [Edit]
     let markup: [Markup]
     let suggestions: [Suggestion]
+    let styles: [Styles]
 
     static func load() throws -> Self {
         let root = URL(fileURLWithPath: #filePath)

@@ -12,9 +12,9 @@ An item's page has two sections and no more (#1301, 2026-12-23).
 - A person has "In your vault" and a place has its own list, so neither has Around this. Locker is in no one's Around this or Linked, and has only its own Linked on its own page.
 
 - A person link is deliberate. Money alone can propose a payee match. Wait for confirmation and respect a dismissal for that visit.
-- A picked mention follows the item through renames and duplicate titles. Handwritten `[[title]]` can resolve to all live matches. Export readable titles. Purge leaves plain text. An exact, case-sensitive whole name that is not linked counts as Around this ("Names this"). Require a tap to connect.
+- A picked mention follows the item through renames and duplicate titles. Handwritten `[[title]]` can resolve to all live matches. Export readable titles. A link to an item in Trash stays, opens it there and offers Restore, which mends the link without editing the note (#1301, 2026-12-23). Purge leaves plain text. An exact, case-sensitive whole name that is not linked counts as Around this ("Names this"). Require a tap to connect.
 - Use `@` for items only. The mention sheet omits Locker. Manual links and typed titles can point to plain Locker titles. Manage Locker’s own links behind its wall. No secret in a label or mention. See [link cases](../../../../crates/vault/tests/suite/links.rs).
-- Merge equivalent tags and named categories without dangling references. Tag edits update written tags too. Keep one name across differences in case, accents, spacing and hyphens.
+- Merge equivalent tags and named categories without dangling references. Renaming, merging or removing a tag updates written tags too; adding one never writes in the note. Tagging is not an edit, so “edited” keeps its time (#1301, 2026-12-23). Keep one name across differences in case, accents, spacing and hyphens.
 - A tag chip anywhere opens the tag's page: everything that wears it, from every app, grouped as search is, each row as its own list draws it. Rename, Merge and Remove tag work from there. One Undo puts a removed tag back on every item. Locker's items are never on it and never counted (#1301, 2026-12-23).
 
 ## Why did this match?

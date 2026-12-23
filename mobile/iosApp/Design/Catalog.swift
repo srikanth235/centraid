@@ -141,6 +141,9 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M10.3 21a1.94 1.94 0 0 0 3.4 0", filled: false, evenOdd: false),
         ],
+        "Bold": [
+            CentraidIconPath(d: "M7 4h6a4 4 0 0 1 0 8H7zM7 12h7a4 4 0 0 1 0 8H7z", filled: false, evenOdd: false),
+        ],
         "Bolt": [
             CentraidIconPath(d: "M13 2L4 13h7l-2 9 11-13h-8z", filled: false, evenOdd: false),
         ],
@@ -364,6 +367,9 @@ public enum CentraidCatalog {
         "Hash": [
             CentraidIconPath(d: "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18", filled: false, evenOdd: false),
         ],
+        "Heading": [
+            CentraidIconPath(d: "M6 4v16M18 4v16M6 12h12", filled: false, evenOdd: false),
+        ],
         "Heart": [
             CentraidIconPath(d: "M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z", filled: false, evenOdd: false),
         ],
@@ -390,6 +396,9 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M12 11v5", filled: false, evenOdd: false),
             CentraidIconPath(d: "M12 8h.01", filled: false, evenOdd: false),
+        ],
+        "Italic": [
+            CentraidIconPath(d: "M10 4h8M6 20h8M14 4l-4 16", filled: false, evenOdd: false),
         ],
         "Journal": [
             CentraidIconPath(d: "M5 4a2 2 0 0 1 2-2h11v20H7a2 2 0 0 1-2-2z", filled: false, evenOdd: false),
@@ -423,6 +432,9 @@ public enum CentraidCatalog {
         ],
         "ListDots": [
             CentraidIconPath(d: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", filled: false, evenOdd: false),
+        ],
+        "ListNumbers": [
+            CentraidIconPath(d: "M10 6h11M10 12h11M10 18h11M4 4h1.5v5M4 9h3M4 14.8c.9-1.1 3-.6 3 .8 0 1.2-3 1.9-3 3.4h3", filled: false, evenOdd: false),
         ],
         "Loader": [
             CentraidIconPath(d: "M21 12a9 9 0 1 1-6.219-8.56", filled: false, evenOdd: false),

@@ -64,6 +64,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,8 +104,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.rememberTextMeasurer
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
+import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
@@ -335,11 +338,13 @@ internal fun NoteEditorCanvas(
     val defaultChip = remember(accentText, accentTint) { NoteChipPaint(accentText, accentTint) }
     val chipPaints = noteChipPaints(editor.rich, defaultChip)
     val density = LocalDensity.current
-    val rowFontSize = kitTextStyle(KitType.Row).fontSize
-    val markdownTransformation = remember(inkColor, metaColor, chipPaints, surfaceFill, caretRange, density, rowFontSize) {
+    val measurer = rememberTextMeasurer()
+    val rowStyle = kitTextStyle(KitType.Row)
+    val markdownTransformation = remember(inkColor, metaColor, chipPaints, surfaceFill, caretRange, density, rowStyle, measurer) {
         MarkdownHighlightTransformation(
             density = density,
-            rowFontSize = rowFontSize,
+            rowFontSize = rowStyle.fontSize,
+            widthOf = { measurer.measure(it, rowStyle).size.width },
             ink = inkColor,
             meta = metaColor,
             chips = chipPaints,
@@ -395,6 +400,7 @@ internal fun NoteEditorCanvas(
                     }
                     NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
+                    NoteEditorDetails(editor.details, onTap, onChange)
                     if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
                     else KitText(editor.body, KitType.Row, Surface.ink)
                 } else {
@@ -428,6 +434,7 @@ internal fun NoteEditorCanvas(
 
                     NoteByline(editor.byline, editor.starred)
                     NoteEditorTags(editor.tags, onTap, onChange)
+                    NoteEditorDetails(editor.details, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
                         Box(
                             Modifier
@@ -558,6 +565,7 @@ internal fun NoteEditorCanvas(
             NoteFormattingBar(
                 selectorId = selectorId,
                 actions = editor.toolbar,
+                current = bodyValue,
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     val edited = next.text != bodyValue.text
@@ -659,14 +667,15 @@ private fun NoteSuggestionAtCaret(
     }
 }
 
-internal enum class MarkdownFormatAction(val key: String, val label: String) {
-    HEADING("heading", KitWords.NOTE_FORMAT_HEADING),
+/** The formatting keys; one with a [menuIcon] stands in the "Aa" menu, in this order. */
+internal enum class MarkdownFormatAction(val key: String, val label: String, val menuIcon: String = "") {
+    HEADING("heading", KitWords.NOTE_FORMAT_HEADING, "Heading"),
+    BOLD("bold", KitWords.NOTE_FORMAT_BOLD, "Bold"),
+    ITALIC("italic", KitWords.NOTE_FORMAT_ITALIC, "Italic"),
+    BULLET("bullet", KitWords.NOTE_FORMAT_BULLET_LIST, "ListDots"),
+    NUMBER("number", KitWords.NOTE_FORMAT_NUMBER_LIST, "ListNumbers"),
+    WIKI_LINK("wiki", KitWords.NOTE_FORMAT_LINK, "Link"),
     CHECKLIST("checklist", KitWords.NOTE_FORMAT_CHECKLIST),
-    BULLET("bullet", KitWords.NOTE_FORMAT_BULLET_LIST),
-    BOLD("bold", KitWords.NOTE_FORMAT_BOLD),
-    ITALIC("italic", KitWords.NOTE_FORMAT_ITALIC),
-    CODE("code", KitWords.NOTE_FORMAT_CODE),
-    WIKI_LINK("wiki", KitWords.NOTE_FORMAT_LINK),
     MENTION("mention", KitWords.NOTE_FORMAT_MENTION),
     TAG("tag", KitWords.NOTE_ADD_TAG),
 }
@@ -675,6 +684,7 @@ internal enum class MarkdownFormatAction(val key: String, val label: String) {
 private fun NoteFormattingBar(
     selectorId: String,
     actions: List<RoomAction>,
+    current: TextFieldValue,
     onAction: (MarkdownFormatAction) -> Unit,
 ) {
     var styles by remember { mutableStateOf(false) }
@@ -689,21 +699,17 @@ private fun NoteFormattingBar(
                     glyph = { KitText("Aa", KitType.Key, Surface.ink, maxLines = 1) },
                 ) { styles = true }
                 KitMenu(expanded = styles, onDismissRequest = { styles = false }) {
-                    listOf(
-                        MarkdownFormatAction.HEADING,
-                        MarkdownFormatAction.BULLET,
-                        MarkdownFormatAction.BOLD,
-                        MarkdownFormatAction.ITALIC,
-                        MarkdownFormatAction.CODE,
-                        MarkdownFormatAction.WIKI_LINK,
-                    ).forEach { item ->
+                    val on = markdownStyles(current)
+                    MarkdownFormatAction.entries.filter { it.menuIcon.isNotEmpty() }.forEach { item ->
                         KitMenuItem(
                             text = { KitText(item.label, KitType.Row, Surface.ink) },
+                            leadingIcon = { CentraidIcon(item.menuIcon, tint = Surface.ink, size = 20.dp) },
+                            trailingIcon = { KitMenuCheck(item in on) },
                             onClick = {
                                 styles = false
                                 onAction(item)
                             },
-                            modifier = Modifier.testTag("$selectorId-fmt-${item.key}"),
+                            modifier = Modifier.testTag("$selectorId-fmt-${item.key}").semantics { selected = item in on },
                         )
                     }
                 }
@@ -716,7 +722,7 @@ private fun NoteFormattingBar(
     }
 }
 
-/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 48 dp icon keys just above the keyboard; the keys scroll sideways and the key that hides it stays pinned at the end. The screen chooses the actions. */
+/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 48 dp icon keys just above the keyboard; the keys scroll sideways and, while the keyboard is up, the key that hides it stays pinned at the end. The screen chooses the actions. */
 @Composable
 internal fun KeyboardToolbar(
     actions: List<RoomAction>,
@@ -725,6 +731,7 @@ internal fun KeyboardToolbar(
     key: @Composable (RoomAction) -> Unit,
 ) {
     val focus = LocalFocusManager.current
+    val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
@@ -741,7 +748,7 @@ internal fun KeyboardToolbar(
                     actions.forEach { key(it) }
                 }
             }
-            KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
+            if (keyboardUp) KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
         }
     }
 }
@@ -775,12 +782,61 @@ internal fun KeyboardKey(
     }
 }
 
+private val LINE_MARK = Regex("^( *)(#{1,3} |- \\[[ xX]] |[-*] |\\d+\\. )?")
+
+private fun lineMark(text: String, start: Int, end: Int): Pair<MarkdownFormatAction?, IntRange> {
+    val found = LINE_MARK.find(text.substring(start, end))
+    val mark = found?.groupValues?.get(2).orEmpty()
+    val from = start + (found?.groupValues?.get(1)?.length ?: 0)
+    val action = when {
+        mark.isEmpty() -> null
+        mark.startsWith("#") -> MarkdownFormatAction.HEADING
+        "[" in mark -> MarkdownFormatAction.CHECKLIST
+        mark[0].isDigit() -> MarkdownFormatAction.NUMBER
+        else -> MarkdownFormatAction.BULLET
+    }
+    return action to (from until from + mark.length)
+}
+
+private fun selectedMarks(text: String, start: Int, end: Int): List<Pair<MarkdownFormatAction?, IntRange>> = buildList {
+    var line = text.lastIndexOf('\n', start - 1) + 1
+    do {
+        val newline = text.indexOf('\n', line)
+        add(lineMark(text, line, if (newline < 0) text.length else newline))
+        line = newline + 1
+    } while (line in 1 until end)
+}
+
+private fun MarkdownFormatAction.token(): Regex? = when (this) {
+    MarkdownFormatAction.BOLD -> NOTE_BOLD
+    MarkdownFormatAction.ITALIC -> NOTE_ITALIC
+    MarkdownFormatAction.WIKI_LINK -> NOTE_WIKI
+    else -> null
+}
+
+private fun MarkdownFormatAction.tokenAround(text: String, start: Int, end: Int): IntRange? =
+    token()?.findAll(text)?.map { it.range }?.firstOrNull { it.first <= start && end <= it.last + 1 }
+
+/** The styles the caret or the whole selection stands in. */
+internal fun markdownStyles(current: TextFieldValue): Set<MarkdownFormatAction> {
+    val start = current.selection.min
+    val end = current.selection.max
+    val line = selectedMarks(current.text, start, end).map { it.first }.distinct().singleOrNull()
+    return setOfNotNull(line) + MarkdownFormatAction.entries.filter { it.tokenAround(current.text, start, end) != null }
+}
+
 internal fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormatAction): TextFieldValue {
     val text = current.text
     val start = current.selection.min
     val end = current.selection.max
 
     fun wrap(open: String, placeholder: String, close: String = open): TextFieldValue {
+        action.tokenAround(text, start, end)?.let { token ->
+            val inner = text.substring(token.first + open.length, token.last + 1 - close.length)
+            fun moved(at: Int) =
+                if (at <= token.first) at else (at - open.length).coerceIn(token.first, token.first + inner.length)
+            return TextFieldValue(text.replaceRange(token, inner), TextRange(moved(start), moved(end)))
+        }
         val inner = if (start == end) placeholder else text.substring(start, end)
         val space = if (start == end && text.getOrNull(start)?.isWhitespace() == false) " " else ""
         val updated = text.replaceRange(start, end, open + inner + close + space)
@@ -788,31 +844,45 @@ internal fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormat
         return TextFieldValue(updated, TextRange(first, first + inner.length))
     }
 
-    fun prefixLines(prefix: String, existing: Regex? = null): TextFieldValue {
-        var line = text.lastIndexOf('\n', start - 1) + 1
-        var first = start
-        val updated = buildString {
-            var copied = 0
-            do {
-                if (!text.startsWith(prefix, line) && existing?.matchesAt(text, line) != true) {
-                    append(text, copied, line).append(prefix)
-                    copied = line
-                    if (line <= start) first += prefix.length
-                }
-                line = text.indexOf('\n', line) + 1
-            } while (line in 1 until end)
-            append(text, copied, text.length)
+    // One mark on every line of the selection in place of the one each had, or none when every line has it.
+    fun markLines(mark: (Int) -> String): TextFieldValue {
+        val marks = selectedMarks(text, start, end)
+        val off = action != MarkdownFormatAction.CHECKLIST && marks.all { it.first == action }
+        val firstLine = text.lastIndexOf('\n', start - 1) + 1
+        var number = 0
+        if (action == MarkdownFormatAction.NUMBER && firstLine > 0) {
+            val (kind, range) = lineMark(text, text.lastIndexOf('\n', firstLine - 2) + 1, firstLine - 1)
+            if (kind == action) number = text.substring(range).dropLast(2).toIntOrNull() ?: 0
         }
-        return TextFieldValue(updated, TextRange(first, end + updated.length - text.length))
+        var updated = text
+        var from = start
+        var until = end
+        var grown = 0
+        marks.forEach { (kind, range) ->
+            number += 1
+            if (!off && kind == action && action != MarkdownFormatAction.NUMBER) return@forEach
+            val next = if (off) "" else mark(number)
+            val width = range.last + 1 - range.first
+            updated = updated.replaceRange(range.first + grown, range.first + grown + width, next)
+            fun moved(at: Int, original: Int) = when {
+                original > range.last -> at + next.length - width
+                original > range.first -> range.first + grown + next.length
+                else -> at
+            }
+            from = moved(from, start)
+            until = moved(until, end)
+            grown += next.length - width
+        }
+        return TextFieldValue(updated, TextRange(from, until))
     }
 
     return when (action) {
-        MarkdownFormatAction.HEADING -> prefixLines("# ", NOTE_HEADING)
-        MarkdownFormatAction.CHECKLIST -> prefixLines("- [ ] ", NOTE_CHECKLIST_MARK)
-        MarkdownFormatAction.BULLET -> prefixLines("- ")
+        MarkdownFormatAction.HEADING -> markLines { "# " }
+        MarkdownFormatAction.CHECKLIST -> markLines { "- [ ] " }
+        MarkdownFormatAction.BULLET -> markLines { "- " }
+        MarkdownFormatAction.NUMBER -> markLines { "$it. " }
         MarkdownFormatAction.BOLD -> wrap("**", "text")
         MarkdownFormatAction.ITALIC -> wrap("*", "text")
-        MarkdownFormatAction.CODE -> wrap("`", "code")
         MarkdownFormatAction.WIKI_LINK -> wrap("[[", "link", "]]")
         MarkdownFormatAction.MENTION, MarkdownFormatAction.TAG -> {
             val mark = if (action == MarkdownFormatAction.TAG) "#" else "@"
@@ -854,6 +924,13 @@ private fun NoteEditorTags(tags: RoomTags?, onTap: (String) -> Unit, onChange: (
     if (tags != null) RoomTagsBlock(tags, onTap, onChange, Modifier.testTag("note-editor-tags"), inset = false)
 }
 
+@Composable
+private fun NoteEditorDetails(details: List<RoomBlock>, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
+    CompositionLocalProvider(LocalBlockInSection provides true) {
+        details.forEach { RoomBlockView(it, onTap, onChange) }
+    }
+}
+
 internal class MarkdownHighlightTransformation(
     private val ink: Color,
     private val meta: Color,
@@ -862,6 +939,7 @@ internal class MarkdownHighlightTransformation(
     private val caret: IntRange,
     private val density: Density,
     private val rowFontSize: TextUnit,
+    private val widthOf: (String) -> Int,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val markup = NoteMarkup(text.text, caret)
@@ -883,11 +961,31 @@ internal class MarkdownHighlightTransformation(
             applyMarkdownSpans(raw, chips, codeBg) { style, from, until -> span(style, from, until) }
             with(density) {
                 val gap = NOTE_CHIP_PAD.toSp()
-                mentionSpans(raw).forEach { range ->
+                noteMentionSpans(raw).forEach { range ->
                     val from = markup.originalToTransformed(range.first)
                     val until = markup.originalToTransformed(range.last + 1)
                     if (from > 0 && markup.shown[from - 1] == ' ') addStyle(SpanStyle(letterSpacing = gap), from - 1, from)
                     if (until < markup.shown.length && markup.shown[until] == ' ') addStyle(SpanStyle(letterSpacing = gap), until, until + 1)
+                }
+                NOTE_LIST_MARK.findAll(raw).forEach { item ->
+                    val (indent, mark) = item.destructured
+                    val from = item.range.first
+                    val newline = raw.indexOf('\n', from)
+                    val drawn = widthOf(if (mark == "-" || mark == "*") "•" else mark)
+                    val space = widthOf(" ")
+                    val lead = NOTE_LIST_STEP.toPx() * (indent.length / 2)
+                    addStyle(
+                        ParagraphStyle(
+                            textIndent = TextIndent(
+                                firstLine = (lead - indent.length * space).coerceAtLeast(0f).toSp(),
+                                restLine = (lead + drawn + NOTE_LIST_GAP.toPx()).toSp(),
+                            ),
+                        ),
+                        markup.originalToTransformed(from), markup.originalToTransformed(if (newline < 0) raw.length else newline),
+                    )
+                    val after = from + indent.length + mark.length
+                    span(SpanStyle(color = meta), from, after)
+                    span(SpanStyle(letterSpacing = (drawn + NOTE_LIST_GAP.toPx() - widthOf(mark) - space).toSp()), after, after + 1)
                 }
                 val start = NOTE_CHECK_TEXT_START.toSp()
                 val paragraph = noteCheckParagraphStyle(start, (start.value - rowFontSize.value * 2f).sp, (NOTE_CHECK_PITCH.toSp().value - 2f * NOTE_CHECK_SEAM_HEIGHT.value).sp)
@@ -924,7 +1022,7 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     codeBg: Color,
     place: (SpanStyle, Int, Int) -> Unit = { style, from, until -> addStyle(style, from, until) },
 ) {
-    mentionSpans(raw).forEach { range ->
+    noteMentionSpans(raw).forEach { range ->
         place(SpanStyle(color = chips.of(raw, range).text, fontWeight = FontWeight.SemiBold), range.first, range.last + 1)
     }
     NOTE_BOLD.findAll(raw).forEach { match ->
@@ -980,7 +1078,7 @@ private fun noteChipPaints(rich: List<RoomRichLine>, fallback: NoteChipPaint): N
     }
 }
 
-/** The rounded pill behind each mention, link and tag, drawn from the laid-out text. */
+/** The rounded pill behind each mention and link, drawn from the laid-out text. */
 private fun Modifier.notePills(
     markup: NoteMarkup,
     layout: () -> TextLayoutResult?,
@@ -991,7 +1089,7 @@ private fun Modifier.notePills(
     val padX = NOTE_CHIP_PAD.toPx()
     val padY = 1.dp.toPx()
     val radius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx())
-    mentionSpans(markup.raw).forEach { range ->
+    noteMentionSpans(markup.raw).forEach { range ->
         val start = markup.originalToTransformed(range.first).coerceIn(0, length)
         val end = markup.originalToTransformed(range.last + 1).coerceIn(0, length)
         if (end <= start) return@forEach
@@ -1013,6 +1111,8 @@ private fun Modifier.notePills(
 }
 
 internal val NOTE_CHIP_PAD = 4.dp
+internal val NOTE_LIST_GAP = 10.dp
+internal val NOTE_LIST_STEP = 20.dp
 internal val NOTE_CHECK_SIZE = 22.dp
 internal val NOTE_CHECK_ROW = 48.dp
 internal val NOTE_CHECK_PITCH = NOTE_CHECK_ROW + 6.dp

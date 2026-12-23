@@ -91,7 +91,7 @@ const CONSTANTS: [(&str, &str); 108] = [
     ("NOTE_FORMAT_HEADING", "notes::format_heading"),
     ("NOTE_FORMAT_BULLET_LIST", "notes::format_bullet_list"),
     ("NOTE_FORMAT_CHECKLIST", "notes::format_checklist"),
-    ("NOTE_FORMAT_CODE", "notes::format_code"),
+    ("NOTE_FORMAT_NUMBER_LIST", "notes::format_number_list"),
     ("NOTE_FORMAT_ITALIC", "notes::format_italic"),
     ("NOTE_FORMAT_LINK", "notes::format_link"),
     ("NOTE_FORMAT_MENTION", "notes::format_mention"),

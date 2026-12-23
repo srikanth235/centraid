@@ -731,10 +731,12 @@ struct WrapLayout: Layout {
 
 /// THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys):
 /// one floating capsule of 44 pt icon keys just above the keyboard, or above the home indicator
-/// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard.
+/// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard,
+/// while there is one to hide.
 struct KitKeyboardToolbar<Key: View>: View {
     let actions: [Centraid_Core_V1_RoomAction]
     var hideIdentifier = "keyboard-hide"
+    var hides = true
     @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
 
     private var hide: some View {
@@ -750,8 +752,10 @@ struct KitKeyboardToolbar<Key: View>: View {
                     if index > 0 { Spacer(minLength: 0) }
                     key(action)
                 }
-                Spacer(minLength: 0)
-                hide
+                if hides {
+                    Spacer(minLength: 0)
+                    hide
+                }
             }
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -761,7 +765,7 @@ struct KitKeyboardToolbar<Key: View>: View {
                         }
                     }
                 }
-                hide
+                if hides { hide }
             }
         }
         .padding(.horizontal, 12)

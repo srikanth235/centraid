@@ -2135,6 +2135,7 @@ impl DocDetail {
             missing_end: 0,
             tags: None,
             caret,
+            details: Vec::new(),
         });
         Some(
             text_editor::bar(

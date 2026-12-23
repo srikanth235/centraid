@@ -126,13 +126,13 @@ struct KitRichText: View {
                 .padding(.top, 6)
                 .accessibilityAddTraits(.isHeader)
         case .bullet, .numbered:
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: NoteListMetrics.gap) {
                 Text(line.kind == .numbered ? line.marker : "•")
                     .kitType(.row)
                     .foregroundStyle(Surface.meta)
                 words(line, index).kitType(.row).foregroundStyle(Surface.ink)
             }
-            .padding(.leading, CGFloat(line.depth) * 20)
+            .padding(.leading, CGFloat(line.depth) * NoteListMetrics.step)
         case .check:
             checkLine(line, index)
         case .quote:

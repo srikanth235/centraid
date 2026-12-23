@@ -112,8 +112,8 @@ internal fun RoomRichText(
                 Spacer(Modifier.height(6.dp))
             } else {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = (line.depth * 20).dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.fillMaxWidth().padding(start = NOTE_LIST_STEP * line.depth),
+                    horizontalArrangement = Arrangement.spacedBy(NOTE_LIST_GAP),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     when (line.kind) {
@@ -135,8 +135,8 @@ internal fun RoomRichText(
                                 }
                             }
                         }
-                        RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> Text("•", style = kitTextStyle(KitType.Row), color = Surface.meta)
-                        RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, style = kitTextStyle(KitType.Row), color = Surface.meta)
+                        RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> Text("•", Modifier.align(Alignment.Top), style = kitTextStyle(KitType.Row), color = Surface.meta)
+                        RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, Modifier.align(Alignment.Top), style = kitTextStyle(KitType.Row), color = Surface.meta)
                         else -> Unit
                     }
                     RichWords(

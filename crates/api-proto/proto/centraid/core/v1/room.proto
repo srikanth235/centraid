@@ -2118,6 +2118,9 @@ message RoomNoteEditor {
   // Where the caret starts, in UTF-16 units of `body`: the place the member tapped in the drawn words.
   // Absent: after the last word.
   optional uint32 caret = 23;
+  // What else is known of the note (its properties, where it came from), under its tags and above its
+  // words, scrolling with them.
+  repeated RoomBlock details = 24;
 }
 
 enum RoomChartMark {

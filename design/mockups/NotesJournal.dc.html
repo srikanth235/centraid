@@ -1,9 +1,28 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Journal entry, required fields</title><script src="./support.js"></script></head>
-<body><x-dc><helmet>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notes journal entry</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
 <link rel="stylesheet" href="./tokens.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-<style>body{margin:0}button{font:inherit}</style></helmet>
-<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);color:var(--text-ink);font-family:Geist,system-ui,sans-serif;padding:56px 18px 24px;"><div style="width:36px;height:5px;background:var(--surface-border);border-radius:3px;margin:0 auto 20px;"></div><h1 style="font-size:22px;margin:0 0 28px;">New entry</h1><label style="font-size:16px;color:var(--text-meta);display:block;border-bottom:1px solid var(--surface-border);padding:12px 0;">Mood (required)</label><label style="font-size:16px;color:var(--text-meta);display:block;border-bottom:1px solid var(--surface-border);padding:12px 0;">Entry (required)</label><button disabled aria-disabled="true" style="position:absolute;left:18px;right:18px;bottom:32px;height:48px;border:0;border-radius:24px;background:var(--surface-line);color:var(--text-meta);font-size:16px;font-weight:600;">Save</button></div>
-</x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script></body></html>
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div aria-hidden="true" style="position: absolute; inset: 0; background: var(--scrim-soft);"></div>
+<div role="dialog" aria-label="New entry" style="position: absolute; left: 0; right: 0; bottom: 0; top: 60px; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 0 0 28px; box-sizing: border-box;">
+<div aria-hidden="true" style="width: 32px; height: 4px; border-radius: 2px; background: var(--stroke-strong); margin: 12px auto 10px;"></div>
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 16px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; font-size: 17px; font-weight: 600; line-height: 1.2;">New entry</div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 20px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600;">Save</button></div></div>
+<div style="margin: 14px 18px 6px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Mood</div><div role="radiogroup" aria-label="Mood" style="display: flex; flex-wrap: wrap; gap: 8px; margin: 0 16px;"><span role="radio" aria-checked="false" style="display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--surface-fill); font-size: 14px;">Great</span><span role="radio" aria-checked="true" style="display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--accent); color: var(--on-accent); font-size: 14px;">Good</span><span role="radio" aria-checked="false" style="display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--surface-fill); font-size: 14px;">Okay</span><span role="radio" aria-checked="false" style="display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--surface-fill); font-size: 14px;">Low</span><span role="radio" aria-checked="false" style="display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--surface-fill); font-size: 14px;">Rough</span></div><div style="margin: 18px 18px 6px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Entry</div><div role="textbox" aria-label="Entry" style="margin: 0 16px; min-height: 132px; box-sizing: border-box; padding: 12px 14px; border-radius: 16px; background: var(--surface-card); font-size: 16px; line-height: 1.5; color: var(--text-faint);">A few lines about your day</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

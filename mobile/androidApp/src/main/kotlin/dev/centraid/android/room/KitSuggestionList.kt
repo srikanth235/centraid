@@ -112,9 +112,13 @@ private val MentionWikiLink = Regex("\\[\\[[^\\]]+\\]\\]")
 private val MentionAt = Regex("(?<=^|\\s)@[\\p{L}\\p{N}_.-]+")
 private val MentionTag = Regex("(?<=^|[\\s(,])#[\\p{L}_][\\p{L}\\p{N}_/-]*")
 
-/** Where a mention or a `#tag` stands in a text: one chip style in every field that takes them. */
+/** Where a mention or a `#tag` stands in a text: one chip style in every field that takes them, but a note's own words. */
 internal fun mentionSpans(raw: String): List<IntRange> =
-    (MentionWikiLink.findAll(raw) + MentionAt.findAll(raw) + MentionTag.findAll(raw)).map { it.range }.toList()
+    noteMentionSpans(raw) + MentionTag.findAll(raw).map { it.range }
+
+/** As [mentionSpans] in a note, where a `#tag` stays words: its one chip is in the note's row of tags. */
+internal fun noteMentionSpans(raw: String): List<IntRange> =
+    (MentionWikiLink.findAll(raw) + MentionAt.findAll(raw)).map { it.range }.toList()
 
 internal fun mentionStyle(ink: androidx.compose.ui.graphics.Color, tint: androidx.compose.ui.graphics.Color) =
     androidx.compose.ui.text.SpanStyle(

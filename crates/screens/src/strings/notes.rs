@@ -43,7 +43,7 @@ catalog! {
     plain empty_notes_body = ("Write down what matters.", "Write down what matters.");
     plain empty_notebooks_body = ("Keep related notes together in a notebook.", "Keep related notes together in a notebook.");
     plain empty_notebook_title = ("This notebook is empty.", "This notebook is empty.");
-    plain empty_journal_body = ("Write a mood and a few lines about your day.", "Write a mood and a few lines about your day.");
+    plain empty_journal_body = ("Write a few lines about your day.", "Write a few lines about your day.");
     plain empty_tags_body = ("Tags gather notes on the same subject.", "Tags gather notes on the same subject.");
     plain empty_tags_action = ("Select notes to tag", "Select notes to tag");
 
@@ -88,27 +88,34 @@ catalog! {
     plain note_noun = ("note", "note");
     plain missing_title = ("No note called {title}", "No note called {title}");
     plain missing_create = ("Create note", "Create note");
+    plain link_in_trash = ("“{title}” is in Trash", "“{title}” is in Trash");
 
     plain footer_add_link = ("Add link", "Add link");
 
     plain field_title = ("Title", "Title");
     plain field_title_required = ("Enter a title", "Enter a title");
     plain field_body = ("Note", "Note");
-    plain field_body_hint = ("Start writing…", "Start writing…");
+    plain field_body_hint = ("Start writing", "Start writing");
     plain format_bold = ("Bold", "Bold");
     plain format_heading = ("Heading", "Heading");
     plain format_italic = ("Italic", "Italic");
     plain format_checklist = ("Checklist", "Checklist");
     plain format_bullet_list = ("Bulleted list", "Bulleted list");
-    plain format_code = ("Code", "Code");
+    plain format_number_list = ("Numbered list", "Numbered list");
     plain format_link = ("Link", "Link");
     plain format_style = ("Text style", "Text style");
     plain format_add_tag = ("Add a tag", "Add a tag");
     plain format_hide_keyboard = ("Hide keyboard", "Hide keyboard");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
-    plain field_mood = ("Mood (required)", "Mood (required)");
-    plain field_entry = ("Entry (required)", "Entry (required)");
+    plain field_mood = ("Mood", "Mood");
+    plain field_entry = ("Entry", "Entry");
+    plain field_entry_hint = ("A few lines about your day", "A few lines about your day");
+    plain mood_great = ("Great", "Great");
+    plain mood_good = ("Good", "Good");
+    plain mood_okay = ("Okay", "Okay");
+    plain mood_low = ("Low", "Low");
+    plain mood_rough = ("Rough", "Rough");
     plain field_notebook_name = ("Notebook name", "Notebook name");
 
     plain shared = ("Ready to share", "Ready to share");
@@ -128,13 +135,6 @@ catalog! {
     plain import_again = ("Choose again", "Choose again");
     plain import_failed = ("Couldn’t import this file.", "Couldn’t import this file.");
 
-
-
     plain merge_tag_title = ("Merge tag", "Merge tag");
-    plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_body = ("Add another tag before merging.", "Add another tag before merging.");
-    plain merge_confirm_title = ("Merge tags?", "Merge tags?");
-    plain merge_confirm_body = ("#{into} already exists. Merge {items} into #{into}?", "#{into} already exists. Merge {items} into #{into}?");
-    plain merge_confirm_action = ("Merge tags", "Merge tags");
-
 }

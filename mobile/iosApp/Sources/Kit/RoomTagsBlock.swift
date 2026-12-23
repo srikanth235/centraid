@@ -131,7 +131,7 @@ struct RoomTagChip: View {
     }
 }
 
-/// Lays its children out left to right, starting a new line when the next does not fit.
+/// Lays its children out left to right, centred on each line, starting a new line when the next does not fit.
 struct KitWrapLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
@@ -188,7 +188,7 @@ struct KitWrapLayout: Layout {
             let measure = lineSize(line.map(\.item))
             var x = bounds.minX
             for (index, measured) in line {
-                let top = baselineAligned ? measure.ascent - measured.baseline : 0
+                let top = baselineAligned ? measure.ascent - measured.baseline : (measure.height - measured.size.height) / 2
                 subviews[index].place(at: CGPoint(x: x, y: y + top), proposal: ProposedViewSize(measured.size))
                 x += measured.size.width + spacing
             }
