@@ -400,7 +400,12 @@ impl Rooms {
         let parent = beneath
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
-            .filter(|title| !title.is_empty());
+            .filter(|title| !title.is_empty())
+            .or_else(|| {
+                beneath
+                    .filter(|room| room.key == super::first::WELCOME)
+                    .map(|_| crate::strings::room::home_title(crate::strings::Locale::En))
+            });
         let id = self.next;
         let mut ui = Ui::default();
         if key == super::chat::CHAT
