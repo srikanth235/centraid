@@ -446,6 +446,7 @@ struct RoomView: View {
                 .readableColumn()
                 .accessibilityElement(children: .contain)
                 .accessibilitySortPriority(-1)
+                .accessibilityHidden(covered)
         }
         .background { CoveredPageReading(covered: moreMenuPresented) }
         #if DEBUG
@@ -935,8 +936,8 @@ struct RoomReadyContent: View {
                         proxy.scrollTo($0, anchor: .top)
                     })
                     .environment(\.roomReveal, RoomReveal { id in withAnimation { proxy.scrollTo(id) } })
-                    .readableColumn(readable)
                     .environment(\.roomPageHeight, scrollHeight)
+                    .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
                     .keepsPlace()

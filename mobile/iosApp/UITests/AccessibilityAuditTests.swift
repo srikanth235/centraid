@@ -89,6 +89,8 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("backup-screen").waitForExistence(timeout: 15))
         XCTAssertFalse(app.el("home-setup").exists)
         XCTAssertFalse(app.el("tile/calendar").exists)
+        XCTAssertFalse(app.el("tab/home").exists)
+        XCTAssertFalse(app.el("band/search").exists)
         audit(app, mode: "backup-focused", screen: "Backup")
         settle(mode: "backup-focused")
     }
