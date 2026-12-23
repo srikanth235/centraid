@@ -2583,17 +2583,40 @@ mod check_my_backup {
         let state = drawn(&Check::resting(true, Some((vec![opens], Check::now_ms()))));
         assert_eq!(
             state.rows[0].line,
-            "The backup from Tuesday 10 November, 21:40 opens."
+            "Your backup from Tuesday 10 November, 21:40 opens."
         );
         assert_eq!(
             state.rows[0].detail,
-            "91,204 files held, 40 opened to check."
+            "91,204 files are there. 40 were read."
         );
         assert_eq!(state.rows[0].tone, wire::BackupCheckTone::Ok as i32);
-        assert_eq!(state.status.unwrap().sentence, "Checked just now");
+        assert_eq!(state.heading, "Checked just now");
         assert_eq!(state.action, wire::BackupCheckAction::Check as i32);
         assert_eq!(state.action_label, "Check again");
         assert!(state.back_up_now_label.is_empty(), "nothing to send again");
+    }
+
+    #[test]
+    fn everything_was_read_is_said_only_when_every_file_was() {
+        let line = |held: u64, opened: u64, sampled: u64, excludes: bool| {
+            let mut opens = device("Mac mini", Verdict::Opens);
+            opens.files_held = held;
+            opens.files_opened = opened;
+            opens.files_sampled = sampled;
+            let page = Check::resting(true, Some((vec![opens], Check::now_ms())))
+                .leaving_videos_out(excludes);
+            let state = drawn(&page);
+            (state.rows[0].line.clone(), state.left_out)
+        };
+        let whole = "Your backup from Tuesday 10 November, 21:40 opens. Everything in it was read.";
+        assert_eq!(line(12, 12, 0, false).0, whole);
+        assert_eq!(line(0, 0, 0, false).0, whole, "a vault with no files");
+        for (held, opened, sampled) in [(12, 11, 0), (12, 11, 1)] {
+            assert!(!line(held, opened, sampled, false).0.contains("Everything"));
+        }
+        let (said, left_out) = line(12, 12, 0, true);
+        assert!(!said.contains("Everything"));
+        assert_eq!(left_out, "Videos weren’t checked.");
     }
 
     #[test]
@@ -2612,8 +2635,8 @@ mod check_my_backup {
             lines,
             [
                 "The newest backup is damaged.",
-                "The backup from Tuesday 10 November, 21:40 is missing 3 files.",
-                "The backup from Tuesday 10 November, 21:40 has a damaged file.",
+                "Your backup from Tuesday 10 November, 21:40 is missing 3 files.",
+                "Your backup from Tuesday 10 November, 21:40 has a damaged file.",
             ]
         );
         assert_eq!(
@@ -2634,7 +2657,16 @@ mod check_my_backup {
         let reasons = [
             (NotRun::NotPaired, "It isn’t paired with this phone."),
             (NotRun::DidNotAnswer, "It didn’t answer."),
-            (NotRun::WaitingForWifi, "Waiting for Wi-Fi."),
+            (NotRun::WaitingForWifi, "Checking needs Wi-Fi."),
+            (
+                NotRun::TooOld,
+                "It needs an update. Update Centraid on Device, then check again.",
+            ),
+            (
+                NotRun::PairAgain,
+                "It doesn’t recognize this phone. Pair it again.",
+            ),
+            (NotRun::Moved, "Another phone took over this backup."),
             (NotRun::NeedsSpace, "This phone needs more free space."),
             (NotRun::Stopped, "It was stopped before it finished."),
         ];
@@ -2648,11 +2680,11 @@ mod check_my_backup {
             .collect();
         let state = drawn(&Check::resting(true, Some((devices, Check::now_ms()))));
         for (row, (_, said)) in state.rows.iter().zip(reasons) {
-            assert_eq!(row.line, format!("Not checked. {said}"));
+            assert_eq!(row.line, said);
             assert!(row.detail.is_empty());
             assert_eq!(row.tone, wire::BackupCheckTone::NotRun as i32);
         }
-        assert_eq!(state.status.unwrap().sentence, "Nothing was checked.");
+        assert_eq!(state.heading, "Not checked");
         assert!(state.back_up_now_label.is_empty());
     }
 
@@ -2667,8 +2699,7 @@ mod check_my_backup {
         }));
         assert!(state.running);
         assert!((state.fraction - 112.0 / 260.0).abs() < 1e-6);
-        assert_eq!(state.rows[0].detail, "112 of 260 parts");
-        assert_eq!(state.status.unwrap().sentence, "Checking Office Mac");
+        assert_eq!(state.rows[0].detail, "43%");
         assert_eq!(state.action, wire::BackupCheckAction::Stop as i32);
         assert_eq!(state.heading, "Checking");
     }
@@ -2677,13 +2708,10 @@ mod check_my_backup {
     fn nothing_paired_offers_no_check() {
         let state = drawn(&Check::resting(false, None));
         assert_eq!(state.action, wire::BackupCheckAction::None as i32);
-        assert_eq!(
-            state.status.unwrap().sentence,
-            "No backup device is paired."
-        );
+        assert_eq!(state.standing, "No backup device is paired.");
         assert_eq!(
             state.intro,
-            "Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched."
+            "Opens your backup in a spare copy and reads files from it. Your vault isn’t touched."
         );
     }
 }
@@ -3671,7 +3699,7 @@ mod what_a_member_reads {
         }
 
         #[test]
-        fn a_verdict_kept_earlier_is_the_foot_until_the_member_checks_again() {
+        fn a_verdict_kept_earlier_stands_until_the_member_checks_again() {
             let last = |damaged: bool| {
                 reading(&one(|r| {
                     r.destinations[0].checked_at_ms = Check::now_ms() - 2 * DAY;
@@ -3679,24 +3707,21 @@ mod what_a_member_reads {
                 }))
             };
             let bad = drawn(&Check::resting(true, None).told(last(true)));
-            assert_eq!(bad.status.unwrap().sentence, "Found a problem 2 days ago");
+            assert_eq!(bad.heading, "Found a problem 2 days ago");
             assert_eq!(bad.rows[0].line, "The newest backup is damaged.");
             assert_eq!(bad.back_up_now_label, "Back up now");
             let state = drawn(&Check::resting(true, None).told(last(false)));
-            assert_eq!(state.status.unwrap().sentence, "Checked 2 days ago");
+            assert_eq!(state.standing, "Checked 2 days ago");
             assert_eq!(state.action_label, "Check again");
             let never = drawn(&Check::resting(true, None));
-            assert_eq!(never.status.unwrap().sentence, "Not checked");
+            assert!(never.standing.is_empty() && never.rows.is_empty());
             assert_eq!(never.action_label, "Check my backup");
         }
 
         #[test]
         fn a_check_the_core_could_not_do_says_it_failed_with_retry() {
             let state = drawn(&Check::resting(true, None).failed());
-            assert_eq!(
-                state.status.unwrap().sentence,
-                "The check didn’t finish. Try again."
-            );
+            assert_eq!(state.standing, "The check didn’t finish.");
             assert_eq!(state.action_label, "Try again");
             assert_eq!(state.action, wire::BackupCheckAction::Check as i32);
             assert!(
@@ -3765,10 +3790,7 @@ mod what_a_member_reads {
             let state = page.drawn(&ctx);
             assert!(state.running && state.back_up_now_label.is_empty());
             assert_eq!(state.heading, "Backing up");
-            assert_eq!(
-                state.status.unwrap().sentence,
-                "Sending a fresh copy, then checking it."
-            );
+            assert_eq!(state.left_out, "Sending a fresh copy, then checking it.");
         }
     }
 

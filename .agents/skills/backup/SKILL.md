@@ -13,7 +13,7 @@ One phone writes one vault. It initiates contact with one member-controlled gate
 
 - Require acknowledgement of the latest records and confirmation of all included content. A pending camera-roll scan can still hide missing photos. Show exclusions. If records are safe but photos are waiting, say how many and why. New edits still waiting take priority over a device headline. With no acknowledgement say “Not backed up”.
 - Records can be protected while media is still arriving. A refusal stops the pass. Explain what failed and what the member can do. Offer Pair again on the status card when the gateway no longer knows this phone (#1202). Never promise uninterrupted background work.
-- A normal restart preserves proof only across verified continuity of the gateway's history (#1246). Rollback, damage or uncertainty withdraws it. Distinguish a successful restore check from a recent upload. Missing, stopped and unchecked results cannot pass.
+- A normal restart preserves proof only across verified continuity of the gateway's history (#1246). Rollback, damage or uncertainty withdraws it. Distinguish a successful restore check from a recent upload. Missing, stopped and unchecked results cannot pass. The member’s check goes before a running backup, which waits and then goes on by itself. Say “Everything in it was read” only when every file was read to the end, else how many were (#1301, 2026-12-23).
 
 ## Which bytes travel?
 

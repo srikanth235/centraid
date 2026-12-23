@@ -2,7 +2,7 @@ import SwiftUI
 
 /// CHECK MY BACKUP (#1188, B6): a page pushed from Backup's Recovery section. Every word and the
 /// bar's fraction are the state's: the intro, one block per device (what was found, then how), a
-/// determinate bar while a check runs, and the status line at the foot. A tap sends an event; a
+/// determinate bar while a check runs, and how the backup stands as a line on the page. A tap sends an event; a
 /// pop is the shell's. Same selector ids as the Compose page.
 struct BackupCheckView: View {
     let state: Centraid_Core_V1_BackupCheckState
@@ -20,76 +20,92 @@ struct BackupCheckView: View {
         ) {
             EmptyView()
         } content: {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(state.intro)
-                            .kitType(.row)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(state.intro)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.meta)
+                        .accessibilityIdentifier(BackupCheckControls.intro)
+                    if shown.contains(BackupCheckControls.standing) {
+                        Text(state.standing)
+                            .kitType(.key)
+                            .foregroundStyle(Surface.ink)
+                            .accessibilityIdentifier(BackupCheckControls.standing)
+                    }
+                    if shown.contains(BackupCheckControls.heading) {
+                        Text(state.heading)
+                            .kitType(.group)
                             .foregroundStyle(Surface.meta)
-                            .accessibilityIdentifier(BackupCheckControls.intro)
-                        if shown.contains(BackupCheckControls.heading) {
-                            Text(state.heading)
-                                .kitType(.group)
-                                .foregroundStyle(Surface.meta)
-                                .padding(.leading, 4)
-                                .padding(.bottom, -6)
-                                .accessibilityAddTraits(.isHeader)
-                                .accessibilityIdentifier(BackupCheckControls.heading)
-                        }
-                        if !state.rows.isEmpty {
-                            VStack(spacing: 0) {
-                                ForEach(state.rows, id: \.gatewayID) { row in
-                                    if state.running {
-                                        RunningCheckRow(row: row, fraction: Double(state.fraction))
-                                    } else {
-                                        CheckRowView(row: row)
-                                    }
+                            .padding(.leading, 14)
+                            .padding(.bottom, -6)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier(BackupCheckControls.heading)
+                    }
+                    if !state.rows.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(state.rows, id: \.gatewayID) { row in
+                                if state.running {
+                                    RunningCheckRow(row: row, fraction: Double(state.fraction))
+                                } else {
+                                    CheckRowView(row: row)
                                 }
                             }
-                            .kitCard()
-                            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                        }
+                        .kitCard()
+                        .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                    }
+                    if shown.contains(BackupCheckControls.leftOut) {
+                        Text(state.leftOut)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .padding(.horizontal, 14)
+                            .padding(.top, -6)
+                            .accessibilityIdentifier(BackupCheckControls.leftOut)
+                    }
+                    VStack(spacing: 8) {
+                        if shown.contains(BackupCheckControls.backUpNow) {
+                            CheckKey(label: state.backUpNowLabel, tag: BackupCheckControls.backUpNow, filled: true) {
+                                send(.with { $0.backUpNow = .init() })
+                            }
                         }
                         if let tag = BackupCheckControls.actionTag(state) {
-                            let stop = tag == BackupCheckControls.stop
-                            Button {
-                                var event = Centraid_Core_V1_BackupCheckEvent()
-                                if stop { event.stop = .init() } else { event.start = .init() }
-                                send(event)
-                            } label: {
-                                Text(state.actionLabel)
-                                    .kitType(.action)
-                                    .foregroundStyle(Surface.ink)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(AppAccent.shell.tint ?? Surface.fill, in: KitPillShape())
-                                    .contentShape(KitPillShape())
+                            CheckKey(
+                                label: state.actionLabel, tag: tag,
+                                filled: !shown.contains(BackupCheckControls.backUpNow)
+                            ) {
+                                send(.with {
+                                    if tag == BackupCheckControls.stop { $0.stop = .init() } else { $0.start = .init() }
+                                })
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier(tag)
-                        }
-                        if shown.contains(BackupCheckControls.backUpNow) {
-                            Button {
-                                var event = Centraid_Core_V1_BackupCheckEvent()
-                                event.backUpNow = .init()
-                                send(event)
-                            } label: {
-                                Text(state.backUpNowLabel)
-                                    .kitType(.action)
-                                    .foregroundStyle(Surface.ink)
-                                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier(BackupCheckControls.backUpNow)
                         }
                     }
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.top, 4)
                 }
-                StatusLineView(status: state.status, identifier: "backup-check-status")
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 4)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("backup-check")
+    }
+}
+
+private struct CheckKey: View {
+    let label: String
+    let tag: String
+    let filled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .kitType(.action)
+                .foregroundStyle(Surface.ink)
+                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                .background(filled ? AppAccent.shell.tint ?? Surface.fill : .clear, in: KitPillShape())
+                .contentShape(KitPillShape())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(tag)
     }
 }
 

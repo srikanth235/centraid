@@ -91,6 +91,8 @@ message PassAsked {
     ASK_RULE_CHANGED = 5;
     // A gateway was paired: the first backup to it starts now, not at the next launch.
     ASK_PAIRED = 6;
+    // "Check my backup": passes and photos wait until it is over, then go on.
+    ASK_CHECK = 7;
   }
   Ask ask = 1;
 }

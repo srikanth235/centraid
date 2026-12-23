@@ -6,7 +6,9 @@ import Foundation
 /// same tap sends the same event.
 enum BackupCheckControls {
     static let intro = "backup-check-intro"
+    static let standing = "backup-check-standing"
     static let heading = "backup-check-heading"
+    static let leftOut = "backup-check-left-out"
     static let bar = "backup-check-bar"
     static let start = "backup-check-start"
     static let stop = "backup-check-stop"
@@ -17,11 +19,13 @@ enum BackupCheckControls {
     /// The selector ids drawn for `state`, top to bottom.
     static func shown(_ state: Centraid_Core_V1_BackupCheckState) -> [String] {
         var tags = [intro]
+        if !state.standing.isEmpty { tags.append(standing) }
         if !state.heading.isEmpty { tags.append(heading) }
         tags.append(contentsOf: state.rows.map { rowTag($0.gatewayID) })
         if !state.rows.isEmpty, state.running { tags.append(bar) }
-        if let action = actionTag(state) { tags.append(action) }
+        if !state.leftOut.isEmpty { tags.append(leftOut) }
         if !state.backUpNowLabel.isEmpty { tags.append(backUpNow) }
+        if let action = actionTag(state) { tags.append(action) }
         return tags
     }
 

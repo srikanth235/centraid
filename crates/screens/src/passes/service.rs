@@ -23,6 +23,7 @@ use super::conditions::Reason;
 use super::conductor::{Action, Conductor, Drained, Registration};
 use super::rule::Rules;
 use super::windows;
+use crate::backup::check;
 use crate::custody::secrets::VaultSecrets;
 use crate::screen::{Ctx, Screen};
 use crate::strings::{backup, backup_home};
@@ -30,6 +31,9 @@ use crate::strings::{backup, backup_home};
 /// The pseudo-table the core announces when the backup ledger moved
 /// (`centraid_core` `phone::backup_reads::TABLE`).
 pub(crate) const LEDGER_TABLE: &str = "backup";
+
+/// The tag of the member's check. The service asks for it, so it ends whatever page is open.
+const CHECK: &str = "check";
 
 /// The route name of the service.
 pub const NAME: &str = "passes.conductor";
@@ -183,6 +187,11 @@ impl Service {
                 }
                 Action::Timer { name, after } => ctx.start_timer(&name, after),
                 Action::CancelTimer { name } => ctx.cancel_timer(&name),
+                Action::Check { request } => {
+                    let request = VaultRequest::CheckBackup(request);
+                    self.conductor.record_call(CHECK, &request);
+                    ctx.vault_async(CHECK, request);
+                }
                 Action::Changed => Conductor::wake(ctx),
             }
         }
@@ -263,6 +272,7 @@ impl Service {
             Ask::Paired => self.conductor.trigger(Reason::Paired, 0),
             Ask::SessionOpened => self.conductor.trigger(Reason::SessionOpened, 0),
             Ask::RuleChanged => self.conductor.rule_changed(),
+            Ask::Check => self.conductor.start_check(),
             Ask::Unspecified => Vec::new(),
         }
     }
@@ -326,7 +336,19 @@ impl Service {
     }
 
     /// A door that ran off the lock answered: read it and feed the conductor.
-    fn done(&mut self, done: &wire::OffThreadDone) -> Vec<Action> {
+    fn done(&mut self, done: &wire::OffThreadDone, ctx: &Ctx) -> Vec<Action> {
+        if done.tag == CHECK {
+            ctx.post(
+                check::NAME,
+                wire::ScreenEvent {
+                    kind: Some(E::OffThreadDone(wire::OffThreadDone {
+                        tag: check::JOB.to_owned(),
+                        bytes: done.bytes.clone(),
+                    })),
+                },
+            );
+            return self.conductor.check_ended();
+        }
         let answer = match wire::VaultCalled::decode(done.bytes.as_slice()) {
             Ok(called) => match called.error {
                 Some(error) => Err(error),
@@ -383,7 +405,7 @@ impl Screen for Service {
             }
             E::EffectResult(result) => self.result(result, ctx, &mut out),
             E::OffThreadDone(done) => {
-                let actions = self.done(&done);
+                let actions = self.done(&done, ctx);
                 self.perform(actions, ctx, &mut out);
             }
             other => {

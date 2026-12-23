@@ -65,6 +65,7 @@ struct Sim {
     done: Vec<(String, bool)>,
     timers: Vec<(String, Duration)>,
     changed: usize,
+    checks: Vec<wire::CheckBackupRequest>,
     /// What the core answers to a drain.
     answer: Box<dyn FnMut(&wire::DrainRequest) -> Drained>,
     /// How many items a stream lands.
@@ -93,6 +94,7 @@ impl Sim {
             done: Vec::new(),
             timers: Vec::new(),
             changed: 0,
+            checks: Vec::new(),
             answer: Box::new(|_| empty()),
             land: Box::new(|needs| u32::try_from(needs.len()).unwrap()),
             progressed_bytes: 0,
@@ -152,6 +154,10 @@ impl Sim {
                 }
                 Action::Timer { name, after } => {
                     self.timers.push((name, after));
+                    Vec::new()
+                }
+                Action::Check { request } => {
+                    self.checks.push(request);
                     Vec::new()
                 }
                 Action::Changed => {
@@ -1202,4 +1208,91 @@ fn a_backup_device_that_did_not_answer_is_tried_again_on_its_turn_or_when_the_ne
     sim.run(tapped);
     let at_once: Vec<bool> = sim.seen.iter().map(|(_, asked)| asked.reach_now).collect();
     assert_eq!(at_once, [true, false, false, true, true]);
+}
+
+#[test]
+fn a_check_stops_the_pass_and_the_photos_and_they_go_on_when_it_is_over() {
+    let mut sim = Sim::new(vec![held("v", true)]);
+    sim.hold = true;
+    let mut asked = 0;
+    sim.answer = Box::new(move |_| {
+        asked += 1;
+        if asked == 1 {
+            with_needs(vec![need(1)], 0)
+        } else {
+            empty()
+        }
+    });
+    let pass = sim.conductor.trigger(Reason::BecameActive, 0);
+    sim.run(pass);
+    let check = sim.conductor.start_check();
+    sim.run(check);
+    assert_eq!(sim.checks.len(), 1);
+    assert!(sim.conductor.check_going());
+    assert!(
+        sim.conductor.start_check().is_empty(),
+        "one check at a time"
+    );
+
+    sim.release(&Drained::Unavailable);
+    assert_eq!(sim.seen.len(), 1, "the pass that stopped waits");
+    assert!(sim.conductor.facts().running, "and its run is still there");
+    let reconnected = sim.conductor.trigger(Reason::Connectivity, 0);
+    sim.run(reconnected);
+    assert_eq!(sim.seen.len(), 1, "nothing new starts");
+
+    sim.hold = false;
+    let over = sim.conductor.check_ended();
+    sim.run(over);
+    assert!(
+        sim.seen.len() > 1 && sim.streamed.len() == 1,
+        "{:?}",
+        sim.seen
+    );
+    let facts = sim.conductor.facts();
+    assert!(!facts.running && !sim.conductor.check_going());
+}
+
+#[test]
+fn a_photo_in_hand_when_a_check_starts_is_the_last_until_it_is_over() {
+    let mut sim = Sim::new(vec![held("v", true)]);
+    let pass = sim.conductor.trigger(Reason::BackUpNow, 0);
+    assert!(pass.contains(&Action::LongRun(true)));
+    let stream = sim
+        .conductor
+        .drained("v", &with_needs(vec![need(1), need(2)], 0));
+    assert!(matches!(stream.last(), Some(Action::Stream { .. })));
+    let check = sim.conductor.start_check();
+    sim.run(check);
+    let landed = sim.conductor.streamed(1, 7);
+    sim.run(landed);
+    assert!(sim.seen.is_empty() && sim.streamed.is_empty());
+    assert!(
+        sim.conductor.back_up_now_going(),
+        "the member's own pass is kept"
+    );
+
+    let over = sim.conductor.check_ended();
+    sim.run(over);
+    assert_eq!(sim.seen.len(), 1);
+    assert!(sim.seen[0].1.asked, "it goes on as the member's own");
+    assert_eq!(sim.long_runs, [false]);
+}
+
+#[test]
+fn edits_and_leaving_the_app_during_a_check_still_send_records() {
+    let mut sim = Sim::new(vec![held("v", true)]);
+    let check = sim.conductor.start_check();
+    sim.run(check);
+    let commit = sim.conductor.trigger(Reason::AfterCommit, 0);
+    sim.run(commit);
+    let left = sim.conductor.entered_background();
+    sim.run(left);
+    assert!(sim.seen.len() == 2 && sim.seen.iter().all(|(_, r)| r.records_only));
+    assert_eq!(sim.done, [(BACKGROUND_WINDOW.to_owned(), true)]);
+
+    let over = sim.conductor.check_ended();
+    sim.run(over);
+    assert_eq!(sim.seen.len(), 3, "one full pass follows for the rest");
+    assert!(!sim.seen[2].1.records_only);
 }
