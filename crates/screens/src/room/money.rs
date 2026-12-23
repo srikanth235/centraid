@@ -4099,7 +4099,7 @@ impl RoomScreen for TxnForm {
                         &sp_display,
                     )
                     .build();
-                form::group(
+                form::row_group(
                     &format!("split/{key}"),
                     vec![cat_field, amt_field],
                     Handler::Tag(format!("split:remove:{key}")),

@@ -394,10 +394,15 @@ struct RoomMoneyField: View {
     @Environment(\.roomCardField) private var inCard
     @Environment(\.roomTyping) private var typing
     @Environment(\.roomStacked) private var stacked
+    @Environment(\.roomOneLine) private var oneLine
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var figure: KitType { oneLine ? .row : stacked ? .title : .section }
+    private var atLineEnd: Bool { oneLine && dynamicTypeSize < Theme.reflowSize }
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard ? 0 : 6) {
-            if !label.isEmpty {
+            if !label.isEmpty, !oneLine {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
@@ -405,21 +410,26 @@ struct RoomMoneyField: View {
             }
             HStack(spacing: symbol.last?.isLetter == true ? 6 : 0) {
                 Text(symbol)
-                    .kitType(stacked ? .title : .section)
+                    .kitType(figure)
+                    .kitStrong(oneLine)
                     .foregroundStyle(stacked ? Surface.ink : Surface.meta)
                     .accessibilityHidden(true)
                 TextField("", text: $typed.onTyping(edited))
                     .keyboardType(.decimalPad)
                     .focused($isFocused)
-                    .kitType(stacked ? .title : .section)
+                    .kitType(figure)
+                    .kitStrong(oneLine)
                     .monospacedDigit()
+                    .fixedSize(horizontal: atLineEnd, vertical: false)
                     .foregroundStyle(Surface.ink)
                     .accessibilityLabel(label.isEmpty ? money.currency : label)
                     .accessibilityIdentifier(selectorID)
             }
             .padding(.horizontal, inCard ? 0 : 12)
             .padding(.vertical, inCard ? 2 : 10)
-            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .frame(minWidth: atLineEnd ? 72 : nil, maxWidth: atLineEnd ? nil : .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: atLineEnd ? .trailing : .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { isFocused = true }
             .background {
                 if !inCard { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card) }
             }

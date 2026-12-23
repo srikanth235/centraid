@@ -202,6 +202,18 @@ extension EnvironmentValues {
     }
 }
 
+private struct RoomOneLineKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The field shares one line with another: what was picked alone, or an amount at the line's end.
+    var roomOneLine: Bool {
+        get { self[RoomOneLineKey.self] }
+        set { self[RoomOneLineKey.self] = newValue }
+    }
+}
+
 extension EnvironmentValues {
     /// The field is a row of an icon card: it draws on the card, with no box of its own.
     var roomCardField: Bool {
@@ -659,6 +671,22 @@ private struct RoomPickField: View {
 
     @Environment(\.roomCardField) private var inCard
     @Environment(\.roomStacked) private var stacked
+    @Environment(\.roomOneLine) private var oneLine
+
+    private var pickedAlone: some View {
+        Button { onTap(selectorID) } label: {
+            Text(display)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(display)
+        .accessibilityIdentifier(selectorID)
+    }
 
     @ViewBuilder
     private var cardRow: some View {
@@ -690,7 +718,7 @@ private struct RoomPickField: View {
     }
 
     var body: some View {
-        if inCard { cardRow } else { boxed }
+        if oneLine { pickedAlone } else if inCard { cardRow } else { boxed }
     }
 
     private var boxed: some View {
@@ -922,6 +950,10 @@ private struct RoomRepeatView: View {
         return named.isEmpty ? KitWords.DELETE : "\(KitWords.DELETE) \(named.joined(separator: ", "))"
     }
 
+    private static func endsInAmount(_ group: Centraid_Core_V1_RoomFieldGroup) -> Bool {
+        if case .money? = group.fields.last?.input { true } else { false }
+    }
+
     let repeatGroup: Centraid_Core_V1_RoomRepeat
     let callbacks: RoomCallbacks
 
@@ -951,7 +983,7 @@ private struct RoomRepeatView: View {
                                 if group.row, group.fields.count >= 2 {
                                     stackLayout {
                                         RoomFieldView(field: group.fields[0], callbacks: callbacks)
-                                            .fixedSize(horizontal: dynamicTypeSize < Theme.reflowSize, vertical: false)
+                                            .fixedSize(horizontal: dynamicTypeSize < Theme.reflowSize && !Self.endsInAmount(group), vertical: false)
                                         RoomFieldView(field: group.fields[1], callbacks: callbacks)
                                     }
                                 }
@@ -961,6 +993,7 @@ private struct RoomRepeatView: View {
                             }
                             .environment(\.roomCardField, true)
                             .environment(\.roomLabelHidden, true)
+                            .environment(\.roomOneLine, group.row && Self.endsInAmount(group))
                             if !group.removeSelectorID.isEmpty {
                                 KitIconKey(
                                     iconKey: "X",
