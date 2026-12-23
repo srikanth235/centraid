@@ -477,7 +477,7 @@ impl RoomScreen for ConnectRoom {
                 first::import("health"),
             );
             connect.primary = true;
-            content.push(blocks::quiet(&with_store(words::connect_note(EN))));
+            content.push(blocks::footnote(&with_store(words::connect_note(EN))));
             content.push(
                 blocks::section(&mut b.sel, "section/connect-key", "")
                     .pinned()

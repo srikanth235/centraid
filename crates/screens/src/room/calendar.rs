@@ -4656,7 +4656,10 @@ impl RoomScreen for OccurrenceTimeForm {
             Vec::new(),
             Save::Explicit(save),
         );
-        let mut content = vec![blocks::quiet(&words::occurrence_only_this_day(EN)), block];
+        let mut content = vec![
+            blocks::footnote(&words::occurrence_only_this_day(EN)),
+            block,
+        ];
         match self.series_facts(b) {
             Ok(series) => content.extend(series),
             Err(sentence) => {

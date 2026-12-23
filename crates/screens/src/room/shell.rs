@@ -232,7 +232,9 @@ impl RoomScreen for Settings {
                 )
                 .style(wire::RoomSectionStyle::Eyebrow)
                 .block(row)
-                .block(blocks::quiet(&settings_words::settings_launcher_note(EN)))
+                .block(blocks::footnote(&settings_words::settings_launcher_note(
+                    EN,
+                )))
                 .into_block(),
             )
         } else {
@@ -344,7 +346,9 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(appearance_block)
-            .block(blocks::quiet(&settings_words::settings_appearance_note(EN)))
+            .block(blocks::footnote(&settings_words::settings_appearance_note(
+                EN,
+            )))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -353,7 +357,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(units_block)
-            .block(blocks::quiet(&settings_words::settings_units_note(EN)))
+            .block(blocks::footnote(&settings_words::settings_units_note(EN)))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -370,7 +374,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(locker_lock_block)
-            .block(blocks::quiet(&if locker_lock == "minute" {
+            .block(blocks::footnote(&if locker_lock == "minute" {
                 settings_words::settings_locker_lock_note_minute(EN)
             } else {
                 settings_words::settings_locker_lock_note(EN)
@@ -415,7 +419,7 @@ impl RoomScreen for Settings {
         if self.secrets.needs_a_saved_copy() {
             sections.insert(
                 sections.len() - 1,
-                blocks::quiet(&settings_words::settings_recovery_unsaved(EN)),
+                blocks::footnote(&settings_words::settings_recovery_unsaved(EN)),
             );
         }
         if let Some(launcher) = launcher_section {
@@ -595,7 +599,7 @@ impl RoomScreen for ShowDetails {
                 Vec::new(),
                 form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
             ),
-            blocks::quiet(&settings_words::settings_details_note(EN)),
+            blocks::footnote(&settings_words::settings_details_note(EN)),
             on,
             off,
         ]);

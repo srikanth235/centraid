@@ -200,7 +200,7 @@ impl RoomScreen for RecurringRoom {
         };
         let mut content = content;
         content.insert(0, plans_switch(&mut b.sel, true));
-        content.insert(1, blocks::quiet(&words::recurring_basis(EN)));
+        content.insert(1, blocks::footnote(&words::recurring_basis(EN)));
         room(wire::RoomKind::PushedPage, RECURRING)
             .title(&words::more_plans(EN))
             .back(&mut b.sel, &words::title(EN))
