@@ -715,6 +715,9 @@ message BackupStatusResponse {
   optional RestoreProgress restoring = 20;
   uint64 pending_writes = 21;
   uint64 discovery_pending = 22;
+  // How many times this process has asked the gateway and learned whether it answers. A run that
+  // has not raised it is still connecting.
+  uint64 gateway_tries = 23;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).
@@ -761,9 +764,8 @@ enum WaitReason {
   // (#1243), so this phone's free space never holds a backup back.
   reserved 11;
   reserved "WAIT_REASON_NO_ROOM";
-  // The gateway refused a part as over its size limit (`TOO_LARGE`); the limit is
-  // `Destination.refused_limit_bytes`. Not time and not room: this build and that gateway
-  // disagree about how big a part may be. (REFUSED, above, is a full disk.)
+  // The gateway refused a part as over its size limit (`TOO_LARGE`). Not time and not room: this
+  // build and that gateway disagree about how big a part may be. (REFUSED, above, is a full disk.)
   WAIT_REASON_TOO_LARGE = 12;
   // The gateway refused a write for a reason that is neither: a code this build does not know.
   // Only that gateway's pass stops; the others are fed.
@@ -834,11 +836,9 @@ message Destination {
   // never confirmed anything is counted from.
   int64 paired_at_ms = 15;
   // 16 was `waiting_apps` (`DeviceWaiting`), retired when Backup switched to per-class `classes`.
-  reserved 16;
-  reserved "waiting_apps";
-  // The size limit a TOO_LARGE refusal crossed, in bytes (the protocol's largest object); 0
-  // when `reach` is anything else. Set only by `backup_status`.
-  uint64 refused_limit_bytes = 17;
+  // 17 was `refused_limit_bytes`: the limit is a part's, never a file's, so no sentence says it.
+  reserved 16, 17;
+  reserved "waiting_apps", "refused_limit_bytes";
   // HOW THIS GATEWAY STANDS, in one word the Backup screen draws (#1191, B16): the last answer
   // this phone had from it. Set only by `backup_status`.
   DestinationReach reach_state = 18;

@@ -887,7 +887,6 @@ impl Contact {
     }
 
     fn answered(&mut self, gateway_id: &str, client: &Client) {
-        self.try_now();
         self.line = Some((gateway_id.to_owned(), client.sibling()));
     }
 
@@ -945,12 +944,15 @@ pub fn reach(
             .map_err(super::plane_error)?;
         return Ok(Err(ConnectionFailure::PairAgain));
     };
-    contact().tries += 1;
     let answer = runtime.block_on(probe(store.probe(), REACH_CAP));
-    if matches!(answer, Probe::Silent) {
-        contact().missed();
-    } else {
-        contact().try_now();
+    {
+        let mut contact = contact();
+        contact.tries += 1;
+        if matches!(answer, Probe::Silent) {
+            contact.missed();
+        } else {
+            contact.try_now();
+        }
     }
     match answer {
         Probe::Answered {

@@ -491,7 +491,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         reach: wire::WaitReason::Unspecified as i32,
         rolled_back: gateway.regressed,
         paired_at_ms: i64::try_from(gateway.paired_ms).unwrap_or(0),
-        refused_limit_bytes: 0,
         reach_state: wire::DestinationReach::Unspecified as i32,
         held_count: 0,
         held_purge_at_ms: 0,

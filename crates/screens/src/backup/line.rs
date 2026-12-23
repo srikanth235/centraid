@@ -259,6 +259,10 @@ pub fn line(
             };
             (words::backup_discovery_pending(locale), detail, Vec::new())
         };
+        let sentence = problem_device(reading).map_or_else(
+            || sentence.clone(),
+            |device| format!("{}. {sentence}", problem_title(locale, device)),
+        );
         return finish(wire::BackupLine {
             status: sentence.clone(),
             sentence,
@@ -422,7 +426,15 @@ fn name_device(locale: Locale, reading: &Reading, mut line: wire::BackupLine) ->
     let Some(device) = problem_device(reading) else {
         return line;
     };
-    let name = device_name(locale, device);
+    line.status = problem_title(locale, device);
+    line.sentence = line.status.clone();
+    line.tone = Tone::Attention as i32;
+    line
+}
+
+/// What is wrong with a backup device, named: the title of its card and Home's line.
+#[must_use]
+pub fn problem_title(locale: Locale, device: &super::reading::Destination) -> String {
     let title = match device.footing() {
         Footing::RolledBack => words_home::device_older(locale),
         Footing::Full => words_home::device_full(locale),
@@ -432,12 +444,56 @@ fn name_device(locale: Locale, reading: &Reading, mut line: wire::BackupLine) ->
         Footing::Paused => words_home::device_paused(locale),
         Footing::TooOld => words_home::device_too_old(locale),
         Footing::Moved => words_home::device_moved(locale),
-        _ => words_home::device_behind(locale),
+        _ => words_home::card_unreachable(locale),
     };
-    line.status = fill(&title, &[("name", &name)]);
-    line.sentence = line.status.clone();
-    line.tone = Tone::Attention as i32;
-    line
+    fill(&title, &[("name", &device_name(locale, device))])
+}
+
+/// How long a backup device has not answered, in the largest unit that is true: minutes and hours
+/// on the same day, then the day.
+#[must_use]
+pub fn silence(
+    locale: Locale,
+    zone: &str,
+    device: &super::reading::Destination,
+    now_ms: i64,
+) -> String {
+    let Some(at) = device.last_seen_ms else {
+        return fill(
+            &words::backup_unreachable(locale),
+            &[("name", &device_name(locale, device))],
+        );
+    };
+    let elapsed = now_ms - at;
+    if elapsed < MINUTE_MS {
+        words_home::device_silent_now(locale)
+    } else if same_day(locale, zone, at, now_ms) {
+        fill(
+            &words_home::device_silent_for(locale),
+            &[("time", &span(locale, elapsed))],
+        )
+    } else {
+        fill(
+            &words_home::device_silent_since(locale),
+            &[("day", &since(locale, zone, at, now_ms))],
+        )
+    }
+}
+
+/// "12 minutes", "3 hours", "2 days".
+pub(super) fn span(locale: Locale, ms: i64) -> String {
+    let count = |of: i64| u64::try_from(ms / of).unwrap_or(0);
+    let (template, n) = if ms >= DAY_MS {
+        let n = count(DAY_MS);
+        (words_home::card_age_days(locale, n), n)
+    } else if ms >= HOUR_MS {
+        let n = count(HOUR_MS);
+        (words_home::card_age_hours(locale, n), n)
+    } else {
+        let n = count(MINUTE_MS);
+        (words_home::card_age_minutes(locale, n), n)
+    };
+    fill(&template, &[("count", &grouped(n))])
 }
 
 /// The one sentence under the card for the device that is behind: why, in words a member can act
@@ -457,29 +513,17 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &[("name", &name)],
         ),
         Footing::Moved => fill(&words_home::device_moved_reason(locale), &[("name", &name)]),
-        Footing::Full => fill(&words_home::device_full_reason(locale), &[("name", &name)]),
+        Footing::Full => words_home::device_full_reason(locale),
         Footing::TooLarge => fill(
             &words_home::device_too_large_reason(locale),
-            &[
-                ("name", &name),
-                ("limit", &super::claim::bytes(device.refused_limit_bytes)),
-            ],
+            &[("name", &name)],
         ),
         Footing::Refusing => fill(
             &words_home::device_refusing_reason(locale),
             &[("name", &name)],
         ),
         Footing::PairAgain => words::backup_line_pair_again(locale),
-        _ if device.reach == wire::WaitReason::Gateway as i32 => match device.last_seen_ms {
-            Some(at) if same_day(locale, zone, at, now_ms) => {
-                fill(&words_home::device_missed_last(locale), &[("name", &name)])
-            }
-            Some(at) => fill(
-                &words_home::device_silent_since(locale),
-                &[("name", &name), ("day", &since(locale, zone, at, now_ms))],
-            ),
-            None => fill(&words::backup_unreachable(locale), &[("name", &name)]),
-        },
+        _ if device.reach != 0 => silence(locale, zone, device, now_ms),
         _ => fill(&words_home::device_catching_up(locale), &[("name", &name)]),
     })
 }

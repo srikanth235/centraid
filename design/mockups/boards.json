@@ -128,6 +128,7 @@
             {"name": "PairDeviceMismatch", "title": "3b · Not paired, the safety numbers differ"},
             {"name": "PairSetupGuide", "title": "2b · Set up your computer"},
             {"name": "BackupRunning", "title": "4 · Backing up"},
+            {"name": "BackupConnecting", "title": "4b · Connecting before a backup"},
             {"name": "PairDeviceScan", "title": "2c · Pair by scanning a QR code instead"},
             {"name": "PairDeviceFailed", "title": "2d · Pair, and the code did not work"},
             {"name": "BackupCheckRunning", "title": "4 · Check my backup, running (#1188)"},

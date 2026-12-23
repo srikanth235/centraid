@@ -216,6 +216,14 @@ impl Page {
         page
     }
 
+    /// The backup device answered the run's first ask.
+    fn answered(&mut self) {
+        if let Some(status) = self.fake.status.borrow_mut().as_mut() {
+            status.gateway_tries += 1;
+        }
+        self.send(E::DataChanged(wire::DataChanged::default()));
+    }
+
     fn send(&mut self, event: E) {
         let ctx = Ctx::new(&self.fake, &self.env).with_alerts(self.alerts.clone());
         let effects = self
@@ -1066,6 +1074,7 @@ fn back_up_now_needs_a_gateway_a_vault_that_has_not_moved_and_no_run_already_goi
         ..paired()
     });
     running.say(tap.clone());
+    running.answered();
     // THE PASS IS THE CONDUCTOR'S: the screen asks it and runs no door of its own.
     assert!(running.jobs.is_empty());
     assert!(running.secrets.conductor().back_up_now_going());
@@ -1089,6 +1098,7 @@ fn back_up_now_needs_a_gateway_a_vault_that_has_not_moved_and_no_run_already_goi
     // NOTHING LEFT TO MOVE is said plainly, never "0 bytes to go" while it runs.
     let mut whole = Page::open(paired());
     whole.say(tap);
+    whole.answered();
     assert_eq!(whole.card().sentence, "Sending your vault to Home laptop.");
 }
 
@@ -1107,6 +1117,7 @@ fn a_run_with_a_byte_total_draws_a_bar_of_what_a_gateway_has_acknowledged() {
     let idle = running.card();
     assert!(!idle.running && !idle.progress_known && idle.progress_fraction == 0.0);
     running.say(tap.clone());
+    running.answered();
     let card = running.card();
     assert_eq!(
         card.sentence,
@@ -1120,9 +1131,11 @@ fn a_run_with_a_byte_total_draws_a_bar_of_what_a_gateway_has_acknowledged() {
     let mut over = Page::open(wire::BackupStatusResponse {
         total_bytes: 1_000,
         confirmed_bytes: 2_000,
+        pending_bytes: 1,
         ..paired()
     });
     over.say(tap);
+    over.answered();
     assert_eq!(over.card().progress_fraction, 1.0);
 }
 
@@ -2161,6 +2174,8 @@ fn the_card_names_where_the_backup_stands_in_one_title() {
     running.say(wire::backup_home_event::Kind::BackUpNow(
         wire::backup_home_event::BackUpNow {},
     ));
+    assert_eq!(running.card().title, "Connecting to Home laptop");
+    running.answered();
     assert_eq!(running.card().title, "Backing up");
     // Unreached is the line's own predicate: exactly STALE_MS ago still answers.
     let seen = |at: i64| {
@@ -2182,7 +2197,7 @@ fn new_edits_waiting_win_over_a_device_that_is_full() {
     let card = Page::open(full).card();
     assert_eq!(card.title, "Not fully backed up");
     assert!(
-        card.sentence.starts_with("New edits are waiting. "),
+        card.sentence.starts_with("Home laptop is full. "),
         "{}",
         card.sentence
     );
@@ -2595,7 +2610,7 @@ mod one_device_behind {
         .data();
         assert_eq!(
             full.card.as_ref().expect("a card").title,
-            "Office Mac can’t take the backup"
+            "Office Mac is full"
         );
         let row = &full.destinations[0];
         assert_eq!(row.held, "Holds 4.7 GB \u{b7} 184 photos behind");
@@ -2630,8 +2645,8 @@ mod one_device_behind {
         silent.classes = behind;
         let page = Page::open(silent);
         let line = page.line();
-        assert_eq!(line.status, "Office Mac is behind");
-        assert_eq!(line.sentence, "Office Mac is behind");
+        assert_eq!(line.status, "Can’t reach Office Mac");
+        assert_eq!(line.sentence, "Can’t reach Office Mac");
         assert_eq!(line.tone, Tone::Attention as i32);
         let card = page.card();
         assert_eq!(card.title, "Can’t reach Office Mac");
@@ -2647,24 +2662,23 @@ mod one_device_behind {
     }
 
     /// **EACH REFUSAL IS WORDED FOR ITS OWN REMEDY** (#1188, item 21): a full disk says to free
-    /// space on the device, a file over its limit names the limit and says to update, and a code
+    /// space on the device, a file over its limit says to update, and a code
     /// this build does not know says the device is refusing. None says "full" for the others.
     #[test]
     fn a_refusal_is_worded_for_its_own_remedy() {
         let too_large = Page::open(office(|d| {
             d.behind_files = 3;
             d.reach = wire::WaitReason::TooLarge as i32;
-            d.refused_limit_bytes = 80 * 1024 * 1024;
         }));
         assert_eq!(
             too_large.line().status,
             "A file is too large for Office Mac"
         );
         let card = too_large.card();
-        assert_eq!(card.title, "Office Mac can’t take the backup");
+        assert_eq!(card.title, "A file is too large for Office Mac");
         assert_eq!(
             card.sentence,
-            "A file is over its 83.8 MB limit. Update Centraid on this phone and on Office Mac."
+            "Update Centraid on this phone and on Office Mac, then back up again."
         );
 
         let other = Page::open(office(|d| {
@@ -2673,7 +2687,7 @@ mod one_device_behind {
         }));
         assert_eq!(other.line().status, "Office Mac isn’t accepting the backup");
         let card = other.card();
-        assert_eq!(card.title, "Office Mac can’t take the backup");
+        assert_eq!(card.title, "Office Mac isn’t accepting the backup");
         assert!(!card.sentence.contains("full"), "{}", card.sentence);
     }
 
@@ -2686,8 +2700,63 @@ mod one_device_behind {
         assert_eq!(page.line().status, "Office Mac is full");
         assert_eq!(
             page.card().sentence,
-            "Its disk is full, so free some space on it, then back up again."
+            "Free some space on it, then back up again."
         );
+    }
+
+    #[test]
+    fn what_stops_the_backup_is_named_first_while_new_edits_wait() {
+        for (reach, reason) in [
+            (wire::WaitReason::Gateway, "Can’t reach Office Mac. It "),
+            (wire::WaitReason::Refused, "Office Mac is full. Free "),
+            (
+                wire::WaitReason::TooLarge,
+                "A file is too large for Office Mac. Update ",
+            ),
+        ] {
+            let mut status = office(|d| d.reach = reach as i32);
+            status.pending_writes = 2;
+            let page = Page::open(status);
+            let card = page.card();
+            assert_eq!(card.title, "Not fully backed up");
+            assert!(card.sentence.starts_with(reason), "{}", card.sentence);
+            let home = page.line().status;
+            assert!(
+                reason.starts_with(home.split_inclusive(". ").next().unwrap_or_default()),
+                "{home}"
+            );
+            assert!(home.ends_with("New edits are not backed up."), "{home}");
+        }
+    }
+
+    #[test]
+    fn a_run_shows_a_bar_only_while_something_moves() {
+        use crate::backup::card::{Run, status};
+        let run = |run: Run, change: fn(&mut wire::BackupStatusResponse)| {
+            let mut told = office(|_| {});
+            change(&mut told);
+            status(EN, "UTC", &reading(&told), false, run, NOW)
+        };
+        let asking = run(Run::Connecting, |_| {});
+        assert_eq!(asking.title, "Connecting to Office Mac");
+        assert!(asking.running && !asking.progress_known);
+        let edits = run(Run::Going, |s| {
+            s.total_bytes = 10;
+            s.confirmed_bytes = 10;
+        });
+        assert_eq!(edits.title, "Backing up");
+        assert!(edits.running && !edits.progress_known);
+        let files = run(Run::Going, |s| {
+            s.total_bytes = 10;
+            s.confirmed_bytes = 5;
+            s.pending_bytes = 5;
+        });
+        assert!(files.progress_known);
+        let full = run(Run::Going, |s| {
+            s.destinations[0].reach = wire::WaitReason::Refused as i32
+        });
+        assert_eq!(full.title, "Office Mac is full");
+        assert!(!full.running);
     }
 
     #[test]
@@ -3210,6 +3279,7 @@ mod what_a_member_reads {
         running.say(wire::backup_home_event::Kind::BackUpNow(
             wire::backup_home_event::BackUpNow {},
         ));
+        running.answered();
         assert_eq!(running.card().title, "Backing up");
         assert_eq!(running.line().tone(), Tone::Quiet);
         // A value of zero on the wire is no age.
@@ -3726,8 +3796,8 @@ mod one_state_one_sentence {
             d.last_seen_ms = NOW - MINUTE;
         }));
         let (title, reason) = said(&Page::open(full));
-        assert_eq!(title, "Office Mac can’t take the backup");
-        assert!(!reason.contains("hasn’t answered"), "{reason}");
+        assert_eq!(title, "Office Mac isn’t accepting the backup");
+        assert!(!reason.contains("answer"), "{reason}");
     }
 
     #[test]
@@ -3739,7 +3809,7 @@ mod one_state_one_sentence {
         }));
         assert_eq!(
             said(&Page::open(silent)).1,
-            "It didn’t take the last backup, so check it’s awake and on this network."
+            "It hasn’t answered for 10 minutes, so check it’s awake and on this network."
         );
     }
 
@@ -3755,7 +3825,7 @@ mod one_state_one_sentence {
         page.say(wire::backup_home_event::Kind::BackUpNow(
             wire::backup_home_event::BackUpNow {},
         ));
-        assert_eq!(said(&page).0, "Backing up");
+        assert_eq!(said(&page).0, "Connecting to Office Mac");
         assert!(page.card().running);
         // A RUN CANNOT MEND A PAUSED DEVICE: that one is still named while it runs.
         let paused = paired_device(office(|d| {

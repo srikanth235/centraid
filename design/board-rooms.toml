@@ -220,6 +220,9 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [BackupRunning]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[BackupConnecting]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [PairDeviceScan]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 

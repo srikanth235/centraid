@@ -52,17 +52,17 @@ catalog! {
 
     // WHICH BACKUP DEVICE IS BEHIND, FULL OR HOLDING AN OLDER BACKUP (#1188, NB1): the card names
     // it by the name the member gave it, and each row says how it stands.
-    plain device_behind = ("{name} is behind", "{name} is behind");
     plain device_full = ("{name} is full", "{name} is full");
     plain device_older = ("{name} has an older backup", "{name} has an older backup");
     plain device_silent_since = ("It hasn’t answered since {day}, so check it’s awake and on this network.", "It hasn’t answered since {day}, so check it’s awake and on this network.");
-    plain device_missed_last = ("It didn’t take the last backup, so check it’s awake and on this network.", "It didn’t take the last backup, so check it’s awake and on this network.");
+    plain device_silent_now = ("It isn’t answering, so check it’s awake and on this network.", "It isn’t answering, so check it’s awake and on this network.");
+    plain device_silent_for = ("It hasn’t answered for {time}, so check it’s awake and on this network.", "It hasn’t answered for {time}, so check it’s awake and on this network.");
     plain device_too_large = ("A file is too large for {name}", "A file is too large for {name}");
     plain device_refusing = ("{name} isn’t accepting the backup", "{name} isn’t accepting the backup");
     plain device_unknown = ("{name} doesn’t recognize this phone", "{name} doesn’t recognize this phone");
-    plain device_too_large_reason = ("A file is over its {limit} limit. Update Centraid on this phone and on {name}.", "A file is over its {limit} limit. Update Centraid on this phone and on {name}.");
+    plain device_too_large_reason = ("Update Centraid on this phone and on {name}, then back up again.", "Update Centraid on this phone and on {name}, then back up again.");
     plain device_refusing_reason = ("Check that it has free space and its Centraid is up to date, then back up again.", "Check that it has free space and its Centraid is up to date, then back up again.");
-    plain device_full_reason = ("Its disk is full, so free some space on it, then back up again.", "Its disk is full, so free some space on it, then back up again.");
+    plain device_full_reason = ("Free some space on it, then back up again.", "Free some space on it, then back up again.");
     plain device_older_reason = ("{name} holds an older copy than this phone sent.", "{name} holds an older copy than this phone sent.");
     plain device_catching_up = ("{name} is catching up. Back up now to send what it is missing.", "{name} is catching up. Back up now to send what it is missing.");
     plain row_up_to_date = ("Up to date", "Up to date");
@@ -96,10 +96,10 @@ catalog! {
     // THE STATUS CARD (boards Backup*): one title, one sentence, at most one button.
     plain card_backed_up = ("Backed up", "Backed up");
     plain card_backing_up = ("Backing up", "Backing up");
+    plain card_connecting = ("Connecting to {name}", "Connecting to {name}");
     plain card_waiting_wifi = ("Waiting for Wi-Fi", "Waiting for Wi-Fi");
     plain card_not_fully = ("Not fully backed up", "Not fully backed up");
     plain card_unreachable = ("Can’t reach {name}", "Can’t reach {name}");
-    plain card_cannot_take = ("{name} can’t take the backup", "{name} can’t take the backup");
     plain card_pair_again = ("Pair again", "Pair again");
     plain card_paused = ("Paused on {name}", "Paused on {name}");
     plain card_moved = ("Moved to another phone", "Moved to another phone");
@@ -118,11 +118,9 @@ catalog! {
     counted card_wifi_oldest = ("{count} photo is waiting, the oldest for {age}; records were backed up {when}.", "{count} photos are waiting, the oldest for {age}; records were backed up {when}.");
     counted card_age_days = ("{count} day", "{count} days");
     counted card_age_hours = ("{count} hour", "{count} hours");
+    counted card_age_minutes = ("{count} minute", "{count} minutes");
     plain card_waits = ("{waiting} Records were backed up {when}.", "{waiting} Records were backed up {when}.");
     plain card_edits = ("New edits are waiting; the last backup was {when}.", "New edits are waiting; the last backup was {when}.");
-    plain card_edits_and = ("New edits are waiting, and {problem}", "New edits are waiting, and {problem}");
-    plain card_edits_then = ("New edits are waiting. {problem}", "New edits are waiting. {problem}");
-    plain card_edits_silent = ("{name} hasn’t answered since {day}.", "{name} hasn’t answered since {day}.");
     plain card_finding = ("Still finding your photos.", "Still finding your photos.");
     plain card_finding_because = ("Still finding your photos: {why}.", "Still finding your photos: {why}.");
     counted card_finding_icloud = ("{count} is waiting in iCloud", "{count} are waiting in iCloud");

@@ -127,6 +127,7 @@ struct Backup {
     /// The platform's reading of its synchronised store; `None` before it says.
     synced: Option<wire::SyncedSecretsStatus>,
     backing_up_now: bool,
+    tries_before: u64,
     /// The browse for a gateway that moved to another address (#1080): on while the core says
     /// items wait for a backup device that does not answer, and only while this page is in front.
     rediscovery: Rediscovery,
@@ -165,6 +166,7 @@ impl Backup {
             registered: None,
             synced: None,
             backing_up_now: false,
+            tries_before: 0,
             rediscovery: Rediscovery::default(),
             foreground: true,
             found: false,
@@ -416,6 +418,7 @@ impl Backup {
             return Vec::new();
         }
         self.backing_up_now = true;
+        self.tries_before = self.reading().map_or(0, |reading| reading.gateway_tries);
         self.notice = Notice::None;
         ctx.start_timer(PROGRESS_TIMER, PROGRESS_EVERY);
         // THE PASS CONDUCTOR RUNS IT, as it runs every pass: the camera-roll walk first, the
@@ -843,7 +846,13 @@ impl Backup {
             ctx.zone(),
             reading,
             self.frozen(),
-            self.backing_up_now,
+            if !self.backing_up_now {
+                card::Run::None
+            } else if reading.gateway_tries == self.tries_before {
+                card::Run::Connecting
+            } else {
+                card::Run::Going
+            },
             self.now_ms(),
         );
         if built.action() == wire::BackupCardAction::BackUpNow && !self.can_back_up_now() {

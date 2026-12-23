@@ -223,8 +223,7 @@ fn note_refusal(state: &DeviceState, gateway: &str, stop: Option<&Stop>) -> Resu
         Some(Stop::Full) => Some(wire::WaitReason::Refused),
         Some(Stop::Refused(code)) if code == "TOO_LARGE" => Some(wire::WaitReason::TooLarge),
         Some(Stop::Refused(_)) => Some(wire::WaitReason::RefusedOther),
-        None => None,
-        _ => return Ok(()),
+        _ => None,
     };
     state
         .update_gateway_notes(gateway, |notes| {
@@ -644,7 +643,14 @@ fn connect(
     }
     let mut reached = match outcome {
         Ok(reached) => reached,
-        Err(reason) => return Ok(Err(reason)),
+        Err(reason) => {
+            if let Some(gateway) = state.paired_gateway().map_err(plane_error)?
+                && gateway.notes.refusal_code.is_some()
+            {
+                note_refusal(state, &gateway.gateway_id, None)?;
+            }
+            return Ok(Err(reason));
+        }
     };
     reached.store.set_cancellation(cancellation.cloned());
     if reached.gateway.claim_owed {
@@ -881,6 +887,7 @@ fn pass(
                     pass.recheck_head().map_err(plane_error)?;
                 }
                 let bundles_before = pass.stats.bundles;
+                let stored_before = pass.stats.stored;
                 match pass.step() {
                     Err(PlaneError::SnapshotRestart) => {
                         if let Err(error) = flush_records_force(
@@ -903,6 +910,9 @@ fn pass(
                     outcome => {
                         outcome.map_err(plane_error)?;
                     }
+                }
+                if stored_before == 0 && pass.stats.stored > 0 && pass.stop_reason().is_none() {
+                    note_refusal(&state, &reached.gateway.gateway_id, None)?;
                 }
                 if pass.stats.bundles > bundles_before
                     && pass.current_tier().is_some()

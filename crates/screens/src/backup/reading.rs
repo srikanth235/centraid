@@ -73,8 +73,6 @@ pub struct Destination {
     pub records_behind: bool,
     /// Why it is behind, by the core's `WaitReason` number; zero when it answered.
     pub reach: i32,
-    /// The size limit it refused a part for, in bytes, when `reach` is "too large"; else 0.
-    pub refused_limit_bytes: u64,
     /// Its head went backwards: it holds an older backup than this phone sent (B4).
     pub rolled_back: bool,
     /// When this phone paired with it, phone clock; `None` when the core did not say.
@@ -183,6 +181,8 @@ pub struct Reading {
     /// WHAT IS BACKED UP, PER CLASS (#1209): records, thumbnails, originals, with the counts and
     /// the reasons the core gives. Backed up here means every paired device holds the class.
     pub classes: Vec<ClassRow>,
+    /// How many times the backup device has been asked and the outcome learned.
+    pub gateway_tries: u64,
     /// WHAT A RESTORE STILL HAS TO BRING BACK (#1209, R3), while one is owed.
     pub restoring: Option<wire::RestoreProgress>,
     /// Every app's bytes, the videos left out not among them, and of those
@@ -258,7 +258,6 @@ impl Reading {
                     behind_bytes: destination.behind_bytes,
                     records_behind: destination.records_behind,
                     reach: destination.reach,
-                    refused_limit_bytes: destination.refused_limit_bytes,
                     rolled_back: destination.rolled_back,
                     paired_at_ms: Some(destination.paired_at_ms).filter(|at| *at > 0),
                     classes: destination
@@ -293,6 +292,7 @@ impl Reading {
             first_item_ms: status.first_item_ms.filter(|at| *at > 0),
             frozen: status.frozen,
             classes: status.classes.iter().map(ClassRow::from_wire).collect(),
+            gateway_tries: status.gateway_tries,
             restoring: status.restoring,
             total_bytes: status.total_bytes,
             confirmed_bytes: status.confirmed_bytes,

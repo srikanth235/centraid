@@ -1191,13 +1191,14 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
         "{offline:?}"
     );
     let offline_status = status(&phone);
-    assert!(waiting(&offline_status, wire::WaitReason::Refused) > 0);
+    assert_eq!(waiting(&offline_status, wire::WaitReason::Refused), 0);
     let row = &offline_status.destinations[0];
-    assert_eq!(row.reach, wire::WaitReason::Refused as i32);
-    assert_eq!(row.reach_state, wire::DestinationReach::Refused as i32);
+    assert_eq!(row.reach, wire::WaitReason::Gateway as i32);
+    assert_eq!(row.reach_state, wire::DestinationReach::Unreachable as i32);
 
-    // Once the gateway has room again and a step actually runs, the refusal clears.
     home.cable().mend();
+    let still_full = drain(&phone, at_home());
+    assert_eq!(still_full.stopped, wire::DrainStop::Refused as i32);
     home.spawned.fill_disk(false);
     let recovered = drain(&phone, at_home());
     assert_eq!(
