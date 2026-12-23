@@ -663,7 +663,8 @@ struct RoomActionsBlock: View {
     }
 
     private var pillsBody: some View {
-        let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        let stacked = pills.stacked || largestText
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             ForEach(pills.actions, id: \.selectorID) { action in
                 if action.link {
@@ -719,8 +720,8 @@ struct RoomActionsBlock: View {
                 }
             }
         }
-        .environment(\.inChoiceStack, pills.stacked || pills.actions.count > 1)
-        .environment(\.inChoiceRow, !pills.stacked && pills.actions.count > 2)
+        .environment(\.inChoiceStack, stacked || pills.actions.count > 1)
+        .environment(\.inChoiceRow, !stacked && pills.actions.count > 2)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }

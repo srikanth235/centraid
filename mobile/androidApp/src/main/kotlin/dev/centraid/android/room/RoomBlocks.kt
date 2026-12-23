@@ -1251,7 +1251,7 @@ internal fun RoomActionsBlock(
             }
         }
     }
-    if (pills.stacked) {
+    if (pills.stacked || rememberLargestText()) {
         Column(pillModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) { pillContent(null) }
     } else {
         Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) { pillContent(this) }
