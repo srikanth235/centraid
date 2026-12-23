@@ -45,7 +45,6 @@ catalog! {
     plain empty_completed_body = ("Finished reminders appear here.", "Finished reminders appear here.");
     plain empty_starred_body = ("Starred reminders appear here.", "Starred reminders appear here.");
     plain field_title = ("Title", "Title");
-    plain field_title_hint = ("What needs doing", "What needs doing");
     plain field_due = ("Due", "Due");
     plain field_due_timing = ("Due time", "Due time");
     plain field_zone = ("Time zone", "Time zone");
@@ -71,8 +70,6 @@ catalog! {
     plain capture_link_kicker = ("Link · {kind}", "Link · {kind}");
     plain capture_next_week = ("Next week", "Next week");
     plain completed_clear_short = ("Clear", "Clear");
-    plain quick_add_understood = ("{when} · understood from “{typed}”", "{when} · understood from “{typed}”");
-    plain quick_add_preview = ("Review before adding · due {date}", "Review before adding · due {date}");
     plain field_scheduled = ("Scheduled", "Scheduled");
     plain field_list = ("List", "List");
     plain field_list_none = ("No list", "No list");
@@ -83,7 +80,6 @@ catalog! {
     plain field_notes_hint = ("Add notes", "Add notes");
     plain field_url = ("Link", "Link");
     plain field_list_name = ("Name", "Name");
-    plain field_list_name_hint = ("List name", "List name");
     plain priority_none = ("None", "None");
     plain date_none = ("None", "None");
     plain priority_low = ("Low", "Low");
@@ -147,7 +143,6 @@ catalog! {
     plain move_to_section = ("Move to section", "Move to section");
     plain section_none = ("No section", "No section");
     plain field_section_name = ("Heading", "Heading");
-    plain field_section_hint = ("Section name", "Section name");
     plain error_heading_required = ("Enter a heading.", "Enter a heading.");
     plain field_all_day = ("All day", "All day");
     plain field_date = ("Date", "Date");

@@ -130,6 +130,7 @@ impl RoomCtx for Ctx<'_> {
         read fn locker_reveal_field(&self, item: &str, field: &str) -> Result<zeroize::Zeroizing<String>>;
         read fn locker_otp_code(&self, item: &str, field: &str) -> Result<LockerCode>;
         read fn locker_reveal_earlier_field(&self, item: &str, seq: i64, field: &str) -> Result<zeroize::Zeroizing<String>>;
+        read fn live_state(&self, id: &str) -> Result<Value>;
         read fn locker_earlier_preview(&self, item: &str, seq: i64, against: Option<i64>) -> Result<LockerEarlierPreview>;
         save fn locker_seal_field(&self, field: &str, plaintext: &str) -> Result<(String, String)>;
         read fn search(&self, request: &centraid_search::EachRequest) -> Result<Vec<centraid_search::Target>>;

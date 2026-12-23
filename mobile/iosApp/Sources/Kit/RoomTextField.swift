@@ -125,7 +125,7 @@ struct RoomTextField: View {
     }
 
     private var accessiblePrompt: Text {
-        Text(hint).foregroundColor(text.row || quiet ? Surface.meta : Surface.body)
+        Text(hint).fontWeight(.regular).foregroundColor(Surface.meta)
     }
 
     var body: some View {

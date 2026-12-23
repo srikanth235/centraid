@@ -92,7 +92,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     let shown = typed(&handle, &shown, 1, "Get passport photos tomorrow 10am");
     let page = rendered(&shown);
     assert!(
-        page.contains("note=\"Tomorrow, 10:00 · understood from “tomorrow 10am”\""),
+        page.contains("note=\"Tomorrow 10:00, from “tomorrow 10am”\""),
         "{page}"
     );
     assert!(
@@ -101,7 +101,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     );
     let shown = typed(&handle, &shown, 2, "Get passport photos 2026-12-01");
     assert!(
-        rendered(&shown).contains("Review before adding · due Tue 1 Dec"),
+        rendered(&shown).contains("Tue 1 Dec, from “"),
         "{}",
         rendered(&shown)
     );

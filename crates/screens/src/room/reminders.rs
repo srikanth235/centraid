@@ -1380,27 +1380,8 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     let (title, _) = staged::split_tags(&typed);
     let read = extract_typed_date(&title, &today, &tomorrow);
     let understood_line = read.as_ref().map(|(clean, _, iso)| {
-        let day = civil::short(EN, &iso[..10], &today);
-        match iso.get(11..) {
-            Some(time) => fill(
-                &words::quick_add_understood(EN),
-                &[
-                    (
-                        "when",
-                        &format!("{day}, {}", civil::time_for(EN, time, b.door.hour_cycle())),
-                    ),
-                    (
-                        "typed",
-                        title
-                            .trim()
-                            .strip_prefix(clean.as_str())
-                            .unwrap_or("")
-                            .trim(),
-                    ),
-                ],
-            ),
-            None => fill(&words::quick_add_preview(EN), &[("date", &day)]),
-        }
+        let typed = title.trim().strip_prefix(clean.as_str()).unwrap_or("");
+        super::said::read_from(EN, b.door, iso, typed.trim())
     });
     if let Some(line) = staged::preview(b, understood_line) {
         field = field.note(&line);
@@ -2036,7 +2017,6 @@ impl RoomScreen for NewSectionForm {
             "",
             MAX_TEXT,
         )
-        .hint(&words::field_section_hint(EN))
         .required();
         if let Some(err) = &self.error {
             title = title.error(err);
@@ -2059,10 +2039,9 @@ impl RoomScreen for NewSectionForm {
         );
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::menu_new_section(EN))
-            .ready(vec![form::form(
-                vec![title.build()],
-                Vec::new(),
-                Save::Explicit(save),
+            .ready(vec![form::ready_to_type(
+                form::form(vec![title.build()], Vec::new(), Save::Explicit(save)),
+                true,
             )])
             .build()
     }
@@ -2275,7 +2254,6 @@ impl RoomScreen for ListStyleForm {
             "",
             MAX_TEXT,
         )
-        .hint(&words::field_list_name_hint(EN))
         .preview(blocks::glyph(&self.mark, &self.color))
         .required();
         if let Some(err) = &self.error {
@@ -2322,10 +2300,13 @@ impl RoomScreen for ListStyleForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(
-            vec![title.build(), color.build(), icon.build()],
-            Vec::new(),
-            Save::Explicit(save_spec),
+        let form_block = form::ready_to_type(
+            form::form(
+                vec![title.build(), color.build(), icon.build()],
+                Vec::new(),
+                Save::Explicit(save_spec),
+            ),
+            self.editing.is_none(),
         );
         room(wire::RoomKind::Sheet, &self.key())
             .title(&self.title())
@@ -4060,7 +4041,6 @@ impl RoomScreen for TaskForm {
             "",
             MAX_TEXT,
         )
-        .hint(&words::field_title_hint(EN))
         .required()
         .title();
         if let Some((label, _)) = &self.date_chip {
@@ -4070,11 +4050,6 @@ impl RoomScreen for TaskForm {
                 label,
                 Handler::Tag("chip:remove-date".to_owned()),
             ));
-        }
-        if self.preview_confirm
-            && let Some(date) = b.ui.fields.value("due")
-        {
-            title = title.note(&fill(&words::quick_add_preview(EN), &[("date", date)]));
         }
         if let Some(err) = &self.title_error {
             title = title.error(err);
@@ -4327,7 +4302,8 @@ impl RoomScreen for TaskForm {
                     self.preview_confirm = valid_quick_date(text);
                     self.date_needs_review = !self.preview_confirm;
                     if self.preview_confirm {
-                        self.date_chip = Some((text.to_owned(), text.to_owned()));
+                        self.date_chip =
+                            Some((super::said::wall(EN, e.door, text), text.to_owned()));
                     }
                 } else {
                     self.date_needs_review = contains_invalid_explicit_date(&title);

@@ -2550,7 +2550,6 @@ impl RoomScreen for NewCalendarForm {
             "",
             MAX_TEXT,
         )
-        .hint(&words::field_calendar_name_hint(EN))
         .preview(blocks::glyph(&self.mark, &self.color))
         .required();
         if let Some(err) = &self.error {
@@ -2600,10 +2599,13 @@ impl RoomScreen for NewCalendarForm {
                 drafted: self.drafted,
             },
         );
-        let mut content = vec![form::form(
-            vec![title.build(), color.build(), icon.build()],
-            Vec::new(),
-            Save::Explicit(save_spec),
+        let mut content = vec![form::ready_to_type(
+            form::form(
+                vec![title.build(), color.build(), icon.build()],
+                Vec::new(),
+                Save::Explicit(save_spec),
+            ),
+            self.editing.is_none(),
         )];
         if let Some(id) = &self.editing {
             if self.followed {
@@ -3995,8 +3997,10 @@ struct Quick {
 }
 
 impl QuickAddRoom {
-    fn read(&self, typed: &str, today: &str, tomorrow: &str) -> Quick {
-        let when = super::reminders::read_when(typed, today, tomorrow);
+    fn read(&self, door: &dyn Door, typed: &str) -> Quick {
+        let today = door.today();
+        let tomorrow = door.shift_day(&today, 1);
+        let when = super::reminders::read_when(typed, &today, &tomorrow);
         let words: Vec<&str> = when.words.split_whitespace().collect();
         let date_like = words.iter().position(|word| {
             let lower = word.to_ascii_lowercase();
@@ -4014,7 +4018,7 @@ impl QuickAddRoom {
             .chosen
             .clone()
             .or_else(|| when.date.as_ref().map(|(_, day)| day.clone()))
-            .or_else(|| (!unread).then(|| today.to_owned()));
+            .or_else(|| (!unread).then(|| today.clone()));
         let starts = match (&day, &when.time) {
             (Some(day), Some(time)) => format!("{day}T{time}"),
             (Some(day), None) => day.clone(),
@@ -4029,13 +4033,10 @@ impl QuickAddRoom {
                     &[("words", &words[at..].join(" "))],
                 )
             })
+        } else if when.date.is_some() || when.time.is_some() {
+            super::said::read_from(EN, door, &starts, &consumed)
         } else {
-            match (&when.date, &when.time) {
-                (Some(_), Some(_)) => fill(&words::quick_read_both(EN), &[("words", &consumed)]),
-                (Some(_), None) => fill(&words::quick_read_date(EN), &[("words", &consumed)]),
-                (None, Some(_)) => fill(&words::quick_read_time(EN), &[("words", &consumed)]),
-                (None, None) => String::new(),
-            }
+            String::new()
         };
         Quick {
             title: when.words,
@@ -4087,7 +4088,7 @@ impl RoomScreen for QuickAddRoom {
             }
         }
         let today = b.door.today();
-        let quick = self.read(&self.typed(b.ui), &today, &b.door.shift_day(&today, 1));
+        let quick = self.read(b.door, &self.typed(b.ui));
         let mut entry = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -4174,8 +4175,6 @@ impl RoomScreen for QuickAddRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        let today = e.door.today();
-        let tomorrow = e.door.shift_day(&today, 1);
         match tag {
             "quick" => {
                 let typed = self.typed(e.ui);
@@ -4195,7 +4194,7 @@ impl RoomScreen for QuickAddRoom {
                 Outcome::default()
             }
             "quick:add" => {
-                let quick = self.read(&self.typed(e.ui), &today, &tomorrow);
+                let quick = self.read(e.door, &self.typed(e.ui));
                 if quick.title.is_empty() || quick.starts.is_empty() {
                     return Outcome::refuse(&words::quick_needs_date(EN));
                 }
@@ -4243,7 +4242,7 @@ impl RoomScreen for QuickAddRoom {
                 }
             }
             "quick:more" => {
-                let quick = self.read(&self.typed(e.ui), &today, &tomorrow);
+                let quick = self.read(e.door, &self.typed(e.ui));
                 clear_quick_draft(e.door);
                 Outcome::swap(&format!("{FROM_QUICK}{}/{}", quick.starts, quick.title))
             }
@@ -5526,7 +5525,6 @@ impl RoomScreen for EventForm {
             "",
             MAX_TEXT,
         )
-        .hint(&words::field_title_hint(EN))
         .required()
         .title();
         if let Some(err) = &self.title_error {
@@ -5867,7 +5865,10 @@ impl RoomScreen for EventForm {
         } else {
             Vec::new()
         };
-        let form_block = form::form(fields, repeats, Save::Explicit(save_spec));
+        let form_block = form::ready_to_type(
+            form::form(fields, repeats, Save::Explicit(save_spec)),
+            self.editing_id.is_none() && self.split_at.is_none(),
+        );
         let title_str = if self.split_at.is_some() {
             words::action_split(EN)
         } else if self.editing_id.is_some() {

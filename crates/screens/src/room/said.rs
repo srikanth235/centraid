@@ -51,6 +51,22 @@ pub fn wall(locale: Locale, door: &dyn Door, local: &str) -> String {
     with_time(locale, day, door.clock_at(local))
 }
 
+/// What a typed date was read as, beside the words it was read from. `local` is a day or a wall time.
+#[must_use]
+pub fn read_from(locale: Locale, door: &dyn Door, local: &str, typed: &str) -> String {
+    let day = civil::short(locale, local.get(..10).unwrap_or(local), &door.today());
+    let time = door.clock_at(local);
+    let when = if time.is_empty() {
+        day
+    } else {
+        format!("{day} {time}")
+    };
+    fill(
+        &shared::typed_date_read(locale),
+        &[("when", &when), ("typed", typed)],
+    )
+}
+
 fn with_time(locale: Locale, day: String, time: String) -> String {
     if time.is_empty() {
         return day;

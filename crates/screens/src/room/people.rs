@@ -3687,7 +3687,10 @@ impl RoomScreen for PersonForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::lead(form::form(fields, repeats, Save::Explicit(explicit)), lead);
+        let form_block = form::ready_to_type(
+            form::lead(form::form(fields, repeats, Save::Explicit(explicit)), lead),
+            self.editing.is_none(),
+        );
 
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
@@ -4203,7 +4206,10 @@ impl RoomScreen for NewListForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(vec![field.build()], Vec::new(), Save::Explicit(explicit));
+        let form_block = form::ready_to_type(
+            form::form(vec![field.build()], Vec::new(), Save::Explicit(explicit)),
+            self.renaming.is_none(),
+        );
         let title = if self.renaming.is_some() {
             words::rename_list_title(EN)
         } else {

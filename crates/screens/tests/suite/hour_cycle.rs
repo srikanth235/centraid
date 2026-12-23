@@ -366,6 +366,9 @@ fn the_line_under_quick_add_reads_the_time_the_phone_keeps() {
         "buy milk tomorrow 9am",
     );
     let line = text(&typed.shown[0]);
-    assert!(line.contains("Tomorrow, 9:00 AM"), "{line}");
+    assert!(
+        line.contains("Tomorrow 9:00 AM, from “tomorrow 9am”"),
+        "{line}"
+    );
     assert!(!line.contains("09:00"), "{line}");
 }

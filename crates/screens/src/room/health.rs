@@ -3060,7 +3060,10 @@ impl RoomScreen for WorkoutForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(form_fields, Vec::new(), Save::Explicit(save));
+        let form_block = form::ready_to_type(
+            form::form(form_fields, Vec::new(), Save::Explicit(save)),
+            self.id.is_none(),
+        );
 
         let title = if self.id.is_some() {
             words::workout_edit(EN)
@@ -3785,7 +3788,10 @@ impl RoomScreen for ReadingForm {
                 drafted: self.drafted,
             },
         );
-        blocks_out.push(form::form(form_fields, Vec::new(), Save::Explicit(save)));
+        blocks_out.push(form::ready_to_type(
+            form::form(form_fields, Vec::new(), Save::Explicit(save)),
+            self.id.is_none(),
+        ));
 
         let title = if self.id.is_some() {
             words::reading_edit(EN)

@@ -1581,6 +1581,19 @@ impl crate::rooms::RoomCtx for HandleState {
         Ok(plaintext)
     }
 
+    fn live_state(&self, id: &str) -> Result<serde_json::Value> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::live_state(&*front, id);
+        }
+        self.with_vault(|vault| {
+            Ok(vault.read(|connection| centraid_vault::history::current_state(connection, id))?)
+        })?
+        .filter(|state| state.get("locker_item").is_none())
+        .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that record cannot be read here".to_owned(),
+        })
+    }
+
     fn locker_earlier_preview(
         &self,
         item_id: &str,
@@ -1691,10 +1704,10 @@ impl crate::rooms::RoomCtx for HandleState {
             })?;
             let kind = text(value, "kind").unwrap_or_default();
             let sealed_or_otp = matches!(kind.as_str(), "sealed" | "otp");
-            let changed = match current_fields
+            let now = current_fields
                 .iter()
-                .find(|current| text(current, "id").as_deref() == Some(id.as_str()))
-            {
+                .find(|current| text(current, "id").as_deref() == Some(id.as_str()));
+            let changed = match now {
                 None => true,
                 Some(current) => {
                     let metadata_changed = text(value, "field_key") != text(current, "field_key")
@@ -1744,6 +1757,7 @@ impl crate::rooms::RoomCtx for HandleState {
                     && value.get("value_sealed").and_then(Value::as_str).is_some()
                     && value.get("key_id").and_then(Value::as_str).is_some(),
                 changed,
+                gone: now.is_none(),
             });
         }
         // The private_key column is deliberately never copied to the preview type.

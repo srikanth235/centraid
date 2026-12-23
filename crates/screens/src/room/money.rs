@@ -2071,7 +2071,10 @@ impl RoomScreen for TargetSheet {
                 drafted: false,
             },
         ));
-        let amount_form = form::form(vec![amount_field.build()], Vec::new(), save);
+        let amount_form = form::ready_to_type(
+            form::form(vec![amount_field.build()], Vec::new(), save),
+            this.budget.is_none(),
+        );
         let carry_form = form::form(vec![carry_field.build()], Vec::new(), Save::None);
         let preview = blocks::still_row(
             &mut b.sel,
@@ -3580,9 +3583,6 @@ impl RoomScreen for TxnForm {
                 &display,
             )
             .required();
-        if self.editing_id.is_none() {
-            amount_field = amount_field.focused();
-        }
         if let Some(err) = &self.error {
             amount_field = amount_field.error(err);
         }
@@ -3825,7 +3825,10 @@ impl RoomScreen for TxnForm {
         if self.more || !self.splits.is_empty() {
             repeats.push(splits_repeat);
         }
-        let mut content = vec![form::stacked(form::form(fields, repeats, save))];
+        let mut content = vec![form::ready_to_type(
+            form::stacked(form::form(fields, repeats, save)),
+            self.editing_id.is_none(),
+        )];
         if self.more && self.editing_id.is_none() {
             let mut import = blocks::action(
                 &mut b.sel,
@@ -5585,10 +5588,13 @@ impl RoomScreen for AccountForm {
         ));
         room(wire::RoomKind::Editor, &self.key())
             .title(&self.title())
-            .ready(vec![form::form(
-                vec![name.build(), kind.build(), currency.build(), number.build()],
-                Vec::new(),
-                save,
+            .ready(vec![form::ready_to_type(
+                form::form(
+                    vec![name.build(), kind.build(), currency.build(), number.build()],
+                    Vec::new(),
+                    save,
+                ),
+                self.editing.is_none(),
             )])
             .build()
     }
@@ -6240,10 +6246,9 @@ impl RoomScreen for CheckpointForm {
         ));
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::checkpoint_title(EN))
-            .ready(vec![form::form(
-                vec![amt.build(), day.build()],
-                Vec::new(),
-                save,
+            .ready(vec![form::ready_to_type(
+                form::form(vec![amt.build(), day.build()], Vec::new(), save),
+                true,
             )])
             .build()
     }
@@ -6750,15 +6755,18 @@ impl RulesRoom {
         room(wire::RoomKind::Sheet, NEW_RULE)
             .title(&words::rule_add_heading(EN))
             .back(&mut b.sel, &words::rules_title(EN))
-            .ready(vec![form::form(
-                vec![
-                    match_field.build(),
-                    text_field.build(),
-                    display_field.build(),
-                    cat_field.build(),
-                ],
-                Vec::new(),
-                save,
+            .ready(vec![form::ready_to_type(
+                form::form(
+                    vec![
+                        match_field.build(),
+                        text_field.build(),
+                        display_field.build(),
+                        cat_field.build(),
+                    ],
+                    Vec::new(),
+                    save,
+                ),
+                true,
             )])
             .build()
     }
@@ -7112,7 +7120,10 @@ impl CategoriesRoom {
         room(wire::RoomKind::Sheet, NEW_CATEGORY)
             .title(&words::category_add_heading(EN))
             .back(&mut b.sel, &words::categories_title(EN))
-            .ready(vec![form::form(vec![name.build()], Vec::new(), save)])
+            .ready(vec![form::ready_to_type(
+                form::form(vec![name.build()], Vec::new(), save),
+                true,
+            )])
             .build()
     }
 }

@@ -46,9 +46,6 @@ catalog! {
     plain grid_all_day = ("all-day", "all-day");
     plain search_placeholder = ("Search events", "Search events");
     plain quick_hint = ("Lunch with Ana tomorrow {time}", "Lunch with Ana tomorrow {time}");
-    plain quick_read_both = ("“{words}” read as the date and time", "“{words}” read as the date and time");
-    plain quick_read_date = ("“{words}” read as the date", "“{words}” read as the date");
-    plain quick_read_time = ("“{words}” read as the time", "“{words}” read as the time");
     plain quick_unread = ("“{words}” was not read as a date", "“{words}” was not read as a date");
     plain quick_date_label = ("Date", "Date");
     plain quick_choose_date = ("Choose date", "Choose date");
@@ -91,7 +88,6 @@ catalog! {
     plain weekday_sat = ("Sat", "Sat");
     plain weekday_sun = ("Sun", "Sun");
     plain field_title = ("Title", "Title");
-    plain field_title_hint = ("Event title", "Event title");
     plain field_starts = ("Starts", "Starts");
     plain field_ends = ("Ends", "Ends");
     plain field_all_day = ("All day", "All day");
@@ -100,7 +96,7 @@ catalog! {
     plain field_busy = ("Availability", "Availability");
     plain field_calendar = ("Calendar", "Calendar");
     plain field_location = ("Location", "Location");
-    plain field_location_hint = ("Place or address", "Place or address");
+    plain field_location_hint = ("Add a location", "Add a location");
     plain field_url = ("Link", "Link");
     plain field_notes = ("Notes", "Notes");
     plain field_repeat = ("Repeat", "Repeat");
@@ -193,7 +189,6 @@ catalog! {
     plain person_anniversary = ("{name}’s anniversary", "{name}’s anniversary");
     plain person_date_labeled = ("{name} · {label}", "{name} · {label}");
     plain field_calendar_name = ("Name", "Name");
-    plain field_calendar_name_hint = ("Calendar name", "Calendar name");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");

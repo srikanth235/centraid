@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 use super::blocks::{self, glyph};
+use super::changes;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
@@ -2082,7 +2083,10 @@ impl RoomScreen for LockerItemForm {
                 drafted: false,
             },
         );
-        blocks_out.push(form::form(entries, Vec::new(), Save::Explicit(save)));
+        blocks_out.push(form::ready_to_type(
+            form::form(entries, Vec::new(), Save::Explicit(save)),
+            self.id.is_none(),
+        ));
         if centraid_vault::commands::locker::schema::built_in(&self.item_type, "password").is_some()
         {
             blocks_out.extend(self.generator_blocks(b));
@@ -2597,7 +2601,10 @@ impl RoomScreen for AddFieldForm {
                 .build(),
             );
         }
-        let form_block = form::form(form_fields, Vec::new(), Save::Explicit(save));
+        let form_block = form::ready_to_type(
+            form::form(form_fields, Vec::new(), Save::Explicit(save)),
+            self.field_id.is_none(),
+        );
         let title = if self.field_id.is_some() {
             words::item_field_edit(EN)
         } else {
@@ -2890,21 +2897,23 @@ impl RoomScreen for EarlierVersionsRoom {
                 .map(|meta| meta.title)
                 .unwrap_or_default();
             let mut days: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+            let noun = words::history_noun(EN);
             for at in 0..=versions.len() {
                 let seq = at.checked_sub(1).map(|at| versions[at].seq);
-                let since = super::versions::began_at(&versions, at, created.as_deref());
-                let line = match versions.get(at) {
-                    None => fill(
-                        &shared::history_added(EN),
-                        &[("noun", &words::history_noun(EN))],
-                    ),
-                    Some(older) => match b.door.locker_earlier_preview(&self.id, older.seq, seq) {
+                let since = &super::versions::began_at(&versions, at, created.as_deref());
+                let line = match versions.get(at).map(|older| older.seq) {
+                    None if versions.len() > super::versions::SHOWN => {
+                        fill(&shared::history_edited(EN), &[("noun", &noun)])
+                    }
+                    None => fill(&shared::history_added(EN), &[("noun", &noun)]),
+                    Some(older) => match b.door.locker_earlier_preview(&self.id, older, seq) {
                         Ok(preview) => {
-                            let newer_title = match seq {
-                                Some(_) => super::versions::title_in(&versions[at - 1].state),
-                                None => title.clone(),
-                            };
-                            change_line(&preview, &newer_title)
+                            let newer = at
+                                .checked_sub(1)
+                                .and_then(|at| serde_json::from_str(&versions[at].state).ok());
+                            let newer_title =
+                                newer.as_ref().map_or(title.as_str(), changes::title_of);
+                            changes::line(&noun, &changed_fields(&preview, newer_title))
                         }
                         Err(refused) => {
                             return room(wire::RoomKind::PushedPage, &self.key())
@@ -2917,7 +2926,7 @@ impl RoomScreen for EarlierVersionsRoom {
                     },
                 };
                 let tail = seq.map_or_else(|| "current".to_owned(), |seq| seq.to_string());
-                let heading = super::timeline::day_heading(b.door, &since);
+                let heading = super::timeline::day_heading(b.door, since);
                 let mut row = match seq {
                     Some(seq) => blocks::row(
                         &mut b.sel,
@@ -2930,7 +2939,7 @@ impl RoomScreen for EarlierVersionsRoom {
                         .meta(&shared::history_current(EN)),
                 };
                 row = row.strong_title().trailing(
-                    &super::timeline::clock(b.door, &since),
+                    &super::timeline::clock(b.door, since),
                     wire::RoomTone::Neutral,
                 );
                 let row = row.into_block();
@@ -2973,24 +2982,31 @@ impl RoomScreen for EarlierVersionsRoom {
     }
 }
 
-fn change_line(preview: &super::door::LockerEarlierPreview, newer_title: &str) -> String {
+fn changed_fields(preview: &super::door::LockerEarlierPreview, newer_title: &str) -> Vec<String> {
     let mut phrases = Vec::new();
-    if !preview.title.is_empty() && preview.title != newer_title {
-        phrases.push(fill(
-            &shared::history_renamed(EN),
-            &[("title", &preview.title)],
-        ));
+    if preview.title != newer_title {
+        phrases.push(changes::renamed(&preview.title));
     }
-    for label in &preview.added {
-        phrases.push(fill(&shared::history_field_added(EN), &[("label", label)]));
-    }
-    for field in preview.fields.iter().filter(|field| field.changed) {
-        phrases.push(fill(
-            &shared::history_changed(EN),
-            &[("label", &field.label)],
-        ));
-    }
-    super::versions::joined_changes(&phrases)
+    let named = |gone: bool| -> Vec<String> {
+        preview
+            .fields
+            .iter()
+            .filter(|field| field.changed && field.gone == gone)
+            .map(|field| changes::in_sentence(&field.label))
+            .collect()
+    };
+    let added: Vec<String> = preview
+        .added
+        .iter()
+        .map(|label| {
+            fill(
+                &words::history_the_field(EN),
+                &[("label", &changes::in_sentence(label))],
+            )
+        })
+        .collect();
+    phrases.extend(changes::told(&added, &named(false), &named(true)));
+    phrases
 }
 
 struct LockerVersionPreviewRoom {

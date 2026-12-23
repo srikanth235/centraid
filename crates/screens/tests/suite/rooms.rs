@@ -1256,7 +1256,7 @@ fn a_page_that_cannot_be_read_names_it_and_keeps_its_title_bar_search_and_more()
         (
             "docs",
             centraid_screens::room::docs::registry(),
-            "Recents",
+            "Docs",
             "Couldn’t load your documents.",
         ),
     ] {

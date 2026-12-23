@@ -231,6 +231,11 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         .expect("the current live head remains independently readable");
     assert_eq!(current.as_str(), NEW);
 
+    assert!(
+        sample.handle.live_state(ITEM).is_err(),
+        "an unlocked Locker item is still read only by Locker"
+    );
+
     let unlocked_epoch = sample.handle.locker_epoch();
     sample
         .handle

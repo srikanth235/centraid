@@ -348,7 +348,7 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
-        if self.0.hint.is_empty() && !matches!(self.0.input, Some(I::Choice(_))) {
+        if !matches!(self.0.input, Some(I::Choice(_))) {
             self.0.hint = shared::field_required(EN);
         }
         self
@@ -627,6 +627,21 @@ pub fn stacked(mut block: wire::RoomBlock) -> wire::RoomBlock {
         form.stacked = true;
     }
     block
+}
+
+/// A form for something new opens ready to type in its first text field; one that edits does not.
+#[must_use]
+pub fn ready_to_type(mut form: wire::RoomBlock, new: bool) -> wire::RoomBlock {
+    if new
+        && let Some(wire::room_block::Kind::Form(held)) = form.kind.as_mut()
+        && let Some(first) = held
+            .fields
+            .iter_mut()
+            .find(|field| matches!(field.input, Some(I::Text(_) | I::Money(_))))
+    {
+        first.focused = true;
+    }
+    form
 }
 
 /// `form` with its first `lead` fields before the repeats.

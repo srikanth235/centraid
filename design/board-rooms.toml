@@ -330,6 +330,12 @@ reach = "launch"
 [CustomRepeat]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[NewEvent]
+room = "calendar/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [EventEditorRows]
 room = "calendar/event/{event:Lunch with Ana}/edit"
 world = "demo"

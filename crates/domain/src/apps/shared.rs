@@ -104,25 +104,7 @@ pub const TRASHED_WITH: Read<WentWith> = read(
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrashedState {
     pub body: String,
-    pub starts: Option<String>,
-    pub ends: Option<String>,
-    pub timing: Option<String>,
-    pub location: Option<String>,
-    pub due: Option<String>,
-    pub due_timing: Option<String>,
-    pub rule: Option<String>,
-    pub priority: Option<i64>,
-    pub nickname: Option<String>,
-    pub role: Option<String>,
-    pub department: Option<String>,
-    pub org: Option<String>,
-    pub met: Option<String>,
     pub done_at: Option<String>,
-    pub distance_m: Option<f64>,
-    pub moving_s: Option<i64>,
-    pub amount_minor: Option<i64>,
-    pub posted_on: Option<String>,
-    pub memo: Option<String>,
     pub currency: Option<String>,
     pub account_id: Option<String>,
     pub at: Option<String>,
@@ -133,25 +115,7 @@ impl TrashedState {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             body: row.get::<_, Option<String>>("body")?.unwrap_or_default(),
-            starts: row.get("starts")?,
-            ends: row.get("ends")?,
-            timing: row.get("timing")?,
-            location: row.get("location")?,
-            due: row.get("due")?,
-            due_timing: row.get("due_timing")?,
-            rule: row.get("rule")?,
-            priority: row.get("priority")?,
-            nickname: row.get("nickname")?,
-            role: row.get("role")?,
-            department: row.get("department")?,
-            org: row.get("org")?,
-            met: row.get("met")?,
             done_at: opt_instant(row, "done_at")?,
-            distance_m: row.get("distance_m")?,
-            moving_s: row.get("moving_s")?,
-            amount_minor: row.get("amount_minor")?,
-            posted_on: row.get("posted_on")?,
-            memo: row.get("memo")?,
             currency: row.get("currency")?,
             account_id: opt_id(row, "account_id")?,
             at: opt_instant(row, "at")?,
@@ -164,18 +128,10 @@ pub const TRASHED_STATE: Read<TrashedState> = read(
     ReadDecl {
         name: "shared.trashed_state",
         shape: Shape::BoundedChild,
-        sql: "SELECT coalesce(note.body, event.description, task.description, person.notes, activity.notes) AS body, \
-                     event.starts, event.ends, event.timing, event.location, \
-                     task.due, task.due_timing, coalesce(task.rule, event.rule) AS rule, task.priority, \
-                     person.nickname, person.role, person.department, person.org, person.met, \
-                     activity.starts AS done_at, activity.distance_m, activity.moving_s, \
-                     txn.amount_minor, txn.posted_on, txn.memo, account.currency, txn.account_id, \
+        sql: "SELECT note.body, activity.starts AS done_at, account.currency, txn.account_id, \
                      reading.at, place.address \
               FROM entity \
               LEFT JOIN note ON note.id = entity.id \
-              LEFT JOIN event ON event.id = entity.id \
-              LEFT JOIN task ON task.id = entity.id \
-              LEFT JOIN person ON person.id = entity.id \
               LEFT JOIN activity ON activity.id = entity.id \
               LEFT JOIN txn ON txn.id = entity.id \
               LEFT JOIN account ON account.id = txn.account_id \
@@ -184,9 +140,7 @@ pub const TRASHED_STATE: Read<TrashedState> = read(
               WHERE entity.id = :id AND +entity.deleted_at IS NOT NULL ORDER BY entity.n LIMIT 2",
         params: &[param("id", ParamTy::Id)],
         reads: &["entity"],
-        across: &[
-            "note", "event", "task", "person", "activity", "txn", "account", "reading", "place",
-        ],
+        across: &["note", "activity", "txn", "account", "reading", "place"],
         bound: 1,
         cursor: &[],
     },

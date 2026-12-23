@@ -1558,7 +1558,10 @@ impl RoomScreen for NewFolderForm {
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(vec![name_field.build()], Vec::new(), Save::Explicit(save));
+        let block = form::ready_to_type(
+            form::form(vec![name_field.build()], Vec::new(), Save::Explicit(save)),
+            true,
+        );
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::new_folder_title(EN))
             .ready(vec![block])
@@ -1698,10 +1701,13 @@ impl RoomScreen for TextDocForm {
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         ));
-        let block = form::form(
-            vec![name_field.build(), body_field.build()],
-            Vec::new(),
-            save,
+        let block = form::ready_to_type(
+            form::form(
+                vec![name_field.build(), body_field.build()],
+                Vec::new(),
+                save,
+            ),
+            true,
         );
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::new_text_title(EN))

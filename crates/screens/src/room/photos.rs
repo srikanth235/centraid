@@ -2895,7 +2895,10 @@ impl RoomScreen for NewAlbumForm {
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(vec![field.build()], Vec::new(), Save::Explicit(save));
+        let block = form::ready_to_type(
+            form::form(vec![field.build()], Vec::new(), Save::Explicit(save)),
+            true,
+        );
         room(wire::RoomKind::Sheet, NEW_ALBUM)
             .title(&words::new_album_title(EN))
             .ready(vec![block])
@@ -3715,10 +3718,13 @@ impl RoomScreen for NewPlaceForm {
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(
-            vec![name_field.build(), addr_field.build()],
-            Vec::new(),
-            Save::Explicit(save),
+        let block = form::ready_to_type(
+            form::form(
+                vec![name_field.build(), addr_field.build()],
+                Vec::new(),
+                Save::Explicit(save),
+            ),
+            true,
         );
         room(wire::RoomKind::Sheet, NEW_PLACE)
             .title(&words::new_place_title(EN))

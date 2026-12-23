@@ -162,6 +162,7 @@
             {"name": "CalendarStyle", "title": "9 · New calendar"},
             {"name": "CalendarStyleEdit", "title": "10 · Edit calendar"},
             {"name": "CustomRepeat", "title": "11 · Custom repeat"},
+            {"name": "NewEvent", "title": "12 · New event, ready to type"},
             {"name": "EventEditorRows", "title": "12 · Event editor"},
             {"name": "EventEditorMore", "title": "12 · Event editor, More details open"},
             {"name": "EventOccurrenceEdit", "title": "13 · Edit one event day"},

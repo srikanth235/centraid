@@ -5,14 +5,14 @@ use centraid_domain::apps::{
     money as money_reads, people as people_reads,
 };
 use centraid_domain::read::{Args, Read};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::blocks::{self, Confirm, glyph};
 use super::door::{Door, Refused};
 use super::frame::{Frame, room};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler};
-use super::{docs, health, photos, versions};
+use super::{changes, docs, health, photos};
 use crate::strings::{Locale, fill, shared as words};
 
 const EN: Locale = Locale::En;
@@ -500,9 +500,9 @@ fn content(
         "document" => first(b.run(&trash_reads::TRASHED_FILE, &id)?)
             .map(|file| docs::still(b, &row.id, &row.title, &file))
             .unwrap_or_default(),
-        kind => {
+        _ => {
             let state = first(b.run(&trash_reads::TRASHED_STATE, &id)?).unwrap_or_default();
-            facts_and_body(b, kind, &row.id, state)
+            facts_and_body(b, &row.id, state)
         }
     };
     if !row.went.is_empty() {
@@ -515,12 +515,7 @@ fn text_fact(label: &str, value: &str) -> wire::RoomFact {
     blocks::fact(label, value, wire::RoomFactKind::Text)
 }
 
-fn facts_and_body(
-    b: &mut Build<'_>,
-    kind: &str,
-    id: &str,
-    state: TrashedState,
-) -> Vec<wire::RoomBlock> {
+fn facts_and_body(b: &mut Build<'_>, id: &str, state: TrashedState) -> Vec<wire::RoomBlock> {
     let mut facts = Vec::new();
     if let Some(at) = state.done_at.as_deref().or(state.at.as_deref()) {
         facts.push(text_fact(
@@ -541,96 +536,21 @@ fn facts_and_body(
     }
     let currency = state.currency.clone().unwrap_or_default();
     let body = state.body.clone();
-    let versioned = versioned(b, kind, id, state);
-    facts.extend(versions::facts(
-        b,
-        versions_key(kind),
-        &versioned,
-        &currency,
-    ));
+    if let Ok(live) = b.door.live_state(id) {
+        facts.extend(
+            changes::facts(b, &live, &currency)
+                .iter()
+                .map(|(label, value)| text_fact(label, value)),
+        );
+    }
     let mut content = Vec::new();
     if !facts.is_empty() {
         content.push(blocks::facts(facts));
     }
-    if kind != "person" && !body.trim().is_empty() {
+    if !body.trim().is_empty() {
         content.push(super::timeline::still_text(&body));
     }
     content
-}
-
-fn versions_key(kind: &str) -> &'static str {
-    match kind {
-        "txn" => "money/txn/",
-        _ => "",
-    }
-}
-
-fn versioned(b: &mut Build<'_>, kind: &str, id: &str, state: TrashedState) -> Value {
-    match kind {
-        "event" => json!({ "event": {
-            "starts": state.starts, "ends": state.ends, "timing": state.timing,
-            "location": state.location,
-        } }),
-        "task" => {
-            let alerts: Vec<Value> = b
-                .run(
-                    &apps::reminders::REMINDERS,
-                    &Args::new().text("task_id", id),
-                )
-                .map(|read| read.rows)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|alert| json!({ "offset_min": alert.offset_min }))
-                .collect();
-            json!({
-                "task": { "due": state.due, "due_timing": state.due_timing, "rule": state.rule,
-                          "priority": state.priority },
-                "reminder": alerts,
-            })
-        }
-        "person" => {
-            let person = Args::new().text("person", id);
-            let points: Vec<Value> = b
-                .run(&people_reads::CONTACT_POINTS, &person)
-                .map(|read| read.rows)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|at| json!({ "kind": at.kind, "label": at.label, "value": at.value }))
-                .collect();
-            let dates: Vec<Value> = b
-                .run(&people_reads::DATES, &person)
-                .map(|read| read.rows)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|at| json!({ "kind": at.kind, "label": at.label, "date": at.date }))
-                .collect();
-            json!({
-                "contact_point": points,
-                "person_date": dates,
-                "person": { "nickname": state.nickname, "role": state.role,
-                            "department": state.department, "org": state.org, "met": state.met,
-                            "notes": state.body },
-            })
-        }
-        "workout" => json!({ "activity": {
-            "distance_m": state.distance_m, "moving_s": state.moving_s,
-        } }),
-        "txn" => {
-            let splits: Vec<Value> = b
-                .run(&money_reads::TXN_SPLITS, &Args::new().text("txn", id))
-                .map(|read| read.rows)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|split| json!({ "category_id": split.category_id }))
-                .collect();
-            json!({
-                "txn": { "amount_minor": state.amount_minor, "posted_on": state.posted_on,
-                         "memo": state.memo },
-                "txn_split": splits,
-            })
-        }
-        _ => Value::Null,
-    }
 }
 
 fn went_with(b: &mut Build<'_>, row: &Trashed, loaded: usize) -> Result<wire::RoomBlock, Refused> {

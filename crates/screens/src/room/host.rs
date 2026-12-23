@@ -575,6 +575,12 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused::of(&error))
     }
 
+    fn live_state(&self, id: &str) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .live_state(id)
+            .map_err(|error| Refused::unread(&error))
+    }
+
     fn locker_earlier_preview(
         &self,
         item_id: &str,
@@ -600,6 +606,7 @@ impl Door for CtxDoor<'_> {
                         value: field.value,
                         revealable: field.revealable,
                         changed: field.changed,
+                        gone: field.gone,
                     })
                     .collect(),
                 passkeys: preview

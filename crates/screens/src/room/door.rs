@@ -78,6 +78,7 @@ pub struct LockerEarlierFieldPreview {
     pub value: Option<String>,
     /// Whether this historical field differs from the current live field.
     pub changed: bool,
+    pub gone: bool,
     /// A sealed cell has ciphertext and a key id and can be offered for Reveal; a one-time-code
     /// seed never is.
     pub revealable: bool,
@@ -219,6 +220,11 @@ pub trait Door {
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
         let _ = (item_id, seq, field_id);
         Err(Refused::no_locker())
+    }
+
+    /// A record as it is now, in the shape its versions are kept in; never a Locker item.
+    fn live_state(&self, id: &str) -> Result<serde_json::Value, Refused> {
+        Err(Refused::unread(id))
     }
 
     fn locker_earlier_preview(

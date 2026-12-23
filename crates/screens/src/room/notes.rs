@@ -1497,7 +1497,10 @@ impl RoomScreen for NewNotebookForm {
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(vec![name_field.build()], Vec::new(), Save::Explicit(save));
+        let block = form::ready_to_type(
+            form::form(vec![name_field.build()], Vec::new(), Save::Explicit(save)),
+            true,
+        );
         room(wire::RoomKind::Sheet, NEW_NOTEBOOK)
             .title(&words::new_notebook_title(EN))
             .ready(vec![block])
@@ -1776,10 +1779,13 @@ impl RoomScreen for JournalEntryForm {
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(
-            vec![mood.build(), entry.build()],
-            Vec::new(),
-            Save::Explicit(save),
+        let block = form::ready_to_type(
+            form::form(
+                vec![mood.build(), entry.build()],
+                Vec::new(),
+                Save::Explicit(save),
+            ),
+            true,
         );
         let mut page = room(wire::RoomKind::Sheet, &self.key()).title(&words::add_entry(EN));
         if self.entry_day != self.day {
