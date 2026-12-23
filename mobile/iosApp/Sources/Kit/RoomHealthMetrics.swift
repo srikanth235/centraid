@@ -135,7 +135,7 @@ private struct RoomHealthMetricCard: View {
                             figure
                             if !metric.typical.isEmpty || !metric.when.isEmpty { line }
                         }
-                        if !stacked { Spacer(minLength: 8) }
+                        if !stacked { Spacer(minLength: 0) }
                         if metric.wide, !metric.sparkBp.isEmpty { spark }
                     }
                 }
