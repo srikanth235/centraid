@@ -885,6 +885,10 @@ struct RoomReadyContent: View {
             && (scrollHeight == 0 || CGFloat(railSections.count) * railRowHeight <= scrollHeight)
     }
 
+    private var walled: Bool {
+        if case .wall? = blocks.first?.kind { true } else { false }
+    }
+
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
             switch block.kind {
@@ -941,8 +945,9 @@ struct RoomReadyContent: View {
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
-                    .keepsPlace()
+                    .keepsPlace(walled ? "wall" : "")
                 }
+                .id(walled)
                 .scrollDismissesKeyboard(.interactively)
                 .pageFades()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
