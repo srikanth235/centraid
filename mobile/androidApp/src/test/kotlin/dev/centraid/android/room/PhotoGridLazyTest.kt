@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
@@ -300,6 +301,24 @@ class PhotoGridLazyTest {
         val list = rule.onNodeWithTag("photo-grid-lazy-list").fetchSemanticsNode().boundsInRoot
         val last = rule.onNodeWithTag("photo/119").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue(last.bottom <= list.bottom - with(rule.density) { 112.dp.toPx() })
+    }
+
+    @Test
+    fun theCloseKeyAndASwipeDownBothCloseTheSlideshow() {
+        var closed = 0
+        val viewer = RoomPhotoViewer(slideshow = true, count = 3, tile_selector_id = "tile/1")
+        val stage = Room(
+            key = "photos/slideshow/1",
+            kind = RoomKind.ROOM_KIND_STAGE,
+            ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = RoomPhotoGrid(viewer = viewer)))),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) { RoomView(room = stage, onTap = {}, onChange = {}, onDismissed = { closed++ }) }
+        }
+        rule.onNodeWithTag("stage-dismiss").performClick()
+        rule.runOnIdle { assertEquals(1, closed) }
+        rule.onNodeWithTag("photo-viewer-slideshow").performTouchInput { swipeDown() }
+        rule.runOnIdle { assertEquals(2, closed) }
     }
 
     @Test

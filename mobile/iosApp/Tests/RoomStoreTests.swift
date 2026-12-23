@@ -1263,6 +1263,16 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.currentStack.map(\.room.key), ["photos"])
     }
 
+    func testTheNextPhotoTakesThePlaceOfTheOneBeforeIt() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        store.apply(shown(instance: 1, depth: 1, key: "photos", secure: false, transition: .replace, revision: 1))
+        store.apply(shown(instance: 2, depth: 2, key: "photos/photo/a", secure: false, transition: .push, revision: 2))
+        store.apply(shown(instance: 3, depth: 2, key: "photos/photo/b", secure: false, transition: .push, revision: 3))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["photos", "photos/photo/b"])
+        store.apply(shown(instance: 2, depth: 2, key: "photos/photo/a", secure: false, transition: .reload, revision: 4))
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["photos", "photos/photo/b"])
+    }
+
     func testALateReloadOfACoveredRoomKeepsTheRoomAboveIt() {
         let store = RoomStore(core: RoomEffectTestCore())
         func room(_ instance: UInt64, _ key: String, depth: UInt32, _ transition: Centraid_Core_V1_RoomTransition, revision: UInt64) -> Centraid_Core_V1_RoomShown {

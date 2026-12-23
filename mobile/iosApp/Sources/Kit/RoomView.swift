@@ -628,13 +628,7 @@ struct RoomView: View {
             Theme.color("stage", scheme).ignoresSafeArea()
             roomBodyContent(readable: false)
                 .environment(\.colorScheme, .dark)
-            Button {
-                if room.header.hasBack, !room.header.back.selectorID.isEmpty {
-                    callbacks.tap(room.header.back.selectorID)
-                } else {
-                    store.dismissStage()
-                }
-            } label: {
+            Button(action: closeStage) {
                 CentraidIconView(iconKey: "X", tint: Theme.color("onStage", scheme), size: 18)
                     .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                     .background(Color.black.opacity(0.45), in: Circle())
@@ -643,18 +637,20 @@ struct RoomView: View {
             .accessibilityLabel(KitWords.DISMISS)
             .padding(16)
         }
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 36)
                 .onEnded { drag in
-                    if drag.translation.height > 80 {
-                        if room.header.hasBack, !room.header.back.selectorID.isEmpty {
-                            callbacks.tap(room.header.back.selectorID)
-                        } else {
-                            store.dismissStage()
-                        }
-                    }
+                    if drag.translation.height > max(80, abs(drag.translation.width)) { closeStage() }
                 }
         )
+    }
+
+    private func closeStage() {
+        if room.header.hasBack, !room.header.back.selectorID.isEmpty {
+            callbacks.tap(room.header.back.selectorID)
+        } else {
+            store.dismissStage()
+        }
     }
 
     @ToolbarContentBuilder

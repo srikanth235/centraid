@@ -4092,7 +4092,10 @@ final class RoomStore: ObservableObject {
                 if let idx = stack.lastIndex(where: { $0.instance == shown.instance }) {
                     stack[idx] = shown
                 } else {
-                    stack.append(shown)
+                    // At the depth of the room on top it takes that room's place.
+                    let under = max(Int(shown.depth), 1) - 1
+                    closedInstances.formUnion(stack.dropFirst(under).map(\.instance))
+                    stack = Array(stack.prefix(under)) + [shown]
                 }
                 stacks[tab] = stack
             }

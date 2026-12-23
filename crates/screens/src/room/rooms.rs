@@ -779,7 +779,7 @@ impl Rooms {
         // its owned clipboard copy while replacing the stack with the wall). Carry those effects
         // onto the room the shell will actually show; the source entry may be dropped by Replace
         // or Pop before `take_effects` runs.
-        let replace_status = if matches!(&nav, Nav::Replace(_)) {
+        let replace_status = if matches!(&nav, Nav::Replace(_) | Nav::Swap(_)) {
             self.stacks
                 .get(tab)
                 .and_then(|stack| stack.get(from))
@@ -860,7 +860,9 @@ impl Rooms {
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
         };
         let shown = match replace_status {
-            Some(carried) => self.carry_status(door, tab, carried)?.unwrap_or(shown),
+            Some(carried) => self
+                .carry_status(door, tab, carried, shown.movement)?
+                .unwrap_or(shown),
             None => shown,
         };
         if !effects.is_empty()
@@ -880,6 +882,7 @@ impl Rooms {
         door: &dyn Door,
         tab: &str,
         (status, undo_generation): (Option<Status>, Option<u64>),
+        movement: Move,
     ) -> Result<Option<Shown>, Refusal> {
         let Some(status) = status else {
             return Ok(None);
@@ -891,7 +894,7 @@ impl Rooms {
         entry.status_undo_generation = undo_generation;
         entry.preserve_status_on_read_failure = true;
         rebuild(entry, door)?;
-        Ok(Some(self.shown(tab, Move::Replace)))
+        Ok(Some(self.shown(tab, movement)))
     }
 
     fn leave(&mut self, door: &dyn Door, tab: &str, id: &str) -> Result<Shown, Refusal> {
@@ -991,7 +994,9 @@ impl Rooms {
                 .map(|entry| (entry.status.clone(), entry.status_undo_generation));
             let shown = self.open_with_term(door, &first, tab, true, None, None)?;
             return match carried {
-                Some(carried) => Ok(self.carry_status(door, tab, carried)?.unwrap_or(shown)),
+                Some(carried) => Ok(self
+                    .carry_status(door, tab, carried, shown.movement)?
+                    .unwrap_or(shown)),
                 None => Ok(shown),
             };
         }
