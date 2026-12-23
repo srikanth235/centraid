@@ -1114,9 +1114,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "photos.library_grid",
                 "photos.by_taken",
                 "photos.taken_between",
-                "photos.by_form",
-                "photos.album_members",
-                "photos.unplaced",
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
@@ -1190,7 +1187,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         (rank.newer, rank.older),
         (at as i64, (photo_rows.len() - at - 1) as i64)
     );
-    assert_eq!(rank.first, photo_rows[0]);
+    assert_eq!(rank.first, photo_rows[photo_rows.len() - 1]);
     let jump = |rank: &photos::LibraryRank| {
         Args::new()
             .text("current", &photo_rows[at])
@@ -1204,7 +1201,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         .text("owner", "")
         .int("writes", -1)
         .text("candidate", "")
-        .int("target", (at + 50) as i64);
+        .int("target", (photo_rows.len() - 1 - at - 50) as i64);
     let next = reader
         .run(&photos::LIBRARY_JUMP, &deep)
         .expect("direct jump");
@@ -1242,14 +1239,17 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     assert_eq!(updated.newer, (at - hidden) as i64);
     assert_eq!(updated.older, rank.older - 2);
     assert_eq!(changed[8].id, photo_rows[at + 3]);
-    assert_eq!(updated.first, photo_rows[hidden]);
+    assert_eq!(updated.first, rank.first);
+    let past = Args::new()
+        .text("current", &photo_rows[at])
+        .text("owner", "")
+        .int("writes", -1)
+        .text("candidate", "")
+        .int("target", updated.older + 1);
     let shifted = reader
-        .run(&photos::LIBRARY_JUMP, &deep)
+        .run(&photos::LIBRARY_JUMP, &past)
         .expect("jump past hidden photos");
-    assert_eq!(
-        shifted.rows[0].as_ref(),
-        Some(&photo_rows[at + 50 + hidden + 2])
-    );
+    assert_eq!(shifted.rows[0].as_ref(), Some(&photo_rows[at - 1]));
     let wrap = reader
         .run(&photos::LIBRARY_JUMP, &jump(rank))
         .expect("stale wrap");

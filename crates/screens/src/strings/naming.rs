@@ -9,6 +9,8 @@ catalog! {
     plain rename = ("Rename", "Rename");
     plain rename_tag = ("Rename tag", "Rename tag");
     plain rename_notebook = ("Rename notebook", "Rename notebook");
+    plain rename_album = ("Rename album", "Rename album");
+    plain rename_folder = ("Rename folder", "Rename folder");
     plain rename_place = ("Rename place", "Rename place");
     plain rename_workout_kind = ("Rename workout kind", "Rename workout kind");
     plain rename_touch_kind = ("Rename catch-up kind", "Rename catch-up kind");

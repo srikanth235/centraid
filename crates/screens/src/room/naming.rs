@@ -47,6 +47,9 @@ pub fn judged(
     own: Option<&str>,
     field: Field,
 ) -> (Field, bool) {
+    if matches!(kind, "album" | "folder") {
+        return (field, true);
+    }
     let Some(other) = taken(b, kind, typed, own) else {
         return (field, true);
     };
@@ -196,6 +199,8 @@ fn rename_title(kind: &str) -> String {
         "tag" => words::rename_tag(EN),
         "notebook" => words::rename_notebook(EN),
         "place" => words::rename_place(EN),
+        "album" => words::rename_album(EN),
+        "folder" => words::rename_folder(EN),
         "workout_kind" => words::rename_workout_kind(EN),
         "touch_kind" => words::rename_touch_kind(EN),
         _ => words::rename_relation(EN),

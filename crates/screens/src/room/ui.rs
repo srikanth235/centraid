@@ -89,6 +89,7 @@ pub(super) struct ChatOrigin {
 }
 
 pub(super) fn detail_entity_id(route: &str) -> Option<&str> {
+    let route = route.split_once("/in/").map_or(route, |(photo, _)| photo);
     let (kind, id) = route.rsplit_once('/')?;
     if !matches!(
         kind,

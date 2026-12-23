@@ -128,6 +128,44 @@ fn a_photo_the_camera_roll_holds_asks_before_it_is_deleted() {
 }
 
 #[test]
+fn a_photo_whose_original_only_the_phone_library_holds_is_sent_from_there() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "send-from-library");
+    let photo = add_photo(&handle, Some("library-item-9"), "from-roll");
+    let answer = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                refs: vec![wire::ContentRef {
+                    content_id: photo.clone(),
+                    owner_type: "photo".to_owned(),
+                    owner_id: photo.clone(),
+                    ..Default::default()
+                }],
+            })),
+        })
+        .expect("the lookup answers");
+    let Some(wire::response::Kind::ContentUrls(urls)) = answer.kind else {
+        panic!("not a lookup answer");
+    };
+    std::fs::remove_file(urls.urls[0].path.as_ref().expect("the store's copy"))
+        .expect("the store's copy goes");
+    stage_from_library(&handle, "library-item-9");
+    let viewer = viewer_of(&handle, &photo, true);
+    assert!(!rendered(&viewer).contains("Download original"));
+    let response = send(&handle, &viewer, tap("viewer/verb/send"));
+    let item = response
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            Some(wire::shell_effect::Kind::Share(share)) => share.items.first(),
+            _ => None,
+        })
+        .expect("the photo is handed over");
+    assert_eq!((&*item.os_ref, &*item.path), ("library-item-9", ""));
+    assert!(item.strip_location);
+}
+
+#[test]
 fn deleting_from_the_phone_asks_the_shell_with_the_true_size_of_the_photo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "delete-choice-size");

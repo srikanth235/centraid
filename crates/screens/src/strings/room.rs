@@ -4,6 +4,7 @@
 catalog! {
     plain acted_title = ("“{title}”", "“{title}”");
     plain acted_trashed = ("{what} moved to trash", "{what} moved to trash");
+    plain acted_deleted = ("{what} deleted", "{what} deleted");
     plain acted_restored = ("{what} restored", "{what} restored");
     plain acted_moved = ("{what} moved", "{what} moved");
     plain acted_renamed = ("Renamed to {what}", "Renamed to {what}");

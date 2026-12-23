@@ -284,7 +284,9 @@ pub(super) fn blocked(status: &wire::FollowStatus) -> Option<State> {
 
 /// What Centraid cannot see of `system`, and why.
 pub(super) fn unseen(door: &dyn Door, system: &str) -> Option<(String, State)> {
-    let state = blocked(&status(door, system)?)?;
+    let status = status(door, system)?;
+    let chosen = (status.limited && system == "camera_roll").then_some(State::Limited);
+    let state = blocked(&status).or(chosen)?;
     Some((permission::unseen(EN, resource(system), state), state))
 }
 
@@ -391,10 +393,11 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
             |refused| Outcome::refuse(&refused.0),
             |()| Outcome::default(),
         ),
-        "settings" => Outcome::effect(
+        "settings" | "choose" => Outcome::effect(
             &format!("follow:settled:{system}"),
             wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
                 system: system.to_owned(),
+                choose: verb == "choose",
             }),
         ),
         "settled" => ask(e.door, wire::FollowVerb::Settle, system).map_or_else(

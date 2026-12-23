@@ -110,6 +110,7 @@ struct Report {
     incomplete: bool,
     refused: Vec<String>,
     background_refused: bool,
+    limited: bool,
     /// Record count across pages in the active Camera Roll traversal.
     camera_roll_pages: Option<u32>,
 }
@@ -935,6 +936,7 @@ impl crate::handle::HandleState {
             refused: report.refused,
             background_refused: report.background_refused,
             asking,
+            limited: report.limited,
         }
     }
 
@@ -1083,6 +1085,11 @@ impl crate::handle::HandleState {
                     self.follow_set_habit(store, false);
                     changed = true;
                 }
+                if matches!(grant, Grant::Granted | Grant::Limited) {
+                    let report = inner.reports.entry(store).or_default();
+                    changed |= report.limited != (grant == Grant::Limited);
+                    report.limited = grant == Grant::Limited;
+                }
                 let previous = inner.reports.get(&store).and_then(|report| report.blocked);
                 let blocked = match grant {
                     Grant::Refused | Grant::Restricted => Some(grant),
@@ -1230,12 +1237,12 @@ impl crate::handle::HandleState {
                 if !matches!(store, Store::Files | Store::CameraRoll) {
                     self.follow_watch(store, true);
                 }
-                self.follower
-                    .lock()
-                    .reports
-                    .entry(store)
-                    .or_default()
-                    .blocked = None;
+                {
+                    let mut inner = self.follower.lock();
+                    let report = inner.reports.entry(store).or_default();
+                    report.blocked = None;
+                    report.limited = granted == wire::FollowGrant::Limited;
+                }
                 let mut merge_request = request.clone();
                 let mut files_incomplete = false;
                 let mut should_merge = true;

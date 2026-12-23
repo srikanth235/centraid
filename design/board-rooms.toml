@@ -750,6 +750,9 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[PhotosAdd]
+reach = "manual: needs an item id or a staged state"
+
 [PhotoViewer]
 room = "photos/photo/{photo:The new desk}"
 world = "demo"
@@ -760,9 +763,6 @@ reach = "launch"
 reach = "manual: needs an item id or a staged state"
 
 [PhotosSearch]
-reach = "manual: needs an item id or a staged state"
-
-[PhotosSearchWhyMatched]
 reach = "manual: needs an item id or a staged state"
 
 [TaskEditor]
@@ -854,6 +854,15 @@ room = "photos/places"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
+
+[PhotoAlbumPick]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoPlacePick]
+reach = "manual: needs an item id or a staged state"
+
+[PhotoSend]
+reach = "manual: needs an item id or a staged state"
 
 [PhotosPicker]
 reach = "manual: needs an item id or a staged state"
@@ -1584,6 +1593,9 @@ reach = "manual: secure room: the owner check runs first"
 
 [FirstHomeRefused]
 reach = "manual: needs an item id, typed text or a staged state"
+
+[PhotosLimited]
+reach = "manual: needs a permission or a staged state"
 
 [PhotosRefused]
 reach = "manual: needs an item id or a staged state"

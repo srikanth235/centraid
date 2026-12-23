@@ -1,7 +1,5 @@
-//! What an app's search draws for its results: Photos says why a photograph is a result when its
-//! title does not (a caption match stays a tile, a label match is a row with one reason, a note is
-//! named only when a live note of the photograph's own carries the words, an earlier-version row
-//! carries the line alone), and Chats lists the chats found as the chats list does.
+//! What an app's search draws for its results: Photos shows every photo found as a tile, whatever
+//! matched, and an earlier version as a line; Chats lists the chats found as the chats list does.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
@@ -83,7 +81,7 @@ fn row_of<'a>(text: &'a str, title: &str) -> &'a str {
 }
 
 #[test]
-fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line_alone() {
+fn a_photo_found_by_its_album_tag_or_note_is_a_tile_and_an_earlier_version_is_a_line() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-search");
     let (sunset, _) = add_photo(&handle, "Sunset", 1);
@@ -127,18 +125,9 @@ fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line
     );
 
     let text = searched(&handle, "photos", "lisbon");
-    assert!(
-        row_of(&text, "Sunset").contains("meta=\"In ⟦Lisbon⟧\""),
-        "{text}"
-    );
-    assert!(
-        row_of(&text, "Dusk").contains("meta=\"Tagged ⟦lisbon⟧\""),
-        "{text}"
-    );
-    assert!(
-        row_of(&text, "IMG_0043").contains("meta=\"Note: …flights for ⟦Lisbon⟧ in May and the…\""),
-        "{text}"
-    );
+    for found in [&sunset, &dusk, &noted] {
+        assert!(text.contains(&format!("#tile/{found}")), "{text}");
+    }
     let earlier = row_of(&text, "Harbour");
     assert!(
         earlier.contains("meta=\"In an earlier version\""),

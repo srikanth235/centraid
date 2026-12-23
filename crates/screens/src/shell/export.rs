@@ -283,8 +283,6 @@ impl Export {
                     self.stage = Stage::Supplying;
                     return vec![wire::Effect {
                         kind: Some(wire::effect::Kind::ExportOriginals(wire::ExportOriginals {
-                            photo_ids: vec![original.photo_id.clone()],
-                            mode: wire::export_originals::Mode::Archive as i32,
                             export_job_id: self.archive_job.clone(),
                             export_photo_id: original.photo_id,
                             export_os_ref: original.os_ref,

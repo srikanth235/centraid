@@ -228,6 +228,7 @@ pub(super) fn alert_settings(tag: &str) -> Option<super::screen::Outcome> {
             "alerts:settled",
             wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
                 system: "notifications".to_owned(),
+                ..Default::default()
             }),
         )
     })

@@ -8,7 +8,7 @@ pub use centraid_search::snippet::unlinked;
 use centraid_search::{Answer, SearchRequest};
 
 use super::blocks;
-use super::door::Door;
+use super::door::{Door, Refused};
 use super::frame::room;
 use super::home;
 use super::item_row::Cards;
@@ -189,7 +189,7 @@ pub fn page(
     key: &str,
     results: Results<'_>,
     band: fn(&mut Build<'_>, &str) -> wire::RoomBand,
-    draw: fn(&mut Build<'_>, &str) -> Vec<wire::RoomBlock>,
+    draw: impl FnOnce(&mut Build<'_>) -> Result<Vec<wire::RoomBlock>, Refused>,
 ) -> Option<wire::Room> {
     let term = b.ui.search_term().trim().to_owned();
     if term.is_empty() {
@@ -207,7 +207,16 @@ pub fn page(
                 .build(),
         );
     }
-    let mut content = draw(b, &term);
+    let mut content = match draw(b) {
+        Ok(content) => content,
+        Err(refused) => {
+            return Some(
+                frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build(),
+            );
+        }
+    };
     if content.is_empty()
         && b.ui.search_hits().is_empty()
         && !b.ui.search_pending
@@ -695,7 +704,11 @@ pub(super) fn decorate(
     search.containers = ui
         .search_hits()
         .iter()
-        .filter(|target| room_key != super::shell::HOME && is_container(&target.entity))
+        .filter(|target| {
+            room_key != super::shell::HOME
+                && app_of(&target.entity) != "photos"
+                && is_container(&target.entity)
+        })
         .map(|target| {
             let mut row = blocks::row(
                 sel,

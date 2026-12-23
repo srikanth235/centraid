@@ -201,7 +201,8 @@ impl TagPage {
                 section = section.trailing(see_all);
             }
             if *app == "photos" {
-                section = section.block(super::photos::strip(b, items));
+                let scope = super::photos::gallery::Scope::Tag(self.id.clone());
+                section = section.block(super::photos::strip(b, items, &scope));
             } else {
                 section = section.blocks(rows(b, &cards, kind, items));
             }
@@ -338,6 +339,16 @@ impl RoomScreen for TagInApp {
             .title(&app_label(self.app))
             .subtitle(&title)
             .back_from(b, &title);
+        if self.app == "photos" {
+            let scope = super::photos::gallery::Scope::Tag(self.id.clone());
+            let next = ("section/items/more", "section/items");
+            return match super::photos::photos_in(b, &scope, self.loaded, next) {
+                Ok(grid) => page.ready(vec![grid]).build(),
+                Err(refused) => page
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build(),
+            };
+        }
         let args = Args::new().text("tag", &self.id).text("kind", self.kind);
         let found = match b.pages(&reads::WEARERS, &args, self.loaded, LastPage::Keep) {
             Ok(found) => found,
@@ -349,25 +360,15 @@ impl RoomScreen for TagInApp {
         };
         self.loaded = self.loaded.max(found.rows.len());
         let more = found.next.is_some();
-        let content = if self.app == "photos" {
-            let next = if more {
-                b.sel.next_page("section/items/more", "section/items")
-            } else {
-                String::new()
-            };
-            super::photos::plain_grid(b, &found.rows, next)
+        let cards = Cards::of(b, found.rows.iter().map(|(id, _)| (self.kind, id.as_str())));
+        let rows = rows(b, &cards, self.kind, &found.rows);
+        let section = blocks::section(&mut b.sel, "section/items", "").blocks(rows);
+        let content = if more {
+            section.next_page(&mut b.sel, "section/items/more")
         } else {
-            let cards = Cards::of(b, found.rows.iter().map(|(id, _)| (self.kind, id.as_str())));
-            let rows = rows(b, &cards, self.kind, &found.rows);
-            let section = blocks::section(&mut b.sel, "section/items", "").blocks(rows);
-            if more {
-                section.next_page(&mut b.sel, "section/items/more")
-            } else {
-                section
-            }
-            .into_block()
+            section
         };
-        page.ready(vec![content]).build()
+        page.ready(vec![content.into_block()]).build()
     }
 
     fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {

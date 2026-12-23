@@ -123,9 +123,11 @@ fn finish_archive(d: &mut Driver, instance: u64) {
         if let Some(at) = d.effects.iter().position(|request| {
             request.instance == instance
                 && matches!(
-                    request.effect.as_ref().and_then(|effect| effect.kind.as_ref()),
-                    Some(wire::effect::Kind::ExportOriginals(originals))
-                        if originals.mode == wire::export_originals::Mode::Archive as i32
+                    request
+                        .effect
+                        .as_ref()
+                        .and_then(|effect| effect.kind.as_ref()),
+                    Some(wire::effect::Kind::ExportOriginals(_))
                 )
         }) {
             let request = d.effects.remove(at);

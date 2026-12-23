@@ -423,6 +423,12 @@ pub trait RoomScreen: Send {
         false
     }
 
+    /// Whether leaving a room without a form would throw away what the member has done in it.
+    fn unsaved(&self, ui: &Ui) -> bool {
+        let _ = ui;
+        false
+    }
+
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
 

@@ -1631,18 +1631,22 @@ fn form_save(entry: &Entry) -> Option<&wire::RoomExplicitSave> {
 /// Whether a tap on `selector` would lose edits. Back from a new item leaves its draft, so only
 /// Cancel, which throws that away, asks.
 fn leaves_edits(entry: &Entry, selector: &str, door: &dyn Door) -> bool {
-    form_save(entry).is_some_and(|save| {
-        save.dirty
-            && (save.cancel_selector_id == selector
-                || (entry.handlers.get(selector) == Some(&Handler::Back)
-                    && !draft_held(door, &entry.screen.key())))
-    })
+    let back = entry.handlers.get(selector) == Some(&Handler::Back);
+    form_save(entry).map_or_else(
+        || back && entry.screen.unsaved(&entry.ui),
+        |save| {
+            save.dirty
+                && (save.cancel_selector_id == selector
+                    || (back && !draft_held(door, &entry.screen.key())))
+        },
+    )
 }
 
 fn ask_to_discard(entry: &mut Entry) -> Then {
     entry.asking = form_save(entry)
         .and_then(|save| entry.handlers.get(&save.cancel_selector_id))
         .cloned()
+        .or_else(|| entry.screen.unsaved(&entry.ui).then_some(Handler::Back))
         .map(Asking::Discard);
     Then::Rebuild
 }
@@ -1657,7 +1661,11 @@ fn dismiss(entry: &mut Entry, door: &dyn Door) -> Then {
     let Some((cancel, dirty)) =
         form_save(entry).map(|save| (save.cancel_selector_id.clone(), save.dirty))
     else {
-        return Then::Go(Nav::Pop);
+        return if entry.screen.unsaved(&entry.ui) {
+            ask_to_discard(entry)
+        } else {
+            Then::Go(Nav::Pop)
+        };
     };
     if draft_held(door, &entry.screen.key()) {
         Then::Go(Nav::Pop)
@@ -1687,13 +1695,17 @@ fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), Room
     let mut sel = super::selector::Sel::new();
     let keep = Handler::Tag("system:keep".to_owned());
     let (name, title, confirm) = match asking {
-        Asking::Discard(_) => (
+        Asking::Discard(leave) => (
             "discard",
             shared::discard_title(locale),
             super::blocks::Confirm {
                 class: wire::RoomConfirmClass::Outlined,
                 title: &shared::discard_title(locale),
-                body: &shared::discard_body(locale),
+                body: &if *leave == Handler::Back {
+                    shared::discard_words_body(locale)
+                } else {
+                    shared::discard_body(locale)
+                },
                 warning: "",
                 confirm_label: &shared::discard_confirm(locale),
                 confirm: Handler::Tag("system:discard".to_owned()),

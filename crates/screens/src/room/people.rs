@@ -927,7 +927,7 @@ impl RoomScreen for TouchPage {
                 hue: "",
             },
             people_band,
-            |b, _| search_view::rows(b, false),
+            |b| Ok(search_view::rows(b, false)),
         ) {
             return found;
         }

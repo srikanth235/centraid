@@ -518,72 +518,27 @@ message ScreenshotShield {
   bool on = 1;
 }
 
-// ---------------------------------------------------------------------------
-// Photos' platform work (#1135, lane D). Four effects the screens of Photos
-// share: the lightbox, the library and a shelf each ask for the same fetch and
-// the same hand-off, so they are named here once. Every sentence a member reads
-// about their outcome is Rust's (`photos::fetch`, `photos::keep_originals`,
-// `strings::photos_home`); the shell reports what happened as a closed enum.
-// ---------------------------------------------------------------------------
-
-// HAND THE ORIGINALS OF A PICK TO THE PLATFORM: its share sheet (`MODE_SEND`) or
-// this device's own photo library (`MODE_SAVE`). The shell finds each original
-// on this phone, takes the location out of the file unless `keep_location`
-// (failing closed: a file whose place cannot be removed is not sent, #816), and
-// answers `OriginalsExported`.
+// One original the phone's own library holds, for the archive of everything. This is the descriptor
+// from `VaultExportResponse`; the shell never reads the current photo row again.
 message ExportOriginals {
-  repeated string photo_ids = 1;
-  Mode mode = 2;
-  // The share sheet's title ("Send a copy").
-  // The stems the copied files are named by, `<stem> <n>.<ext>`: a
-  // photograph's ("Photo") and a video's ("Video").
-  // `MODE_ARCHIVE` supplies one OS original to a Rust-owned aggregate ZIP.
-  // These are the immutable descriptor from `VaultExportResponse`, not a
-  // request for the shell to re-read the current photo row.
-  string export_job_id = 7;
-  string export_photo_id = 8;
-  string export_os_ref = 9;
-  uint64 export_byte_size = 10;
-  string export_content_hash = 11;
-  string export_media_type = 12;
-
-  enum Mode {
-    MODE_UNSPECIFIED = 0;
-    MODE_SEND = 1;
-    MODE_SAVE = 2;
-    MODE_ARCHIVE = 3;
-  }
+  string export_job_id = 1;
+  string export_photo_id = 2;
+  string export_os_ref = 3;
+  uint64 export_byte_size = 4;
+  string export_content_hash = 5;
+  string export_media_type = 6;
 }
 
 message OriginalsExported {
-  Status status = 1;
-  // How many originals went, and how many of the pick were not on this phone.
-  uint32 handed = 2;
-  uint32 missing = 3;
-  // Set for `MODE_ARCHIVE`: how the core handled this snapshot original.
-  ArchiveDisposition archive_disposition = 4;
+  ArchiveDisposition archive_disposition = 1;
   // Opaque Rust stage session id; used for the async ZIP commit, never a path.
-  string archive_stage_id = 5;
+  string archive_stage_id = 2;
 
   enum ArchiveDisposition {
     ARCHIVE_DISPOSITION_UNSPECIFIED = 0;
-    ARCHIVE_DISPOSITION_UNREADABLE = 3;
-    ARCHIVE_DISPOSITION_UNAVAILABLE = 4;
-    ARCHIVE_DISPOSITION_STAGED = 5;
-  }
-
-  enum Status {
-    STATUS_UNSPECIFIED = 0;
-    // The sheet or the library took what was found. (The sheet says what it did.)
-    STATUS_DONE = 1;
-    // Nothing of the pick is on this phone.
-    STATUS_NONE_HERE = 2;
-    // A file's location could not be taken out, so nothing was sent.
-    STATUS_LOCATION_NOT_REMOVABLE = 3;
-    // The platform refused the save or the copy.
-    STATUS_FAILED = 4;
-    // The phone has no room for the copy (#1202). The core words it, as it does a full phone anywhere.
-    STATUS_STORAGE_FULL = 5;
+    ARCHIVE_DISPOSITION_UNREADABLE = 1;
+    ARCHIVE_DISPOSITION_UNAVAILABLE = 2;
+    ARCHIVE_DISPOSITION_STAGED = 3;
   }
 }
 

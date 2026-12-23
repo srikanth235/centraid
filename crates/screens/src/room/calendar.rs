@@ -2192,7 +2192,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             hue: "",
         },
         calendar_band,
-        |b, _| search_view::rows(b, false),
+        |b| Ok(search_view::rows(b, false)),
     )
 }
 

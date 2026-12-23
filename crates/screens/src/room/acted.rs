@@ -1,7 +1,7 @@
 //! What a finished action says: the thing by name, then what happened to it.
 
 use centraid_domain::action::ActionDecl;
-use centraid_domain::apps::{Held, entity};
+use centraid_domain::apps::{Held, entity, shared};
 use centraid_domain::read::Args;
 use serde_json::Value;
 
@@ -73,6 +73,13 @@ impl Subject {
             found.ok()?.rows.into_iter().next()
         });
         let mut kinds = Vec::new();
+        if let ("purge", [id]) = (decl.verb, subject.ids.as_slice())
+            && let Ok(found) = reader.run(&shared::TRASHED, &Args::new().text("id", id))
+            && let Some(gone) = found.rows.into_iter().next()
+        {
+            subject.title = gone.title;
+            kinds.push(gone.kind);
+        }
         for meta in metas {
             if kinds.is_empty() {
                 subject.title = meta.title;
@@ -180,6 +187,7 @@ pub(super) fn sentence(
         (_, "restore_version") => crate::strings::shared::version_restored(EN),
         (_, "unlink_transfer") => crate::strings::money::transfer_unlinked(EN),
         (_, "trash") => words::acted_trashed(EN),
+        (_, "purge") => words::acted_deleted(EN),
         (_, "restore") => words::acted_restored(EN),
         (_, "move") => words::acted_moved(EN),
         (_, "retitle" | "rename") => words::acted_renamed(EN),

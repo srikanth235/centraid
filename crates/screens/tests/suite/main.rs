@@ -69,6 +69,7 @@ mod person_edit_form;
 mod person_links;
 mod photo_delete_choice;
 mod photo_info_card;
+mod photo_lists;
 mod photo_paging;
 mod photo_picker_editor;
 mod photo_places;

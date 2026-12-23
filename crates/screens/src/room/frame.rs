@@ -222,6 +222,21 @@ impl Frame {
         self
     }
 
+    /// The plus, solid like every other plus, whose choices open under it.
+    #[must_use]
+    pub fn add_menu(mut self, sel: &mut Sel, id: &str, label: &str, menu: wire::RoomMenu) -> Self {
+        self.header().keys.push(wire::RoomKey {
+            selector_id: sel.anchor(id),
+            role: wire::RoomKeyRole::Add as i32,
+            icon: "Plus".to_owned(),
+            label: label.to_owned(),
+            enabled: true,
+            menu: Some(menu),
+            ..wire::RoomKey::default()
+        });
+        self
+    }
+
     /// A "…" key whose menu holds the page's less common verbs.
     #[must_use]
     pub fn menu_key(mut self, sel: &mut Sel, id: &str, label: &str, menu: wire::RoomMenu) -> Self {

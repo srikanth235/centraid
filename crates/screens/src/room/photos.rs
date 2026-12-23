@@ -1,11 +1,12 @@
 mod camera;
 mod editor;
+pub(super) mod gallery;
 mod info;
 mod on_this_day;
+mod send;
 mod when;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
 
 use super::mint_uuid_v7;
 use super::screen::LastPage;
@@ -25,6 +26,7 @@ use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
 use crate::strings::{Locale, fill, home as home_words, photos as words, shared};
+use gallery::{Gallery, Scope};
 
 pub const PHOTOS: &str = "photos";
 pub const COLLECTIONS: &str = "photos/collections";
@@ -35,6 +37,9 @@ pub const PLACES: &str = "photos/places";
 const UNPLACED: &str = "photos/places/unplaced";
 pub const NEW_ALBUM: &str = "photos/albums/new";
 pub const NEW_PLACE: &str = "photos/places/new";
+/// The same two forms, for the photos that will go in what they make.
+const NEW_ALBUM_FOR: &str = "photos/albums/new/";
+const NEW_PLACE_FOR: &str = "photos/places/new/";
 pub const TRASH: &str = "photos/trash";
 const DELETE_CHOICE: &str = "photos/delete/";
 const ALBUMS_FOR: &str = "photos/albums-for/";
@@ -47,204 +52,16 @@ const EN: Locale = Locale::En;
 
 const SLIDESHOW_INTERVAL_MS: u32 = 4_000;
 
-#[derive(Debug, PartialEq, Eq)]
-struct Position {
-    previous: Option<String>,
-    next: Option<String>,
-    index: usize,
-    count: usize,
-    around: Vec<(usize, String)>,
-    rank: Option<reads::LibraryRank>,
-}
-
-impl Position {
-    fn target(&self, at: usize) -> Option<&str> {
-        if at == 0 {
-            return self.rank.as_ref().map(|r| r.first.as_str());
-        }
-        self.around
-            .iter()
-            .find(|(index, _)| *index == at)
-            .map(|(_, id)| id.as_str())
-    }
-
-    fn lookup(&self, id: &str) -> Option<Args> {
-        let rank = self.rank.as_ref()?;
-        let index = if id == rank.first {
-            0
-        } else {
-            self.around.iter().find(|(_, other)| other == id)?.0
-        };
-        Some(
-            Args::new()
-                .text("owner", &rank.owner)
-                .text("first", &rank.first)
-                .int("writes", rank.writes)
-                .int("newer", i64::try_from(index).ok()?)
-                .int(
-                    "older",
-                    i64::try_from(self.count.checked_sub(index + 1)?).ok()?,
-                ),
-        )
-    }
-}
-
-// Replacing the viewer creates a new screen. Share only the most recent
-// strip within this room registry, never across runtimes.
-#[derive(Default, Clone)]
-struct Gallery(Arc<Mutex<Option<Arc<Position>>>>);
-
-impl Gallery {
-    fn position(
-        &self,
-        b: &mut Build<'_>,
-        id: &str,
-        archived: bool,
-    ) -> Result<Arc<Position>, super::door::Refused> {
-        if archived {
-            return Ok(Arc::new(Position {
-                previous: None,
-                next: None,
-                index: 0,
-                count: 1,
-                around: Vec::new(),
-                rank: None,
-            }));
-        }
-        let args = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .and_then(|p| p.lookup(id))
-            .unwrap_or_else(|| {
-                Args::new()
-                    .text("owner", "")
-                    .text("first", "")
-                    .int("writes", -1)
-                    .int("newer", 0)
-                    .int("older", 0)
-            });
-        let mut rows = b.run(&reads::LIBRARY_STRIP, &args.text("id", id))?.rows;
-        rows.sort_unstable_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
-        let failed = || super::door::Refused(shared::read_failed(EN));
-        let at = rows
-            .iter()
-            .position(|row| row.rank.is_some())
-            .ok_or_else(failed)?;
-        let rank = rows[at].rank.take().ok_or_else(failed)?;
-        let index = usize::try_from(rank.newer).map_err(|_| failed())?;
-        let count = index
-            .checked_add(usize::try_from(rank.older).map_err(|_| failed())?)
-            .and_then(|n| n.checked_add(1))
-            .ok_or_else(failed)?;
-        let start = index.checked_sub(at).ok_or_else(failed)?;
-        if rows.len() > count - start {
-            return Err(failed());
-        }
-        let position = Arc::new(Position {
-            previous: at.checked_sub(1).map(|i| rows[i].id.clone()),
-            next: rows.get(at + 1).map(|r| r.id.clone()),
-            index,
-            count,
-            around: rows
-                .into_iter()
-                .enumerate()
-                .map(|(i, row)| (start + i, row.id))
-                .collect(),
-            rank: Some(rank),
-        });
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&position));
-        Ok(position)
-    }
-
-    fn at(&self, door: &dyn Door, current: &str, index: u32) -> Result<String, String> {
-        let cached = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let displayed = cached
-            .as_ref()
-            .filter(|p| p.target(p.index) == Some(current));
-        if displayed.is_some_and(|p| index as usize >= p.count) {
-            return Err(words::not_found(EN));
-        }
-        let hint = displayed.and_then(|p| Some((p.rank.as_ref()?, p.target(index as usize)?)));
-        let args = if let Some((rank, id)) = hint {
-            Args::new()
-                .text("owner", &rank.owner)
-                .int("writes", rank.writes)
-                .text("candidate", id)
-        } else {
-            Args::new()
-                .text("owner", "")
-                .int("writes", -1)
-                .text("candidate", "")
-        };
-        let Ok(reader) = door.reader() else {
-            return Err(shared::read_failed(EN));
-        };
-        let Ok(answer) = reader.run(
-            &reads::LIBRARY_JUMP,
-            &args
-                .text("current", current)
-                .int("target", i64::from(index)),
-        ) else {
-            return Err(shared::read_failed(EN));
-        };
-        answer
-            .rows
-            .into_iter()
-            .next()
-            .flatten()
-            .ok_or_else(|| words::not_found(EN))
-    }
-}
-
-fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
-    if position.around.len() < 2 {
-        return Vec::new();
-    }
-    position
-        .around
-        .iter()
-        .map(|(at, id)| wire::RoomPhotoStripItem {
-            thumb: Some(wire::RoomThumb {
-                r#ref: id.clone(),
-                alt: fill(
-                    &words::photo_counter(EN),
-                    &[
-                        ("index", &(at + 1).to_string()),
-                        ("count", &position.count.to_string()),
-                    ],
-                ),
-                ..Default::default()
-            }),
-            index: u32::try_from(*at).unwrap_or(u32::MAX),
-            current: *at == position.index,
-        })
-        .collect()
-}
-
 const VIEW_PREF_KEY: &str = "view.photos";
 const MAX_NAME_CHARS: usize = 200;
+const PAGE: usize = 50;
 const FILTER_STARRED: &str = "filter/starred";
 
 #[must_use]
 pub fn registry() -> Registry {
     let gallery = Gallery::default();
     Registry::new()
-        .exact(PHOTOS, || Box::new(LibraryPage::default()))
-        .exact(COLLECTIONS, || Box::new(Collections { loaded: 50 }))
-        .exact(SHELF_STARRED, || Box::new(ShelfPage::new(Shelf::Starred)))
-        .exact(SHELF_VIDEOS, || Box::new(ShelfPage::new(Shelf::Videos)))
-        .exact(SHELF_ARCHIVED, || Box::new(ShelfPage::new(Shelf::Archived)))
         .exact(PLACES, || Box::new(PlacesList::default()))
-        .exact(UNPLACED, || Box::new(ShelfPage::new(Shelf::Unplaced)))
         .exact(NEW_ALBUM, || Box::new(NewAlbumForm::default()))
         .exact(NEW_PLACE, || Box::new(NewPlaceForm::default()))
         .exact(FREE_SPACE, || {
@@ -255,6 +72,33 @@ pub fn registry() -> Registry {
         })
         .exact(ROLL_GONE, || Box::new(RollGoneReview))
         .with(Box::new(move |key| {
+            let shelf = |scope| -> Option<Box<dyn RoomScreen>> {
+                Some(Box::new(ShelfPage {
+                    scope,
+                    gallery: gallery.clone(),
+                    loaded: PAGE,
+                }))
+            };
+            match key {
+                PHOTOS => {
+                    return Some(Box::new(LibraryPage {
+                        gallery: gallery.clone(),
+                        loaded: PAGE,
+                        zoom: None,
+                    }));
+                }
+                COLLECTIONS => {
+                    return Some(Box::new(Collections {
+                        gallery: gallery.clone(),
+                        loaded: PAGE,
+                    }));
+                }
+                SHELF_STARRED => return shelf(Scope::Starred),
+                SHELF_VIDEOS => return shelf(Scope::Videos),
+                SHELF_ARCHIVED => return shelf(Scope::Archived),
+                UNPLACED => return shelf(Scope::Unplaced),
+                _ => {}
+            }
             if let Some(ids) = key.strip_prefix(DELETE_CHOICE) {
                 return Some(Box::new(DeleteChoice {
                     ids: ids.split(',').map(str::to_owned).collect(),
@@ -267,13 +111,30 @@ pub fn registry() -> Registry {
                     loaded: 50,
                 }));
             }
+            if let Some(ids) = key.strip_prefix(send::ROUTE) {
+                return Some(Box::new(send::SendPage::of(ids)));
+            }
+            if let Some(ids) = key.strip_prefix(NEW_ALBUM_FOR) {
+                return Some(Box::new(NewAlbumForm {
+                    photos: ids.split(',').map(str::to_owned).collect(),
+                    ..Default::default()
+                }));
+            }
+            if let Some(id) = key.strip_prefix(NEW_PLACE_FOR) {
+                return Some(Box::new(NewPlaceForm {
+                    photo: Some(id.to_owned()),
+                    ..Default::default()
+                }));
+            }
             if let Some(day) = key.strip_prefix(on_this_day::ROUTE) {
                 return on_this_day::DayPage::of(day)
                     .map(|page| Box::new(page) as Box<dyn RoomScreen>);
             }
-            if let Some(id) = key.strip_prefix("photos/slideshow/") {
+            if let Some(rest) = key.strip_prefix("photos/slideshow/") {
+                let (id, scope) = Scope::split(rest)?;
                 return Some(Box::new(SlideshowStage {
                     id: id.to_owned(),
+                    scope,
                     gallery: gallery.clone(),
                 }));
             }
@@ -303,12 +164,15 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/place") {
                     return Some(Box::new(PickPlaceForPhoto {
                         photo_id: id.to_owned(),
-                        expected_rev: None,
+                        present: None,
+                        loaded: PAGE,
                     }));
                 }
+                let (id, scope) = Scope::split(rest)?;
                 return Some(Box::new(PhotoViewer {
                     gallery: gallery.clone(),
-                    id: rest.to_owned(),
+                    id: id.to_owned(),
+                    scope,
                     details_open: false,
                     original_error: None,
                 }));
@@ -317,12 +181,14 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/add") {
                     return Some(Box::new(AddPhotosToAlbum {
                         album_id: id.to_owned(),
-                        loaded: 50,
+                        gallery: gallery.clone(),
+                        loaded: PAGE,
                     }));
                 }
                 return Some(Box::new(AlbumDetail {
                     id: rest.to_owned(),
-                    loaded: 50,
+                    gallery: gallery.clone(),
+                    loaded: PAGE,
                 }));
             }
             if let Some(rest) = key.strip_prefix("photos/place/") {
@@ -331,6 +197,8 @@ pub fn registry() -> Registry {
                 }
                 return Some(Box::new(PlaceDetail {
                     id: rest.to_owned(),
+                    gallery: gallery.clone(),
+                    loaded: PAGE,
                 }));
             }
             None
@@ -729,89 +597,161 @@ fn media_kind(form: &str) -> wire::RoomMediaKind {
     }
 }
 
+/// The tiles of photos already in the Library's order, under the headings of the zoom. A run keeps
+/// the order it is given: a photo taken far away can have an earlier day on the wall than the one
+/// before it.
 fn build_photo_sections(
     door: &dyn Door,
     sel: &mut Sel,
     rows: &[reads::PhotoTile],
     zoom: wire::RoomPhotoZoom,
-    newest_last: bool,
+    scope: &Scope,
     selecting: bool,
     is_picked: impl Fn(&str) -> bool,
 ) -> Vec<wire::RoomPhotoSection> {
-    let mut grouped: BTreeMap<String, Vec<wire::RoomPhotoTile>> = BTreeMap::new();
-    for tile in rows {
+    let headed = matches!(
+        zoom,
+        wire::RoomPhotoZoom::Years | wire::RoomPhotoZoom::Months
+    );
+    let mut sections: Vec<(String, Vec<wire::RoomPhotoTile>)> = Vec::new();
+    for photo in rows {
         let stamp = taken_wall(
             door,
-            tile.taken_at.as_deref().unwrap_or(&tile.at),
-            tile.offset_min,
+            photo.taken_at.as_deref().unwrap_or(&photo.at),
+            photo.offset_min,
         );
         let key = match zoom {
             wire::RoomPhotoZoom::Years => stamp.get(..4),
-            wire::RoomPhotoZoom::Months => stamp.get(..7),
-            _ => stamp.get(..10),
+            _ => stamp.get(..7),
         }
-        .unwrap_or(&stamp)
-        .to_owned();
-        let id = &tile.id;
+        .unwrap_or(&stamp);
         let handler = if selecting {
-            Handler::Pick(id.clone())
+            Handler::Pick(photo.id.clone())
+        } else if *scope == Scope::Found {
+            Handler::OpenSearchResult(scope.photo(&photo.id))
         } else {
-            Handler::Open(format!("photos/photo/{id}"))
+            Handler::Open(scope.photo(&photo.id))
         };
-        let label = if tile.title.is_empty() {
+        let label = if photo.title.is_empty() {
             long_day(door, &stamp)
         } else {
-            tile.title.clone()
+            photo.title.clone()
         };
-        grouped.entry(key).or_default().push(wire::RoomPhotoTile {
-            selector_id: sel.on(format!("tile/{id}"), handler),
-            kind: tile_kind(&tile.form) as i32,
+        let tile = wire::RoomPhotoTile {
+            selector_id: sel.on(format!("tile/{}", photo.id), handler),
+            kind: tile_kind(&photo.form) as i32,
             thumb: Some(wire::RoomThumb {
-                r#ref: tile.id.clone(),
+                r#ref: photo.id.clone(),
                 alt: label.clone(),
                 ..Default::default()
             }),
-            duration_label: format_duration(tile.duration_s),
-            starred: tile.starred,
-            selected: is_picked(id),
+            duration_label: format_duration(photo.duration_s),
+            starred: photo.starred,
+            selected: is_picked(&photo.id),
             a11y_label: label,
-            existing: false,
-            original_coming: false,
-            badge: String::new(),
-        });
+            ..Default::default()
+        };
+        let at = if headed {
+            sections.iter().position(|(at, _)| at == key)
+        } else {
+            sections
+                .len()
+                .checked_sub(1)
+                .filter(|last| sections[*last].0 == key)
+        };
+        match at {
+            Some(at) => sections[at].1.push(tile),
+            None => sections.push((key.to_owned(), vec![tile])),
+        }
     }
-    let mut sections: Vec<wire::RoomPhotoSection> = grouped
-        .into_iter()
-        .map(|(key, mut tiles)| {
-            if newest_last {
-                tiles.reverse();
-            }
-            match zoom {
-                wire::RoomPhotoZoom::Years => wire::RoomPhotoSection {
-                    date: key.clone(),
-                    heading: key,
-                    tiles,
-                    note: false,
-                },
-                wire::RoomPhotoZoom::Months => wire::RoomPhotoSection {
-                    date: civil::month_year(EN, &key),
-                    heading: civil::month_year(EN, &key),
-                    tiles,
-                    note: false,
-                },
-                _ => wire::RoomPhotoSection {
-                    date: civil::month_year(EN, key.get(..7).unwrap_or(&key)),
-                    heading: String::new(),
-                    tiles,
-                    note: false,
-                },
-            }
-        })
-        .collect();
-    if !newest_last {
-        sections.reverse();
+    if headed {
+        sections.sort_by(|(a, _), (b, _)| a.cmp(b));
     }
     sections
+        .into_iter()
+        .map(|(key, tiles)| {
+            let date = if zoom == wire::RoomPhotoZoom::Years {
+                key
+            } else {
+                civil::month_year(EN, &key)
+            };
+            wire::RoomPhotoSection {
+                heading: if headed { date.clone() } else { String::new() },
+                date,
+                tiles,
+                note: false,
+            }
+        })
+        .collect()
+}
+
+/// A page of one list, drawn as the page's own grid.
+fn grid_of(
+    b: &mut Build<'_>,
+    tiles: &[reads::PhotoTile],
+    scope: &Scope,
+    selecting: bool,
+    next_page_selector_id: String,
+) -> wire::RoomBlock {
+    let sections = build_photo_sections(
+        b.door,
+        &mut b.sel,
+        tiles,
+        wire::RoomPhotoZoom::All,
+        scope,
+        selecting,
+        |id| b.ui.is_picked(id),
+    );
+    blocks::photo_grid(wire::RoomPhotoGrid {
+        sections,
+        next_page_selector_id,
+        ..Default::default()
+    })
+}
+
+struct Listed {
+    count: String,
+    grid: Option<wire::RoomBlock>,
+}
+
+/// The first `loaded` photos of a list, and how many it holds.
+fn listed(
+    b: &mut Build<'_>,
+    gallery: &Gallery,
+    scope: &Scope,
+    loaded: usize,
+    selecting: bool,
+) -> Result<Listed, super::door::Refused> {
+    let photos = gallery.list(b, scope)?;
+    let shown = &photos.ids[..photos.ids.len().min(loaded)];
+    let tiles = gallery::tiles(b, shown)?;
+    let next = if shown.len() < photos.ids.len() {
+        b.sel.next_page("grid/more", "grid")
+    } else {
+        String::new()
+    };
+    Ok(Listed {
+        count: gallery::counted(photos.ids.len(), photos.videos),
+        grid: (!tiles.is_empty()).then(|| grid_of(b, &tiles, scope, selecting, next)),
+    })
+}
+
+/// A list of photos on a page of another app: its first `loaded`, and whether it goes on.
+pub(super) fn photos_in(
+    b: &mut Build<'_>,
+    scope: &Scope,
+    loaded: usize,
+    next_page: (&str, &str),
+) -> Result<wire::RoomBlock, super::door::Refused> {
+    let photos = Gallery::default().list(b, scope)?;
+    let shown = &photos.ids[..photos.ids.len().min(loaded)];
+    let tiles = gallery::tiles(b, shown)?;
+    let next = if shown.len() < photos.ids.len() {
+        b.sel.next_page(next_page.0, next_page.1)
+    } else {
+        String::new()
+    };
+    Ok(grid_of(b, &tiles, scope, false, next))
 }
 
 /// A grid of photos known by id and name alone.
@@ -822,7 +762,7 @@ pub(super) fn plain_grid(
 ) -> wire::RoomBlock {
     blocks::photo_grid(wire::RoomPhotoGrid {
         sections: vec![wire::RoomPhotoSection {
-            tiles: plain_tiles(b, photos),
+            tiles: plain_tiles(b, photos, &Scope::Library),
             ..Default::default()
         }],
         next_page_selector_id,
@@ -831,11 +771,15 @@ pub(super) fn plain_grid(
 }
 
 /// One line of a few photos inside a page of other things.
-pub(super) fn strip(b: &mut Build<'_>, photos: &[(String, String)]) -> wire::RoomBlock {
+pub(super) fn strip(
+    b: &mut Build<'_>,
+    photos: &[(String, String)],
+    scope: &Scope,
+) -> wire::RoomBlock {
     blocks::photo_grid(wire::RoomPhotoGrid {
         zoom: wire::RoomPhotoZoom::Months as i32,
         sections: vec![wire::RoomPhotoSection {
-            tiles: plain_tiles(b, photos),
+            tiles: plain_tiles(b, photos, scope),
             ..Default::default()
         }],
         in_page: true,
@@ -843,14 +787,17 @@ pub(super) fn strip(b: &mut Build<'_>, photos: &[(String, String)]) -> wire::Roo
     })
 }
 
-fn plain_tiles(b: &mut Build<'_>, photos: &[(String, String)]) -> Vec<wire::RoomPhotoTile> {
+fn plain_tiles(
+    b: &mut Build<'_>,
+    photos: &[(String, String)],
+    scope: &Scope,
+) -> Vec<wire::RoomPhotoTile> {
     photos
         .iter()
         .map(|(id, title)| wire::RoomPhotoTile {
-            selector_id: b.sel.on(
-                format!("tile/{id}"),
-                Handler::Open(format!("photos/photo/{id}")),
-            ),
+            selector_id: b
+                .sel
+                .on(format!("tile/{id}"), Handler::Open(scope.photo(id))),
             kind: wire::RoomPhotoTileKind::Photo as i32,
             thumb: Some(wire::RoomThumb {
                 r#ref: id.clone(),
@@ -863,232 +810,65 @@ fn plain_tiles(b: &mut Build<'_>, photos: &[(String, String)]) -> Vec<wire::Room
         .collect()
 }
 
-/// One grid tile for a photo read by id.
-fn detail_tile(
-    door: &dyn Door,
-    sel: &mut Sel,
-    photo: &reads::PhotoDetail,
-    handler: Handler,
-    selected: bool,
-) -> wire::RoomPhotoTile {
-    let label = if photo.title.is_empty() {
-        long_day(door, &capture_local(door, photo))
-    } else {
-        photo.title.clone()
-    };
-    wire::RoomPhotoTile {
-        selector_id: sel.on(format!("tile/{}", photo.id), handler),
-        kind: tile_kind(&photo.form) as i32,
-        thumb: Some(wire::RoomThumb {
-            r#ref: photo.id.clone(),
-            alt: label.clone(),
-            ..Default::default()
-        }),
-        duration_label: format_duration(photo.duration_s),
-        starred: photo.starred,
-        selected,
-        a11y_label: label,
-        existing: false,
-        original_coming: false,
-        badge: String::new(),
-    }
-}
-
-/// Why a photo is a result when its picture and its name do not say so: the album, tag or live note
-/// that carries the searched word. A photograph whose own words matched has no reason and stays a
-/// tile.
-fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) -> Option<String> {
-    let needle = term.to_lowercase();
-    let says = |text: &str| text.to_lowercase().contains(&needle);
-    if says(&hit.title) {
-        return None;
-    }
-    let id = Args::new().text("id", &hit.id);
-    let albums = b.all(&reads::PHOTO_ALBUMS, &id);
-    let tags = b
-        .run(&centraid_domain::apps::notes::NOTE_TAGS, &id)
-        .map(|answer| answer.rows);
-    let notes = b.run(&reads::NOTES_ABOUT, &id).map(|answer| answer.rows);
-    let album = albums
-        .iter()
-        .flatten()
-        .find(|album| says(&album.title))
-        .map(|album| album.title.as_str());
-    let tag = tags
-        .iter()
-        .flatten()
-        .find(|tag| says(&tag.title))
-        .map(|tag| tag.title.as_str());
-    let note = notes
-        .iter()
-        .flatten()
-        .find(|note| says(&note.title) || says(&note.body));
-    let snippet = hit.snippet.to_lowercase();
-    let label_matched = |title: &str| says(title) && snippet.contains(&title.to_lowercase());
-    let by_label = album.is_some_and(label_matched)
-        || tag.is_some_and(label_matched)
-        || note.is_some_and(|note| label_matched(&note.title));
-    if says(&hit.snippet) && !by_label {
-        return None;
-    }
-    if let Some(title) = album {
-        return Some(fill(&words::search_in_album(EN), &[("title", title)]));
-    }
-    if let Some(title) = tag {
-        return Some(fill(&words::search_tagged(EN), &[("title", title)]));
-    }
-    let note = note?;
-    let text = excerpt(&note.body, &needle).unwrap_or_else(|| note.title.clone());
-    Some(fill(&words::search_note(EN), &[("text", &text)]))
-}
-
-/// The words around the first match of `needle` in `body`, cut at word edges and marked with an
-/// ellipsis where the body goes on.
-fn excerpt(body: &str, needle: &str) -> Option<String> {
-    const AROUND: usize = 18;
-    let chars: Vec<char> = body.chars().collect();
-    let lowered: Vec<char> = body.to_lowercase().chars().collect();
-    let wanted: Vec<char> = needle.chars().collect();
-    if lowered.len() != chars.len() || wanted.is_empty() {
-        return None;
-    }
-    let at = (0..=lowered.len().checked_sub(wanted.len())?)
-        .find(|&at| lowered[at..at + wanted.len()] == wanted[..])?;
-    let mut start = at.saturating_sub(AROUND);
-    let mut end = (at + wanted.len() + AROUND).min(chars.len());
-    while start > 0 && start < at && !chars[start - 1].is_whitespace() {
-        start += 1;
-    }
-    while end < chars.len() && end > at + wanted.len() && !chars[end].is_whitespace() {
-        end -= 1;
-    }
-    let words: String = chars[start..end].iter().collect();
-    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(format!(
-        "{}{words}{}",
-        if start > 0 { "…" } else { "" },
-        if end < chars.len() { "…" } else { "" },
-    ))
-}
-
-/// The matched word in a reason line, bold: every case-insensitive occurrence of `term`, in UTF-16
-/// units as the wire counts them.
-fn reason_highlights(reason: &str, term: &str) -> Vec<wire::RoomHighlight> {
-    let needle: Vec<u16> = term.to_lowercase().encode_utf16().collect();
-    let hay: Vec<u16> = reason.to_lowercase().encode_utf16().collect();
-    if needle.is_empty() || hay.len() != reason.encode_utf16().count() {
-        return Vec::new();
-    }
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at + needle.len() <= hay.len() {
-        if hay[at..at + needle.len()] == needle[..] {
-            found.push(wire::RoomHighlight {
-                start: u32::try_from(at).unwrap_or(u32::MAX),
-                length: u32::try_from(needle.len()).unwrap_or(u32::MAX),
-            });
-            at += needle.len();
-        } else {
-            at += 1;
-        }
-    }
-    found
-}
-
 const SEARCHED: &[&str] = &["photo", "album", "place"];
 
-fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
+/// The photos found, as one grid in the order found, and under it the albums and places found.
+fn search_content(
+    b: &mut Build<'_>,
+    gallery: &Gallery,
+    only_starred: bool,
+    selecting: bool,
+) -> Result<Vec<wire::RoomBlock>, super::door::Refused> {
     let hits: Vec<_> = b.ui.search_hits().to_vec();
-    let mut tiles = Vec::new();
-    let mut rows = Vec::new();
-    for hit in &hits {
-        let reason = (hit.entity == "photo" && !hit.in_earlier_version && !selecting)
-            .then(|| match_reason(b, hit, term))
-            .flatten();
-        if let Some(reason) = reason {
-            let mut row = search_view::plain_row(
-                &mut b.sel,
-                hit,
-                &format!("search/hit/{}", hit.id),
-                Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
-                &b.ui.search_today,
-            );
-            let highlights = reason_highlights(&reason, term);
-            search_view::reasoned(&mut row, "", &reason, highlights);
-            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
-            continue;
+    let (photos, others): (Vec<_>, Vec<_>) = hits
+        .into_iter()
+        .partition(|hit| hit.entity == "photo" && !hit.in_earlier_version);
+    let ids: Vec<String> = photos.into_iter().map(|hit| hit.id).collect();
+    let mut tiles = gallery::tiles(b, &ids)?;
+    tiles.retain(|tile| !only_starred || tile.starred);
+    gallery.found(tiles.iter().map(|tile| tile.id.clone()).collect());
+
+    let mut content = Vec::new();
+    if !tiles.is_empty() {
+        let mut grid = grid_of(b, &tiles, &Scope::Found, selecting, String::new());
+        if let Some(wire::room_block::Kind::PhotoGrid(grid)) = grid.kind.as_mut() {
+            grid.in_page = true;
+            grid.selecting = selecting;
         }
-        if hit.entity == "photo" && !hit.in_earlier_version {
-            let Ok(answer) = b.run(&reads::BY_ID, &Args::new().text("id", &hit.id)) else {
-                continue;
-            };
-            let Some(photo) = answer.rows.into_iter().next() else {
-                continue;
-            };
-            let handler = if selecting {
-                Handler::Pick(photo.id.clone())
+        content.push(grid);
+    }
+    let today = b.ui.search_today.clone();
+    let rows: Vec<_> = others
+        .iter()
+        .filter(|_| !only_starred && !selecting)
+        .map(|hit| {
+            let route = if hit.in_earlier_version {
+                super::home::route_for_versions(&hit.entity, &hit.id)
             } else {
-                Handler::OpenSearchResult(format!("photos/photo/{}", photo.id))
+                super::home::route_for_entity(&hit.entity, &hit.id)
             };
-            let picked = selecting && b.ui.is_picked(&photo.id);
-            tiles.push(detail_tile(b.door, &mut b.sel, &photo, handler, picked));
-            continue;
-        }
-        let route = if hit.in_earlier_version {
-            super::home::route_for_versions(&hit.entity, &hit.id)
-        } else {
-            super::home::route_for_entity(&hit.entity, &hit.id)
-        };
-        if !search_view::is_container(&hit.entity) {
             let mut row = search_view::plain_row(
                 &mut b.sel,
                 hit,
                 &format!("search/hit/{}", hit.id),
                 Handler::OpenSearchResult(route),
-                &b.ui.search_today,
+                &today,
             );
-            if hit.entity == "photo" && hit.in_earlier_version {
+            if hit.in_earlier_version {
                 row.meta = shared::search_in_earlier_version(EN);
             }
-            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
-        }
-    }
-    let has_more = b.ui.search_next().is_some();
-    let mut content = Vec::new();
-    if !tiles.is_empty() {
-        let next_page_selector_id = if has_more && rows.is_empty() {
-            b.sel.next_page("search/more", "search/section/photo")
-        } else {
-            String::new()
-        };
-        content.push(blocks::photo_grid(wire::RoomPhotoGrid {
-            zoom: wire::RoomPhotoZoom::Unspecified as i32,
-            sections: vec![wire::RoomPhotoSection {
-                heading: fill(&words::search_matched(EN), &[("term", term)]),
-                tiles,
-                note: true,
-                ..Default::default()
-            }],
-            next_page_selector_id,
-            viewer: None,
-            ..Default::default()
-        }));
-    }
-    if !rows.is_empty() {
+            blocks::block(wire::room_block::Kind::Row(Box::new(row)))
+        })
+        .collect();
+    let more = b.ui.search_next().is_some();
+    if more || !rows.is_empty() {
         let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
-        if has_more {
+        if more {
             section = section.next_page(&mut b.sel, "search/more");
         }
         content.push(section.into_block());
     }
-    if content.is_empty() && has_more {
-        content.push(
-            blocks::section(&mut b.sel, "search/section/containers", "")
-                .next_page(&mut b.sel, "search/more")
-                .into_block(),
-        );
-    }
-    content
+    Ok(content)
 }
 
 fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
@@ -1256,38 +1036,91 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
     ]
 }
 
+/// The plus: a photo taken now or a picture from a file. Both are kept in the vault only.
+fn add_menu(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
+    let mut item = |kind: &str, label: String, icon: &str| wire::RoomMenuItem {
+        icon: icon.to_owned(),
+        ..blocks::menu_item(
+            sel,
+            &format!("add/{kind}"),
+            &label,
+            Handler::Tag(format!("attach:{kind}")),
+        )
+    };
+    let mut items = Vec::new();
+    if camera {
+        items.push(item("camera", words::add_take(EN), "Camera"));
+    }
+    items.push(item("picture", words::add_choose_file(EN), "FileText"));
+    blocks::menu("photos-add", vec![blocks::menu_section("", items)], sel)
+}
+
 /// The most photos a drag of the scroll indicator loads at once; past it the grid pages as it scrolls.
 const JUMP_MAX_TILES: usize = 2_000;
 
 struct LibraryPage {
+    gallery: Gallery,
     loaded: usize,
     zoom: Option<wire::RoomPhotoZoom>,
 }
 
-impl Default for LibraryPage {
-    fn default() -> Self {
-        Self {
-            loaded: 50,
-            zoom: None,
-        }
-    }
+/// The newest photos of the Library, or of its starred ones, and how many there are in all.
+struct Newest {
+    tiles: Vec<reads::PhotoTile>,
+    more: bool,
+    total: usize,
+    videos: usize,
 }
 
-/// How many photos the whole Library holds: every row when it is all loaded, else one count.
-fn library_total(b: &mut Build<'_>, loaded: usize, complete: bool) -> Option<u32> {
-    if complete {
-        return u32::try_from(loaded).ok();
+impl LibraryPage {
+    fn newest(
+        &self,
+        b: &mut Build<'_>,
+        only_starred: bool,
+    ) -> Result<Newest, super::door::Refused> {
+        if only_starred {
+            let starred = self.gallery.list(b, &Scope::Starred)?;
+            let from = starred.ids.len().saturating_sub(self.loaded);
+            return Ok(Newest {
+                tiles: gallery::tiles(b, &starred.ids[from..])?,
+                more: from > 0,
+                total: starred.ids.len(),
+                videos: starred.videos,
+            });
+        }
+        let page = b.pages(
+            &reads::LIBRARY_GRID,
+            &Args::new(),
+            self.loaded,
+            LastPage::Keep,
+        )?;
+        let mut tiles = page.rows;
+        tiles.reverse();
+        let more = page.next.is_some();
+        let counted = if more {
+            b.run(&reads::LIBRARY_COUNT, &Args::new())?.rows.pop()
+        } else {
+            None
+        };
+        let (total, videos) = counted.map_or_else(
+            || {
+                let videos = tiles.iter().filter(|tile| tile.form == "video").count();
+                (tiles.len(), videos)
+            },
+            |all| {
+                (
+                    usize::try_from(all.count).unwrap_or(0),
+                    usize::try_from(all.videos).unwrap_or(0),
+                )
+            },
+        );
+        Ok(Newest {
+            tiles,
+            more,
+            total,
+            videos,
+        })
     }
-    let answer = b
-        .run(
-            &reads::TAKEN_COUNT,
-            &Args::new().int("from", i64::MIN).int("to", i64::MAX),
-        )
-        .ok()?;
-    answer
-        .rows
-        .first()
-        .map(|row| u32::try_from(row.count.max(0)).unwrap_or(u32::MAX))
 }
 
 impl RoomScreen for LibraryPage {
@@ -1300,18 +1133,8 @@ impl RoomScreen for LibraryPage {
         let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let term = b.ui.search_term().trim().to_owned();
 
-        let answer = if only_starred {
-            b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Keep)
-        } else {
-            b.pages(
-                &reads::LIBRARY_GRID,
-                &Args::new(),
-                self.loaded,
-                LastPage::Keep,
-            )
-        };
-        let answer = match answer {
-            Ok(answer) => answer,
+        let newest = match self.newest(b, only_starred) {
+            Ok(newest) => newest,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, PHOTOS)
                     .title(&words::title(EN))
@@ -1322,7 +1145,7 @@ impl RoomScreen for LibraryPage {
             }
         };
 
-        let rows = answer.rows;
+        let rows = &newest.tiles;
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, SEARCHED, &term)
         {
@@ -1343,6 +1166,7 @@ impl RoomScreen for LibraryPage {
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let connected = first::following(b.door, "photos") && !first::refused(b.door, "photos");
 
         let mut f_all = blocks::menu_item(
             &mut b.sel,
@@ -1369,10 +1193,19 @@ impl RoomScreen for LibraryPage {
         );
 
         let mut content = Vec::new();
-        let mut total = 0_u32;
         let mut restore_line = None;
         if !term.is_empty() {
-            content = search_content(b, &term, selecting);
+            content = match search_content(b, &self.gallery, only_starred, selecting) {
+                Ok(content) => content,
+                Err(refused) => {
+                    return room(wire::RoomKind::AppPlace, PHOTOS)
+                        .title(&words::title(EN))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .band(photos_band(b, PHOTOS))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
             if content.is_empty() {
                 content.push(blocks::no_match("photos", &term));
             }
@@ -1391,7 +1224,14 @@ impl RoomScreen for LibraryPage {
                     &words::empty_filtered_photos(EN),
                     Some(clear_filters),
                 ));
-            } else if term.is_empty() {
+            } else if connected {
+                content.push(first::connected_empty(
+                    b,
+                    "photos",
+                    glyph("Image", "photos"),
+                    &words::empty_library_title(EN),
+                ));
+            } else {
                 content.push(first::first_open(
                     b,
                     first::FirstOpen {
@@ -1414,12 +1254,17 @@ impl RoomScreen for LibraryPage {
             } else {
                 zoom
             };
+            let scope = if only_starred {
+                Scope::Starred
+            } else {
+                Scope::Library
+            };
             let mut sections = build_photo_sections(
                 b.door,
                 &mut b.sel,
-                &rows,
+                rows,
                 grouped_by,
-                true,
+                &scope,
                 selecting,
                 |id| b.ui.is_picked(id),
             );
@@ -1430,7 +1275,7 @@ impl RoomScreen for LibraryPage {
                 mark_original_coming(&mut sections, &restoring.coming);
                 restore_line = Some(restoring.sentence);
             }
-            let next_page = if answer.next.is_some() {
+            let next_page = if newest.more {
                 b.sel.next_page("grid/more", "grid")
             } else {
                 String::new()
@@ -1445,14 +1290,9 @@ impl RoomScreen for LibraryPage {
             } else {
                 zoom
             };
-            let browsing = !selecting && !only_starred;
-            let complete = answer.next.is_none();
-            if complete || browsing {
-                total = library_total(b, rows.len(), complete).unwrap_or(0);
-            }
-            let scrubber = if browsing && total > 1 {
+            let scrubber = if !selecting && !only_starred && newest.total > 1 {
                 Some(wire::RoomPhotoScrubber {
-                    total,
+                    total: u32::try_from(newest.total).unwrap_or(u32::MAX),
                     a11y_label: words::scrub_a11y(EN),
                 })
             } else {
@@ -1479,8 +1319,8 @@ impl RoomScreen for LibraryPage {
 
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
             sentence
-        } else if total > 0 && !selecting {
-            words::photos_count(EN, u64::from(total))
+        } else if newest.total > 0 && !selecting {
+            gallery::counted(newest.total, newest.videos)
         } else if rows.is_empty()
             && term.is_empty()
             && !only_starred
@@ -1505,21 +1345,28 @@ impl RoomScreen for LibraryPage {
 
         let mut frame = room(wire::RoomKind::AppPlace, PHOTOS);
         frame = if term.is_empty() {
-            frame
-                .title(&words::title(EN))
-                .subtitle(&count_line)
-                .filter(&mut b.sel, filter_menu, Vec::new(), b.ui)
-                .key(
+            frame.title(&words::title(EN)).subtitle(&count_line)
+        } else {
+            frame.title(&words::search_title(EN))
+        };
+        if only_starred || (term.is_empty() && !rows.is_empty()) {
+            frame = frame.filter(&mut b.sel, filter_menu, Vec::new(), b.ui);
+        }
+        if term.is_empty() {
+            if !rows.is_empty() {
+                frame = frame.key(
                     &mut b.sel,
                     "header/select",
                     wire::RoomKeyRole::Verb,
                     "",
                     &shared::menu_select(EN),
                     Handler::SelectMode(true),
-                )
-        } else {
-            frame.title(&words::search_title(EN))
-        };
+                );
+            }
+            let camera = b.door.has_camera();
+            let add = add_menu(&mut b.sel, camera);
+            frame = frame.add_menu(&mut b.sel, "header/add", &words::add_photo(EN), add);
+        }
         frame
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -1529,7 +1376,7 @@ impl RoomScreen for LibraryPage {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
+        if let Some(outcome) = super::attachments::on(e, tag, input, "") {
             return outcome;
         }
         if let Some(out) = handle_nav(e, tag) {
@@ -1548,7 +1395,7 @@ impl RoomScreen for LibraryPage {
         }
         if tag == "selection/send" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
-            return send_copies(e, &ids);
+            return send::send(e, &ids);
         }
         if tag == "selection/star" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
@@ -1622,9 +1469,6 @@ fn exact_location(lat: Option<f64>, lon: Option<f64>) -> Option<String> {
     (lat.is_finite() && lon.is_finite()).then(|| format!("{lat:.5}, {lon:.5}"))
 }
 
-/// What one send carries, a photo or a selection of them: 500 MB of originals.
-const SEND_COPY_MAX_BYTES: u64 = 500_000_000;
-
 fn copy_name(photo: &reads::PhotoDetail) -> String {
     let stem = if photo.title.trim().is_empty() {
         words::kind_photo(EN)
@@ -1634,86 +1478,20 @@ fn copy_name(photo: &reads::PhotoDetail) -> String {
     format!("{stem}.{}", format_name(&photo.media_type).to_lowercase())
 }
 
-/// Send copies: a selection's files as this phone holds them, handed to the system share sheet
-/// together, unless they add up to more than one send carries.
-fn send_copies(e: &mut Event<'_>, ids: &[String]) -> Outcome {
-    if ids.is_empty() {
-        return Outcome::default();
-    }
-    let reader = match e.door.reader() {
-        Ok(reader) => reader,
-        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-    };
-    let mut photos = Vec::with_capacity(ids.len());
-    let mut total = 0_u64;
-    for id in ids {
-        let photo = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-        };
-        let Some(photo) = photo else {
-            return Outcome::refuse(&words::not_found(EN));
-        };
-        total = total.saturating_add(u64::try_from(photo.size).unwrap_or(0));
-        photos.push(photo);
-    }
-    if total > SEND_COPY_MAX_BYTES {
-        let size = format_bytes(i64::try_from(SEND_COPY_MAX_BYTES).unwrap_or(i64::MAX));
-        return Outcome::refuse(&fill(&words::send_copies_too_big(EN), &[("size", &size)]));
-    }
-    let mut items = Vec::with_capacity(photos.len());
-    let mut names = BTreeSet::new();
-    for photo in &photos {
-        let Ok(bytes) = e.door.held_bytes(&photo.blob, SEND_COPY_MAX_BYTES) else {
-            return Outcome::refuse(&shared::original_unavailable(EN));
-        };
-        let Ok(path) = e.door.stage_export(&bytes) else {
-            return Outcome::refuse(&shared::export_prepare_failed(EN));
-        };
-        let mut name = copy_name(photo);
-        if !names.insert(name.clone()) {
-            name = format!("{} {name}", items.len() + 1);
-            names.insert(name.clone());
-        }
-        items.push(wire::ShellShareItem {
-            name,
-            media_type: photo.media_type.clone(),
-            text: String::new(),
-            path,
-        });
-    }
-    super::export::share_files(items, &words::selection_send_copies(EN))
-}
-
 /// Send a copy: the photo's file as this phone holds it, handed to the system share sheet.
 pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
-    let photo = match stored(e, id) {
-        Ok(photo) => photo,
-        Err(why) => return Outcome::refuse(&why),
-    };
-    let Ok(bytes) = e.door.held_bytes(&photo.blob, SEND_COPY_MAX_BYTES) else {
-        return Outcome::refuse(&shared::original_unavailable(EN));
-    };
-    let Ok(path) = e.door.stage_export(&bytes) else {
-        return Outcome::refuse(&shared::export_prepare_failed(EN));
-    };
-    super::export::share_file(
-        &copy_name(&photo),
-        &photo.media_type,
-        &path,
-        &words::verb_send_copy(EN),
-    )
+    send::send(e, std::slice::from_ref(&id.to_owned()))
 }
 
 pub(super) fn original(e: &mut Event<'_>, id: &str) -> Outcome {
-    match stored(e, id) {
+    match stored(e.door, id) {
         Ok(photo) => super::export::download_original(e, &photo.blob),
         Err(why) => Outcome::refuse(&why),
     }
 }
 
-fn stored(e: &Event<'_>, id: &str) -> Result<reads::PhotoDetail, String> {
-    let reader = e.door.reader().map_err(|_| shared::read_failed(EN))?;
+fn stored(door: &dyn Door, id: &str) -> Result<reads::PhotoDetail, String> {
+    let reader = door.reader().map_err(|_| shared::read_failed(EN))?;
     let found = reader
         .run(&reads::BY_ID, &Args::new().text("id", id))
         .map_err(|_| shared::read_failed(EN))?;
@@ -1724,16 +1502,66 @@ fn stored(e: &Event<'_>, id: &str) -> Result<reads::PhotoDetail, String> {
         .ok_or_else(|| words::not_found(EN))
 }
 
+/// The most the content door answers for at once.
+const URLS_AT_ONCE: usize = 100;
+
+/// Where this phone has the photos' own bytes, by photo; one it has not whole is left out.
+fn originals_at(
+    door: &dyn Door,
+    photos: &[reads::PhotoDetail],
+) -> BTreeMap<String, wire::ContentUrl> {
+    let mut found = BTreeMap::new();
+    for photos in photos.chunks(URLS_AT_ONCE) {
+        let answer = door.call(&wire::Request {
+            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                refs: photos
+                    .iter()
+                    .map(|photo| wire::ContentRef {
+                        content_id: photo.blob.clone(),
+                        owner_type: "photo".to_owned(),
+                        owner_id: photo.id.clone(),
+                        picture: false,
+                        tile: false,
+                    })
+                    .collect(),
+            })),
+        });
+        let Ok(wire::Response {
+            kind: Some(wire::response::Kind::ContentUrls(answer)),
+        }) = answer
+        else {
+            continue;
+        };
+        for url in answer.urls {
+            let held = url.path.as_deref().is_some_and(|path| !path.is_empty());
+            let whole = match url.source() {
+                wire::ContentSource::Store => held && url.os_ref.is_empty(),
+                wire::ContentSource::OsLibrary => !held && !url.os_ref.is_empty(),
+                _ => false,
+            };
+            if whole && let Some(photo) = photos.iter().find(|photo| photo.blob == url.content_id) {
+                found.insert(photo.id.clone(), url);
+            }
+        }
+    }
+    found
+}
+
+fn original_at(door: &dyn Door, photo: &reads::PhotoDetail) -> Option<wire::ContentUrl> {
+    originals_at(door, std::slice::from_ref(photo)).remove(&photo.id)
+}
+
 struct PhotoViewer {
     gallery: Gallery,
     id: String,
+    scope: Scope,
     details_open: bool,
     original_error: Option<String>,
 }
 
 impl RoomScreen for PhotoViewer {
     fn key(&self) -> String {
-        format!("photos/photo/{}", self.id)
+        self.scope.photo(&self.id)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -1759,7 +1587,10 @@ impl RoomScreen for PhotoViewer {
                 .build();
         };
 
-        let position = match self.gallery.position(b, &photo.id, photo.archived) {
+        let position = match self
+            .gallery
+            .position(b, &self.scope, &photo.id, photo.archived)
+        {
             Ok(position) => position,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -1860,7 +1691,7 @@ impl RoomScreen for PhotoViewer {
             }
         }
 
-        let page = self.key();
+        let page = Scope::Library.photo(&self.id);
         let mut menu = ItemMenu::new(&mut b.sel, "viewer/menu", &self.id)
             .share()
             .star(photo.starred)
@@ -1891,19 +1722,21 @@ impl RoomScreen for PhotoViewer {
         } else {
             (words::verb_archive(EN), "archive")
         };
-        let menu = menu
-            .own(
-                "slideshow",
-                &words::menu_slideshow(EN),
-                "Play",
-                Handler::Open(format!("photos/slideshow/{}", self.id)),
-            )
-            .own(
+        let mut menu = menu.own(
+            "slideshow",
+            &words::menu_slideshow(EN),
+            "Play",
+            Handler::Open(self.scope.slideshow(&self.id)),
+        );
+        if original_at(b.door, &photo).is_none() {
+            menu = menu.own(
                 "download",
                 &words::menu_download(EN),
                 "Download",
                 item_menu::download(&self.id),
-            )
+            );
+        }
+        let menu = menu
             .own(
                 "archive",
                 &archive_label,
@@ -2038,7 +1871,7 @@ impl RoomScreen for PhotoViewer {
             title: String::new(),
             subtitle: String::new(),
             close_selector_id: String::new(),
-            strip: strip_items(&position),
+            strip: position.strip(),
             owns_chrome: false,
         };
 
@@ -2091,9 +1924,9 @@ impl RoomScreen for PhotoViewer {
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
-            return match self.gallery.at(e.door, &self.id, page.index) {
+            return match self.gallery.at(e.door, &self.scope, &self.id, page.index) {
                 Ok(id) if id == self.id => Outcome::default(),
-                Ok(id) => Outcome::swap(&format!("photos/photo/{id}")),
+                Ok(id) => Outcome::swap(&self.scope.photo(&id)),
                 Err(why) => Outcome::refuse(&why),
             };
         }
@@ -2175,7 +2008,7 @@ impl RoomScreen for PhotoViewer {
             }
             "original:load" => {
                 self.original_error = None;
-                let photo = match stored(e, &self.id) {
+                let photo = match stored(e.door, &self.id) {
                     Ok(photo) => photo,
                     Err(why) => return Outcome::refuse(&why),
                 };
@@ -2204,6 +2037,7 @@ impl RoomScreen for PhotoViewer {
 struct SlideshowStage {
     gallery: Gallery,
     id: String,
+    scope: Scope,
 }
 
 struct EditedCopyPage {
@@ -2260,14 +2094,7 @@ impl RoomScreen for EditedCopyPage {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(mut outcome) = super::attachments::handle(e, tag, input) {
-            if outcome
-                .status
-                .as_ref()
-                .is_some_and(|status| !status.refused)
-            {
-                outcome.nav = super::screen::Nav::Pop;
-            }
+        if let Some(outcome) = super::attachments::handle(e, tag, input) {
             return outcome;
         }
         if tag == "choose" {
@@ -2279,7 +2106,7 @@ impl RoomScreen for EditedCopyPage {
 
 impl RoomScreen for SlideshowStage {
     fn key(&self) -> String {
-        format!("photos/slideshow/{}", self.id)
+        self.scope.slideshow(&self.id)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -2300,7 +2127,10 @@ impl RoomScreen for SlideshowStage {
                 )])
                 .build();
         };
-        let position = match self.gallery.position(b, &photo.id, photo.archived) {
+        let position = match self
+            .gallery
+            .position(b, &self.scope, &photo.id, photo.archived)
+        {
             Ok(position) => position,
             Err(refused) => {
                 return room(wire::RoomKind::Stage, &self.key())
@@ -2363,12 +2193,44 @@ impl RoomScreen for SlideshowStage {
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
-            match self.gallery.at(e.door, &self.id, page.index) {
+            match self.gallery.at(e.door, &self.scope, &self.id, page.index) {
                 Ok(id) => self.id = id,
                 Err(why) => return Outcome::refuse(&why),
             }
         }
         Outcome::default()
+    }
+}
+
+/// Put photos in an album that is there or, with `made`, in one made by the same tap. One Undo
+/// takes the whole of it back.
+fn file_in_album(
+    e: &mut Event<'_>,
+    made: Option<Act>,
+    album: &str,
+    title: &str,
+    ids: &[String],
+) -> Outcome {
+    let acts: Vec<Act> = made
+        .into_iter()
+        .chain(ids.iter().map(|id| {
+            Act::new(
+                "edge.add",
+                json!({ "from": album, "rel": "contains", "to": id }),
+            )
+        }))
+        .collect();
+    match e.door.act_together(&acts) {
+        Ok(undo) => {
+            let said = fill(
+                &crate::strings::room::acted_added_to(EN),
+                &[("place", &super::acted::shortened(title))],
+            );
+            let mut out = Outcome::done(&said, undo);
+            out.nav = super::screen::Nav::Pop;
+            out
+        }
+        Err(refused) => Outcome::refuse(&refused.0),
     }
 }
 
@@ -2386,23 +2248,28 @@ impl RoomScreen for PickAlbumForPhoto {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let page = room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::add_to_album(EN))
+            .back(&mut b.sel, &shared::kit_dismiss(EN));
         let albums = match b.pages(&reads::ALBUMS, &Args::new(), self.loaded, LastPage::Keep) {
             Ok(albums) => albums,
             Err(err) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::add_to_album(EN))
+                return page
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
-        let mut content = Vec::new();
-        if albums.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Layers", "photos"),
-                &words::empty_albums_body(EN),
-                None,
-            ));
-        } else {
+        let mut content = vec![
+            blocks::row(
+                &mut b.sel,
+                "albums/new",
+                &words::add_album(EN),
+                Handler::Tag("new".to_owned()),
+            )
+            .mark(blocks::glyph_mark("Plus", "photos"))
+            .into_block(),
+        ];
+        if !albums.rows.is_empty() {
             let rows: Vec<_> = albums
                 .rows
                 .iter()
@@ -2417,17 +2284,13 @@ impl RoomScreen for PickAlbumForPhoto {
                     .into_block()
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
-                .blocks(rows);
+            let mut sec = blocks::section(&mut b.sel, "section/albums", "").blocks(rows);
             if albums.next.is_some() {
                 sec = sec.next_page(&mut b.sel, "section/albums/more");
             }
             content.push(sec.into_block());
         }
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::add_to_album(EN))
-            .ready(content)
-            .build()
+        page.ready(content).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
@@ -2435,35 +2298,51 @@ impl RoomScreen for PickAlbumForPhoto {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
-        let Some(album_id) = tag.strip_prefix("add:") else {
+        if tag == "new" {
+            return Outcome::swap(&format!("{NEW_ALBUM_FOR}{}", self.ids.join(",")));
+        }
+        let Some(album) = tag.strip_prefix("add:") else {
             return Outcome::default();
         };
-        let mut last = None;
-        for id in &self.ids {
-            let act = Act::new(
-                "edge.add",
-                json!({ "from": album_id, "rel": "contains", "to": id }),
-            );
-            match e.door.act(&act) {
-                Ok(done) => last = Some(done),
-                Err(refused) => return Outcome::refuse(&refused.0),
-            }
-        }
-        match last {
-            Some(done) if self.ids.len() == 1 => committed_pop(done),
-            Some(done) => {
-                let mut out = Outcome::say(&done.sentence);
-                out.nav = super::screen::Nav::Pop;
-                out
-            }
-            None => Outcome::pop(),
-        }
+        let title = super::naming::title_of(e, album);
+        file_in_album(e, None, album, &title, &self.ids)
     }
 }
 
+/// The place a photo is said to be at: the present one marked, none, or a new one.
 struct PickPlaceForPhoto {
     photo_id: String,
-    expected_rev: Option<i64>,
+    /// The revision the choice is made on, and the place then.
+    present: Option<(i64, Option<String>)>,
+    loaded: usize,
+}
+
+const NO_PLACE: &str = "none";
+
+impl PickPlaceForPhoto {
+    fn read(&mut self, b: &mut Build<'_>) -> Result<Option<String>, String> {
+        if let Some((_, place)) = &self.present {
+            return Ok(place.clone());
+        }
+        let id = Args::new().text("id", &self.photo_id);
+        let failed = |_| shared::read_failed(EN);
+        let head = b
+            .run(&entity_reads::REVISION_HEAD, &id)
+            .map_err(failed)?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| shared::read_failed(EN))?;
+        let photo = b
+            .run(&reads::BY_ID, &id)
+            .map_err(failed)?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| words::not_found(EN))?;
+        self.present = Some((head.seq, photo.place_id.clone()));
+        Ok(photo.place_id)
+    }
 }
 
 impl RoomScreen for PickPlaceForPhoto {
@@ -2472,91 +2351,104 @@ impl RoomScreen for PickPlaceForPhoto {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if self.expected_rev.is_none() {
-            match b.run(
-                &entity_reads::REVISION_HEAD,
-                &Args::new().text("id", &self.photo_id),
-            ) {
-                Ok(answer) => self.expected_rev = answer.rows.first().map(|head| head.seq),
-                Err(_) => {
-                    return room(wire::RoomKind::Sheet, &self.key())
-                        .title(&words::menu_set_place(EN))
-                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                        .build();
-                }
-            }
-        }
-        if self.expected_rev.is_none() {
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::menu_set_place(EN))
-                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                .build();
-        }
-        let places = b
-            .run(&reads::PLACES, &Args::new())
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let mut content = Vec::new();
-        if places.is_empty() {
-            content.push(blocks::empty(
-                glyph("MapPin", "photos"),
-                &words::empty_places_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = places
-                .iter()
-                .map(|place| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("place/{}", place.id),
-                        &place.title,
-                        Handler::Tag(format!("set:{}", place.id)),
-                    )
-                    .mark(blocks::glyph_mark("MapPin", "photos"))
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/places", &words::section_places(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-        room(wire::RoomKind::Sheet, &self.key())
+        let page = room(wire::RoomKind::Sheet, &self.key())
             .title(&words::menu_set_place(EN))
-            .ready(content)
-            .build()
+            .back(&mut b.sel, &shared::kit_dismiss(EN));
+        let read = self.read(b).and_then(|present| {
+            let places = b
+                .pages(&reads::PLACES, &Args::new(), self.loaded, LastPage::Keep)
+                .map_err(|error| error.0)?;
+            Ok((present, places))
+        });
+        let (present, places) = match read {
+            Ok(read) => read,
+            Err(sentence) => {
+                return page
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut row = |id: &str, title: &str, shape: &str, here: bool| {
+            blocks::row(
+                &mut b.sel,
+                &format!("place/{id}"),
+                title,
+                if here {
+                    Handler::Back
+                } else {
+                    Handler::Tag(format!("set:{id}"))
+                },
+            )
+            .mark(blocks::glyph_mark(shape, "photos"))
+            .selected(here)
+            .into_block()
+        };
+        let mut rows: Vec<_> = places
+            .rows
+            .iter()
+            .map(|place| {
+                let here = present.as_deref() == Some(place.id.as_str());
+                row(&place.id, &place.title, "MapPin", here)
+            })
+            .collect();
+        rows.push(row(
+            NO_PLACE,
+            &words::unplaced_title(EN),
+            "Image",
+            present.is_none(),
+        ));
+        let mut section = blocks::section(&mut b.sel, "section/places", "").blocks(rows);
+        if places.next.is_some() {
+            section = section.next_page(&mut b.sel, "section/places/more");
+        }
+        let section = section.into_block();
+        let add = blocks::row(
+            &mut b.sel,
+            "places/new",
+            &words::add_place(EN),
+            Handler::Tag("new".to_owned()),
+        )
+        .mark(blocks::glyph_mark("Plus", "photos"))
+        .into_block();
+        page.ready(vec![add, section]).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(place_id) = tag.strip_prefix("set:") {
-            let Some(expected_rev) = self.expected_rev else {
-                return Outcome::refuse(&shared::read_failed(EN));
-            };
-            let act = Act::new(
-                "photo.set_place",
-                json!({
-                    "id": self.photo_id,
-                    "place_id": place_id,
-                    "expected_rev": expected_rev,
-                }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, done.undo);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(PAGE);
+            return Outcome::default();
         }
-        Outcome::default()
+        if tag == "new" {
+            return Outcome::swap(&format!("{NEW_PLACE_FOR}{}", self.photo_id));
+        }
+        let Some(place) = tag.strip_prefix("set:") else {
+            return Outcome::default();
+        };
+        let Some((expected_rev, _)) = self.present else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let act = Act::new(
+            "photo.set_place",
+            json!({
+                "id": self.photo_id,
+                "place_id": (place != NO_PLACE).then_some(place),
+                "expected_rev": expected_rev,
+            }),
+        );
+        match e.door.act(&act) {
+            Ok(done) => {
+                let mut out = Outcome::done(&done.sentence, done.undo);
+                out.nav = super::screen::Nav::Pop;
+                out
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
     }
 }
 
 struct AlbumDetail {
     id: String,
+    gallery: Gallery,
     loaded: usize,
 }
 
@@ -2587,13 +2479,10 @@ impl RoomScreen for AlbumDetail {
                 )])
                 .build();
         };
-        let members = match b.pages(
-            &reads::ALBUM_MEMBERS,
-            &Args::new().text("album", &self.id),
-            self.loaded,
-            LastPage::Keep,
-        ) {
-            Ok(answer) => answer,
+        let selecting = b.ui.selecting();
+        let scope = Scope::Album(self.id.clone());
+        let members = match listed(b, &self.gallery, &scope, self.loaded, selecting) {
+            Ok(members) => members,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&album.title)
@@ -2604,9 +2493,8 @@ impl RoomScreen for AlbumDetail {
         };
 
         let add_route = format!("photos/album/{}/add", self.id);
-        let count_str = words::photos_count(EN, members.rows.len() as u64);
-        let mut content = Vec::new();
-        if members.rows.is_empty() {
+        let empty = members.grid.is_none();
+        let content = members.grid.unwrap_or_else(|| {
             let add = blocks::action(
                 &mut b.sel,
                 "empty/add",
@@ -2614,41 +2502,19 @@ impl RoomScreen for AlbumDetail {
                 "Plus",
                 Handler::Open(add_route.clone()),
             );
-            content.push(blocks::empty(
+            blocks::empty(
                 glyph("Image", "photos"),
                 &words::empty_album_title(EN),
                 Some(add),
-            ));
-        } else {
-            let sections = build_photo_sections(
-                b.door,
-                &mut b.sel,
-                &members.rows,
-                wire::RoomPhotoZoom::All,
-                false,
-                b.ui.selecting(),
-                |id| b.ui.is_picked(id),
-            );
-            let next_page = if members.next.is_some() {
-                b.sel.next_page("grid/more", "grid")
-            } else {
-                String::new()
-            };
-            content.push(blocks::photo_grid(wire::RoomPhotoGrid {
-                zoom: wire::RoomPhotoZoom::Unspecified as i32,
-                sections,
-                next_page_selector_id: next_page,
-                viewer: None,
-                ..Default::default()
-            }));
-        }
+            )
+        });
 
         let menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
             .own(
-                "add",
-                &words::add_to_album(EN),
-                "Plus",
-                Handler::Open(add_route.clone()),
+                "rename",
+                &words::menu_rename(EN),
+                "Pencil",
+                Handler::Open(super::naming::rename_route(&self.id)),
             )
             .trash(super::trash::move_question("photos", &self.id))
             .build();
@@ -2656,10 +2522,21 @@ impl RoomScreen for AlbumDetail {
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let actions = selection_actions(&mut b.sel, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
-        room(wire::RoomKind::PushedPage, &self.key())
+        let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
-            .subtitle(&count_str)
-            .back(&mut b.sel, &words::collections_title(EN))
+            .subtitle(&members.count)
+            .back(&mut b.sel, &words::collections_title(EN));
+        if !empty {
+            page = page.key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            );
+        }
+        page.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .key(
                 &mut b.sel,
                 "header/add",
@@ -2668,17 +2545,8 @@ impl RoomScreen for AlbumDetail {
                 &words::add_to_album(EN),
                 Handler::Open(add_route),
             )
-            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
-            .key(
-                &mut b.sel,
-                "header/select",
-                wire::RoomKeyRole::Verb,
-                "",
-                &shared::menu_select(EN),
-                Handler::SelectMode(true),
-            )
             .selection(&mut b.sel, b.ui, &sel_label, actions)
-            .ready(content)
+            .ready(vec![content])
             .build()
     }
 
@@ -2694,6 +2562,7 @@ impl RoomScreen for AlbumDetail {
 /// marked already in it, and "Add N" for the chosen ones.
 struct AddPhotosToAlbum {
     album_id: String,
+    gallery: Gallery,
     loaded: usize,
 }
 
@@ -2730,6 +2599,15 @@ impl RoomScreen for AddPhotosToAlbum {
         if !b.ui.selecting() {
             b.ui.select_mode(true);
         }
+        let filed = match self.gallery.list(b, &Scope::Album(self.album_id.clone())) {
+            Ok(filed) => filed.ids.iter().cloned().collect::<BTreeSet<_>>(),
+            Err(err) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&title)
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
         let mut content = Vec::new();
         if library.rows.is_empty() {
             content.push(blocks::empty(
@@ -2740,10 +2618,8 @@ impl RoomScreen for AddPhotosToAlbum {
         } else {
             let mut tiles = Vec::new();
             let mut any_already = false;
-            for photo in &library.rows {
-                let already = b
-                    .all(&reads::PHOTO_ALBUMS, &Args::new().text("id", &photo.id))
-                    .is_ok_and(|albums| albums.iter().any(|album| album.id == self.album_id));
+            for photo in library.rows.iter().rev() {
+                let already = filed.contains(&photo.id);
                 let label = if photo.title.is_empty() {
                     words::kind_photo(EN)
                 } else {
@@ -2798,32 +2674,37 @@ impl RoomScreen for AddPhotosToAlbum {
                 next_page_selector_id,
                 viewer: None,
                 selecting: true,
+                library: true,
                 ..Default::default()
             }));
-            if b.ui.picked_count() == 0 {
-                content.push(blocks::prose(&words::picker_note(EN)));
-            }
         }
         let chosen = b.ui.picked_count() as u64;
-        let frame = room(wire::RoomKind::Sheet, &self.key())
+        let mut frame = room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
-            .back(&mut b.sel, &shared::kit_cancel(EN));
-        let frame = if chosen > 0 {
-            let add = blocks::action(
+            .back(&mut b.sel, &shared::kit_dismiss(EN));
+        if !library.rows.is_empty() {
+            let mut add = blocks::action(
                 &mut b.sel,
                 "picker/add",
-                &words::picker_add(EN, chosen),
+                &if chosen == 0 {
+                    words::picker_add_none(EN)
+                } else {
+                    words::picker_add(EN, chosen)
+                },
                 "",
                 Handler::Tag("add".to_owned()),
             );
-            frame
+            add.enabled = chosen > 0;
+            frame = frame
                 .foot(add)
                 .foot_text(&words::picker_chosen(EN, chosen), &words::picker_note(EN))
-                .foot_intro()
-        } else {
-            frame
-        };
+                .foot_intro();
+        }
         frame.ready(content).build()
+    }
+
+    fn unsaved(&self, ui: &super::ui::Ui) -> bool {
+        ui.picked_count() > 0
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
@@ -2835,27 +2716,21 @@ impl RoomScreen for AddPhotosToAlbum {
             return Outcome::default();
         }
         let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
-        // There is no one command for many members, so each is its own write and none is undone.
-        let mut last = None;
-        for id in &ids {
-            let act = Act::new(
-                "edge.add",
-                json!({ "from": self.album_id, "rel": "contains", "to": id }),
-            );
-            match e.door.act(&act) {
-                Ok(done) => last = Some(done.sentence),
-                Err(refused) => return Outcome::refuse(&refused.0),
-            }
+        if ids.is_empty() {
+            return Outcome::default();
         }
-        e.ui.select_mode(false);
-        let mut out = last.map_or_else(Outcome::default, |sentence| Outcome::say(&sentence));
-        out.nav = super::screen::Nav::Pop;
+        let title = super::naming::title_of(e, &self.album_id);
+        let out = file_in_album(e, None, &self.album_id, &title, &ids);
+        if out.status.as_ref().is_some_and(|status| !status.refused) {
+            e.ui.select_mode(false);
+        }
         out
     }
 }
 
 #[derive(Default)]
 struct NewAlbumForm {
+    photos: Vec<String>,
     loaded_draft: bool,
     drafted: bool,
     error: Option<String>,
@@ -2863,7 +2738,11 @@ struct NewAlbumForm {
 
 impl RoomScreen for NewAlbumForm {
     fn key(&self) -> String {
-        NEW_ALBUM.to_owned()
+        if self.photos.is_empty() {
+            NEW_ALBUM.to_owned()
+        } else {
+            format!("{NEW_ALBUM_FOR}{}", self.photos.join(","))
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -2913,7 +2792,7 @@ impl RoomScreen for NewAlbumForm {
             form::form(vec![field.build()], Vec::new(), Save::Explicit(save)),
             true,
         );
-        room(wire::RoomKind::Sheet, NEW_ALBUM)
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::new_album_title(EN))
             .ready(vec![block])
             .build()
@@ -2932,7 +2811,7 @@ impl RoomScreen for NewAlbumForm {
                 let record = json!({
                     "v": 1,
                     "kind": "album",
-                    "fields": {"route": NEW_ALBUM, "name": name},
+                    "fields": {"route": self.key(), "name": name},
                     "saved_at": e.door.now_ms(),
                 });
                 self.drafted = e.door.device_put(&key, &record.to_string()).is_ok();
@@ -2956,21 +2835,26 @@ impl RoomScreen for NewAlbumForm {
                 "container.create",
                 json!({ "id": id, "kind": "album", "title": name }),
             );
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    if let Some(key) = draft_key(e.door, "album") {
-                        let _ = e.door.device_delete(&key);
-                    }
-                    committed_pop(done)
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
+            let out = if self.photos.is_empty() {
+                e.door
+                    .act(&act)
+                    .map_or_else(|refused| Outcome::refuse(&refused.0), committed_pop)
+            } else {
+                file_in_album(e, Some(act), &id, &name, &self.photos)
             };
+            if out.status.as_ref().is_none_or(|status| !status.refused)
+                && let Some(key) = draft_key(e.door, "album")
+            {
+                let _ = e.door.device_delete(&key);
+            }
+            return out;
         }
         Outcome::default()
     }
 }
 
 struct Collections {
+    gallery: Gallery,
     loaded: usize,
 }
 
@@ -2980,6 +2864,7 @@ impl RoomScreen for Collections {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let gallery = self.gallery.clone();
         if let Some(found) = search_view::page(
             b,
             COLLECTIONS,
@@ -2990,7 +2875,7 @@ impl RoomScreen for Collections {
                 hue: "photos",
             },
             photos_band,
-            |b, term| search_content(b, term, false),
+            |b| search_content(b, &gallery, false, false),
         ) {
             return found;
         }
@@ -3012,11 +2897,7 @@ impl RoomScreen for Collections {
                     .build();
             }
         };
-        let count_of = |rows: &[centraid_domain::apps::Held], key: &str| {
-            rows.iter()
-                .find(|row| row.kind == key)
-                .map_or(0, |row| row.count)
-        };
+        let of = |key: &str| shelves.iter().find(|row| row.kind == key);
         let pinned = [
             (
                 "starred",
@@ -3049,8 +2930,8 @@ impl RoomScreen for Collections {
                 &mut b.sel,
                 &format!("shelf/{key}"),
                 &title,
-                count_of(&shelves, key),
-                None,
+                of(key).map_or(0, |row| row.count),
+                of(key).and_then(|row| row.cover.as_deref()),
                 mark,
                 Handler::Open(route.to_owned()),
             )
@@ -3173,116 +3054,58 @@ fn shelf(
     }
 }
 
-#[derive(Clone, Copy)]
-enum Shelf {
-    Starred,
-    Archived,
-    Videos,
-    Unplaced,
-}
-
-/// A pinned shelf opened from Collections: the starred, archived or video photos, as a grid.
+/// A pinned shelf opened from Collections: the starred, archived or video photos, or the ones
+/// without a place, as a grid.
 struct ShelfPage {
-    shelf: Shelf,
+    scope: Scope,
+    gallery: Gallery,
     loaded: usize,
-}
-
-impl ShelfPage {
-    fn new(shelf: Shelf) -> Self {
-        Self { shelf, loaded: 50 }
-    }
 }
 
 impl RoomScreen for ShelfPage {
     fn key(&self) -> String {
-        match self.shelf {
-            Shelf::Starred => SHELF_STARRED,
-            Shelf::Archived => SHELF_ARCHIVED,
-            Shelf::Videos => SHELF_VIDEOS,
-            Shelf::Unplaced => UNPLACED,
+        match self.scope {
+            Scope::Archived => SHELF_ARCHIVED,
+            Scope::Videos => SHELF_VIDEOS,
+            Scope::Unplaced => UNPLACED,
+            _ => SHELF_STARRED,
         }
         .to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let key = self.key();
-        let (title, answer) = match self.shelf {
-            Shelf::Starred => (
-                words::filter_starred(EN),
-                b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Keep),
-            ),
-            Shelf::Archived => (
-                words::shelf_archived(EN),
-                b.pages(&reads::ARCHIVED, &Args::new(), self.loaded, LastPage::Keep),
-            ),
-            Shelf::Videos => (
-                words::filter_videos(EN),
-                b.pages(
-                    &reads::BY_FORM,
-                    &Args::new().text("form", "video"),
-                    self.loaded,
-                    LastPage::Keep,
-                ),
-            ),
-            Shelf::Unplaced => (
-                words::unplaced_title(EN),
-                b.pages(&reads::UNPLACED, &Args::new(), self.loaded, LastPage::Keep),
-            ),
+        let (title, back) = match self.scope {
+            Scope::Archived => (words::shelf_archived(EN), words::collections_title(EN)),
+            Scope::Videos => (words::filter_videos(EN), words::collections_title(EN)),
+            Scope::Unplaced => (words::unplaced_title(EN), words::places_title(EN)),
+            _ => (words::filter_starred(EN), words::collections_title(EN)),
         };
-        let back = if matches!(self.shelf, Shelf::Unplaced) {
-            words::places_title(EN)
-        } else {
-            words::collections_title(EN)
-        };
-        let answer = match answer {
-            Ok(answer) => answer,
+        let page = room(wire::RoomKind::PushedPage, &self.key())
+            .title(&title)
+            .back(&mut b.sel, &back);
+        let shelf = match listed(b, &self.gallery, &self.scope, self.loaded, false) {
+            Ok(shelf) => shelf,
             Err(err) => {
-                return room(wire::RoomKind::PushedPage, &key)
-                    .title(&title)
-                    .back(&mut b.sel, &back)
+                return page
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
-        let content = if answer.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Image", "photos"),
-                &words::empty_filtered_photos(EN),
-                None,
-            )]
-        } else {
-            let sections = build_photo_sections(
-                b.door,
-                &mut b.sel,
-                &answer.rows,
-                wire::RoomPhotoZoom::All,
-                false,
-                false,
-                |_| false,
-            );
-            let next_page = if answer.next.is_some() {
-                b.sel.next_page("grid/more", "grid")
-            } else {
-                String::new()
-            };
-            vec![blocks::photo_grid(wire::RoomPhotoGrid {
-                zoom: wire::RoomPhotoZoom::Unspecified as i32,
-                sections,
-                next_page_selector_id: next_page,
-                viewer: None,
-                ..Default::default()
-            })]
+        let Some(grid) = shelf.grid else {
+            return page
+                .ready(vec![blocks::empty(
+                    glyph("Image", "photos"),
+                    &words::empty_filtered_photos(EN),
+                    None,
+                )])
+                .build();
         };
-        room(wire::RoomKind::PushedPage, &key)
-            .title(&title)
-            .back(&mut b.sel, &back)
-            .ready(content)
-            .build()
+        page.subtitle(&shelf.count).ready(vec![grid]).build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
+            self.loaded = self.loaded.saturating_add(PAGE);
         }
         Outcome::default()
     }
@@ -3366,13 +3189,15 @@ impl RoomScreen for PlacesList {
                         || words::count_empty(EN),
                         |tally| words::photos_count(EN, tally.count as u64),
                     );
-                    card.action = Some(blocks::action(
-                        &mut b.sel,
-                        &format!("place/{id}/name"),
-                        &words::places_name_this(EN),
-                        "",
-                        Handler::Open(super::naming::rename_route(id)),
-                    ));
+                    if place.title.trim().is_empty() {
+                        card.action = Some(blocks::action(
+                            &mut b.sel,
+                            &format!("place/{id}/name"),
+                            &words::places_name_this(EN),
+                            "",
+                            Handler::Open(super::naming::rename_route(id)),
+                        ));
+                    }
                     card
                 })
                 .collect();
@@ -3423,6 +3248,32 @@ impl RoomScreen for PlacesList {
 
 struct PlaceDetail {
     id: String,
+    gallery: Gallery,
+    loaded: usize,
+}
+
+impl PlaceDetail {
+    /// The photos taken here, as a grid the page scrolls with.
+    fn photos(&self, b: &mut Build<'_>) -> Result<Option<wire::RoomBlock>, super::door::Refused> {
+        let scope = Scope::Place(self.id.clone());
+        let here = self.gallery.list(b, &scope)?;
+        if here.ids.is_empty() {
+            return Ok(None);
+        }
+        let shown = &here.ids[..here.ids.len().min(self.loaded)];
+        let tiles = gallery::tiles(b, shown)?;
+        let mut grid = grid_of(b, &tiles, &scope, false, String::new());
+        if let Some(wire::room_block::Kind::PhotoGrid(grid)) = grid.kind.as_mut() {
+            grid.in_page = true;
+        }
+        let mut section = blocks::section(&mut b.sel, "section/photos", &words::section_photos(EN))
+            .count_label(&gallery::counted(here.ids.len(), here.videos))
+            .block(grid);
+        if shown.len() < here.ids.len() {
+            section = section.next_page(&mut b.sel, "section/photos/more");
+        }
+        Ok(Some(section.into_block()))
+    }
 }
 
 impl RoomScreen for PlaceDetail {
@@ -3453,13 +3304,16 @@ impl RoomScreen for PlaceDetail {
                 .build();
         };
 
-        let photos = b
-            .run(
-                &reads::AT_PLACE_PHOTOS,
-                &Args::new().text("place", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
+        let photos = match self.photos(b) {
+            Ok(photos) => photos,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&place.title)
+                    .back(&mut b.sel, &words::places_title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
         let events = b
             .run(
                 &reads::AT_PLACE_EVENTS,
@@ -3506,44 +3360,14 @@ impl RoomScreen for PlaceDetail {
             );
         }
 
-        if photos.is_empty() && events.is_empty() && workouts.is_empty() && touches.is_empty() {
+        if photos.is_none() && events.is_empty() && workouts.is_empty() && touches.is_empty() {
             content.push(blocks::empty(
                 glyph("MapPin", "photos"),
                 &words::empty_place_body(EN),
                 None,
             ));
         } else {
-            if !photos.is_empty() {
-                let rows: Vec<_> = photos
-                    .iter()
-                    .map(|p| {
-                        let taken = taken_wall(
-                            b.door,
-                            p.taken_at.as_deref().unwrap_or(&p.at),
-                            p.offset_min,
-                        );
-                        let label = if p.title.is_empty() {
-                            shared::trash_bare_photo(EN)
-                        } else {
-                            p.title.clone()
-                        };
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("photo/{}", p.id),
-                            &label,
-                            Handler::Open(format!("photos/photo/{}", p.id)),
-                        )
-                        .meta(&super::said::day(EN, b.door, &taken))
-                        .mark(blocks::thumb_mark(&p.id, &label, "photos"))
-                        .into_block()
-                    })
-                    .collect();
-                content.push(
-                    blocks::section(&mut b.sel, "section/photos", &words::section_photos(EN))
-                        .blocks(rows)
-                        .into_block(),
-                );
-            }
+            content.extend(photos);
             if !events.is_empty() {
                 let rows: Vec<_> = events
                     .iter()
@@ -3626,13 +3450,36 @@ impl RoomScreen for PlaceDetail {
             .ready(content)
             .build()
     }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(PAGE);
+        }
+        Outcome::default()
+    }
 }
 
 #[derive(Default)]
 struct NewPlaceForm {
+    /// The photo that is at the new place.
+    photo: Option<String>,
     loaded: bool,
     drafted: bool,
     error: Option<String>,
+}
+
+/// Put a photo at a place, making the place first with `made`; one Undo takes back both.
+fn put_at(e: &mut Event<'_>, made: Option<Act>, photo: &str, place: &str) -> Outcome {
+    let set = Act::new("photo.set_place", json!({ "id": photo, "place_id": place }));
+    let acts: Vec<Act> = made.into_iter().chain([set]).collect();
+    match e.door.act_together(&acts) {
+        Ok(undo) => {
+            let mut out = Outcome::done(&words::place_set(EN), undo);
+            out.nav = super::screen::Nav::Pop;
+            out
+        }
+        Err(refused) => Outcome::refuse(&refused.0),
+    }
 }
 
 impl NewPlaceForm {
@@ -3650,7 +3497,7 @@ impl NewPlaceForm {
         let record = json!({
             "v": 1,
             "kind": "place",
-            "fields": {"route": NEW_PLACE, "name": name, "address": address},
+            "fields": {"route": self.key(), "name": name, "address": address},
             "saved_at": e.door.now_ms(),
         });
         self.drafted = e.door.device_put(&key, &record.to_string()).is_ok();
@@ -3666,7 +3513,10 @@ impl NewPlaceForm {
 
 impl RoomScreen for NewPlaceForm {
     fn key(&self) -> String {
-        NEW_PLACE.to_owned()
+        self.photo.as_ref().map_or_else(
+            || NEW_PLACE.to_owned(),
+            |photo| format!("{NEW_PLACE_FOR}{photo}"),
+        )
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -3741,7 +3591,7 @@ impl RoomScreen for NewPlaceForm {
             ),
             true,
         );
-        room(wire::RoomKind::Sheet, NEW_PLACE)
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::new_place_title(EN))
             .ready(vec![block])
             .build()
@@ -3758,7 +3608,10 @@ impl RoomScreen for NewPlaceForm {
         }
         if let Some(id) = tag.strip_prefix("use:") {
             self.clear_draft(e.door);
-            return Outcome::swap(&format!("photos/place/{id}"));
+            return match &self.photo {
+                Some(photo) => put_at(e, None, photo, id),
+                None => Outcome::swap(&format!("photos/place/{id}")),
+            };
         }
         if tag == "save" {
             let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
@@ -3772,13 +3625,18 @@ impl RoomScreen for NewPlaceForm {
             if !addr.is_empty() {
                 input["address"] = json!(addr);
             }
-            return match e.door.act(&Act::new("place.add", input)) {
-                Ok(done) => {
-                    self.clear_draft(e.door);
-                    committed_pop(done)
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
+            let act = Act::new("place.add", input);
+            let out = match &self.photo {
+                Some(photo) => put_at(e, Some(act), photo, &id),
+                None => e
+                    .door
+                    .act(&act)
+                    .map_or_else(|refused| Outcome::refuse(&refused.0), committed_pop),
             };
+            if out.status.as_ref().is_none_or(|status| !status.refused) {
+                self.clear_draft(e.door);
+            }
+            return out;
         }
         Outcome::default()
     }
@@ -4143,8 +4001,12 @@ impl RoomScreen for DeleteChoice {
         let count = self.ids.len() as u64;
         let title = words::delete_phone_title(EN, count);
         let warning = match originals_of(b.door, &self.ids) {
-            Ok(photos) => unbacked_warning(b.door, &photos),
-            Err(_) => words::unbacked_up_warning_many(EN, count),
+            Ok(photos) => match unbacked_photos(b.door, &photos) {
+                0 => String::new(),
+                1 if photos.len() == 1 => words::unbacked_up_trash_one(EN),
+                n => words::unbacked_up_trash_many(EN, n as u64),
+            },
+            Err(_) => words::unbacked_up_trash_many(EN, count),
         };
         let mut content = vec![
             blocks::hero(&title)
@@ -4548,7 +4410,8 @@ mod free_space_tests {
         let mut ui = super::super::ui::Ui::default();
         let door = ReadFailureDoor;
         let mut build = Build::new(&mut ui, &door, 2);
-        let result = Gallery::default().position(&mut build, "photo:current", false);
+        let result =
+            Gallery::default().position(&mut build, &Scope::Library, "photo:current", false);
         assert_eq!(
             result,
             Err(super::super::door::Refused("read failed".to_owned()))

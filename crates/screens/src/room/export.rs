@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use super::door::Door;
 use super::screen::{Event, Input, Outcome};
+use crate::effect_reason;
 use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
@@ -32,13 +33,18 @@ pub fn share(title: &str, noun: &str, text: Option<&str>, done_words: &str) -> O
         name: title.to_owned(),
         media_type: "text/plain".to_owned(),
         text: payload,
-        path: String::new(),
+        ..Default::default()
     };
-    share_items(vec![item], title, done_words)
+    share_items(vec![item], title, done_words, false)
 }
 
-fn share_items(mut items: Vec<wire::ShellShareItem>, subject: &str, done_words: &str) -> Outcome {
-    for item in items.iter_mut().filter(|item| !item.path.is_empty()) {
+fn share_items(
+    mut items: Vec<wire::ShellShareItem>,
+    subject: &str,
+    done_words: &str,
+    closes: bool,
+) -> Outcome {
+    for item in items.iter_mut().filter(|item| item.text.is_empty()) {
         item.name = item.name.replace(['/', '\\', ':'], "-");
     }
     let paths: Vec<&str> = items
@@ -48,7 +54,7 @@ fn share_items(mut items: Vec<wire::ShellShareItem>, subject: &str, done_words: 
         .collect();
     let tag = format!(
         "{SHARE}{}",
-        serde_json::json!({ "paths": paths, "done_words": done_words })
+        serde_json::json!({ "paths": paths, "done_words": done_words, "closes": closes })
     );
     Outcome::effect(
         &tag,
@@ -59,22 +65,10 @@ fn share_items(mut items: Vec<wire::ShellShareItem>, subject: &str, done_words: 
     )
 }
 
-/// Hand a staged file to the system share sheet.
-pub fn share_file(name: &str, media_type: &str, path: &str, subject: &str) -> Outcome {
-    share_files(
-        vec![wire::ShellShareItem {
-            name: name.to_owned(),
-            media_type: media_type.to_owned(),
-            text: String::new(),
-            path: path.to_owned(),
-        }],
-        subject,
-    )
-}
-
-/// Hand several staged files to the system share sheet at once.
-pub fn share_files(items: Vec<wire::ShellShareItem>, subject: &str) -> Outcome {
-    share_items(items, subject, "")
+/// Hand several staged files to the system share sheet at once. The page that asked closes once they
+/// are sent, when it is there only to ask.
+pub fn share_files(items: Vec<wire::ShellShareItem>, subject: &str, closes: bool) -> Outcome {
+    share_items(items, subject, "", closes)
 }
 
 /// Hand one person to the share sheet as a contact card, with nothing the member wrote about them.
@@ -109,11 +103,12 @@ pub fn share_contact(e: &mut Event<'_>, id: &str, done_words: &str) -> Outcome {
         vec![wire::ShellShareItem {
             name: name.to_owned(),
             media_type: media_type.to_owned(),
-            text: String::new(),
             path,
+            ..Default::default()
         }],
         name.trim_end_matches(".vcf"),
         done_words,
+        false,
     )
 }
 
@@ -163,12 +158,20 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
         }
         let done_words = shared_as["done_words"].as_str().unwrap_or_default();
         return Some(match effect_outcome(input) {
+            Some(wire::shell_effect_result::Outcome::Done(_)) if shared_as["closes"] == true => {
+                Outcome::pop()
+            }
             Some(wire::shell_effect_result::Outcome::Done(_)) if done_words.is_empty() => {
                 Outcome::default()
             }
             Some(wire::shell_effect_result::Outcome::Done(_)) => Outcome::say(done_words),
             Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
                 Outcome::default()
+            }
+            Some(wire::shell_effect_result::Outcome::Failed(failed))
+                if failed.reason == effect_reason::LOCATION =>
+            {
+                Outcome::refuse(&crate::strings::photos::send_location_stays(EN))
             }
             Some(wire::shell_effect_result::Outcome::Failed(_)) => {
                 Outcome::refuse(&shared::share_failed(EN))

@@ -233,16 +233,21 @@ pub fn refused(door: &dyn Door, store: &str) -> bool {
 pub(super) fn access_off(b: &mut Build<'_>, store: &str) -> Option<wire::RoomBlock> {
     b.watch(&[super::follow::WATCH]);
     let (sentence, state) = super::follow::unseen(b.door, system(store))?;
-    let open = (state == State::Refused).then(|| {
-        blocks::action(
-            &mut b.sel,
+    let key = match state {
+        State::Refused => Some((
             "access/settings",
-            &words::refused_open_settings(EN),
-            "",
+            words::refused_open_settings(EN),
             settings(store),
-        )
-    });
-    Some(blocks::line(&sentence, open))
+        )),
+        State::Limited => Some((
+            "access/choose",
+            crate::strings::photos::access_choose(EN),
+            Handler::Tag(format!("follow:choose:{}", system(store))),
+        )),
+        _ => None,
+    };
+    let key = key.map(|(id, label, handler)| blocks::action(&mut b.sel, id, &label, "", handler));
+    Some(blocks::line(&sentence, key))
 }
 
 pub(super) fn connected_empty(

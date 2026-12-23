@@ -587,6 +587,34 @@ fn a_permission_the_phone_forgot_can_be_asked_for_again() {
 }
 
 #[test]
+fn a_library_that_shows_only_the_chosen_photos_offers_to_choose_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.verb(wire::FollowVerb::Enrol, "camera_roll");
+    let ask = shell.pump();
+    shell.answer(
+        &ask[0],
+        wire::FollowGrant::Limited,
+        json!({ "complete": true, "present": [], "changed": [] }),
+    );
+    let page = open_text(&handle, "photos");
+    assert!(
+        page.contains("Centraid sees only the photos you chose."),
+        "{page}"
+    );
+    assert!(page.contains("\"Choose photos\" #access/choose"), "{page}");
+    assert!(!page.contains("#access/settings"), "{page}");
+    assert!(page.contains("No photos yet"), "{page}");
+
+    observe(&shell, "camera_roll", wire::FollowGrant::Granted);
+    let page = open_text(&handle, "photos");
+    assert!(!page.contains("#access/choose"), "{page}");
+    observe(&shell, "camera_roll", wire::FollowGrant::Limited);
+    assert!(open_text(&handle, "photos").contains("#access/choose"));
+}
+
+#[test]
 fn allowing_notifications_takes_the_line_off_a_page_that_is_open() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());

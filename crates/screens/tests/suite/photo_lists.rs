@@ -1,0 +1,630 @@
+//! Every list of photos runs from the oldest to the newest and keeps a swipe inside it, and the
+//! sheets a photo opens say what is chosen, ask before dropping it and take back the whole.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::Handle;
+use centraid_domain::read::Args;
+use serde_json::{Value, json};
+
+use super::photo_info_card::TINY_PNG;
+use super::promise_support::{
+    command, last, open, phone, push, read, rendered, send, stage_bytes, tap, text_change,
+};
+use super::search_rows::{searched, searched_from};
+
+const TAKEN: [&str; 4] = [
+    "2026-03-01T10:00:00.000Z",
+    "2026-03-01T11:00:00.000Z",
+    "2026-05-09T10:00:00.000Z",
+    "2026-08-20T10:00:00.000Z",
+];
+
+fn staged(handle: &Handle, salt: &str) -> wire::StageHandle {
+    stage_bytes(handle, "image/png", &[TINY_PNG, salt.as_bytes()].concat())
+}
+
+fn photo(handle: &Handle, title: &str, taken: &str, more: Value) -> String {
+    let staged = staged(handle, title);
+    let mut input = json!({
+        "blob": staged.content_hash,
+        "size": staged.byte_size,
+        "media_type": "image/png",
+        "title": title,
+        "taken_at": taken,
+    });
+    for (key, value) in more.as_object().into_iter().flatten() {
+        input[key] = value.clone();
+    }
+    made(handle, "photo.add", input, &format!("photo {title}"))
+}
+
+fn made(handle: &Handle, name: &str, input: Value, key: &str) -> String {
+    command(handle, name, input, key)["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned()
+}
+
+fn four(handle: &Handle) -> Vec<String> {
+    TAKEN
+        .iter()
+        .enumerate()
+        .map(|(n, taken)| photo(handle, &format!("Beach {n}"), taken, json!({})))
+        .collect()
+}
+
+fn blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
+    match shown.room.as_ref().and_then(|room| room.state.as_ref()) {
+        Some(wire::room::State::Ready(ready)) => &ready.blocks,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+fn grids(blocks: &[wire::RoomBlock]) -> Vec<&wire::RoomPhotoGrid> {
+    blocks
+        .iter()
+        .flat_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => vec![&**grid],
+            Some(wire::room_block::Kind::Section(section)) => grids(&section.blocks),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn tiles(shown: &wire::RoomShown) -> Vec<String> {
+    grids(blocks(shown))
+        .iter()
+        .flat_map(|grid| &grid.sections)
+        .flat_map(|section| &section.tiles)
+        .filter_map(|tile| tile.thumb.as_ref())
+        .map(|thumb| thumb.r#ref.clone())
+        .collect()
+}
+
+fn viewer(shown: &wire::RoomShown) -> &wire::RoomPhotoViewer {
+    grids(blocks(shown))[0].viewer.as_ref().expect("a viewer")
+}
+
+fn strip(viewer: &wire::RoomPhotoViewer) -> Vec<String> {
+    viewer
+        .strip
+        .iter()
+        .filter_map(|item| item.thumb.as_ref())
+        .map(|thumb| thumb.r#ref.clone())
+        .collect()
+}
+
+fn key_of(shown: &wire::RoomShown) -> &str {
+    &shown.room.as_ref().expect("a room").key
+}
+
+fn said(shown: &wire::RoomShown) -> (String, bool) {
+    let status = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .unwrap_or_else(|| panic!("no message: {}", rendered(shown)));
+    (
+        status.sentence.clone(),
+        status.action_selector_id == "status/undo",
+    )
+}
+
+fn picked(name: &str, staged: wire::StageHandle) -> wire::shell_effect_result::Outcome {
+    wire::shell_effect_result::Outcome::Picked(wire::ShellPicked {
+        items: vec![wire::ShellPickedItem {
+            name: name.to_owned(),
+            media_type: "image/png".to_owned(),
+            size: staged.byte_size,
+            stage_handle: Some(staged),
+            ..Default::default()
+        }],
+    })
+}
+
+fn answered(
+    effect: &wire::ShellEffect,
+    outcome: wire::shell_effect_result::Outcome,
+) -> wire::room_event::Kind {
+    wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+        effect_id: effect.effect_id,
+        outcome: Some(outcome),
+    })
+}
+
+fn turned_to(handle: &Handle, shown: &wire::RoomShown, index: u32) -> wire::RoomShown {
+    last(send(
+        handle,
+        shown,
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: viewer(shown).tile_selector_id.clone(),
+            kind: Some(wire::room_canvas_event::Kind::PhotoPage(
+                wire::RoomPhotoPaged { index },
+            )),
+        }),
+    ))
+}
+
+#[test]
+fn a_swipe_stays_in_the_list_a_photo_was_opened_from_and_runs_the_way_the_grid_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-lists");
+    let ids = four(&handle);
+    let album = made(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Coast" }),
+        "album",
+    );
+    let place = made(&handle, "place.add", json!({ "title": "Goa" }), "place");
+    for id in [&ids[3], &ids[0]] {
+        command(
+            &handle,
+            "edge.add",
+            json!({ "from": album, "rel": "contains", "to": id }),
+            &format!("in-{id}"),
+        );
+        command(
+            &handle,
+            "photo.set_place",
+            json!({ "id": id, "place_id": place }),
+            &format!("at-{id}"),
+        );
+    }
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [ids[0], ids[3]] }),
+        "star",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({ "ids": [ids[0], ids[3]], "label": "trip" }),
+        "tag",
+    );
+    let tag = read(&handle, &centraid_domain::apps::notes::TAGS, &Args::new())
+        .into_iter()
+        .find(|tag| tag.title == "trip")
+        .expect("the tag")
+        .id;
+
+    let pair = vec![ids[0].clone(), ids[3].clone()];
+    let lists = [
+        ("photos".to_owned(), ids.clone()),
+        (format!("photos/album/{album}"), pair.clone()),
+        (format!("photos/place/{place}"), pair.clone()),
+        ("photos/shelf/starred".to_owned(), pair.clone()),
+        (
+            "photos/places/unplaced".to_owned(),
+            vec![ids[1].clone(), ids[2].clone()],
+        ),
+        (
+            "photos/on-this-day/2026-03-01".to_owned(),
+            vec![ids[0].clone(), ids[1].clone()],
+        ),
+        (format!("notes/tag/{tag}/in/photos"), pair),
+    ];
+    for (route, held) in lists {
+        open(&handle, "photos");
+        let list = push(&handle, &route);
+        assert_eq!(tiles(&list), held, "{route}: {}", rendered(&list));
+        let first = last(send(&handle, &list, tap(&format!("tile/{}", held[0]))));
+        let shown = viewer(&first);
+        assert_eq!(strip(shown), held, "{route}");
+        assert_eq!((shown.index, shown.count as usize), (0, held.len()));
+        assert_eq!((&*shown.previous_ref, &shown.next_ref), ("", &held[1]));
+        let next = turned_to(&handle, &first, 1);
+        let shown = viewer(&next);
+        assert_eq!(
+            (shown.index, shown.count as usize),
+            (1, held.len()),
+            "{route}"
+        );
+        assert_eq!(shown.previous_ref, held[0], "{route}");
+        let back = last(send(&handle, &next, tap(&shown.close_selector_id)));
+        assert_eq!(back.instance, list.instance, "{route}");
+    }
+}
+
+#[test]
+fn a_search_is_one_grid_that_keeps_the_filter_and_a_swipe_goes_through_what_was_found() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-found");
+    let ids = four(&handle);
+    photo(&handle, "Office", "2026-06-01T10:00:00.000Z", json!({}));
+    made(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Beach days" }),
+        "album",
+    );
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [ids[1]] }),
+        "star",
+    );
+    let text = searched(&handle, "photos", "beach");
+    assert_eq!(text.matches("photo_grid").count(), 1, "{text}");
+    assert_eq!(text.matches("tile kind").count(), 4, "{text}");
+    let (grid, album) = (
+        text.find("tile kind").expect("a tile"),
+        text.find("\"Beach days\"").expect("the album"),
+    );
+    assert!(grid < album, "{text}");
+
+    let library = open(&handle, "photos");
+    let starred = last(send(&handle, &library, tap("filter/starred")));
+    let text = searched_from(&handle, &starred, "beach");
+    assert_eq!(text.matches("tile kind").count(), 1, "{text}");
+    assert!(text.contains(&format!("#tile/{}", ids[1])), "{text}");
+    assert!(text.contains("chip") && text.contains("Starred"), "{text}");
+    assert!(!text.contains("\"Beach days\""), "{text}");
+}
+
+#[test]
+fn a_list_counts_its_videos_apart() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-counts");
+    four(&handle);
+    photo(
+        &handle,
+        "Waves",
+        "2026-09-01T10:00:00.000Z",
+        json!({ "form": "video", "media_type": "video/mp4", "duration_s": 4 }),
+    );
+    let library = rendered(&open(&handle, "photos"));
+    assert!(
+        library.contains("subtitle=\"4 photos, 1 video\""),
+        "{library}"
+    );
+    let videos = rendered(&push(&handle, "photos/shelf/videos"));
+    assert!(videos.contains("subtitle=\"1 video\""), "{videos}");
+}
+
+#[test]
+fn the_pinned_shelves_show_their_newest_photo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-covers");
+    let ids = four(&handle);
+    for (flag, of) in [("starred", &ids[0..2]), ("archived", &ids[2..4])] {
+        command(
+            &handle,
+            "flag.set",
+            json!({ "flag": flag, "ids": of }),
+            flag,
+        );
+    }
+    let page = open(&handle, "photos/collections");
+    let shelves: Vec<_> = rendered(&page)
+        .lines()
+        .filter(|line| line.contains("#shelf/"))
+        .map(str::to_owned)
+        .collect();
+    for (shelf, cover) in [("starred", &ids[1]), ("archived", &ids[3])] {
+        let line = shelves
+            .iter()
+            .find(|line| line.contains(&format!("#shelf/{shelf}")))
+            .expect("the shelf");
+        assert!(line.contains(cover.as_str()), "{line}");
+    }
+}
+
+#[test]
+fn an_album_is_renamed_from_its_menu() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "album-rename");
+    for title in ["Coast", "Hills"] {
+        made(
+            &handle,
+            "container.create",
+            json!({ "kind": "album", "title": title }),
+            title,
+        );
+    }
+    let collections = open(&handle, "photos/collections");
+    let text = rendered(&collections);
+    let id = text
+        .lines()
+        .find(|line| line.contains("\"Coast\""))
+        .and_then(|line| line.split("#album/").nth(1))
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("the album")
+        .to_owned();
+    let album = push(&handle, &format!("photos/album/{id}"));
+    let text = rendered(&album);
+    assert_eq!(text.matches("\"Add to album\"").count(), 2, "{text}");
+    let form = last(send(&handle, &album, tap("header/menu/rename")));
+    assert!(rendered(&form).contains("Rename album"));
+    let typed = last(send(&handle, &form, text_change("field/name", 1, "Hills")));
+    let text = rendered(&typed);
+    assert!(!text.contains("already exists"), "{text}");
+    let renamed = last(send(&handle, &typed, tap("form/save")));
+    assert!(rendered(&renamed).contains("title=\"Hills\""));
+}
+
+#[test]
+fn a_photo_deleted_forever_leads_back_to_trash_and_is_named() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-purge");
+    for (title, said_so) in [("Sunset", "“Sunset” deleted"), ("", "Photo deleted")] {
+        let id = photo(&handle, title, "2026-03-01T10:00:00.000Z", json!({}));
+        command(&handle, "entity.trash", json!({ "ids": [id] }), said_so);
+        let trash = open(&handle, "photos/trash");
+        let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        let asked = last(send(&handle, &opened, tap("trash/purge")));
+        let after = last(send(&handle, &asked, tap("confirm/yes")));
+        assert_eq!(key_of(&after), "photos/trash");
+        assert_eq!(said(&after), (said_so.to_owned(), false));
+        assert!(!rendered(&after).contains(&id));
+    }
+}
+
+#[test]
+fn an_edit_asks_before_it_is_dropped_and_opens_the_new_photo_once_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-edit");
+    let id = photo(&handle, "Beach", "2026-03-01T10:00:00.000Z", json!({}));
+    open(&handle, "photos");
+    let viewer_room = push(&handle, &format!("photos/photo/{id}"));
+    let editor = last(send(&handle, &viewer_room, tap("viewer/verb/edit")));
+    let away = last(send(&handle, &editor, tap("back")));
+    assert_eq!(away.instance, viewer_room.instance, "nothing to lose yet");
+
+    let editor = last(send(&handle, &away, tap("viewer/verb/edit")));
+    let turned = last(send(&handle, &editor, tap("edit/rotate")));
+    for leave in [
+        tap("back"),
+        wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+    ] {
+        let asked = last(send(&handle, &turned, leave));
+        let text = rendered(&asked);
+        assert!(text.contains("Discard changes?"), "{text}");
+        let kept = last(send(&handle, &asked, tap("confirm/no")));
+        assert_eq!(kept.instance, editor.instance);
+    }
+
+    let mut asked = send(&handle, &turned, tap("header/save"));
+    let effect = asked.effects.pop().expect("the shell draws it");
+    let saved = last(send(
+        &handle,
+        &turned,
+        answered(&effect, picked("Beach.jpg", staged(&handle, "turned"))),
+    ));
+    assert_ne!(key_of(&saved), format!("photos/photo/{id}"));
+    assert!(key_of(&saved).starts_with("photos/photo/"));
+    assert_eq!(said(&saved), ("Saved as a new photo".to_owned(), true));
+    let back = last(send(
+        &handle,
+        &saved,
+        tap(&viewer(&saved).close_selector_id),
+    ));
+    assert_eq!(back.instance, viewer_room.instance);
+}
+
+#[test]
+fn photos_put_in_an_album_together_come_out_with_one_undo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "album-pick");
+    let ids = four(&handle);
+    let album = made(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Coast" }),
+        "album",
+    );
+    open(&handle, "photos");
+    let page = push(&handle, &format!("photos/album/{album}"));
+    let picker = push(&handle, &format!("photos/album/{album}/add"));
+    let foot = |shown: &wire::RoomShown| {
+        let room = shown.room.as_ref().expect("a room");
+        let key = room.foot.as_ref().expect("the footer stays");
+        (key.label.clone(), key.enabled, room.foot_caption.clone())
+    };
+    assert_eq!(foot(&picker), ("Add".into(), false, "0 chosen".into()));
+    let one = last(send(&handle, &picker, tap(&format!("tile/{}", ids[0]))));
+    let two = last(send(&handle, &one, tap(&format!("tile/{}", ids[2]))));
+    assert_eq!(foot(&two), ("Add 2".into(), true, "2 chosen".into()));
+
+    let asked = last(send(
+        &handle,
+        &two,
+        wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+    ));
+    assert!(rendered(&asked).contains("Discard changes?"));
+    let kept = last(send(&handle, &asked, tap("confirm/no")));
+    let added = last(send(&handle, &kept, tap("picker/add")));
+    assert_eq!(added.instance, page.instance);
+    assert_eq!(said(&added), ("Added to Coast".to_owned(), true));
+    assert_eq!(tiles(&added), [ids[0].clone(), ids[2].clone()]);
+    let undone = last(send(&handle, &added, tap("status/undo")));
+    assert!(tiles_or_none(&undone).is_empty(), "{}", rendered(&undone));
+}
+
+fn tiles_or_none(shown: &wire::RoomShown) -> Vec<String> {
+    if grids(blocks(shown)).is_empty() {
+        Vec::new()
+    } else {
+        tiles(shown)
+    }
+}
+
+#[test]
+fn a_new_album_made_for_a_photo_holds_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "album-new");
+    let ids = four(&handle);
+    open(&handle, "photos");
+    let shown = push(&handle, &format!("photos/photo/{}", ids[0]));
+    let sheet = last(send(&handle, &shown, tap("viewer/menu/album")));
+    let header = sheet.room.as_ref().and_then(|room| room.header.as_ref());
+    assert!(header.is_some_and(|header| header.back.is_some()), "its X");
+    let form = last(send(&handle, &sheet, tap("albums/new")));
+    let typed = last(send(&handle, &form, text_change("field/name", 1, "Coast")));
+    let saved = last(send(&handle, &typed, tap("form/save")));
+    assert_eq!(saved.instance, shown.instance);
+    assert_eq!(said(&saved), ("Added to Coast".to_owned(), true));
+    let page = rendered(&open(&handle, "photos/collections"));
+    assert!(page.contains("shelf \"Coast\" count=\"1\""), "{page}");
+}
+
+#[test]
+fn the_place_sheet_marks_where_a_photo_is_and_offers_none_and_a_new_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "place-pick");
+    let ids = four(&handle);
+    let goa = made(&handle, "place.add", json!({ "title": "Goa" }), "goa");
+    command(
+        &handle,
+        "photo.set_place",
+        json!({ "id": ids[0], "place_id": goa }),
+        "at",
+    );
+    open(&handle, "photos");
+    let shown = push(&handle, &format!("photos/photo/{}", ids[0]));
+    let place = |shown: &wire::RoomShown| {
+        let title = &viewer(shown).subtitle;
+        title.split(" · ").nth(1).map(str::to_owned)
+    };
+    assert_eq!(place(&shown).as_deref(), Some("Goa"));
+    let sheet = last(send(&handle, &shown, tap("viewer/menu/place")));
+    let text = rendered(&sheet);
+    let marked: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("#place/") && line.contains("selected"))
+        .collect();
+    assert_eq!(marked.len(), 1, "{text}");
+    assert!(marked[0].contains("\"Goa\""), "{text}");
+    let none = last(send(&handle, &sheet, tap("place/none")));
+    assert_eq!(place(&none), None);
+    assert!(said(&none).1, "it can be undone");
+
+    let sheet = last(send(&handle, &none, tap("viewer/menu/place")));
+    let form = last(send(&handle, &sheet, tap("places/new")));
+    let typed = last(send(&handle, &form, text_change("field/name", 1, "Hampi")));
+    let saved = last(send(&handle, &typed, tap("form/save")));
+    assert_eq!(place(&saved).as_deref(), Some("Hampi"));
+    let undone = last(send(&handle, &saved, tap("status/undo")));
+    assert_eq!(place(&undone), None);
+    assert!(!rendered(&push(&handle, "photos/places")).contains("Hampi"));
+}
+
+#[test]
+fn a_copy_leaves_its_location_out_unless_the_member_puts_it_in() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-send");
+    let shared = |response: &wire::RoomResponse| {
+        response.effects.iter().find_map(|effect| {
+            let Some(wire::shell_effect::Kind::Share(share)) = &effect.kind else {
+                return None;
+            };
+            Some((effect.clone(), share.clone()))
+        })
+    };
+    let plain = photo(&handle, "Plain", "2026-03-01T10:00:00.000Z", json!({}));
+    let placed = photo(
+        &handle,
+        "Placed",
+        "2026-03-02T10:00:00.000Z",
+        json!({ "lat": 15.3, "lon": 73.9 }),
+    );
+    open(&handle, "photos");
+    let shown = push(&handle, &format!("photos/photo/{plain}"));
+    let (_, share) = shared(&send(&handle, &shown, tap("viewer/menu/share"))).expect("sent");
+    assert!(share.items[0].strip_location);
+
+    let shown = push(&handle, &format!("photos/photo/{placed}"));
+    let asked = send(&handle, &shown, tap("viewer/menu/share"));
+    assert!(shared(&asked).is_none(), "the choice comes first");
+    let sheet = last(asked);
+    let line = |shown: &wire::RoomShown| {
+        rendered(shown)
+            .lines()
+            .find(|line| line.contains("Include location"))
+            .expect("the choice")
+            .to_owned()
+    };
+    assert!(line(&sheet).contains("toggle=off"), "{}", line(&sheet));
+    let (effect, share) = shared(&send(&handle, &sheet, tap("send/go"))).expect("sent");
+    assert!(share.items[0].strip_location);
+    let stays = last(send(
+        &handle,
+        &sheet,
+        answered(
+            &effect,
+            wire::shell_effect_result::Outcome::Failed(wire::ShellFailed {
+                reason: "location".to_owned(),
+                ..Default::default()
+            }),
+        ),
+    ));
+    assert_eq!(stays.instance, sheet.instance);
+    assert!(said(&stays).0.contains("nothing was sent"));
+
+    let kept = last(send(&handle, &stays, tap("send/location")));
+    assert!(line(&kept).contains("toggle=on"), "{}", line(&kept));
+    let (effect, share) = shared(&send(&handle, &kept, tap("send/go"))).expect("sent");
+    assert!(!share.items[0].strip_location);
+    let done = last(send(
+        &handle,
+        &kept,
+        answered(
+            &effect,
+            wire::shell_effect_result::Outcome::Done(wire::ShellDone::default()),
+        ),
+    ));
+    assert_eq!(done.instance, shown.instance);
+}
+
+#[test]
+fn an_empty_library_has_nothing_to_filter_or_select_and_one_way_to_add_a_photo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-add");
+    let library = open(&handle, "photos");
+    let text = rendered(&library);
+    for gone in ["header/select", "filter/clear"] {
+        assert!(!text.contains(gone), "{text}");
+    }
+    let key = library
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.keys.last().cloned())
+        .expect("the plus");
+    assert_eq!(key.role(), wire::RoomKeyRole::Add);
+    let choices: Vec<_> = key.menu.expect("its choices").sections[0]
+        .items
+        .iter()
+        .map(|item| (item.label.clone(), item.selector_id.clone()))
+        .collect();
+    assert_eq!(
+        choices
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect::<Vec<_>>(),
+        ["Take a photo", "Choose a file"]
+    );
+
+    let taken = send(&handle, &library, tap(&choices[0].1));
+    assert!(matches!(
+        &taken.effects[0].kind,
+        Some(wire::shell_effect::Kind::PickPhoto(pick)) if pick.camera && !pick.multiple
+    ));
+    let chosen = send(&handle, &library, tap(&choices[1].1));
+    assert!(matches!(
+        &chosen.effects[0].kind,
+        Some(wire::shell_effect::Kind::PickFile(pick)) if pick.types == ["image/*"]
+    ));
+    let added = last(send(
+        &handle,
+        &library,
+        answered(
+            &chosen.effects[0],
+            picked("Old map.png", staged(&handle, "map")),
+        ),
+    ));
+    assert_eq!(said(&added), ("“Old map” added".to_owned(), true));
+    assert_eq!(tiles(&added).len(), 1);
+    assert!(rendered(&added).contains("header/select"));
+}

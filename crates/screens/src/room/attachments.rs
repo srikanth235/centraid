@@ -6,8 +6,10 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
-use super::screen::{Build, Event, Input, Outcome};
+use super::screen::{Build, Event, Input, Nav, Outcome};
 use super::selector::{Act, Handler, Sel};
+use crate::effect_reason;
+use crate::kit::permission;
 use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
@@ -28,12 +30,18 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
             &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument {}),
         ),
-        "photo" | "edited" => Outcome::effect(
+        "photo" | "edited" | "camera" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
+                camera: kind == "camera",
+                ..Default::default()
+            }),
+        ),
+        "picture" => Outcome::effect(
+            &format!("{PREFIX}{suffix}"),
+            wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
+                types: vec!["image/*".to_owned()],
                 multiple: false,
-                video: false,
-                for_chat: false,
             }),
         ),
         _ => Outcome::effect(
@@ -60,6 +68,22 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     match outcome {
         wire::shell_effect_result::Outcome::Failed(failed) if failed.cancelled => {
             Some(Outcome::default())
+        }
+        wire::shell_effect_result::Outcome::Failed(failed)
+            if kind == "camera"
+                && [effect_reason::DENIED, effect_reason::UNAVAILABLE]
+                    .contains(&failed.reason.as_str()) =>
+        {
+            let state = if failed.reason == effect_reason::DENIED {
+                permission::State::Refused
+            } else {
+                permission::State::Restricted
+            };
+            Some(Outcome::refuse(&permission::says(
+                EN,
+                permission::Resource::Camera,
+                state,
+            )))
         }
         wire::shell_effect_result::Outcome::Picked(picked) => {
             let Some(item) = picked.items.first() else {
@@ -112,7 +136,13 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             } else if !home.is_empty() {
                 input[place_in(e, home, command)] = json!(home);
                 input["title"] = json!(title);
-            } else {
+            } else if kind == "picture" {
+                input["title"] = json!(
+                    title
+                        .rsplit_once('.')
+                        .map_or(title.as_str(), |(name, _)| name)
+                );
+            } else if kind != "camera" {
                 input["title"] = json!(title);
             }
             if command == "photo.add" && kind == "scan" {
@@ -120,7 +150,16 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             }
             let act = Act::new(command, input);
             Some(match e.door.act(&act) {
-                Ok(done) => Outcome::done(&done.sentence, done.undo),
+                Ok(done) => {
+                    let made = done.output.as_ref().and_then(|out| out["id"].as_str());
+                    let mut out = Outcome::done(&done.sentence, done.undo);
+                    if kind == "edited"
+                        && let Some(made) = made
+                    {
+                        out.nav = Nav::Swap(format!("photos/photo/{made}"));
+                    }
+                    out
+                }
                 Err(refused) => Outcome::refuse(&refused.0),
             })
         }
@@ -148,7 +187,7 @@ fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
 
 fn content_route(kind: &str, is_image: bool) -> Option<(&'static str, &'static str)> {
     match (kind, is_image) {
-        ("photo" | "edited", true) => Some(("photo.add", "picker")),
+        ("photo" | "edited" | "camera" | "picture", true) => Some(("photo.add", "picker")),
         ("scan", true) => Some(("photo.add", "scan")),
         ("scan", false) => Some(("document.add", "scan")),
         ("file", _) => Some(("document.add", "upload")),
@@ -339,6 +378,12 @@ mod tests {
         assert_eq!(content_route("scan", false), Some(("document.add", "scan")));
         assert_eq!(content_route("scan", true), Some(("photo.add", "scan")));
         assert_eq!(content_route("edited", true), Some(("photo.add", "picker")));
+        assert_eq!(content_route("camera", true), Some(("photo.add", "picker")));
+        assert_eq!(
+            content_route("picture", true),
+            Some(("photo.add", "picker"))
+        );
+        assert_eq!(content_route("picture", false), None);
         assert_eq!(content_route("edited", false), None);
         assert_eq!(content_route("unknown", false), None);
     }

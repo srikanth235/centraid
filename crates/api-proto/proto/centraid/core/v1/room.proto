@@ -2031,9 +2031,9 @@ message RoomPhotoGrid {
   reserved "header";
   // Select mode is on: a drag across tiles picks a run (sent as `RoomPhotoRunPicked`).
   bool selecting = 7;
-  // This is the Library: its runs go oldest first with the newest at the foot, the grid opens scrolled to
-  // the foot, pages older photos in as it scrolls up, and scrolls under the header. False on an album,
-  // a place and a search shelf, which read from the top.
+  // This is the Library, or the picker over it: the grid opens scrolled to the foot, where the newest
+  // photo is, pages older photos in as it scrolls up, and scrolls under the header. False on every other
+  // list, which runs the same way, oldest first, and opens at its top.
   bool library = 8;
   // A few tiles inside a scrolling page, as tall as their rows, with what follows right under them.
   bool in_page = 9;
@@ -2548,6 +2548,8 @@ message ShellPhoneWatch {
 // or `camera`); empty is the app's own page. Answered with `ShellDone`.
 message ShellOpenSettings {
   string system = 1;
+  // Open the phone's own page for choosing which photos Centraid sees instead (`camera_roll`).
+  bool choose = 2;
 }
 
 // Open the Rust-supplied registered route in the existing screen host.
@@ -2573,6 +2575,12 @@ message ShellShareItem {
   // One of: finished text, or a file the core materialised at `path` (bytes never cross as payloads).
   string text = 3;
   string path = 4;
+  // A photo or video leaves without where it was taken: the shell takes that out of its copy. When
+  // it cannot, nothing is sent and the answer is `ShellFailed` with the reason `location`.
+  bool strip_location = 5;
+  // The original is in the phone's own library under this reference and the shell copies it out;
+  // `path` is empty then.
+  string os_ref = 6;
 }
 
 // Hand items to the OS share sheet. Answered with `ShellDone`.
@@ -2600,6 +2608,8 @@ message ShellPickPhoto {
   bool video = 2;
   // Produce an ephemeral, orientation-correct JPEG and local OCR for the Chat composer.
   bool for_chat = 3;
+  // Take one photo with the camera instead. It never enters the phone's own library.
+  bool camera = 4;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
@@ -2801,6 +2811,8 @@ message FollowStatus {
   bool background_refused = 8;
   // An ask is waiting for the shell's answer.
   bool asking = 9;
+  // The member lets Centraid see only some of the store (`FOLLOW_GRANT_LIMITED`).
+  bool limited = 10;
 }
 
 // THE SHARE-IN DRAIN (app-plane §10, D2): file what the share extension and the receiver left in

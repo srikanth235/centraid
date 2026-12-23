@@ -1092,7 +1092,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             hue: "notes",
         },
         |b, key| notes_band(&mut b.sel, key),
-        |b, _| search_view::rows(b, false),
+        |b| Ok(search_view::rows(b, false)),
     )
 }
 

@@ -51,7 +51,7 @@ fn only_a_grant_a_member_can_change_points_to_settings() {
 
 #[test]
 fn a_limited_grant_says_what_it_costs_that_resource() {
-    assert!(says(EN, Resource::Photos, State::Limited).contains("selected"));
+    assert!(says(EN, Resource::Photos, State::Limited).contains("only the photos you chose"));
     assert!(says(EN, Resource::Calendar, State::Limited).contains("full calendar access"));
     assert!(says(EN, Resource::Contacts, State::Limited).contains("only the contacts you chose"));
     assert!(says(EN, Resource::Reminders, State::Limited).contains("full access"));

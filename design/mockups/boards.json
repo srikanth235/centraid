@@ -307,10 +307,10 @@
           "title": "Photos, after Apple Photos",
           "boards": [
             {"name": "PhotosLibrary", "title": "1 · Library"},
+            {"name": "PhotosAdd", "title": "1 · Library, add a photo"},
             {"name": "PhotoViewer", "title": "2 · A photo"},
             {"name": "PhotoViewerInfo", "title": "2 · A photo, details open"},
-            {"name": "PhotosSearch", "title": "7 · Search, found before"},
-            {"name": "PhotosSearchWhyMatched", "title": "8 · Search, why each photograph matched"}
+            {"name": "PhotosSearch", "title": "7 · Search, one grid for whatever matched"}
           ]
         },
         {
@@ -355,6 +355,9 @@
             {"name": "HealthWorkoutsSelection", "title": "2 · Health workouts selection"},
             {"name": "PhotosPlaces", "title": "2 · Places"},
             {"name": "PhotosPicker", "title": "3 · Add to an album"},
+            {"name": "PhotoAlbumPick", "title": "3 · A photo’s menu, add to an album"},
+            {"name": "PhotoPlacePick", "title": "3 · A photo’s menu, set its place"},
+            {"name": "PhotoSend", "title": "3 · Send a copy, its location left out"},
             {"name": "PhotosShelf", "title": "4 · An album"},
             {"name": "LockerExport", "title": "5 · Locker export"},
             {"name": "PhotosCollections", "title": "1 · Collections"},
@@ -635,6 +638,7 @@
             {"name": "LockerFirstItem", "title": "8 · Locker, step 2: the first item"},
             {"name": "FirstHomeRefused", "title": "9 · Home, photo access refused"},
             {"name": "PhotosRefused", "title": "10 · Photos, access refused"},
+            {"name": "PhotosLimited", "title": "10 · Photos, only the photos chosen"},
             {"name": "RemindersRefused", "title": "10 · Reminders, access refused"},
             {"name": "BackupUnpaired", "title": "11 · Backup, before anything is paired"},
             {"name": "PeopleTouchEmpty", "title": "10 · People, Touch with no one yet"},

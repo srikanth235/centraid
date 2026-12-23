@@ -2213,31 +2213,28 @@ fn photo_location_reads_have_stable_index_order_and_refuse_overflow() {
             .collect::<Vec<_>>(),
         [oldest.as_str(), middle.as_str(), newest.as_str()]
     );
-    let at_place = reader
-        .run(
-            &apps::photos::AT_PLACE_PHOTOS,
-            &Args::new().text("place", place),
-        )
-        .expect("place newest first");
-    assert_eq!(
-        at_place
+    let at_place = |place: &str| {
+        reader
+            .run(
+                &apps::photos::PLACE_ORDER,
+                &Args::new().text("place", place),
+            )
+            .expect("the photos of a place")
             .rows
-            .iter()
-            .map(|row| row.id.as_str())
-            .collect::<Vec<_>>(),
-        [newest.as_str(), middle.as_str(), oldest.as_str()]
-    );
-    assert!(matches!(
-        reader.run(
-            &apps::photos::AT_PLACE_PHOTOS,
-            &Args::new().text("place", crowded_place)
-        ),
-        Err(ReadError::Bound { bound: 50, .. })
-    ));
+            .remove(0)
+            .ids
+    };
+    assert_eq!(at_place(place), [oldest, middle, newest]);
+    let crowded = at_place(crowded_place);
+    assert_eq!(crowded.len(), 51, "a place holds as many photos as it has");
+    let tiles = reader
+        .run(&apps::photos::TILES, &apps::photos::tiles_of(&crowded))
+        .expect("a page of tiles")
+        .rows;
+    assert_eq!(tiles.len(), apps::photos::TILES_AT_ONCE);
 
     for read in [
         &apps::photos::BURST.decl,
-        &apps::photos::AT_PLACE_PHOTOS.decl,
         &apps::photos::AT_PLACE_EVENTS.decl,
         &apps::photos::AT_PLACE_WORKOUTS.decl,
         &apps::photos::AT_PLACE_TOUCHES.decl,

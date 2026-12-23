@@ -1,6 +1,11 @@
 room app_place key="photos"
-  header title="Photos" subtitle="2 photos"
+  header title="Photos" subtitle="1 photo, 1 video"
     key verb "Select" #header/select
+    key add sym="Plus" "Add a photo" #header/add
+      menu #photos-add
+        section
+          item "Take a photo" sym="Camera" #add/camera
+          item "Choose a file" sym="FileText" #add/picture
     filter clear=#filter/clear
       menu #photos-filter-menu
         section "Show"

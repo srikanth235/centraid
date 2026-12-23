@@ -452,11 +452,7 @@ pub(super) fn on(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
         save(&mut e.ui.fields, &staged);
         return Some(Outcome::effect(
             PHOTO_PICK,
-            wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
-                multiple: false,
-                video: false,
-                for_chat: false,
-            }),
+            wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto::default()),
         ));
     }
     let mut staged = load(&mut e.ui.fields);
