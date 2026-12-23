@@ -7367,7 +7367,7 @@ impl RulesRoom {
             .title(&words::rule_add_heading(EN))
             .back(&mut b.sel, &words::rules_title(EN))
             .ready(vec![form::ready_to_type(
-                form::form(
+                form::stacked(form::form(
                     vec![
                         match_field.build(),
                         text_field.build(),
@@ -7376,7 +7376,7 @@ impl RulesRoom {
                     ],
                     Vec::new(),
                     save,
-                ),
+                )),
                 true,
             )])
             .build()
@@ -8202,7 +8202,7 @@ impl RoomScreen for RuleEditForm {
             &self.category_id,
             &words::choose_category(EN),
         );
-        let mut blocks_out = vec![form::form(
+        let mut blocks_out = vec![form::stacked(form::form(
             vec![
                 match_field.build(),
                 text.build(),
@@ -8229,7 +8229,7 @@ impl RoomScreen for RuleEditForm {
                     drafted: false,
                 },
             )),
-        )];
+        ))];
         blocks_out.push(
             blocks::section(
                 &mut b.sel,

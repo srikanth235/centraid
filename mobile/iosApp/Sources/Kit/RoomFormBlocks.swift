@@ -658,20 +658,25 @@ private struct RoomPickField: View {
     let onTap: (String) -> Void
 
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomStacked) private var stacked
 
     @ViewBuilder
     private var cardRow: some View {
         Button { onTap(selectorID) } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                    if !display.isEmpty {
-                        Text(display)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .lineLimit(1)
+                if stacked, !display.isEmpty {
+                    RoomStackedValue(label: label, value: display)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        if !display.isEmpty {
+                            Text(display)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 Spacer(minLength: 8)
