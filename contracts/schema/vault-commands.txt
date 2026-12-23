@@ -9,6 +9,7 @@ blob.stage
 budget.set
 budget.set_carry
 category.add
+category.delete
 checkpoint.record
 concept.merge
 container.create
