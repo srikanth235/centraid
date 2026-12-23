@@ -1422,11 +1422,13 @@ impl RoomScreen for ActivityRoom {
             (None, None) => None,
         };
 
-        let more = select_menu(&mut b.sel);
         let funnel = blocks::menu("money/filter", Vec::new(), &mut b.sel);
-        let mut frame = room(wire::RoomKind::AppPlace, MONEY)
-            .title(&words::title(EN))
-            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more)
+        let mut head = room(wire::RoomKind::AppPlace, MONEY).title(&words::title(EN));
+        if !filtered.is_empty() {
+            let more = select_menu(&mut b.sel);
+            head = head.menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more);
+        }
+        let mut frame = head
             .filter(&mut b.sel, funnel, filters, b.ui)
             .filter_count(filtered.len(), answer.next.is_some())
             .key(

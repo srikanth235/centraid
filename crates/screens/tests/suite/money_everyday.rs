@@ -437,6 +437,11 @@ fn an_empty_money_offers_a_statement_and_a_transaction_on_every_tab() {
         assert!(page.contains("Import statement"), "{key}: {page}");
         assert!(page.contains("#first/money/also"), "{key}: {page}");
     }
+    let page = text(&open(&handle, "money", true));
+    assert!(
+        !page.contains("Select"),
+        "nothing to select from yet: {page}"
+    );
 }
 
 #[test]
