@@ -140,7 +140,7 @@ final class ImageCache {
                     targetSize: CGSize(width: edge, height: edge),
                     contentMode: .aspectFit,
                     options: options
-                ) { image, info in
+                ) { @Sendable image, info in
                     guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
                     request.finish(image)
                 }

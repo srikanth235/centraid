@@ -92,12 +92,12 @@ private final class RoomFileWatch: NSObject, NSFilePresenter {
 }
 
 private final class RoomPhotoLibraryWatch: NSObject, PHPhotoLibraryChangeObserver {
-    private let onChange: ([String]) -> Void
+    private let onChange: @Sendable ([String]) -> Void
     /// Every asset the library lists, tracked so a change names what it REMOVED: the platform's own
     /// deletion signal, the only thing the camera roll's "Deleted on your phone" believes.
     private var tracked: PHFetchResult<PHAsset>
 
-    init(onChange: @escaping ([String]) -> Void) {
+    init(onChange: @escaping @Sendable ([String]) -> Void) {
         self.onChange = onChange
         self.tracked = PHAsset.fetchAssets(with: nil)
         super.init()
@@ -3891,18 +3891,9 @@ final class RoomStore: ObservableObject {
                 }
             }
 
-            let outcome: Result<Void, Error> = await withCheckedContinuation { continuation in
-                PHPhotoLibrary.shared().performChanges({
-                    PHAssetChangeRequest.deleteAssets(current)
-                }) { success, error in
-                    if success {
-                        continuation.resume(returning: .success(()))
-                    } else {
-                        continuation.resume(returning: .failure(error ?? NSError(domain: "Photos", code: 0)))
-                    }
-                }
-            }
-            if case .failure(let error) = outcome {
+            do {
+                try await PhoneLibrary.delete(identifiers)
+            } catch {
                 let nsError = error as NSError
                 let reason = nsError.domain == PHPhotosErrorDomain
                     && nsError.code == PHPhotosError.userCancelled.rawValue
