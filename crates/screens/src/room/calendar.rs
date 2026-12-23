@@ -3085,7 +3085,18 @@ impl RoomScreen for EventDetailRoom {
                 )),
             ));
         }
-        if !canceled {
+        if canceled {
+            menu_items.push(blocks::menu_item(
+                &mut b.sel,
+                "menu/uncancel",
+                &if event.rule.is_some() {
+                    words::action_uncancel_series(EN)
+                } else {
+                    words::action_uncancel_event(EN)
+                },
+                Handler::Tag("event:uncancel".to_owned()),
+            ));
+        } else {
             menu_items.push(blocks::menu_item(
                 &mut b.sel,
                 "menu/cancel",
@@ -3671,6 +3682,16 @@ impl RoomScreen for EventDetailRoom {
         }
         if let Some(outcome) = handle_band_tag(e, tag) {
             return outcome;
+        }
+        if tag == "event:uncancel" {
+            let act = Act::new(
+                "event.edit",
+                json!({ "id": self.id, "status": "confirmed", "expected_rev": self.expected_rev }),
+            );
+            return match e.door.act(&act) {
+                Ok(done) => Outcome::done(&words::status_event_uncanceled(EN), done.undo),
+                Err(refused) => Outcome::refuse(&refused.0),
+            };
         }
         if tag == "event:trash" {
             let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
