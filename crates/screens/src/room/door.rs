@@ -309,6 +309,23 @@ pub trait Door {
         ))
     }
 
+    /// The phone's own day at `instant`, `YYYY-MM-DD`; the input when it is not an instant.
+    fn local_day(&self, instant: &str) -> String {
+        let mut wall = self
+            .wall_time(instant)
+            .unwrap_or_else(|| instant.to_owned());
+        if wall.is_char_boundary(10) {
+            wall.truncate(10);
+        }
+        wall
+    }
+
+    /// The phone's offset from UTC at `instant`, in minutes.
+    fn offset_min(&self, instant: &str) -> Option<i64> {
+        let millis = centraid_vault::time::recurrence::parse_instant_ms(instant)?;
+        Some(i64::from(self.time_zone()?.offset_minutes(millis)))
+    }
+
     /// Resolve a floating local wall time. A skipped clock time is rejected for
     /// one-off edits; an overlapping time selects the earlier instant and marks
     /// the result so the room can explain that choice.

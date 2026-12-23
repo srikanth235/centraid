@@ -1,9 +1,10 @@
+use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::health as health_reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::promise_support::{command, last, open, phone, read, rendered};
-use super::room_support::change_option;
+use super::room_support::{change_option, change_text, room_call, tap};
 
 fn weigh(handle: &centraid_core::Handle, at: &str, kilos: f64, key: &str) {
     command(
@@ -12,6 +13,67 @@ fn weigh(handle: &centraid_core::Handle, at: &str, kilos: f64, key: &str) {
         json!({"metric": "weight_kg", "at": at, "value": kilos}),
         key,
     );
+}
+
+fn open_in(handle: &centraid_core::Handle, key: &str, zone: &str) -> wire::RoomShown {
+    room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: key.to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            time_zone: zone.to_owned(),
+            ..Default::default()
+        }),
+    )
+    .shown
+    .remove(0)
+}
+
+#[test]
+fn one_reading_or_one_workout_is_shown_on_home_and_summary_in_place_of_connect() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "first-reading");
+    let connects = |page: &str| {
+        page.lines()
+            .any(|line| line.contains("Connect") && !line.contains("#more/"))
+    };
+    let bare = rendered(&open(&handle, "health"));
+    assert!(connects(&bare), "{bare}");
+
+    command(
+        &handle,
+        "workout.log",
+        json!({"type": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800}),
+        "run",
+    );
+    let workout = rendered(&open(&handle, "health"));
+    assert!(workout.contains("Morning run"), "{workout}");
+    assert!(!connects(&workout) && !workout.contains('—'), "{workout}");
+
+    command(
+        &handle,
+        "reading.add",
+        json!({"metric": "blood_pressure", "at": "2026-09-01T07:00:00Z", "value": 118, "value2": 76}),
+        "pressure",
+    );
+    weigh(&handle, "2026-11-26T07:00:00Z", 70.0, "weight");
+    let summary = rendered(&open(&handle, "health"));
+    assert!(
+        summary.contains("118/76") && summary.contains("Weight") && !connects(&summary),
+        "{summary}"
+    );
+    assert!(
+        !summary.contains("Steps") && !summary.contains('—'),
+        "{summary}"
+    );
+    let home = rendered(&open(&handle, "home"));
+    let card = home
+        .lines()
+        .find(|line| line.contains("70.0 kg"))
+        .unwrap_or_else(|| panic!("{home}"));
+    assert!(card.contains("Weight"), "{card}");
+    assert!(rendered(&open(&handle, "health/vitals/blood_pressure")).contains("118/76"));
 }
 
 #[test]

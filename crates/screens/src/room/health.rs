@@ -58,6 +58,14 @@ pub fn registry() -> Registry {
         .exact(WORKOUTS, || Box::new(WorkoutsRoom::default()))
         .exact(NEW_WORKOUT, || Box::new(WorkoutForm::new_workout()))
         .exact(VITALS, || Box::new(VitalsRoom::default()))
+        .with(Box::new(|key| {
+            let code = key.strip_prefix(VITALS)?.strip_prefix('/')?;
+            let opened_at = VITAL_METRICS.into_iter().find(|metric| *metric == code)?;
+            Some(Box::new(VitalsRoom {
+                opened_at: Some(opened_at),
+                ..VitalsRoom::default()
+            }))
+        }))
         .exact(NEW_READING, || Box::new(ReadingForm::new_reading()))
         .exact(KINDS, || Box::new(WorkoutKindsRoom))
         .exact(EXPORT, || Box::new(ExportChoiceRoom))
@@ -654,10 +662,7 @@ impl RoomScreen for SummaryRoom {
         let store = store_name(b.door);
 
         let mut blocks_out = Vec::new();
-        let first_open = totals.is_empty()
-            && series.values().all(Vec::is_empty)
-            && !first::holds(b, "workout")
-            && !phone_health_enrolled;
+        let first_open = totals.is_empty() && series.values().all(Vec::is_empty) && unconnected(b);
         if first_open {
             let card = connect_card(
                 b,
@@ -691,22 +696,29 @@ impl RoomScreen for SummaryRoom {
                     ));
                 }
             }
-            let weight = latest_weight(b, &owner, &day);
+            if !phone_health_enrolled {
+                series.retain(|_, days| !days.is_empty());
+            }
+            let readings = latest_readings(b, &owner);
             let cards = summary_cards(
                 &mut b.sel,
                 units,
                 &day,
                 &series,
-                weight,
+                &readings,
                 status.enrolled && super::follow::uncertain(&status),
             );
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/pinned", &words::pinned(EN))
-                    .style(wire::RoomSectionStyle::Title)
-                    .count_label(&words::pinned_note(EN))
-                    .block(blocks::health_metrics(cards))
-                    .into_block(),
-            );
+            if cards.is_empty() {
+                blocks_out.extend(latest_workout(b, units));
+            } else {
+                blocks_out.push(
+                    blocks::section(&mut b.sel, "section/pinned", &words::pinned(EN))
+                        .style(wire::RoomSectionStyle::Title)
+                        .count_label(&words::pinned_note(EN))
+                        .block(blocks::health_metrics(cards))
+                        .into_block(),
+                );
+            }
             let highlights = highlight_sentences(&day, &series);
             if !highlights.is_empty() {
                 blocks_out.push(
@@ -782,20 +794,82 @@ fn metric_days(
         .collect())
 }
 
-/// The newest weight within 30 days, with the local day it was read.
-fn latest_weight(b: &mut Build<'_>, owner: &str, today: &str) -> Option<(f64, String, String)> {
-    let answer = b
-        .run(
-            &reads::LATEST_READING,
-            &Args::new()
-                .text("person", owner)
-                .text("metric", "weight_kg"),
-        )
-        .ok()?;
-    let row = answer.rows.into_iter().next()?;
-    let local = b.door.wall_time(&row.at).unwrap_or_else(|| row.at.clone());
-    let day = local.get(..10).unwrap_or(&local).to_owned();
-    (day.as_str() >= shift_day(today, -30).as_str()).then_some((row.value, row.unit, day))
+/// The newest reading of each vital the person has any of, with the phone's day of it.
+fn latest_readings(b: &mut Build<'_>, owner: &str) -> Vec<(reads::ReadingRow, String)> {
+    VITAL_METRICS
+        .into_iter()
+        .filter_map(|metric| {
+            let row = b
+                .run(
+                    &reads::LATEST_READING,
+                    &Args::new().text("person", owner).text("metric", metric),
+                )
+                .ok()?
+                .rows
+                .into_iter()
+                .next()?;
+            let day = b.door.local_day(&row.at);
+            Some((row, day))
+        })
+        .collect()
+}
+
+/// Home's Health card when the day has no steps: the newest reading's figure and what it measures.
+pub(super) fn newest_reading(b: &mut Build<'_>, owner: &str) -> Option<(String, String)> {
+    let (row, _) = latest_readings(b, owner)
+        .into_iter()
+        .max_by(|(a, _), (b, _)| a.at.cmp(&b.at))?;
+    let units = member_units(b.door);
+    let figure = if row.value2.is_some() {
+        reading_parts(units, &row).0
+    } else {
+        fmt_metric_value(units, &row.metric, &row.unit, row.value, None)
+    };
+    Some((figure, metric_label(&row.metric)))
+}
+
+fn reading_parts(units: Units, row: &reads::ReadingRow) -> (String, String) {
+    let full = fmt_metric_value(units, &row.metric, &row.unit, row.value, row.value2);
+    match full.rsplit_once(' ') {
+        Some((number, label)) => (number.to_owned(), label.to_owned()),
+        None => (full, String::new()),
+    }
+}
+
+fn workout_meta(door: &dyn Door, units: Units, workout: &reads::WorkoutSummary) -> String {
+    let mut parts = vec![crate::kit::civil::day_month(
+        EN,
+        &door.local_day(&workout.starts),
+    )];
+    parts.extend(workout.distance_m.map(|metres| fmt_distance(units, metres)));
+    parts.extend(workout.moving_s.map(crate::kit::quantity::stopwatch));
+    parts.join(" · ")
+}
+
+/// Summary's content while workouts are all there is: the newest one.
+fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
+    let workout = b
+        .run(&reads::WORKOUTS, &Args::new())
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    let row = blocks::row(
+        &mut b.sel,
+        &format!("row/{}", workout.id),
+        &workout_name(b.door, &workout.title, &workout.type_title, &workout.starts),
+        Handler::Open(format!("health/workout/{}", workout.id)),
+    )
+    .meta(&workout_meta(b.door, units, &workout))
+    .mark(kind_badge(&workout.type_title))
+    .chevron()
+    .into_block();
+    Some(
+        blocks::section(&mut b.sel, "section/workouts", &words::workouts_title(EN))
+            .style(wire::RoomSectionStyle::Title)
+            .block(row)
+            .into_block(),
+    )
 }
 
 /// A metric's figure as a number and its unit ("9,108" and "steps", "7 h 12 min" and "").
@@ -876,12 +950,14 @@ fn summary_cards(
     units: Units,
     today: &str,
     series: &BTreeMap<&str, Vec<(String, f64, String)>>,
-    weight: Option<(f64, String, String)>,
+    readings: &[(reads::ReadingRow, String)],
     uncertain: bool,
 ) -> Vec<wire::RoomHealthMetric> {
     let mut cards = Vec::new();
     for metric in SUMMARY_METRICS {
-        let rows = series.get(metric).cloned().unwrap_or_default();
+        let Some(rows) = series.get(metric).cloned() else {
+            continue;
+        };
         let wide = matches!(metric, "steps" | "sleep_min");
         let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
         let value = rows.iter().find(|(d, _, _)| d == today).map(|(_, v, _)| *v);
@@ -977,15 +1053,22 @@ fn summary_cards(
             plain_label: false,
         });
     }
-    if let Some((value, unit, day)) = weight {
-        let (figure, label) = figure_parts(units, "weight_kg", &unit, value);
-        let label_words = metric_label("weight_kg");
+    for (row, day) in readings {
+        let (figure, label) = reading_parts(units, row);
+        let label_words = metric_label(&row.metric);
         cards.push(wire::RoomHealthMetric {
-            selector_id: sel.on("metric/weight_kg", Handler::Open(VITALS.to_owned())),
+            selector_id: sel.on(
+                format!("metric/{}", row.metric),
+                Handler::Open(if row.metric == "weight_kg" {
+                    VITALS.to_owned()
+                } else {
+                    format!("{VITALS}/{}", row.metric)
+                }),
+            ),
             a11y_label: format!("{label_words}, {figure} {label}"),
             label: label_words,
-            icon: metric_icon("weight_kg").to_owned(),
-            when: crate::kit::civil::relative_day(EN, &day, today),
+            icon: metric_icon(&row.metric).to_owned(),
+            when: crate::kit::civil::relative_day(EN, day, today),
             value: figure,
             unit: label,
             ..Default::default()
@@ -2163,19 +2246,6 @@ impl RoomScreen for WorkoutsRoom {
                 .map(|w| {
                     let title = workout_name(b.door, &w.title, &w.type_title, &w.starts);
                     let title = title.as_str();
-                    let mut parts = vec![{
-                        let local = b
-                            .door
-                            .wall_time(&w.starts)
-                            .unwrap_or_else(|| w.starts.clone());
-                        crate::kit::civil::day_month(EN, local.get(..10).unwrap_or(&local))
-                    }];
-                    if let Some(dist) = w.distance_m {
-                        parts.push(fmt_distance(units, dist));
-                    }
-                    if let Some(secs) = w.moving_s {
-                        parts.push(crate::kit::quantity::stopwatch(secs));
-                    }
                     let id = &w.id;
                     let starred = w.starred_at.is_some();
                     let star_act = if starred {
@@ -2258,7 +2328,7 @@ impl RoomScreen for WorkoutsRoom {
                             Handler::Open(format!("health/workout/{id}"))
                         },
                     )
-                    .meta(&parts.join(" · "))
+                    .meta(&workout_meta(b.door, units, w))
                     .mark(kind_badge(&w.type_title));
                     if !selecting {
                         row = row.chevron();
@@ -3266,6 +3336,8 @@ impl RoomScreen for WorkoutForm {
 
 #[derive(Default)]
 struct VitalsRoom {
+    /// The metric a card opened this page at.
+    opened_at: Option<&'static str>,
     selected_metric: Option<String>,
     period: Period,
     loaded: usize,
@@ -3274,7 +3346,10 @@ struct VitalsRoom {
 
 impl VitalsRoom {
     fn metric(&self) -> &str {
-        self.selected_metric.as_deref().unwrap_or("weight_kg")
+        self.selected_metric
+            .as_deref()
+            .or(self.opened_at)
+            .unwrap_or("weight_kg")
     }
 
     fn page_size(&self) -> usize {
@@ -3284,7 +3359,8 @@ impl VitalsRoom {
 
 impl RoomScreen for VitalsRoom {
     fn key(&self) -> String {
-        VITALS.to_owned()
+        self.opened_at
+            .map_or_else(|| VITALS.to_owned(), |code| format!("{VITALS}/{code}"))
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -3292,7 +3368,7 @@ impl RoomScreen for VitalsRoom {
         let owner = match owner_id(b) {
             Ok(id) => id,
             Err(refused) => {
-                return room(wire::RoomKind::AppPlace, VITALS)
+                return room(wire::RoomKind::AppPlace, &self.key())
                     .title(&words::vitals_title(EN))
                     .band(health_band(b, VITALS))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -3307,7 +3383,7 @@ impl RoomScreen for VitalsRoom {
         ) {
             Ok(ans) => ans,
             Err(refused) => {
-                return room(wire::RoomKind::AppPlace, VITALS)
+                return room(wire::RoomKind::AppPlace, &self.key())
                     .title(&words::vitals_title(EN))
                     .band(health_band(b, VITALS))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -3471,7 +3547,7 @@ impl RoomScreen for VitalsRoom {
             blocks_out.push(section.into_block());
         }
 
-        room(wire::RoomKind::AppPlace, VITALS)
+        room(wire::RoomKind::AppPlace, &self.key())
             .title(&words::vitals_title(EN))
             .key(
                 &mut b.sel,

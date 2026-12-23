@@ -140,7 +140,7 @@ impl Home {
             self.reminders_widget(b, has("task")),
             self.photos_widget(b, has("photo"), live_counts),
             self.money_widget(b, has("txn")),
-            self.health_widget(b, has("workout")),
+            self.health_widget(b, has("workout") || has("reading")),
             self.people_widget(b, has("person"), live_counts),
             self.locker_widget(b, has("locker_item")),
             self.notes_widget(b, has("note"), live_counts),
@@ -515,16 +515,23 @@ impl Home {
             handler,
         );
         let day = b.door.today();
-        let steps = health::owner_id(b).ok().and_then(|owner| {
+        let owner = health::owner_id(b).ok();
+        let steps = owner.as_deref().and_then(|owner| {
             b.run(
                 &health_reads::DAY_TOTALS,
-                &Args::new().text("person", &owner).day("day", &day),
+                &Args::new().text("person", owner).day("day", &day),
             )
             .ok()
             .and_then(|answer| answer.rows.into_iter().find(|row| row.metric == "steps"))
         });
-        let figure = steps
-            .map(|row| crate::kit::quantity::grouped(crate::kit::quantity::round(row.value)))
+        let (figure, caption) = steps
+            .map(|row| {
+                (
+                    crate::kit::quantity::grouped(crate::kit::quantity::round(row.value)),
+                    crate::strings::quantity::unit_steps(EN),
+                )
+            })
+            .or_else(|| health::newest_reading(b, owner.as_deref()?))
             .unwrap_or_default();
         if figure.is_empty() && !has {
             let teach = if b.door.reminders_source() {
@@ -535,11 +542,6 @@ impl Home {
             let quiet = words::home_health_tile(EN);
             return Self::empty(b, widget, "health", false, &quiet, &teach, &teach);
         }
-        let caption = if figure.is_empty() {
-            String::new()
-        } else {
-            crate::strings::quantity::unit_steps(EN)
-        };
         let said = format!("{figure} {caption}");
         Self::content(
             widget,
