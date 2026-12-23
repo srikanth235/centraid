@@ -3193,7 +3193,10 @@ impl RoomScreen for WorkoutForm {
             }
             return Outcome::default();
         }
-        if matches!(input, Input::Text(_)) {
+        if let Input::Moment(value) = input {
+            e.ui.fields.reset(tag, value.clone());
+        }
+        if matches!(input, Input::Text(_) | Input::Moment(_)) {
             self.dirty = true;
             self.save_draft(e);
             return Outcome::default();
@@ -3929,7 +3932,10 @@ impl RoomScreen for ReadingForm {
             }
             return Outcome::default();
         }
-        if matches!(input, Input::Text(_)) {
+        if let Input::Moment(value) = input {
+            e.ui.fields.reset(tag, value.clone());
+        }
+        if matches!(input, Input::Text(_) | Input::Moment(_)) {
             self.dirty = true;
             self.save_draft(e);
             return Outcome::default();

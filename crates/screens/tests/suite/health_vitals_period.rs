@@ -4,7 +4,7 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::promise_support::{command, last, open, phone, read, rendered};
-use super::room_support::{change_option, change_text, room_call, tap};
+use super::room_support::{change_moment, change_option, change_text, room_call, tap};
 
 fn weigh(handle: &centraid_core::Handle, at: &str, kilos: f64, key: &str) {
     command(
@@ -13,6 +13,24 @@ fn weigh(handle: &centraid_core::Handle, at: &str, kilos: f64, key: &str) {
         json!({"metric": "weight_kg", "at": at, "value": kilos}),
         key,
     );
+}
+
+fn newest_weight(handle: &centraid_core::Handle) -> health_reads::ReadingRow {
+    let owner = read(
+        handle,
+        &centraid_domain::apps::entity::VAULT_INFO,
+        &Args::new(),
+    )
+    .remove(0)
+    .self_id;
+    read(
+        handle,
+        &health_reads::LATEST_READING,
+        &Args::new()
+            .text("person", &owner)
+            .text("metric", "weight_kg"),
+    )
+    .remove(0)
 }
 
 fn open_in(handle: &centraid_core::Handle, key: &str, zone: &str) -> wire::RoomShown {
@@ -44,22 +62,30 @@ fn a_reading_sits_on_the_phones_own_day_and_a_typed_one_keeps_its_offset() {
     let form = open(&handle, "health/reading/new").instance;
     change_text(&handle, form, "field/value", "71");
     tap(&handle, form, "form/save");
-    let owner = read(
-        &handle,
-        &centraid_domain::apps::entity::VAULT_INFO,
-        &Args::new(),
-    )
-    .remove(0)
-    .self_id;
-    let newest = read(
-        &handle,
-        &health_reads::LATEST_READING,
-        &Args::new()
-            .text("person", &owner)
-            .text("metric", "weight_kg"),
-    )
-    .remove(0);
+    let newest = newest_weight(&handle);
     assert_eq!((newest.value, newest.offset_min), (71.0, Some(330)));
+}
+
+#[test]
+fn the_time_picked_for_a_reading_or_a_workout_is_the_one_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "picked-time");
+    let form = open_in(&handle, "health/reading/new", "Asia/Kolkata").instance;
+    change_moment(&handle, form, "field/at", "2026-11-26T03:00");
+    change_text(&handle, form, "field/value", "71");
+    tap(&handle, form, "form/save");
+    let form = open_in(&handle, "health/workouts/new", "Asia/Kolkata").instance;
+    change_moment(&handle, form, "field/starts", "2026-11-26T03:00");
+    change_text(&handle, form, "field/duration", "30");
+    tap(&handle, form, "form/save");
+    let workout = read(&handle, &health_reads::WORKOUTS, &Args::new()).remove(0);
+    assert_eq!(workout.starts, "2026-11-25T21:30:00.000Z");
+    assert_eq!(newest_weight(&handle).at, "2026-11-25T21:30:00.000Z");
+    let page = rendered(&open_in(&handle, "health/workouts", "Asia/Kolkata"));
+    assert!(
+        page.contains("26 November") && !page.contains("25 November"),
+        "{page}"
+    );
 }
 
 #[test]
