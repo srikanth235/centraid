@@ -1,5 +1,17 @@
 import SwiftUI
 
+extension Binding where Value: Sendable {
+    /// Hands over each keystroke as it is made. `onChange` runs at most once a frame, so the last letters
+    /// of quick typing never reached the core.
+    @MainActor
+    func onTyping(_ act: @escaping @MainActor (Value) -> Void) -> Binding<Value> {
+        Binding(get: { wrappedValue }, set: { next in
+            wrappedValue = next
+            act(next)
+        })
+    }
+}
+
 struct RoomTextSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
     /// The newest text the core was told or the field took from it.
@@ -26,12 +38,6 @@ struct RoomTextSync: Equatable, Sendable {
         resume(after: acceptedSeq)
         sent = remoteValue
         return remoteValue
-    }
-
-    /// A keystroke the field shows but has not sent yet outranks any answer.
-    func shouldTake(remoteValue: String, acceptedSeq: UInt64, localText: String) -> Bool {
-        (sent == nil || localText == sent)
-            && shouldAdopt(remoteValue: remoteValue, acceptedSeq: acceptedSeq, localText: localText)
     }
 
     /// A field drawn again (a new view, the same field) carries on after the edits the core took,
@@ -178,7 +184,6 @@ struct RoomTextField: View {
                     .onSubmit(submit)
                 if !infoSelectorID.isEmpty {
                     Button {
-                        sendShown()
                         onTap(infoSelectorID)
                     } label: {
                         CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
@@ -245,23 +250,8 @@ struct RoomTextField: View {
             }
         }
         .onChange(of: typed) { _, next in
-            if wrapsLine, next.contains("\n") {
-                typed = next.replacingOccurrences(of: "\n", with: "")
-                submit()
-                return
-            }
-            let limited = applyLimit(next)
-            if limited != next {
-                typed = limited
-                return
-            }
-            if limited == sync.sent { return }
-            if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) {
-                sync.adopted(limited)
-                typing?.fields[selectorID] = sync
-                return
-            }
-            send(limited)
+            let kept = kept(next)
+            if kept != next { typed = kept }
         }
         .onChange(of: text.value) { _, remote in take(remote) }
         .onChange(of: text.acceptedSeq) { _, _ in take(text.value) }
@@ -276,26 +266,22 @@ struct RoomTextField: View {
     /// Return adds what was typed and keeps the keyboard up for the next one.
     private func submit() {
         guard !text.submitSelectorID.isEmpty else { return }
-        sendShown()
         onTap(text.submitSelectorID)
         DispatchQueue.main.async { isFocused = true }
     }
 
-    /// A key that acts on the text sends what the field shows first, so a keystroke whose change
-    /// has not gone out yet is not left behind.
-    private func sendShown() {
-        guard typed != sync.sent, typed != text.value else { return }
-        send(typed)
-    }
-
-    private func send(_ value: String) {
-        let seq = sync.send(value)
-        typing?.fields[selectorID] = sync
-        onEdit(seq, value)
+    private func edited(_ next: String) {
+        let kept = kept(next)
+        if kept != sync.sent {
+            let seq = sync.send(kept)
+            typing?.fields[selectorID] = sync
+            onEdit(seq, kept)
+        }
+        if wrapsLine, next.contains("\n") { submit() }
     }
 
     private func take(_ remote: String) {
-        guard sync.shouldTake(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) else { return }
+        guard sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) else { return }
         sync.adopted(remote)
         typing?.fields[selectorID] = sync
         typed = remote
@@ -303,49 +289,50 @@ struct RoomTextField: View {
 
     @ViewBuilder
     private var inputControl: some View {
+        let entry = $typed.onTyping(edited)
         switch text.kind {
         case .paragraph:
-            TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+            TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(text.row || quiet || text.compact ? 1... : 3...)
         case .source:
-            TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+            TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .email:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .phone:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.phonePad)
         case .url:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .number:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.decimalPad)
         case .search:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .line, .unspecified, .UNRECOGNIZED:
             if wrapsLine {
-                TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+                TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                     .lineLimit(1...6)
             } else {
-                TextField("", text: $typed, prompt: accessiblePrompt)
+                TextField("", text: entry, prompt: accessiblePrompt)
             }
         }
     }
 
-    private func applyLimit(_ value: String) -> String {
-        guard text.maxChars > 0, value.count > Int(text.maxChars) else { return value }
-        return String(value.prefix(Int(text.maxChars)))
+    private func kept(_ typed: String) -> String {
+        let line = wrapsLine ? typed.replacingOccurrences(of: "\n", with: "") : typed
+        return text.maxChars > 0 ? String(line.prefix(Int(text.maxChars))) : line
     }
 }
 
@@ -377,7 +364,7 @@ struct RoomMoneyField: View {
                     .kitType(stacked ? .title : .section)
                     .foregroundStyle(stacked ? Surface.ink : Surface.meta)
                     .accessibilityHidden(true)
-                TextField("", text: $typed)
+                TextField("", text: $typed.onTyping(edited))
                     .keyboardType(.decimalPad)
                     .focused($isFocused)
                     .kitType(stacked ? .title : .section)
@@ -415,12 +402,13 @@ struct RoomMoneyField: View {
             typing?.fields[selectorID] = sync
             if focusedOnAppear { isFocused = true }
         }
-        .onChange(of: typed) { _, next in
-            guard next != sync.sent else { return }
-            let seq = sync.send(next)
-            typing?.fields[selectorID] = sync
-            onEntry(seq, next)
-        }
+    }
+
+    private func edited(_ next: String) {
+        guard next != sync.sent else { return }
+        let seq = sync.send(next)
+        typing?.fields[selectorID] = sync
+        onEntry(seq, next)
     }
 
     private var symbol: String {

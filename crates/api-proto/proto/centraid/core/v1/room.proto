@@ -2073,8 +2073,11 @@ message RoomNoteEditor {
   string selector_id = 1;
   string title = 2;
   string body = 3;
+  // How often a change from outside this page has replaced the words. The shell holds such a change back
+  // while the member is writing.
   uint64 rev = 4;
-  string base_revision_id = 5;
+  reserved 5;
+  reserved "base_revision_id";
   bool read_only = 6;
   bool focused = 7;
   RoomAutosave autosave = 8;
@@ -2104,6 +2107,8 @@ message RoomNoteEditor {
   // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
   // star when `starred`.
   string byline = 21;
+  // The newest edit the core has taken. The words above answer that edit and no later one.
+  uint64 accepted_seq = 22;
 }
 
 enum RoomChartMark {
@@ -2230,10 +2235,13 @@ message RoomNoteEdited {
   string title = 1;
   string body = 2;
   uint64 seq = 3;
-  string base_revision_id = 4;
+  reserved 4;
+  reserved "base_revision_id";
   // Where the caret stands in `body` after the edit, in UTF-16 code units: a Return in a list
   // continues or ends the list where it was typed.
   uint32 caret = 5;
+  // The editor's `rev` the words were typed over. An older one is refused as a change made elsewhere.
+  uint64 rev = 6;
 }
 
 message RoomNoteTriggered {

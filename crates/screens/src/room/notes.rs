@@ -1970,7 +1970,10 @@ struct NoteEditor {
     title: String,
     body: String,
     rev: u64,
+    accepted_seq: u64,
     expected_rev: Option<i64>,
+    /// `expected_rev` before the vault's newer words were taken in.
+    typed_over_rev: Option<i64>,
     loaded: bool,
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
@@ -1996,7 +1999,9 @@ impl NoteEditor {
             title: default_title,
             body: String::new(),
             rev: 0,
+            accepted_seq: 0,
             expected_rev: None,
+            typed_over_rev: None,
             loaded: true,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
@@ -2017,7 +2022,9 @@ impl NoteEditor {
             title: String::new(),
             body: String::new(),
             rev: 0,
+            accepted_seq: 0,
             expected_rev: None,
+            typed_over_rev: None,
             loaded: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
@@ -2067,7 +2074,6 @@ impl RoomScreen for NoteEditor {
         let mut byline = String::new();
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
-        let mut base_rev = String::new();
         let initial_load = !self.loaded;
         let typing = centraid_vault::commands::inline_tag::unfinished(&self.body, self.caret);
 
@@ -2126,7 +2132,6 @@ impl RoomScreen for NoteEditor {
             if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
                 && let Some(row) = head.rows.first()
             {
-                base_rev = row.seq.to_string();
                 if initial_load {
                     self.expected_rev = Some(row.seq);
                 } else if !self.conflict
@@ -2136,7 +2141,7 @@ impl RoomScreen for NoteEditor {
                     self.title = note.title.clone();
                     self.body = note.body.clone();
                     self.caret = 0;
-                    self.expected_rev = Some(row.seq);
+                    self.typed_over_rev = self.expected_rev.replace(row.seq);
                     self.rev += 1;
                 }
                 counts.versions = u64::try_from(row.count).unwrap_or_default();
@@ -2255,7 +2260,7 @@ impl RoomScreen for NoteEditor {
             title: self.title.clone(),
             body: self.body.clone(),
             rev: self.rev,
-            base_revision_id: base_rev,
+            accepted_seq: self.accepted_seq,
             read_only: false,
             focused: self.born_new || self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
@@ -2454,15 +2459,18 @@ impl RoomScreen for NoteEditor {
         if tag == "editor" {
             match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edit)) => {
+                    self.accepted_seq = edit.seq;
                     if edit.title == self.title && edit.body == self.body {
                         return Outcome::default();
+                    }
+                    if edit.rev < self.rev {
+                        self.expected_rev = self.typed_over_rev;
                     }
                     self.title = edit.title.clone();
                     let caret = byte_at_utf16(&edit.body, edit.caret as usize);
                     self.body = rich_text::continue_list(&self.body, &edit.body, caret)
                         .unwrap_or_else(|| edit.body.clone());
                     self.caret = caret;
-                    self.rev = edit.seq;
                     self.trigger = None;
                     return self.autosave(e);
                 }
@@ -2480,7 +2488,6 @@ impl RoomScreen for NoteEditor {
         if tag == "reload" {
             self.conflict = false;
             self.loaded = false;
-            self.rev += 1;
             self.autosave_phase = wire::RoomAutosavePhase::Clean;
             self.autosave_label.clear();
             return Outcome::default();
@@ -2511,7 +2518,6 @@ impl RoomScreen for NoteEditor {
                 return Outcome::refuse(&shared::read_failed(EN));
             };
             self.body = body;
-            self.rev += 1;
             return self.autosave(e);
         }
         if let Some(label) = tag.strip_prefix("suggest-tag:") {
@@ -2526,7 +2532,6 @@ impl RoomScreen for NoteEditor {
                 start..start + needle.len(),
                 &format!("#{} ", centraid_vault::commands::inline_tag::written(label)),
             );
-            self.rev += 1;
             return self.autosave(e);
         }
         if let Some(picked) = tag.strip_prefix("suggest:") {
@@ -2545,7 +2550,6 @@ impl RoomScreen for NoteEditor {
             } else {
                 return Outcome::refuse(&shared::read_failed(EN));
             }
-            self.rev += 1;
             return self.autosave(e);
         }
         if tag == "trash"

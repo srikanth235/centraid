@@ -809,10 +809,10 @@ private struct RoomSecretField: View {
                     if secret.masked {
                         // A vault secret must never be offered to the system's password store:
                         // a secure field is read as a password and iOS asks to save it.
-                        SecureField(hint, text: $typed)
+                        SecureField(hint, text: $typed.onTyping(edited))
                             .textContentType(.oneTimeCode)
                     } else {
-                        TextField(hint, text: $typed)
+                        TextField(hint, text: $typed.onTyping(edited))
                             .autocorrectionDisabled(true)
                             .textInputAutocapitalization(.never)
                     }
@@ -855,38 +855,23 @@ private struct RoomSecretField: View {
             }
             if focusedOnAppear { isFocused = true }
         }
-        .onChange(of: typed) { _, next in
-            if !secret.masked, sync.isEcho(next, remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) { return }
-            let seq = sync.nextSeq()
-            onEdit(seq, next)
-        }
-        .onChange(of: secret.value) { _, remote in
-            guard sync.shouldAdoptSecret(
-                remoteValue: remote,
-                acceptedSeq: secret.acceptedSeq,
-                localText: typed,
-                masked: secret.masked
-            ) else { return }
-            typed = remote
-        }
-        .onChange(of: secret.acceptedSeq) { _, _ in
-            guard sync.shouldAdoptSecret(
-                remoteValue: secret.value,
-                acceptedSeq: secret.acceptedSeq,
-                localText: typed,
-                masked: secret.masked
-            ) else { return }
-            typed = secret.value
-        }
-        .onChange(of: secret.masked) { _, masked in
-            guard sync.shouldAdoptSecret(
-                remoteValue: secret.value,
-                acceptedSeq: secret.acceptedSeq,
-                localText: typed,
-                masked: masked
-            ) else { return }
-            typed = secret.value
-        }
+        .onChange(of: secret) { _, _ in take() }
+    }
+
+    private func edited(_ next: String) {
+        guard next != sync.sent else { return }
+        onEdit(sync.send(next), next)
+    }
+
+    private func take() {
+        guard sync.shouldAdoptSecret(
+            remoteValue: secret.value,
+            acceptedSeq: secret.acceptedSeq,
+            localText: typed,
+            masked: secret.masked
+        ) else { return }
+        sync.adopted(secret.value)
+        typed = secret.value
     }
 }
 

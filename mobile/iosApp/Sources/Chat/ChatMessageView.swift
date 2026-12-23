@@ -313,7 +313,7 @@ struct ChatEditField: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            TextField("", text: $text, axis: .vertical)
+            TextField("", text: $text.onTyping(edited), axis: .vertical)
                 .kitScaledFont(16)
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1...8)
@@ -336,13 +336,16 @@ struct ChatEditField: View {
             text = sync.appear(remoteValue: edit.draft.value, acceptedSeq: edit.draft.acceptedSeq) ?? text
             focused = true
         }
-        .onChange(of: text) { _, next in
-            guard next != edit.draft.value else { return }
-            callbacks.change(edit.textSelectorID, sync.nextSeq(), .text(next))
-        }
         .onChange(of: edit.draft.value) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: edit.draft.acceptedSeq, localText: text) { text = remote }
+            guard sync.shouldAdopt(remoteValue: remote, acceptedSeq: edit.draft.acceptedSeq, localText: text) else { return }
+            sync.adopted(remote)
+            text = remote
         }
+    }
+
+    private func edited(_ next: String) {
+        guard next != sync.sent else { return }
+        callbacks.change(edit.textSelectorID, sync.send(next), .text(next))
     }
 
     private func key(_ action: Centraid_Core_V1_RoomAction, primary: Bool) -> some View {

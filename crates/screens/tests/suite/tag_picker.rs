@@ -368,7 +368,7 @@ fn typed(body: &str) -> centraid_api_proto::core_v1::room_event::Kind {
                         title: String::new(),
                         body: body.to_owned(),
                         seq: body.len() as u64,
-                        base_revision_id: String::new(),
+                        rev: 0,
                         caret: u32::try_from(body.encode_utf16().count()).expect("short"),
                     },
                 ),

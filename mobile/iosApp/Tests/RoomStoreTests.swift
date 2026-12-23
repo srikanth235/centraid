@@ -177,10 +177,6 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNil(sync.appear(remoteValue: "Friday", acceptedSeq: 1), "an older value must not replace typing in flight")
         XCTAssertEqual(sync.sent, "Friday 1pm")
         XCTAssertEqual(sync.nextSeq(), 3)
-
-        _ = sync.send("Friday 1pm!")
-        XCTAssertFalse(sync.shouldTake(remoteValue: "Friday 1pm!", acceptedSeq: 4, localText: "Friday 1pm!?"), "a keystroke not yet sent outranks the echo")
-        XCTAssertTrue(sync.shouldTake(remoteValue: "", acceptedSeq: 4, localText: "Friday 1pm!"))
     }
 
     func testParseAppearance() {

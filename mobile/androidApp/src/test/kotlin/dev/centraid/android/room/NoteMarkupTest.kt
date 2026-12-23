@@ -5,8 +5,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.TextFieldValue
+import centraid.core.v1.RoomNoteEditor
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,18 +39,34 @@ class NoteMarkupTest {
             val trigger = if (row.has("trigger")) DetectedNoteTrigger(row.getString("trigger"), "") else null
             assertEquals(name, trigger, detectNoteTrigger(output.text, output.selection.min))
 
-            val state = NoteEditorState("", before, 7L)
-            val edit = state.onEdit("", output, "base")
+            val edit = NoteEditorState(RoomNoteEditor(body = before, accepted_seq = 7L)).onEdit("", output)
             if (before == output.text) {
                 assertNull(name, edit)
             } else {
                 assertEquals(name, row.getString("after"), edit?.body)
                 assertEquals(name, start, edit?.caret)
                 assertEquals(name, 8L, edit?.seq)
-                assertEquals(name, "base", edit?.base_revision_id)
             }
         }
         assertEquals(MarkdownFormatAction.entries.toSet(), covered)
+    }
+
+    @Test
+    fun olderAnswersAndOutsideChangesNeverReplaceWordsBeingWritten() {
+        fun answer(body: String, accepted: Long, rev: Long = 0L) = RoomNoteEditor(body = body, accepted_seq = accepted, rev = rev)
+        val state = NoteEditorState(answer("", 0L))
+        state.onEdit("", TextFieldValue("rake"))
+        state.onEdit("", TextFieldValue("rake the bed"))
+
+        assertFalse(state.takes(answer("rake", 1L), writing = true))
+        assertFalse(state.takes(answer("rake", 1L), writing = false))
+        assertTrue("a pick the member made", state.takes(answer("rake the [[bed]]", 2L), writing = true))
+
+        val outside = answer("raked", 2L, rev = 1L)
+        assertFalse(state.takes(outside, writing = true))
+        assertEquals("the core learns what was typed over", 0L, state.onEdit("", TextFieldValue("rake!"))?.rev)
+        assertTrue(state.takes(answer("raked", 3L, rev = 1L), writing = false))
+        assertEquals(1L, state.onEdit("", TextFieldValue("raked!"))?.rev)
     }
 
     @Test

@@ -124,45 +124,37 @@ import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalView
 
-internal class NoteEditorState(
-    initialTitle: String,
-    initialBody: String,
-    initialRev: Long = 0L,
-) {
-    var title: String = initialTitle
-        private set
+internal class NoteEditorState(editor: RoomNoteEditor) {
+    private var lastSentSeq = editor.accepted_seq
+    private var rev = editor.rev
+    private var title = editor.title
+    private var body = editor.body
 
-    var body: String = initialBody
-        private set
-
-    var seq: Long = initialRev
-        private set
-
-    private var lastSentSeq: Long = initialRev
-
-    fun onEdit(nextTitle: String, nextBody: TextFieldValue, baseRevisionId: String): RoomNoteEdited? {
+    fun onEdit(nextTitle: String, nextBody: TextFieldValue): RoomNoteEdited? {
         if (nextTitle == title && nextBody.text == body) return null
         title = nextTitle
         body = nextBody.text
-        seq += 1L
-        lastSentSeq = seq
+        lastSentSeq += 1L
         return RoomNoteEdited(
             title = title,
             body = body,
-            seq = seq,
-            base_revision_id = baseRevisionId,
+            seq = lastSentSeq,
+            rev = rev,
             caret = nextBody.selection.min,
         )
     }
 
-    // Adopt Rust's document only when it differs and no local edit above Rust's rev is unsent.
-    fun onRustUpdate(remoteTitle: String, remoteBody: String, rev: Long): Boolean {
-        if (rev < lastSentSeq) return false
-        if (rev > seq) seq = rev
-        if (remoteTitle == title && remoteBody == body) return false
-        title = remoteTitle
-        body = remoteBody
-        lastSentSeq = rev
+    /**
+     * Whether the page now shows the core's words: never an answer to an earlier edit, and never a change
+     * from outside while the member is writing.
+     */
+    fun takes(editor: RoomNoteEditor, writing: Boolean): Boolean {
+        if (editor.accepted_seq < lastSentSeq || (writing && editor.rev != rev)) return false
+        if (editor.rev == rev && editor.title == title && editor.body == body) return false
+        lastSentSeq = editor.accepted_seq
+        rev = editor.rev
+        title = editor.title
+        body = editor.body
         return true
     }
 }
@@ -231,16 +223,17 @@ internal fun NoteEditorCanvas(
 ) {
     val selectorId = editor.selector_id.ifEmpty { "note_editor" }
     val bodyOnly = editor.body_only
-    val remoteTitle = if (bodyOnly) "" else editor.title
-    val controller = remember(selectorId) { NoteEditorState(remoteTitle, editor.body, editor.rev) }
+    val controller = remember(selectorId) { NoteEditorState(editor) }
     var titleValue by remember(selectorId) {
-        mutableStateOf(TextFieldValue(text = remoteTitle, selection = TextRange(remoteTitle.length)))
+        mutableStateOf(TextFieldValue(text = editor.title, selection = TextRange(editor.title.length)))
     }
     var bodyValue by remember(selectorId) {
         mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange(editor.body.length)))
     }
     var bodyEditing by remember(selectorId) { mutableStateOf(editor.focused || bodyOnly || editor.body.isEmpty()) }
     var bodyHadFocus by remember(selectorId) { mutableStateOf(false) }
+    var titleFocused by remember(selectorId) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     var lastTrigger by remember(selectorId) { mutableStateOf<DetectedNoteTrigger?>(null) }
 
 
@@ -269,8 +262,7 @@ internal fun NoteEditorCanvas(
     }
 
     fun emitEdit() {
-        val title = if (bodyOnly) "" else titleValue.text
-        val edit = controller.onEdit(title, bodyValue, editor.base_revision_id) ?: return
+        val edit = controller.onEdit(titleValue.text, bodyValue) ?: return
         onCanvas(RoomCanvasEvent(selector_id = selectorId, note_edit = edit))
     }
 
@@ -291,12 +283,13 @@ internal fun NoteEditorCanvas(
         }
     }
 
-    LaunchedEffect(remoteTitle, editor.body, editor.rev) {
-        if (controller.onRustUpdate(remoteTitle, editor.body, editor.rev)) {
-            if (titleValue.text != remoteTitle) {
+    val writing = titleFocused || bodyHadFocus
+    LaunchedEffect(editor, writing) {
+        if (controller.takes(editor, writing)) {
+            if (titleValue.text != editor.title) {
                 titleValue = TextFieldValue(
-                    text = remoteTitle,
-                    selection = TextRange(titleValue.selection.start.coerceAtMost(remoteTitle.length)),
+                    text = editor.title,
+                    selection = TextRange(titleValue.selection.start.coerceAtMost(editor.title.length)),
                 )
             }
             if (bodyValue.text != editor.body) {
@@ -345,7 +338,10 @@ internal fun NoteEditorCanvas(
     ) {
         FillScroll {
             editor.autosave?.let { autosave ->
-                NoteAutosaveStrip(autosave = autosave, onTap = onTap)
+                NoteAutosaveStrip(autosave = autosave, onTap = {
+                    focusManager.clearFocus()
+                    onTap(it)
+                })
             }
 
             NoteEditorContext(editor.chips)
@@ -388,6 +384,7 @@ internal fun NoteEditorCanvas(
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged { titleFocused = it.isFocused }
                                     .testTag("$selectorId-title")
                                     .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
                             )

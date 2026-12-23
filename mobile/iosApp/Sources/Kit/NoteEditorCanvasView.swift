@@ -23,37 +23,42 @@ enum NoteMissingLink {
     }
 }
 
+/// The words the page shows, all of them sent, against the core's answers.
 struct NoteEditorSync: Equatable, Sendable {
-    private(set) var lastSentSeq: UInt64 = 0
+    private var lastSentSeq: UInt64
+    private var rev: UInt64
+    private var title: String
+    private var body: String
 
-    mutating func nextSeq(after revision: UInt64 = 0) -> UInt64 {
-        lastSentSeq = max(lastSentSeq, revision) &+ 1
-        return lastSentSeq
+    init(_ editor: Centraid_Core_V1_RoomNoteEditor) {
+        lastSentSeq = editor.acceptedSeq
+        rev = editor.rev
+        title = editor.title
+        body = editor.body
     }
 
-    mutating func edit(
-        title: String,
-        body: String,
-        selection: NSRange,
-        editor: Centraid_Core_V1_RoomNoteEditor
-    ) -> Centraid_Core_V1_RoomNoteEdited {
+    /// The edit to send, or nil when the words are the ones the core has.
+    mutating func edit(title: String, body: String, selection: NSRange) -> Centraid_Core_V1_RoomNoteEdited? {
+        guard title != self.title || body != self.body else { return nil }
+        self.title = title
+        self.body = body
+        lastSentSeq &+= 1
         var edited = Centraid_Core_V1_RoomNoteEdited()
         edited.title = title
         edited.body = body
-        edited.seq = nextSeq(after: editor.rev)
-        edited.baseRevisionID = editor.baseRevisionID
+        edited.seq = lastSentSeq
+        edited.rev = rev
         edited.caret = UInt32(clamping: selection.location)
         return edited
     }
 
-    func shouldAdopt(
-        remoteTitle: String,
-        remoteBody: String,
-        remoteRev: UInt64,
-        localTitle: String,
-        localBody: String
-    ) -> Bool {
-        (remoteTitle != localTitle || remoteBody != localBody) && remoteRev >= lastSentSeq
+    /// Whether the page now shows the core's words: never an answer to an earlier edit, and never a change
+    /// from outside while the member is writing.
+    mutating func takes(_ editor: Centraid_Core_V1_RoomNoteEditor, writing: Bool) -> Bool {
+        guard editor.acceptedSeq >= lastSentSeq, editor.rev == rev || !writing else { return false }
+        guard editor.rev != rev || editor.title != title || editor.body != body else { return false }
+        self = NoteEditorSync(editor)
+        return true
     }
 }
 
@@ -389,8 +394,10 @@ struct NoteChipStyle: Equatable {
 
 @MainActor
 struct NoteBodyTextEditor: UIViewRepresentable {
-    @Binding var text: String
-    @Binding var selection: NSRange
+    let text: String
+    let selection: NSRange
+    let onEdit: (String, NSRange) -> Void
+    let onSelect: (NSRange) -> Void
     @Binding var isFocused: Bool
     let accessibilityID: String
     @Binding var caret: CGRect?
@@ -427,6 +434,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.updating = true
+        defer { context.coordinator.updating = false }
         applyStyle(to: view)
         if view.text != text { view.text = text }
         let length = (text as NSString).length
@@ -601,6 +610,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteBodyTextEditor
+        /// The page is writing to the view: its own changes are not the member's.
+        var updating = false
         private var scrollObservation: NSKeyValueObservation?
 
         private var boxes: [UIHostingController<NoteEditCheck>] = []
@@ -632,8 +643,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                     action: { [weak self, weak view] in
                         guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
                         view.text = next
-                        self.parent.text = next
-                        self.parent.selection = view.selectedRange
+                        self.parent.onEdit(next, view.selectedRange)
                     }
                 )
             }
@@ -653,14 +663,15 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text ?? ""
-            parent.selection = textView.selectedRange
+            guard !updating else { return }
+            parent.onEdit(textView.text ?? "", textView.selectedRange)
             Self.revealCaret(in: textView)
             publishCaret(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            parent.selection = textView.selectedRange
+            guard !updating else { return }
+            parent.onSelect(textView.selectedRange)
             Self.revealCaret(in: textView)
             publishCaret(textView)
         }
@@ -716,9 +727,7 @@ struct NoteEditorCanvasView: View {
     @State private var localTitle: String
     @State private var localBody: String
     @State private var bodySelection: NSRange
-    @State private var lastEmittedTitle: String
-    @State private var lastEmittedBody: String
-    @State private var sync = NoteEditorSync()
+    @State private var sync: NoteEditorSync
     @State private var lastTrigger: NoteTriggerDetector.Match?
     @State private var caretRect: CGRect?
     @FocusState private var focusedField: Field?
@@ -738,8 +747,7 @@ struct NoteEditorCanvasView: View {
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
         _bodySelection = State(initialValue: NSRange(location: editor.body.utf16.count, length: 0))
-        _lastEmittedTitle = State(initialValue: editor.title)
-        _lastEmittedBody = State(initialValue: editor.body)
+        _sync = State(initialValue: NoteEditorSync(editor))
     }
 
     private var mentionListOpen: Bool {
@@ -830,25 +838,11 @@ struct NoteEditorCanvasView: View {
                 }
             }
         }
-        .onChange(of: localTitle) { _, _ in
-            emitEditIfNeeded()
-        }
-        .onChange(of: localBody) { _, _ in
-            let edited = emitEditIfNeeded()
-            emitTriggerIfNeeded(afterEdit: edited)
-        }
         .onChange(of: bodySelection) { _, _ in
             emitTriggerIfNeeded(afterEdit: false)
         }
-        .onChange(of: editor.rev) { _, _ in
-            adoptRemoteIfNeeded()
-        }
-        .onChange(of: editor.title) { _, _ in
-            adoptRemoteIfNeeded()
-        }
-        .onChange(of: editor.body) { _, _ in
-            adoptRemoteIfNeeded()
-        }
+        .onChange(of: editor) { _, _ in takeFromCore() }
+        .onChange(of: writing) { _, _ in takeFromCore() }
     }
 
     private var readOnlyContent: some View {
@@ -906,7 +900,7 @@ struct NoteEditorCanvasView: View {
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !editor.bodyOnly {
-                TextField("", text: $localTitle, axis: .vertical)
+                TextField("", text: $localTitle.onTyping { _ in sendEdit() }, axis: .vertical)
                     .focused($focusedField, equals: .title)
                     .kitType(.hero)
                     .foregroundStyle(Surface.ink)
@@ -930,8 +924,10 @@ struct NoteEditorCanvasView: View {
                     .accessibilityIdentifier("\(editor.selectorID)-rendered")
             } else {
                 NoteBodyTextEditor(
-                    text: $localBody,
-                    selection: $bodySelection,
+                    text: localBody,
+                    selection: bodySelection,
+                    onEdit: { writeBody($0, selection: $1) },
+                    onSelect: { bodySelection = $0 },
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
                     caret: $caretRect,
@@ -960,7 +956,11 @@ struct NoteEditorCanvasView: View {
                         label: autosave.reloadLabel,
                         dense: true,
                         identifier: autosave.reloadSelectorID,
-                        action: { onTap(autosave.reloadSelectorID) }
+                        action: {
+                            focusedField = nil
+                            bodyEditing = false
+                            onTap(autosave.reloadSelectorID)
+                        }
                     )
                 }
             }
@@ -1026,40 +1026,34 @@ struct NoteEditorCanvasView: View {
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }
         let edit = NoteMarkdownFormat.apply(action, to: localBody, selection: bodySelection)
-        localBody = edit.text
-        bodySelection = edit.selection
+        writeBody(edit.text, selection: edit.selection)
         bodyEditing = true
     }
 
-    private func adoptRemoteIfNeeded() {
-        guard sync.shouldAdopt(
-            remoteTitle: editor.title,
-            remoteBody: editor.body,
-            remoteRev: editor.rev,
-            localTitle: localTitle,
-            localBody: localBody
-        ) else { return }
-        let caret = NoteCaret.after(replacing: localBody, with: editor.body)
-        lastEmittedTitle = editor.title
-        lastEmittedBody = editor.body
+    private var writing: Bool { bodyEditing || focusedField == .title }
+
+    private func takeFromCore() {
+        guard sync.takes(editor, writing: writing) else { return }
+        bodySelection = NSRange(location: NoteCaret.after(replacing: localBody, with: editor.body), length: 0)
         localTitle = editor.title
-        bodySelection = NSRange(location: caret, length: 0)
         localBody = editor.body
     }
 
-    @discardableResult
-    private func emitEditIfNeeded() -> Bool {
-        guard !editor.readOnly else { return false }
-        guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return false }
-        lastEmittedTitle = localTitle
-        lastEmittedBody = localBody
-        guard !editor.selectorID.isEmpty else { return false }
-        let edited = sync.edit(title: localTitle, body: localBody, selection: bodySelection, editor: editor)
+    private func writeBody(_ text: String, selection: NSRange) {
+        bodySelection = selection
+        guard text != localBody else { return }
+        localBody = text
+        sendEdit()
+        emitTriggerIfNeeded(afterEdit: true)
+    }
+
+    private func sendEdit() {
+        guard !editor.readOnly, !editor.selectorID.isEmpty,
+              let edited = sync.edit(title: localTitle, body: localBody, selection: bodySelection) else { return }
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = editor.selectorID
         event.kind = .noteEdit(edited)
         onCanvas(event)
-        return true
     }
 
     private func emitTriggerIfNeeded(afterEdit: Bool) {

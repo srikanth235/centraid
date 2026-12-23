@@ -20,7 +20,7 @@ fn note_edit(title: &str, body: &str, seq: u64) -> wire::room_event::Kind {
                 title: title.to_owned(),
                 body: body.to_owned(),
                 seq,
-                base_revision_id: String::new(),
+                rev: 0,
                 caret: 0,
             },
         )),
@@ -731,4 +731,79 @@ fn a_tag_page_shares_its_notes_and_deletes_its_tag() {
     );
     assert!(!drawn.contains("trip"), "{drawn}");
     assert!(drawn.contains("#status/undo"), "{drawn}");
+}
+
+#[test]
+fn an_answer_names_the_edit_it_answers_and_counts_only_changes_from_outside() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "notes-typing");
+    let shown = open(&handle, "notes/new");
+    let answered = |response: wire::RoomResponse| {
+        let shown = last(response);
+        let editor = note_editor(&shown);
+        (editor.body.clone(), editor.accepted_seq, editor.rev)
+    };
+
+    let first = send(&handle, &shown, note_edit("Garden", "rake", 1));
+    assert_eq!(answered(first), ("rake".to_owned(), 1, 0));
+    let same = send(&handle, &shown, note_edit("Garden", "rake", 2));
+    assert_eq!(answered(same), ("rake".to_owned(), 2, 0));
+    send(
+        &handle,
+        &shown,
+        note_edit("Garden", "- [ ] rake the bed", 3),
+    );
+    let ticked = send(&handle, &shown, tap("check/0"));
+    assert_eq!(answered(ticked), ("- [x] rake the bed".to_owned(), 3, 0));
+
+    let note = read(&handle, &centraid_domain::apps::notes::LIST, &Args::new())
+        .into_iter()
+        .find(|note| note.title == "Garden")
+        .expect("the note");
+    command(
+        &handle,
+        "note.edit",
+        json!({"id": note.id, "body": "raked"}),
+        "elsewhere",
+    );
+    let trigger = wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+        selector_id: "editor".to_owned(),
+        kind: Some(wire::room_canvas_event::Kind::NoteTrigger(
+            wire::RoomNoteTriggered::default(),
+        )),
+    });
+    assert_eq!(
+        answered(send(&handle, &shown, trigger)),
+        ("raked".to_owned(), 3, 1)
+    );
+
+    let typed_on = send(
+        &handle,
+        &shown,
+        note_edit("Garden", "- [x] rake the bed twice", 4),
+    );
+    assert_eq!(
+        answered(typed_on),
+        ("- [x] rake the bed twice".to_owned(), 4, 1)
+    );
+    let kept = read(&handle, &centraid_domain::apps::notes::LIST, &Args::new());
+    assert!(
+        kept.iter().any(|note| note.head == "raked"),
+        "words typed over older ones must not overwrite the newer note"
+    );
+}
+
+fn note_editor(shown: &wire::RoomShown) -> &wire::RoomNoteEditor {
+    let room = shown.room.as_ref().expect("room");
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("ready note");
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::NoteEditor(editor)) => Some(editor),
+            _ => None,
+        })
+        .expect("editor")
 }

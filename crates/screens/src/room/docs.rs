@@ -1871,7 +1871,7 @@ struct DocDetail {
 /// The words of a text document while they are being edited on its page.
 struct TextEdit {
     body: String,
-    rev: u64,
+    accepted_seq: u64,
     expected_rev: Option<i64>,
     autosave_phase: wire::RoomAutosavePhase,
     trigger: Option<(String, String)>,
@@ -1944,7 +1944,7 @@ impl DocDetail {
         };
         self.editing = Some(TextEdit {
             body: doc.body_text.unwrap_or_default(),
-            rev: 0,
+            accepted_seq: 0,
             expected_rev: rev,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             trigger: None,
@@ -1994,11 +1994,11 @@ impl DocDetail {
         if tag == "editor" {
             return Some(match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edited)) => {
+                    edit.accepted_seq = edited.seq;
                     if edited.body == edit.body {
                         return Some(Outcome::default());
                     }
                     edit.body = edited.body.clone();
-                    edit.rev = edited.seq;
                     edit.trigger = None;
                     self.autosave(e)
                 }
@@ -2024,23 +2024,17 @@ impl DocDetail {
         edit.body
             .replace_range(start..start + needle.len(), &format!("[[{title}]]"));
         edit.pins.push((title.to_owned(), id.to_owned()));
-        edit.rev += 1;
         Some(self.autosave(e))
     }
 
     /// The page while its words are being edited: the editor alone, with Done and the save's
     /// state above it.
-    fn editing_room(
-        &mut self,
-        b: &mut Build<'_>,
-        base_rev: String,
-        menu: wire::RoomMenu,
-    ) -> Option<wire::Room> {
-        let (body, rev, phase, trigger) = {
+    fn editing_room(&mut self, b: &mut Build<'_>, menu: wire::RoomMenu) -> Option<wire::Room> {
+        let (body, accepted_seq, phase, trigger) = {
             let edit = self.editing.as_ref()?;
             (
                 edit.body.clone(),
-                edit.rev,
+                edit.accepted_seq,
                 edit.autosave_phase,
                 edit.trigger.clone(),
             )
@@ -2058,8 +2052,8 @@ impl DocDetail {
             selector_id: editor_sel,
             title: String::new(),
             body,
-            rev,
-            base_revision_id: base_rev,
+            rev: 0,
+            accepted_seq,
             read_only: false,
             focused: true,
             autosave: None,
@@ -2219,16 +2213,8 @@ impl RoomScreen for DocDetail {
         };
 
         if self.editing.is_some() {
-            let base_rev = b
-                .run(
-                    &entity_reads::REVISION_HEAD,
-                    &Args::new().text("id", &self.id),
-                )
-                .ok()
-                .and_then(|head| head.rows.first().map(|row| row.seq.to_string()))
-                .unwrap_or_default();
             let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false, false);
-            if let Some(editing) = self.editing_room(b, base_rev, menu) {
+            if let Some(editing) = self.editing_room(b, menu) {
                 return editing;
             }
         }
