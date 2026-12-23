@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -119,21 +120,21 @@ internal fun RoomRichText(
                     when (line.kind) {
                         RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK -> {
                             val accent = appAccent()
-                            Box(
-                                Modifier.size(48.dp)
+                            Box(Modifier.size(NOTE_CHECK_SIZE, NOTE_CHECK_ROW), contentAlignment = Alignment.Center) { Box(
+                                Modifier.requiredSize(NOTE_CHECK_ROW)
                                     .toggleable(line.done, enabled = line.toggle_selector_id.isNotEmpty(), role = Role.Checkbox) { onTap(line.toggle_selector_id) }
                                     .testTag(line.toggle_selector_id.ifEmpty { "rich-check-readonly" })
                                     .semantics { if (line.a11y_label.isNotEmpty()) contentDescription = line.a11y_label },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
-                                    Modifier.size(22.dp).clip(CircleShape)
+                                    Modifier.size(NOTE_CHECK_SIZE).clip(CircleShape)
                                         .then(if (line.done) Modifier.background(accent.fill) else Modifier.border(1.6.dp, Surface.stroke, CircleShape)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (line.done) CentraidIcon("Check", tint = accent.onFill, size = 12.dp)
                                 }
-                            }
+                            } }
                         }
                         RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> Text("•", Modifier.align(Alignment.Top), style = kitTextStyle(KitType.Row), color = Surface.meta)
                         RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, Modifier.align(Alignment.Top), style = kitTextStyle(KitType.Row), color = Surface.meta)
@@ -177,7 +178,7 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                 val glyph = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION) "User" else CentraidCatalog.byId[span.hue_key]?.iconKey.orEmpty()
                 val glyphWidth = if (glyph.isEmpty()) 0.dp else 20.dp
                 val tail = noteChipTail(line.spans.getOrNull(index + 1)?.text?.trimStart()?.firstOrNull())
-                val measured = measure.measure(span.text, style.copy(fontWeight = FontWeight.SemiBold)).size.width
+                val measured = measure.measure(span.text, style.copy(fontWeight = FontWeight.SemiBold)).size.width + 1
                 val width = with(density) { (minOf(measured + (NOTE_CHIP_PAD + tail + glyphWidth).toPx(), maxWidth.toPx()) / style.fontSize.toPx()).em }
                 val key = "rich-$index"
                 text.appendInlineContent(key, span.text)

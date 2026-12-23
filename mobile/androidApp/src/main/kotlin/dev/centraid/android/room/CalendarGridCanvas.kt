@@ -74,7 +74,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarCreateAt
 import centraid.core.v1.RoomCalendarDay
@@ -682,6 +681,7 @@ private fun CalendarMonthView(
     val orderedDays = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
     val weeks = calendarWeeks(orderedDays, grid.first_weekday)
     val weekdays = grid.weekday_header
+    val weekendColumns = weekendColumns(weeks)
 
     HoldGridText {
         Column(
@@ -699,7 +699,7 @@ private fun CalendarMonthView(
                     Text(
                         text = letter,
                         style = kitTextStyle(KitType.Meta),
-                        color = if (idx >= 5) Surface.meta.copy(alpha = 0.7f) else Surface.meta,
+                        color = if (idx in weekendColumns) Surface.meta.copy(alpha = 0.7f) else Surface.meta,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
@@ -851,7 +851,7 @@ private fun CalendarYearView(
                                             Text(
                                                 text = extractDayNumber(day),
                                                 style = kitTextStyle(KitType.Badge).copy(
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFeatureSettings = "tnum",
                                                     fontWeight = if (day.today) FontWeight.Bold else null,
                                                 ),
                                                 color = when {
@@ -971,22 +971,16 @@ private fun CalendarTimedBlock(
                 val ink = if (item.done) Surface.meta else calendarHueText(item)
                 if (compact) {
                     CalendarShortTitle(item.title, style, ink, Modifier.weight(1f))
+                } else if (isShort) {
+                    CalendarShortLine(item, style, ink, Modifier.weight(1f))
                 } else {
                     Text(
                         text = item.title,
                         style = style,
                         color = ink,
-                        maxLines = if (isShort && !rememberLargestText()) 1 else 3,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
-                    )
-                }
-                if (!compact && isShort && item.time_label.isNotEmpty()) {
-                    Text(
-                        text = item.time_label,
-                        style = kitTextStyle(KitType.Badge),
-                        color = if (item.overdue) StateColor.Red.text else Surface.meta,
-                        maxLines = 1,
                     )
                 }
             }
@@ -1095,6 +1089,38 @@ private fun CalendarShortTitle(title: String, style: TextStyle, color: Color, mo
             else first to style.fontSize * (room.toFloat() / width(first).coerceAtLeast(1)).coerceIn(0.75f, 1f)
         }
         Text(words, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun CalendarShortLine(item: RoomCalendarItem, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val timeStyle = kitTextStyle(KitType.Badge)
+    val gap = with(LocalDensity.current) { 4.dp.roundToPx() }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val room = constraints.maxWidth
+        val both = remember(item.title, item.time_label, style, timeStyle, room) {
+            val width = { words: String, look: TextStyle -> measurer.measure(words, look, maxLines = 1, softWrap = false).size.width }
+            width(item.title, style) + gap + width(item.time_label, timeStyle) <= room
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = item.title,
+                style = style,
+                color = color,
+                maxLines = if (rememberLargestText()) 3 else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (both && item.time_label.isNotEmpty()) {
+                Text(
+                    text = item.time_label,
+                    style = timeStyle,
+                    color = if (item.overdue) StateColor.Red.text else Surface.meta,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -1363,6 +1389,9 @@ internal fun calendarWeeks(days: List<RoomCalendarDay>, firstWeekday: Int): List
     val padded = cells + List((7 - cells.size % 7) % 7) { null }
     return padded.chunked(7)
 }
+
+internal fun weekendColumns(weeks: List<List<RoomCalendarDay?>>): Set<Int> =
+    (0..6).filter { column -> weeks.any { it.getOrNull(column)?.weekend == true } }.toSet()
 
 private fun monthLabel(firstDay: RoomCalendarDay): String =
     firstDay.label.trim().split(Regex("\\s+")).lastOrNull()?.takeIf { it.any(Char::isLetter) }.orEmpty()

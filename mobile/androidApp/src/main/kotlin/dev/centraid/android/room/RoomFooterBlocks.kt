@@ -90,7 +90,7 @@ internal fun RoomSaysBlock(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = KitGeometry.ROW_MIN)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = KitGeometry.CARD_INSET, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -113,7 +113,7 @@ internal fun RoomSaysBlock(
                     }
                 }
                 if (index < block.fields.lastIndex) {
-                    RoomHairline(startIndent = 14.dp)
+                    RoomHairline(startIndent = KitGeometry.CARD_INSET)
                 }
             }
         }
@@ -141,7 +141,7 @@ internal fun RoomEarlierVersionsBlock(
                     Modifier
                 },
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp)
             .testTag(block.selector_id.ifEmpty { "block-earlier-versions" }),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

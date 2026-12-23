@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import dev.centraid.android.kit.kitCard
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -109,7 +110,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.rememberTextMeasurer
 import centraid.core.v1.RoomAutosave
-import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
@@ -330,7 +330,7 @@ internal fun NoteEditorCanvas(
         }
     }
 
-    val notesAccent = appAccent("notes")
+    val accent = appAccent()
     val inkColor = Surface.ink
     val metaColor = Surface.meta
     val mention = appAccent("people")
@@ -356,7 +356,7 @@ internal fun NoteEditorCanvas(
         )
     }
     val checkRing = Surface.stroke
-    val checkFill = notesAccent.fill
+    val checkFill = accent.fill
     val checkTick = centraidColor("onAccent")
 
     Column(
@@ -420,7 +420,7 @@ internal fun NoteEditorCanvas(
                                 },
                                 singleLine = true,
                                 textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
-                                cursorBrush = SolidColor(notesAccent.fill),
+                                cursorBrush = SolidColor(accent.fill),
                                 keyboardOptions = KeyboardOptions(
                                     capitalization = KeyboardCapitalization.Sentences,
                                     imeAction = ImeAction.Next,
@@ -458,7 +458,7 @@ internal fun NoteEditorCanvas(
                         }
                     } else {
                         val paper = if (bodyOnly) {
-                            Modifier.clip(RoundedCornerShape(22.dp)).background(Surface.card).padding(16.dp)
+                            Modifier.kitCard().padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp)
                         } else {
                             Modifier
                         }
@@ -485,7 +485,7 @@ internal fun NoteEditorCanvas(
                                 },
                                 textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
                                 onTextLayout = { bodyLayout = it },
-                                cursorBrush = SolidColor(notesAccent.fill),
+                                cursorBrush = SolidColor(accent.fill),
                                 visualTransformation = markdownTransformation,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                 modifier = Modifier
@@ -591,12 +591,8 @@ private fun NoteAutosaveStrip(
     onTap: (String) -> Unit,
 ) {
     if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
-    val isAlert = autosave.refused ||
-        autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
-        autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
-
-    // The header already says a plain save; the strip is for a refusal or a reload.
-    if (LocalCanvasFills.current && !isAlert && autosave.reload_label.isEmpty()) return
+    // The page's header says how the save went; the strip is for a reload.
+    if (LocalCanvasFills.current && autosave.reload_label.isEmpty()) return
 
     Row(
         Modifier
@@ -610,7 +606,7 @@ private fun NoteAutosaveStrip(
             KitText(
                 text = autosave.label,
                 rung = KitType.Meta,
-                color = if (isAlert) StateColor.Red.text else Surface.meta,
+                color = if (autosave.notSaved()) StateColor.Red.text else Surface.meta,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -995,7 +991,7 @@ internal class MarkdownHighlightTransformation(
                     span(SpanStyle(letterSpacing = (drawn + NOTE_LIST_GAP.toPx() - widthOf(mark) - space).toSp()), after, after + 1)
                 }
                 val start = NOTE_CHECK_TEXT_START.toSp()
-                val paragraph = noteCheckParagraphStyle(start, (start.value - rowFontSize.value * 2f).sp, (NOTE_CHECK_PITCH.toSp().value - 2f * NOTE_CHECK_SEAM_HEIGHT.value).sp)
+                val paragraph = noteCheckParagraphStyle(start, (start.value - rowFontSize.value * NOTE_CHECK_SLOT.length).sp, (NOTE_CHECK_PITCH.toSp().value - 2f * NOTE_CHECK_SEAM_HEIGHT.value).sp)
                 markup.checks.forEach { check ->
                     val newline = raw.indexOf('\n', check.from)
                     val lineEnd = if (newline < 0) raw.length else newline
@@ -1128,7 +1124,7 @@ internal val NOTE_LIST_STEP = 20.dp
 internal val NOTE_CHECK_SIZE = 22.dp
 internal val NOTE_CHECK_ROW = 48.dp
 internal val NOTE_CHECK_PITCH = NOTE_CHECK_ROW + 6.dp
-internal val NOTE_CHECK_TEXT_START = NOTE_CHECK_ROW + 10.dp
+internal val NOTE_CHECK_TEXT_START = NOTE_CHECK_SIZE + NOTE_LIST_GAP
 
 internal val NOTE_CHECK_SEAM_HEIGHT = 1.sp
 internal val NOTE_LINE_SEAM = 3.dp
@@ -1156,7 +1152,6 @@ private fun Modifier.noteCheckBoxes(
 ): Modifier = composed {
     val size = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_SIZE.toPx() }
     val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_ROW.toPx() }
-    val insetPx = with(androidx.compose.ui.platform.LocalDensity.current) { (NOTE_CHECK_ROW - NOTE_CHECK_SIZE).toPx() / 2f }
     fun boxes(): List<Pair<NoteCheck, androidx.compose.ui.geometry.Rect>> {
         val result = layout() ?: return emptyList()
         return markup.checks.mapNotNull { check ->
@@ -1164,10 +1159,7 @@ private fun Modifier.noteCheckBoxes(
             if (at >= result.layoutInput.text.length) return@mapNotNull null
             val line = result.getBoundingBox(at)
             check to androidx.compose.ui.geometry.Rect(
-                androidx.compose.ui.geometry.Offset(
-                    insetPx,
-                    line.center.y - size / 2f,
-                ),
+                androidx.compose.ui.geometry.Offset(0f, line.center.y - size / 2f),
                 androidx.compose.ui.geometry.Size(size, size),
             )
         }

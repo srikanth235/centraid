@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,7 +60,12 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
     LaunchedEffect(resolver.scopeKey, refs) {
         if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolveCovers(refs)
     }
-    val side = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER
+    val inSection = LocalBlockInSection.current
+    val side = when {
+        LocalBlockInCard.current -> KitGeometry.CARD_INSET
+        inSection -> 0.dp
+        else -> KitGeometry.GUTTER
+    }
     if (strip.layout == RoomPhotoShelvesLayout.ROOM_PHOTO_SHELVES_LAYOUT_GRID && !rememberLargestText()) {
         Column(
             modifier.fillMaxWidth().padding(horizontal = side).testTag("block-photo-shelves"),
@@ -81,14 +88,22 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
     } else {
         Row(
             modifier
+                .then(if (inSection) Modifier.bleedMargins(KitGeometry.GUTTER) else Modifier)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = side)
+                .padding(horizontal = if (inSection) KitGeometry.GUTTER else side)
                 .testTag("block-photo-shelves"),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             strip.shelves.forEach { ShelfCard(it, resolved, onTap) }
         }
     }
+}
+
+private fun Modifier.bleedMargins(margin: Dp): Modifier = layout { measurable, constraints ->
+    val side = margin.roundToPx()
+    val width = constraints.maxWidth + side * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-side, 0) }
 }
 
 @Composable

@@ -55,7 +55,7 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 8.dp)
+            .padding(horizontal = blockMargin(), vertical = 8.dp)
             .testTag("block-doc-cards"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

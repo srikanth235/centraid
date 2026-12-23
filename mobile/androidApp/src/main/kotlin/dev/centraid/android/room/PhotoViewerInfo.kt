@@ -108,7 +108,7 @@ private fun CameraCard(camera: RoomPhotoCamera) {
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER)
             .kitCard()
-            .padding(14.dp)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
             .testTag("photo-viewer-camera"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -166,7 +166,7 @@ private fun DetailsCard(info: RoomPhotoInfo, onTap: (String) -> Unit, onChange: 
         if (tags != null) {
             if (info.facts.isNotEmpty()) HorizontalDivider(color = Surface.line)
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -183,7 +183,7 @@ private fun FactRow(fact: RoomPhotoFact, onTap: (String) -> Unit) {
     val tap = if (fact.selector_id.isEmpty()) Modifier else Modifier.clickable { onTap(fact.selector_id) }
     Column(Modifier.fillMaxWidth().testTag(fact.selector_id.ifEmpty { "photo-viewer-fact" })) {
         Row(
-            Modifier.fillMaxWidth().then(tap).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().then(tap).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -195,7 +195,7 @@ private fun FactRow(fact: RoomPhotoFact, onTap: (String) -> Unit) {
         }
         if (fact.links.isNotEmpty()) {
             FlowRow(
-                Modifier.fillMaxWidth().padding(start = 44.dp, end = 14.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().padding(start = KitGeometry.CARD_INSET + 30.dp, end = KitGeometry.CARD_INSET, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 fact.links.forEach { link ->

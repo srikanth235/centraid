@@ -78,7 +78,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CentraidIcon(iconKey = metric.icon, tint = accent.text, size = if (metric.wide) 16.dp else 14.dp)
+            if (metric.icon.isNotEmpty()) CentraidIcon(iconKey = metric.icon, tint = accent.text, size = if (metric.wide) 16.dp else 14.dp)
             Text(
                 metric.label,
                 style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),

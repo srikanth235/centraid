@@ -81,6 +81,7 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.theme.centraidDark
+import dev.centraid.android.kit.grown
 import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -158,6 +159,12 @@ internal fun rememberRoomText(selectorId: String, value: String, acceptedSeq: Lo
     LaunchedEffect(state, value, acceptedSeq) { state.onRustUpdate(value, acceptedSeq) }
     return state
 }
+
+private val CAPTURE_CIRCLE = 32.dp
+private val CAPTURE_GAP = 18.dp
+
+@Composable
+internal fun captureWords(): Dp = CAPTURE_CIRCLE.grown() + CAPTURE_GAP
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -277,14 +284,14 @@ internal fun RoomTextField(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) CAPTURE_GAP else 8.dp),
         ) {
         if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         if (unit) Spacer(Modifier.weight(1f))
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
+                Box(Modifier.width(CAPTURE_CIRCLE.grown()), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(22.dp.grown()).border(1.5.dp, appAccent().fill, CircleShape))
                 }
             } else {
                 Box(
@@ -322,7 +329,7 @@ internal fun RoomTextField(
                             drawLine(line, Offset(0f, size.height - stroke / 2), Offset(size.width, size.height - stroke / 2), stroke)
                         }
                     } else if (inlineCapture || plain || rowMode) Modifier
-                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
+                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp),
                 ),
             contentAlignment = when {
                 unit -> Alignment.Center

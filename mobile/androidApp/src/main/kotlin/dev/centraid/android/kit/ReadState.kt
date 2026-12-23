@@ -477,6 +477,9 @@ public object KitGeometry {
      */
     public val GUTTER: Dp = CentraidGeometry.PAGE_ANDROID_MARGIN.dp
 
+    /** Where the words in any card start, so every card on a page shares one left edge. */
+    public val CARD_INSET: Dp = GUTTER
+
     /** The readable column's cap on a wide screen (ruling 27): the emitted `CentraidGeometry.READABLE_WIDTH`. */
     public val READABLE_WIDTH: Dp = CentraidGeometry.READABLE_WIDTH.dp
 

@@ -70,9 +70,7 @@ import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomExplicitSave
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomField
-import centraid.core.v1.RoomFilePick
 import centraid.core.v1.RoomForm
-import centraid.core.v1.RoomItemPick
 import centraid.core.v1.RoomMoment
 import centraid.core.v1.RoomMomentKind
 import centraid.core.v1.RoomMoney
@@ -163,7 +161,7 @@ internal fun RoomFormBlock(
                     field = field,
                     onTap = onTap,
                     onChange = onChange,
-                    modifier = if (isNotes) Modifier.padding(start = 44.dp, bottom = 12.dp).onSizeChanged { notesHeight = it.height } else Modifier,
+                    modifier = if (isNotes) Modifier.padding(start = captureWords(), bottom = 12.dp).onSizeChanged { notesHeight = it.height } else Modifier,
                     bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
                 )
             }
@@ -172,13 +170,13 @@ internal fun RoomFormBlock(
         val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
         val split = rememberLargestText()
         val carded: @Composable (List<Int>) -> Unit = { indices ->
-            formRuns(form.fields, indices, split).forEach { run ->
+            formRuns(form.fields, indices, split, bare = capture).forEach { run ->
                 if (run.carded) {
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
                             run.indices.forEachIndexed { at, index ->
-                                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { shown(index) }
-                                if (at < run.indices.lastIndex) RoomHairline(startIndent = 16.dp)
+                                Box(Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { shown(index) }
+                                if (at < run.indices.lastIndex) RoomHairline(startIndent = KitGeometry.CARD_INSET)
                             }
                         }
                     }
@@ -231,7 +229,7 @@ internal fun RoomField.isAnswered(): Boolean = text != null && accessory != null
 private fun RoomFieldAnswer(field: RoomField, onTap: (String) -> Unit) {
     val action = field.accessory ?: return
     androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = KitGeometry.CARD_INSET),
         horizontalArrangement = Arrangement.SpaceBetween,
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -264,7 +262,7 @@ internal fun RoomFieldView(
         Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             RoomFieldBody(field, onTap, onChange, Modifier, bringIntoViewBottomInset)
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = if (LocalRowsCard.current) 0.dp else KitGeometry.CARD_INSET),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 KitText(field.note, KitType.Meta, StateColor.Amber.text)
@@ -340,17 +338,21 @@ private fun RoomFieldBody(
             onChange = onChange,
             modifier = modifier,
         )
-        field.item != null -> RoomItemPickField(
-            field = field,
-            item = field.item!!,
-            onTap = onTap,
-            modifier = modifier,
+        field.item != null -> RoomPickField(
+            field,
+            display = field.item!!.display,
+            waiting = field.hint.ifEmpty { field.item!!.noun },
+            clearSelector = field.item!!.clear_selector_id,
+            onTap,
+            modifier,
         )
-        field.file_ != null -> RoomFilePickField(
-            field = field,
-            file = field.file_!!,
-            onTap = onTap,
-            modifier = modifier,
+        field.file_ != null -> RoomPickField(
+            field,
+            display = field.file_!!.display,
+            waiting = field.hint,
+            clearSelector = field.file_!!.clear_selector_id,
+            onTap,
+            modifier,
         )
         field.secret != null -> RoomSecretField(
             field = field,
@@ -640,7 +642,7 @@ private fun RoomToggleField(
             .fillMaxWidth()
             .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
             .heightIn(min = KitGeometry.ROW_MIN)
-            .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+            .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp))
             .testTag(field.selector_id),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -662,74 +664,36 @@ private fun RoomToggleField(
     }
 }
 
-@Composable
-private fun RoomItemPickField(
-    field: RoomField,
-    item: RoomItemPick,
-    onTap: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
-                .heightIn(min = KitGeometry.ROW_MIN)
-                .clickable { onTap(field.selector_id) }
-                .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                .semantics { role = Role.Button },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KitText(
-                item.display.ifEmpty { field.hint.ifEmpty { item.noun } },
-                KitType.Row,
-                if (item.display.isNotEmpty()) Surface.ink else Surface.meta,
-                Modifier.weight(1f),
-            )
-            if (item.clear_selector_id.isNotEmpty() && item.display.isNotEmpty()) {
-                IconKey("X", KitWords.DISMISS, item.clear_selector_id, bordered = false) {
-                    onTap(item.clear_selector_id)
-                }
-            } else {
-                CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
-            }
-        }
-    }
-}
+internal val LABELLED_FIELD_MIN = 54.dp
 
 @Composable
-private fun RoomFilePickField(
+private fun RoomPickField(
     field: RoomField,
-    file: RoomFilePick,
+    display: String,
+    waiting: String,
+    clearSelector: String,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
-                .heightIn(min = KitGeometry.ROW_MIN)
-                .clickable { onTap(field.selector_id) }
-                .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                .semantics { role = Role.Button },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KitText(
-                file.display.ifEmpty { field.hint },
-                KitType.Row,
-                if (file.display.isNotEmpty()) Surface.ink else Surface.meta,
-                Modifier.weight(1f),
-            )
-            if (file.clear_selector_id.isNotEmpty() && file.display.isNotEmpty()) {
-                IconKey("X", KitWords.DISMISS, file.clear_selector_id, bordered = false) {
-                    onTap(file.clear_selector_id)
-                }
-            } else {
-                CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
-            }
+    val flat = LocalFlatFields.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .then(if (flat) Modifier else Modifier.kitCard())
+            .heightIn(min = LABELLED_FIELD_MIN)
+            .clickable(role = Role.Button) { onTap(field.selector_id) }
+            .then(if (flat) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp))
+            .testTag(field.selector_id),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
+            KitText(display.ifEmpty { waiting }, KitType.Row, if (display.isEmpty()) Surface.meta else Surface.ink)
+        }
+        if (clearSelector.isNotEmpty() && display.isNotEmpty()) {
+            IconKey("X", KitWords.DISMISS, clearSelector, bordered = false) { onTap(clearSelector) }
+        } else {
+            CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
         }
     }
 }
@@ -782,11 +746,13 @@ private fun RoomSecretField(
         .border(KitGeometry.HAIRLINE, Surface.border, shape)
         .padding(horizontal = 12.dp, vertical = 8.dp)
     val value: @Composable (Modifier) -> Unit = { room ->
-        Column(room) {
+        Column(room, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (field.label.isNotEmpty() && !LocalLabelHidden.current) KitText(field.label, KitType.Meta, Surface.meta)
-            RoomSecretInput(field, secret.lines, sight.shown, text) { next ->
-                text = next
-                onChange(RoomChange(selector_id = field.selector_id, seq = input.edit(), text = next))
+            Box(Modifier.heightIn(min = 32.dp)) {
+                RoomSecretInput(field, secret.lines, sight.shown, text) { next ->
+                    text = next
+                    onChange(RoomChange(selector_id = field.selector_id, seq = input.edit(), text = next))
+                }
             }
         }
     }
@@ -916,7 +882,7 @@ private fun RoomRepeatView(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)
                                 .testTag(group.selector_id.ifEmpty { "repeat-row" }),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -947,7 +913,7 @@ private fun RoomRepeatView(
                                 }
                             }
                         }
-                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = 16.dp)
+                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = KitGeometry.CARD_INSET)
                     }
                 }
             }
@@ -963,6 +929,7 @@ private fun RoomRepeatView(
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .then(if (action.quiet) Modifier.clip(CircleShape).border(1.dp, Surface.border, CircleShape) else Modifier)
                     .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                    .padding(horizontal = KitGeometry.CARD_INSET)
                     .testTag(action.selector_id.ifEmpty { "repeat-add" }),
                 horizontalArrangement = if (action.quiet) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -978,16 +945,16 @@ private fun RoomRepeatView(
     }
 }
 
+internal fun RoomAutosave.notSaved(): Boolean = refused ||
+    phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
+    phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
+
 @Composable
 private fun RoomAutosaveBar(
     autosave: RoomAutosave,
     onTap: (String) -> Unit,
 ) {
-    val color = when {
-        autosave.refused || autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
-            autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT -> StateColor.Red.text
-        else -> Surface.meta
-    }
+    val color = if (autosave.notSaved()) StateColor.Red.text else Surface.meta
     if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),
@@ -1040,7 +1007,8 @@ internal class FormRun(val carded: Boolean, val indices: List<Int>)
  * hairline between them; a control with a track of its own (segments, colours, icons) stands bare
  * between cards. At the largest text each field is its own card, so no row is cut to fit.
  */
-internal fun formRuns(fields: List<RoomField>, lines: List<Int>, split: Boolean): List<FormRun> {
+internal fun formRuns(fields: List<RoomField>, lines: List<Int>, split: Boolean, bare: Boolean = false): List<FormRun> {
+    if (bare) return listOf(FormRun(carded = false, lines))
     val runs = mutableListOf<Pair<Boolean, MutableList<Int>>>()
     lines.forEach { index ->
         val carded = isCardable(fields[index])
