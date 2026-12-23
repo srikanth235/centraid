@@ -202,8 +202,8 @@ internal class RoomClient internal constructor(
             applyResponse(callCore(Envelope(request_id = 0, request = Request(room = request))), asker = null)
         }
 
-    suspend fun tap(instance: Long, selectorId: String): CoreOutcome<Unit> =
-        send(instance, RoomEvent(tap = RoomTap(selector_id = selectorId)))
+    suspend fun tap(instance: Long, selectorId: String, field: String = "", seq: Long = 0L): CoreOutcome<Unit> =
+        send(instance, RoomEvent(tap = RoomTap(selector_id = selectorId, field_selector_id = field, seq = seq)))
 
     suspend fun change(instance: Long, change: RoomChange): CoreOutcome<Unit> =
         send(instance, RoomEvent(change = change))

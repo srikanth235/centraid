@@ -20,11 +20,7 @@ final class StatusLineDismissTests: XCTestCase {
 final class StatusLineDismissActionTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        typealias SetAutomation = @convention(c) (Bool) -> Void
-        if let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-           let symbol = dlsym(library, "_AXSSetAutomationEnabled") {
-            unsafeBitCast(symbol, to: SetAutomation.self)(true)
-        }
+        AccessibilityTree.turnOn()
     }
 
     private func customActionNames(of status: Centraid_Core_V1_StatusLine) -> [String] {
@@ -69,11 +65,7 @@ final class StatusLineDismissActionTests: XCTestCase {
 final class StatusLineVerbTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        typealias SetAutomation = @convention(c) (Bool) -> Void
-        if let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-           let symbol = dlsym(library, "_AXSSetAutomationEnabled") {
-            unsafeBitCast(symbol, to: SetAutomation.self)(true)
-        }
+        AccessibilityTree.turnOn()
     }
 
     private func verbWidth(beside sentence: String, width: CGFloat) -> CGFloat {

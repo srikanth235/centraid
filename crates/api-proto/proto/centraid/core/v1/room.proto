@@ -2189,6 +2189,9 @@ message RoomDismissed {}
 
 message RoomTap {
   string selector_id = 1;
+  // A tap that sends what a field holds. The shell empties the field at once and counts that as `seq`.
+  string field_selector_id = 2;
+  uint64 seq = 3;
 }
 
 message RoomChange {

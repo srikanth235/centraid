@@ -599,10 +599,12 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    func tap(instance: UInt64, selectorID: String) {
+    func tap(instance: UInt64, selectorID: String, field: String = "", seq: UInt64 = 0) {
         guard !selectorID.isEmpty else { return }
         var tap = Centraid_Core_V1_RoomTap()
         tap.selectorID = selectorID
+        tap.fieldSelectorID = field
+        tap.seq = seq
         send(instance: instance, event: .tap(tap))
     }
 

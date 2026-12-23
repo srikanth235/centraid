@@ -390,7 +390,9 @@ internal class RustRoot(private val lastAppearance: String) {
                     }
                 }
             }
-            val typing = remember { RoomTyping() }
+            val typing = remember {
+                RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(shown.instance, selector, field, seq) } }
+            }
             CompositionLocalProvider(LocalRoomTyping provides typing) {
               Box {
                 RoomView(

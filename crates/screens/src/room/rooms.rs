@@ -1538,10 +1538,20 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             None => Then::Nothing,
         },
         Some(E::Tap(tap)) => {
+            let sends = match entry.handlers.get(&tap.field_selector_id) {
+                Some(Handler::Field(name)) => {
+                    let name = name.clone();
+                    entry.ui.fields.sent(&name, tap.seq);
+                    true
+                }
+                _ => false,
+            };
             if leaves_edits(entry, &tap.selector_id, door) {
-                ask_to_discard(entry)
-            } else {
-                dispatch(entry, &tap.selector_id, &Input::Tap, door)
+                return ask_to_discard(entry);
+            }
+            match dispatch(entry, &tap.selector_id, &Input::Tap, door) {
+                Then::Nothing if sends => Then::Rebuild,
+                then => then,
             }
         }
         Some(E::Dismissed(_)) => dismiss(entry, door),
@@ -2181,7 +2191,15 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             band.more_selector_id.clear();
             band.more = None;
         }
-        room.search = None;
+        room.search = room
+            .search
+            .filter(|search| search.open)
+            .map(|search| wire::RoomSearch {
+                recent: Vec::new(),
+                containers: Vec::new(),
+                ask: None,
+                ..search
+            });
         room.state = Some(if opening {
             wire::room::State::Loading(wire::RoomLoading::default())
         } else {
@@ -2193,6 +2211,16 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
                     Handler::Tag("system:read-retry".to_owned()),
                 ),
             })
+        });
+    }
+    if entry.ui.search_open()
+        && room.search.is_none()
+        && matches!(room.state, Some(wire::room::State::Failed(_)))
+        && let Some(drawn) = entry.last.as_ref().and_then(|last| last.search.as_ref())
+    {
+        room.search = Some(wire::RoomSearch {
+            scope_label: drawn.scope_label.clone(),
+            ..super::frame::search_slot(&mut sel, &entry.ui, &drawn.placeholder)
         });
     }
     if let Some(status) = entry.status.as_mut()
@@ -2588,7 +2616,10 @@ mod hue_tests {
         let mut ask = |shown: &super::Shown, door: &PagedSearchDoor| {
             let selector_id = results(&shown.room).next_page_selector_id;
             let event = wire::RoomEvent {
-                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap { selector_id })),
+                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id,
+                    ..Default::default()
+                })),
             };
             rooms
                 .event(door, shown.instance, &event)
@@ -2614,6 +2645,174 @@ mod hue_tests {
             jobs[1], jobs[2],
             "the page that failed is the one read again"
         );
+    }
+
+    #[derive(Default)]
+    struct UnreadableAtTimes {
+        failing: std::cell::Cell<bool>,
+    }
+
+    impl Door for UnreadableAtTimes {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            i64::from(self.failing.get())
+        }
+    }
+
+    struct Entries {
+        says_it_failed: bool,
+    }
+
+    impl RoomScreen for Entries {
+        fn key(&self) -> String {
+            "entries".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            let room = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key());
+            if b.door.now_ms() == 0 {
+                return room
+                    .search(&mut b.sel, b.ui, "Search entries")
+                    .ready(Vec::new())
+                    .build();
+            }
+            if self.says_it_failed {
+                return room
+                    .failed(&mut b.sel, "Couldn’t load this.", "Try again")
+                    .build();
+            }
+            assert!(b.reader().is_err());
+            room.search(&mut b.sel, b.ui, "Search entries")
+                .ready(Vec::new())
+                .build()
+        }
+    }
+
+    #[test]
+    fn letters_typed_into_a_search_while_its_list_cannot_be_read_are_kept() {
+        for says_it_failed in [false, true] {
+            let mut rooms = Rooms::new(
+                Registry::new().exact("entries", move || Box::new(Entries { says_it_failed })),
+            );
+            let door = UnreadableAtTimes::default();
+            let opened = rooms.open(&door, "entries", "main", true).expect("open");
+            let mut send = |kind| {
+                rooms
+                    .event(
+                        &door,
+                        opened.instance,
+                        &wire::RoomEvent { kind: Some(kind) },
+                    )
+                    .expect("the event is taken")
+                    .expect("the room is shown")
+                    .room
+            };
+            let tap = |selector_id: String| {
+                wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id,
+                    ..Default::default()
+                })
+            };
+            let field = |room: &wire::Room| room.search.clone().expect("the search stays");
+            let search = field(&send(tap("search".to_owned())));
+            let typed = |seq: u64, text: &str| {
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: search.selector_id.clone(),
+                    seq,
+                    value: Some(wire::room_change::Value::Text(text.to_owned())),
+                })
+            };
+            send(typed(1, "cof"));
+
+            door.failing.set(true);
+            for (seq, text) in [(2, "cofe"), (3, "cofee")] {
+                let room = send(typed(seq, text));
+                assert!(matches!(room.state, Some(wire::room::State::Failed(_))));
+                let shown = field(&room);
+                assert!(shown.open && !shown.close_selector_id.is_empty());
+                assert_eq!(shown.selector_id, search.selector_id);
+                assert_eq!(shown.placeholder, "Search entries");
+                assert_eq!((shown.term.as_str(), shown.accepted_seq), (text, seq));
+            }
+
+            door.failing.set(false);
+            let room = send(typed(4, "coffee"));
+            assert!(matches!(room.state, Some(wire::room::State::Ready(_))));
+            let shown = field(&room);
+            assert_eq!((shown.term.as_str(), shown.accepted_seq), ("coffee", 4));
+        }
+    }
+
+    struct Composer;
+
+    impl RoomScreen for Composer {
+        fn key(&self) -> String {
+            "composer".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.ui.fields.get_or("question", "");
+            b.sel.on("text", Handler::Field("question".to_owned()));
+            b.sel.on("send", Handler::Tag("send".to_owned()));
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .ready(Vec::new())
+                .build()
+        }
+
+        fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+            if tag == "send" && e.ui.fields.value("question") != Some("refused") {
+                e.ui.fields.reset("question", "");
+            }
+            Outcome::default()
+        }
+    }
+
+    #[test]
+    fn a_send_is_counted_whether_the_words_were_taken_or_not() {
+        for (words, left) in [("When is lunch?", ""), ("refused", "refused")] {
+            let mut rooms = Rooms::new(Registry::new().exact("composer", || Box::new(Composer)));
+            let door = TestDoor::default();
+            let opened = rooms.open(&door, "composer", "main", true).expect("open");
+            let mut send = |kind| {
+                rooms
+                    .event(
+                        &door,
+                        opened.instance,
+                        &wire::RoomEvent { kind: Some(kind) },
+                    )
+                    .expect("the event is taken")
+                    .expect("the room answers");
+                let field = &rooms.stacks["main"][0].ui.fields;
+                let field = field.get("question").expect("the field");
+                (field.value().to_owned(), field.seq())
+            };
+            let typed = |seq, text: &str| {
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: "text".to_owned(),
+                    seq,
+                    value: Some(wire::room_change::Value::Text(text.to_owned())),
+                })
+            };
+            assert_eq!(send(typed(1, words)), (words.to_owned(), 1));
+            let sent = send(wire::room_event::Kind::Tap(wire::RoomTap {
+                selector_id: "send".to_owned(),
+                field_selector_id: "text".to_owned(),
+                seq: 2,
+            }));
+            assert_eq!(sent, (left.to_owned(), 2));
+            assert_eq!(send(typed(3, "And")), ("And".to_owned(), 3));
+        }
     }
 
     #[test]
@@ -2743,6 +2942,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "ask".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2784,6 +2984,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2829,6 +3030,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "swap".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2844,6 +3046,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2879,6 +3082,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2913,6 +3117,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "ask".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2943,6 +3148,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )

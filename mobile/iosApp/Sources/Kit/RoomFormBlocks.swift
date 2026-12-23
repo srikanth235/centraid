@@ -332,7 +332,8 @@ struct RoomFieldView: View {
                     prominent: field.title,
                     bare: captureRow || captureNote,
                     quiet: captureNote,
-                    onTap: callbacks.tap
+                    onTap: callbacks.tap,
+                    onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
                 )
                 .padding(.leading, captureNote ? 14 + 44 + 12 : margin)
                 .padding(.trailing, margin)
@@ -851,7 +852,10 @@ private struct RoomSecretField: View {
             }
         }
         .onAppear {
-            if sync.appear(remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) != nil {
+            let shown = sync.appear(remoteValue: secret.value, acceptedSeq: secret.acceptedSeq)
+            if let again = shown.again {
+                onEdit(again, shown.text)
+            } else {
                 typed = secret.masked ? "" : secret.value
             }
             if focusedOnAppear { isFocused = true }

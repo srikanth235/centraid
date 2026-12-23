@@ -8,6 +8,29 @@ use super::ui::Ui;
 pub struct Frame(wire::Room);
 
 #[must_use]
+pub fn search_slot(sel: &mut Sel, ui: &Ui, placeholder: &str) -> wire::RoomSearch {
+    let open = ui.search_open();
+    wire::RoomSearch {
+        open,
+        selector_id: if open {
+            sel.on(ui.search_selector_id(), Handler::SearchTerm)
+        } else {
+            sel.on("search", Handler::SearchOpen)
+        },
+        close_selector_id: if open {
+            sel.on("search/close", Handler::SearchClose)
+        } else {
+            String::new()
+        },
+        term: ui.search_term().to_owned(),
+        accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
+        placeholder: placeholder.to_owned(),
+        verbatim: true,
+        ..wire::RoomSearch::default()
+    }
+}
+
+#[must_use]
 pub fn room(kind: wire::RoomKind, key: &str) -> Frame {
     Frame(wire::Room {
         kind: kind as i32,
@@ -387,31 +410,7 @@ impl Frame {
 
     #[must_use]
     pub fn search(mut self, sel: &mut Sel, ui: &Ui, placeholder: &str) -> Self {
-        let selector_id = sel.on(
-            if ui.search_open() {
-                ui.search_selector_id()
-            } else {
-                "search".to_owned()
-            },
-            if ui.search_open() {
-                Handler::SearchTerm
-            } else {
-                Handler::SearchOpen
-            },
-        );
-        let mut search = wire::RoomSearch {
-            open: ui.search_open(),
-            selector_id,
-            term: ui.search_term().to_owned(),
-            accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
-            placeholder: placeholder.to_owned(),
-            verbatim: true,
-            ..wire::RoomSearch::default()
-        };
-        if ui.search_open() {
-            search.close_selector_id = sel.on("search/close", Handler::SearchClose);
-        }
-        self.0.search = Some(search);
+        self.0.search = Some(search_slot(sel, ui, placeholder));
         self
     }
 

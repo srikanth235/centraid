@@ -170,13 +170,28 @@ final class RoomStoreTests: XCTestCase {
 
     func testAFieldDrawnAgainMidTypingKeepsTheNewerText() {
         var sync = RoomTextSync()
-        XCTAssertEqual(sync.appear(remoteValue: "", acceptedSeq: 0), "")
+        XCTAssertEqual(sync.appear(remoteValue: "", acceptedSeq: 0).text, "")
         _ = sync.send("Friday")
         _ = sync.send("Friday 1pm")
 
-        XCTAssertNil(sync.appear(remoteValue: "Friday", acceptedSeq: 1), "an older value must not replace typing in flight")
-        XCTAssertEqual(sync.sent, "Friday 1pm")
-        XCTAssertEqual(sync.nextSeq(), 3)
+        let shown = sync.appear(remoteValue: "Friday", acceptedSeq: 1)
+        XCTAssertEqual(shown.text, "Friday 1pm", "an older value must not replace typing in flight")
+        XCTAssertEqual(shown.again, 3, "the page may have dropped what was typed, so it is said again")
+        XCTAssertEqual(sync.nextSeq(), 4)
+
+        let half = sync.appear(remoteValue: "half a thought", acceptedSeq: 9)
+        XCTAssertEqual(half.text, "half a thought")
+        XCTAssertNil(half.again)
+        XCTAssertEqual(sync.nextSeq(), 10, "a field drawn again counts on after the core")
+    }
+
+    func testAnAnswerToSentWordsDoesNotBringThemBack() {
+        var sync = RoomTextSync()
+        XCTAssertEqual(sync.send("When is lunch?"), 1)
+        XCTAssertEqual(sync.send(""), 2)
+        XCTAssertNil(sync.take("When is lunch?", acceptedSeq: 1, shown: ""))
+        XCTAssertNil(sync.take("", acceptedSeq: 2, shown: ""))
+        XCTAssertEqual(sync.take("When is lunch?", acceptedSeq: 2, shown: ""), "When is lunch?", "a refused send comes back")
     }
 
     func testParseAppearance() {

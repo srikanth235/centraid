@@ -84,7 +84,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import dev.centraid.android.room.RoomTextState
+import dev.centraid.android.room.rememberRoomText
 
 private val DRAWER_WIDTH = 320.dp
 
@@ -279,8 +279,8 @@ private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
 
 @Composable
 private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
-    val state = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
-    var term by remember { mutableStateOf(search.term) }
+    val state = rememberRoomText(search.selector_id, search.term, search.accepted_seq, onChange)
+    var term by remember { mutableStateOf(state.value) }
     fun edit(next: String) {
         state.onEdit(next)?.let { (text, seq) ->
             onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
@@ -289,9 +289,7 @@ private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: 
     LaunchedEffect(search.open_) {
         if (search.open_) edit(term) else term = search.term
     }
-    LaunchedEffect(search.term, search.accepted_seq) {
-        if (state.onRustUpdate(search.term, search.accepted_seq)) term = state.value
-    }
+    LaunchedEffect(state.value) { term = state.value }
     val focus = LocalFocusManager.current
     Row(
         Modifier

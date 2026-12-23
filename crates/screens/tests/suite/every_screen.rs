@@ -558,6 +558,7 @@ impl Phone {
             instance,
             E::Tap(wire::RoomTap {
                 selector_id: id.to_owned(),
+                ..Default::default()
             }),
         )
     }

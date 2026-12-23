@@ -204,6 +204,8 @@ impl Sel {
                     | Handler::Filter(_)
                     | Handler::FilterClear
                     | Handler::Lens(_)
+                    | Handler::SearchTerm
+                    | Handler::SearchClose
             ) || matches!(handler, Handler::Tag(tag) if tag.starts_with("tab:") || tag.starts_with("nav:"))
                 || matches!(handler, Handler::Open(route) if route == super::shell::SETTINGS || route == super::setup::COURTYARD)
         });

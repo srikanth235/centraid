@@ -1016,33 +1016,8 @@ impl RoomScreen for Home {
 
         let band = shell_band(&mut b.sel, ShellTab::Home);
 
-        let search_slot = wire::RoomSearch {
-            open: b.ui.search_open(),
-            selector_id: b.sel.on(
-                if b.ui.search_open() {
-                    b.ui.search_selector_id()
-                } else {
-                    "search".to_owned()
-                },
-                if b.ui.search_open() {
-                    Handler::SearchTerm
-                } else {
-                    Handler::SearchOpen
-                },
-            ),
-            term: b.ui.search_term().to_owned(),
-            accepted_seq: b.ui.fields.get("search").map_or(0, |field| field.seq()),
-            placeholder: home_words::home_search_placeholder(EN),
-            close_selector_id: if b.ui.search_open() {
-                b.sel.on("search/close", Handler::SearchClose)
-            } else {
-                String::new()
-            },
-            containers: Vec::new(),
-            ask: None,
-            verbatim: true,
-            ..wire::RoomSearch::default()
-        };
+        let search_slot =
+            super::frame::search_slot(&mut b.sel, b.ui, &home_words::home_search_placeholder(EN));
 
         let term = b.ui.search_term().trim().to_owned();
         let mut search_failure = None;

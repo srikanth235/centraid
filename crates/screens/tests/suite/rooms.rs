@@ -588,6 +588,7 @@ fn tap(id: &str) -> wire::RoomEvent {
     wire::RoomEvent {
         kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
             selector_id: id.to_owned(),
+            ..Default::default()
         })),
     }
 }

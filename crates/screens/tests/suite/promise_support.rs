@@ -124,6 +124,7 @@ pub fn send(
 pub fn tap(selector: &str) -> wire::room_event::Kind {
     wire::room_event::Kind::Tap(wire::RoomTap {
         selector_id: selector.to_owned(),
+        ..Default::default()
     })
 }
 

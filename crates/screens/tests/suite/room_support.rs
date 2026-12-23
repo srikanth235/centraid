@@ -108,6 +108,7 @@ pub fn tap(handle: &Handle, instance: u64, selector_id: &str) -> wire::RoomRespo
         instance,
         wire::room_event::Kind::Tap(wire::RoomTap {
             selector_id: selector_id.to_owned(),
+            ..Default::default()
         }),
     )
 }

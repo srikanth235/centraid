@@ -1355,10 +1355,12 @@ internal fun RoomSearchSlot(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val textState = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
-    var term by remember(search.selector_id) { mutableStateOf(search.term) }
-    LaunchedEffect(search.selector_id, search.term, search.accepted_seq) {
-        if (textState.onRustUpdate(search.term, search.accepted_seq)) term = textState.value
+    val textState = rememberRoomText(search.selector_id, search.term, search.accepted_seq, onChange)
+    val term = textState.value
+    fun edit(next: String) {
+        textState.onEdit(next)?.let { (text, seq) ->
+            onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
+        }
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(search.open_) {
@@ -1395,12 +1397,7 @@ internal fun RoomSearchSlot(
                     }
                     BasicTextField(
                         value = term,
-                        onValueChange = { next ->
-                            term = next
-                            textState.onEdit(next)?.let { (text, seq) ->
-                                onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
-                            }
-                        },
+                        onValueChange = ::edit,
                         singleLine = true,
                         keyboardOptions = if (search.verbatim) {
                             androidx.compose.foundation.text.KeyboardOptions(
@@ -1419,12 +1416,7 @@ internal fun RoomSearchSlot(
                     )
                 }
                 if (term.isNotEmpty()) {
-                    SearchClearKey {
-                        term = ""
-                        textState.onEdit("")?.let { (text, seq) ->
-                            onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
-                        }
-                    }
+                    SearchClearKey { edit("") }
                 }
             }
             if (search.close_selector_id.isNotEmpty()) {

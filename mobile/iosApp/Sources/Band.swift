@@ -239,35 +239,38 @@ struct BandGround<S: InsettableShape>: ViewModifier {
     @Environment(\.platesOverPhotos) private var overPhotos
 
     func body(content: Content) -> some View {
-        if overPhotos {
-            content
-                .background {
-                    shape.fill(Surface.card)
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.08), radius: 10, y: 6)
-                }
-                .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
-        } else if #available(iOS 26, *), BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
-            let tint = BandMetrics.glassTint(scheme)
-            let glass = Glass.regular.tint(tint)
+        // One structure for every ground: a plate that changes it keeps its field, focus and letters.
+        let glass = !overPhotos && BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast)
+        let tint = BandMetrics.glassTint(scheme)
+        if #available(iOS 26, *) {
             // LIQUID GLASS ALONE LETS A BUSY PHOTO READ THROUGH THE PLATE (#1284): the card at the
             // boards' glass opacity under the content keeps every plate as opaque as the boards draw it.
+            let effect: Glass = glass ? .regular.tint(tint).interactive(interactive) : .identity
             content
-                .background(shape.fill(tint))
-                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
+                .background { if glass { shape.fill(tint) } else { solidGround } }
+                .overlay { if !glass { hairline } }
+                .glassEffect(effect, in: shape)
         } else {
             content
                 .background {
-                    if BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
+                    if glass {
                         shape.fill(.thinMaterial)
-                        shape.fill(BandMetrics.glassTint(scheme))
+                        shape.fill(tint)
                     } else {
-                        shape.fill(Surface.card)
+                        solidGround
                     }
                 }
-                .overlay(
-                    shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
-                )
+                .overlay { hairline }
         }
+    }
+
+    private var hairline: some View {
+        shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline).allowsHitTesting(false)
+    }
+
+    private var solidGround: some View {
+        shape.fill(Surface.card)
+            .shadow(color: overPhotos ? .black.opacity(scheme == .dark ? 0.5 : 0.08) : .clear, radius: 10, y: 6)
     }
 }
 

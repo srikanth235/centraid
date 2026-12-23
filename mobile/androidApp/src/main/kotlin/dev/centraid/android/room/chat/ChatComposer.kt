@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -44,31 +43,28 @@ import dev.centraid.android.kit.KitMenu
 import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
-import dev.centraid.android.room.RoomTextState
+import dev.centraid.android.room.LocalRoomTyping
+import dev.centraid.android.room.rememberRoomText
 import kotlinx.coroutines.delay
 
 /** The draft as the member sees it, kept in step with the draft Rust holds. */
-internal class ChatDraft(val value: () -> String, val set: (String) -> Unit)
+internal class ChatDraft(val value: () -> String, val set: (String) -> Unit, val send: () -> Unit)
 
 @Composable
-internal fun rememberChatDraft(composer: RoomChatComposer, onChange: (RoomChange) -> Unit): ChatDraft {
-    val draft = composer.draft
-    val state = remember(composer.text_selector_id) { RoomTextState(draft?.value_.orEmpty(), draft?.accepted_seq ?: 0L) }
-    var text by remember(composer.text_selector_id) { mutableStateOf(state.value) }
-    LaunchedEffect(draft?.value_, draft?.accepted_seq) {
-        if (draft != null && state.onRustUpdate(draft.value_, draft.accepted_seq)) text = state.value
-    }
-    return remember(composer.text_selector_id, text) {
-        ChatDraft(
-            value = { text },
-            set = { next ->
-                state.onEdit(next)?.let { (value, seq) ->
-                    text = value
-                    onChange(RoomChange(selector_id = composer.text_selector_id, seq = seq, text = value))
-                }
-            },
-        )
-    }
+internal fun rememberChatDraft(composer: RoomChatComposer, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit): ChatDraft {
+    val field = composer.text_selector_id
+    val state = rememberRoomText(field, composer.draft?.value_.orEmpty(), composer.draft?.accepted_seq ?: 0L, onChange)
+    val typing = LocalRoomTyping.current
+    return ChatDraft(
+        value = { state.value },
+        set = { next ->
+            state.onEdit(next)?.let { (value, seq) -> onChange(RoomChange(selector_id = field, seq = seq, text = value)) }
+        },
+        send = {
+            val seq = state.onSent()
+            typing?.send(composer.send_selector_id, field, seq) ?: onTap(composer.send_selector_id)
+        },
+    )
 }
 
 /** The composer: `+`, the field, and one round key that is Send, Stop or Dictate. */
@@ -133,7 +129,7 @@ internal fun ChatComposerBar(
                 textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp, lineHeight = 22.sp),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { if (sendable && !composer.streaming) onTap(composer.send_selector_id) }),
+                keyboardActions = KeyboardActions(onSend = { if (sendable && !composer.streaming) draft.send() }),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
@@ -156,7 +152,7 @@ internal fun ChatComposerBar(
                 enabled = sendable,
                 fill = if (sendable) shell.fill else Surface.border,
                 glyph = 18.dp,
-            ) { onTap(composer.send_selector_id) }
+            ) { draft.send() }
         }
     }
 }

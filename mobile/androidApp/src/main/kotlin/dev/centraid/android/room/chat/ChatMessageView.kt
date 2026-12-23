@@ -55,7 +55,7 @@ import dev.centraid.android.kit.KitMenu
 import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.Surface
-import dev.centraid.android.room.RoomTextState
+import dev.centraid.android.room.rememberRoomText
 
 /** What a message needs from the thread around it. */
 internal class ChatEnv(
@@ -146,11 +146,7 @@ private fun ChatVersions(versions: RoomChatVersions, onTap: (String) -> Unit) {
 @Composable
 private fun ChatEditField(edit: RoomChatEdit, env: ChatEnv) {
     val draft = edit.draft
-    val state = remember(edit.text_selector_id) { RoomTextState(draft?.value_.orEmpty(), draft?.accepted_seq ?: 0L) }
-    var text by remember(edit.text_selector_id) { mutableStateOf(state.value) }
-    LaunchedEffect(draft?.value_, draft?.accepted_seq) {
-        if (draft != null && state.onRustUpdate(draft.value_, draft.accepted_seq)) text = state.value
-    }
+    val state = rememberRoomText(edit.text_selector_id, draft?.value_.orEmpty(), draft?.accepted_seq ?: 0L, env.onChange)
     val focus = remember { FocusRequester() }
     LaunchedEffect(edit.text_selector_id) { runCatching { focus.requestFocus() } }
     Column(
@@ -161,10 +157,9 @@ private fun ChatEditField(edit: RoomChatEdit, env: ChatEnv) {
             .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
     ) {
         BasicTextField(
-            value = text,
+            value = state.value,
             onValueChange = { next ->
                 state.onEdit(next, draft?.max_chars ?: 0)?.let { (value, seq) ->
-                    text = value
                     env.onChange(RoomChange(selector_id = edit.text_selector_id, seq = seq, text = value))
                 }
             },

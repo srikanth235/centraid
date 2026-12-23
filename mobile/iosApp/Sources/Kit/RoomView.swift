@@ -310,6 +310,7 @@ struct RoomView: View {
     private var callbacks: RoomCallbacks {
         RoomCallbacks(
             tap: { store.tap(instance: shown.instance, selectorID: $0) },
+            send: { store.tap(instance: shown.instance, selectorID: $0, field: $1, seq: $2) },
             change: { selector, seq, value in
                 store.change(instance: shown.instance, selectorID: selector, seq: seq, value: value)
             },
@@ -1375,29 +1376,38 @@ struct RoomSearchResultsHeader: View {
     }
 }
 
-struct RoomSearchDraft {
+struct RoomSearchDraft: Equatable {
     private(set) var term = ""
     private var selector: String?
     private var pending = false
     private var sync = RoomTextSync()
 
     mutating func edit(_ next: String, in search: Centraid_Core_V1_RoomSearch) -> UInt64? {
+        guard next != term else { return nil }
         term = next
+        return say(search)
+    }
+
+    private mutating func say(_ search: Centraid_Core_V1_RoomSearch) -> UInt64? {
         pending = !search.open
-        guard search.open, !sync.isEcho(next, remoteValue: search.term, acceptedSeq: search.acceptedSeq) else { return nil }
+        guard search.open, !sync.isEcho(term, remoteValue: search.term, acceptedSeq: search.acceptedSeq) else { return nil }
         return sync.nextSeq()
     }
 
-    mutating func receive(_ search: Centraid_Core_V1_RoomSearch) -> UInt64? {
-        if selector != search.selectorID {
+    /// `held` is the room's: a field drawn again shows that typing and says again what was not answered.
+    mutating func receive(_ search: Centraid_Core_V1_RoomSearch, held: RoomSearchDraft? = nil) -> UInt64? {
+        if selector == nil, let held, held.selector == search.selectorID {
+            self = held
+            if search.acceptedSeq < sync.lastSentSeq { pending = true }
+        } else if selector != search.selectorID {
             selector = search.selectorID
             sync = RoomTextSync()
         }
-        sync.resume(after: search.acceptedSeq)
-        if pending { return edit(term, in: search) }
-        if sync.shouldAdopt(remoteValue: search.term, acceptedSeq: search.acceptedSeq, localText: term) {
-            term = search.term
+        if pending {
+            sync.resume(after: search.acceptedSeq)
+            return say(search)
         }
+        if let taken = sync.take(search.term, acceptedSeq: search.acceptedSeq, shown: term) { term = taken }
         return nil
     }
 }
@@ -1407,11 +1417,20 @@ struct RoomSearchInput: View {
     let callbacks: RoomCallbacks
     let focused: FocusState<Bool>.Binding
     @State private var draft = RoomSearchDraft()
+    @Environment(\.roomTyping) private var typing
 
     private var text: Binding<String> {
         Binding(get: { draft.term }, set: { next in
-            if let seq = draft.edit(next, in: search) { callbacks.change(search.selectorID, seq, .text(next)) }
+            let seq = draft.edit(next, in: search)
+            typing?.search = draft
+            if let seq { callbacks.change(search.selectorID, seq, .text(next)) }
         })
+    }
+
+    private func receive(_ current: Centraid_Core_V1_RoomSearch) {
+        let seq = draft.receive(current, held: typing?.search)
+        typing?.search = draft
+        if let seq { callbacks.change(current.selectorID, seq, .text(draft.term)) }
     }
 
     var body: some View {
@@ -1423,11 +1442,7 @@ struct RoomSearchInput: View {
             .textInputAutocapitalization(search.verbatim ? .never : nil)
             .autocorrectionDisabled(search.verbatim)
             .accessibilityIdentifier(search.selectorID)
-            .onChange(of: search, initial: true) { _, current in
-                if let seq = draft.receive(current) {
-                    callbacks.change(current.selectorID, seq, .text(draft.term))
-                }
-            }
+            .onChange(of: search, initial: true) { _, current in receive(current) }
         if !draft.term.isEmpty, search.open {
             Button { text.wrappedValue = "" } label: {
                 ZStack {

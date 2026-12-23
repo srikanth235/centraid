@@ -10,6 +10,8 @@ enum PhotoCellsKey {
 
 struct RoomCallbacks {
     let tap: (String) -> Void
+    /// The key, the field it sends, and the count of that field's emptying.
+    let send: (String, String, UInt64) -> Void
     let change: (String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?

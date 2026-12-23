@@ -130,6 +130,7 @@ impl Phone {
             instance,
             wire::room_event::Kind::Tap(wire::RoomTap {
                 selector_id: selector_id.to_owned(),
+                ..Default::default()
             }),
         )
     }
