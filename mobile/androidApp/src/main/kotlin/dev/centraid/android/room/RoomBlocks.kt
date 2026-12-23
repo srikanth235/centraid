@@ -435,7 +435,12 @@ internal fun RoomHeroBlock(
             .testTag("block-hero"),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (checkMarked) 28.dp else 48.dp, description = hero.title) }
+        if (checkMarked) {
+            val firstLine = with(LocalDensity.current) { kitTextStyle(KitType.Hero).lineHeight.toDp() }
+            RoomMarkView(hero.mark!!, onTap, size = 28.dp, modifier = Modifier.offset(y = (firstLine - maxOf(KitGeometry.ROW_MIN, 22.dp.grown())) / 2), description = hero.title)
+        } else if (beside) {
+            RoomMarkView(hero.mark!!, onTap, size = 48.dp, description = hero.title)
+        }
         Column(
             Modifier.weight(1f),
             horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
