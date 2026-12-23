@@ -195,7 +195,7 @@ struct RoomView: View {
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
 
     private var largeRootTitleInContent: Bool {
-        room.key == "calendar" && room.kind == .appPlace && room.hasHeader && !room.header.hasBack
+        (room.key == "calendar" || photoLibrary) && room.kind == .appPlace && room.hasHeader && !room.header.hasBack
             && !room.header.title.isEmpty && bandTypeSize >= Theme.reflowSize
     }
 
@@ -229,7 +229,7 @@ struct RoomView: View {
         if lockedUp {
             return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
         }
-        if largeRootTitleInContent {
+        if largeRootTitleInContent, !photoLibrary {
             return AnyView(
                 VStack(alignment: .leading, spacing: 0) {
                     KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true)
@@ -403,7 +403,7 @@ struct RoomView: View {
         .overlay(alignment: .top) {
             if photoLibrary {
                 VStack(spacing: 0) {
-                    PhotoLibraryHeader(header: shownHeader, overPhotos: photosUnderBar, onTap: callbacks.tap)
+                    PhotoLibraryHeader(header: shownHeader, titled: largeRootTitleInContent, overPhotos: photosUnderBar, onTap: callbacks.tap)
                     if let libraryLine {
                         RoomBannerBlock(banner: libraryLine, onTap: callbacks.tap)
                             .opacity(photoScroll.away ? 0 : 1)
@@ -1238,6 +1238,13 @@ struct RoomHeaderKeyView: View {
 
     var body: some View {
         switch key.role {
+        case .add where key.hasMenu:
+            RoomMenuKey(menu: key.menu, onTap: onTap) {
+                KitAccentFace(iconKey: key.icon.isEmpty ? "Plus" : key.icon, grows: grows)
+            }
+            .disabled(!key.enabled)
+            .accessibilityLabel(key.label)
+            .accessibilityIdentifier(key.selectorID)
         case .add:
             KitAccentKey(
                 iconKey: key.icon.isEmpty ? "Plus" : key.icon,
@@ -1943,6 +1950,8 @@ private struct RoomActionBarView: View {
 /// the page until photographs scroll under it, and only then does it lay a dark ground over them.
 struct PhotoLibraryHeader: View {
     let header: Centraid_Core_V1_RoomHeader
+    /// The largest text leaves no room for the title beside the keys, so it stands under them.
+    var titled = false
     let overPhotos: Bool
     let onTap: (String) -> Void
 
@@ -1950,6 +1959,15 @@ struct PhotoLibraryHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if titled {
+                Text(header.title)
+                    .kitType(.title)
+                    .foregroundStyle(overPhotos ? Color.white : Surface.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("kit-header-title")
+            }
             Text(header.subtitle)
                 .kitType(.meta)
                 .foregroundStyle(overPhotos ? Color.white : Surface.meta)

@@ -43,4 +43,15 @@ final class PhotosSelectTests: XCTestCase {
             app.terminate()
         }
     }
+
+    @MainActor func testTheAddKeyOffersAFile() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["CENTRAID_DEV_SEED"] = ProcessInfo.processInfo.environment["CENTRAID_DEV_SEED"]
+        app.launchEnvironment["CENTRAID_DEV_ROOM"] = "photos"
+        app.launch()
+        let add = app.buttons["header/add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 40))
+        add.tap()
+        XCTAssertTrue(app.buttons["Choose a file"].firstMatch.waitForExistence(timeout: 5))
+    }
 }

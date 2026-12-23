@@ -1180,7 +1180,7 @@ internal fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                 label = key.label,
                 testTag = key.selector_id.ifEmpty { "header-add" },
                 enabled = key.enabled,
-            ) { onTap(key.selector_id) }
+            ) { if (key.menu != null) menuOpen = true else onTap(key.selector_id) }
             RoomKeyRole.ROOM_KEY_ROLE_VERB -> KitPillButton(
                 label = key.label,
                 enabled = key.enabled,

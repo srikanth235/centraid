@@ -49,23 +49,30 @@ struct KitAccentKey: View {
     var grows: Bool = false
     let action: () -> Void
 
+    var body: some View {
+        Button(action: action) { KitAccentFace(iconKey: iconKey, grows: grows) }
+            .buttonStyle(.plain)
+            .opacity(enabled ? 1 : 0.4)
+            .disabled(!enabled)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+    }
+}
+
+struct KitAccentFace: View {
+    let iconKey: String
+    var grows: Bool = false
+
     private let accent = AppAccent.shell
     @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
 
     private var factor: CGFloat { grows ? min(scaleBase, KitIconKey.mostGrowth) : 1 }
 
     var body: some View {
-        Button(action: action) {
-            CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18 * factor)
-                .frame(width: CentraidGeometry.targetMinCoarse * factor, height: CentraidGeometry.targetMinCoarse * factor)
-                .background(Circle().fill(accent.fill))
-                .contentShape(Circle())
-                .mediaKeyPlateWhenOver()
-        }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.4)
-        .disabled(!enabled)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(identifier)
+        CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18 * factor)
+            .frame(width: CentraidGeometry.targetMinCoarse * factor, height: CentraidGeometry.targetMinCoarse * factor)
+            .background(Circle().fill(accent.fill))
+            .contentShape(Circle())
+            .mediaKeyPlateWhenOver()
     }
 }

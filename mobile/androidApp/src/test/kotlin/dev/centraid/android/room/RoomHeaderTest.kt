@@ -18,6 +18,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.height
@@ -32,6 +33,9 @@ import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomMenu
+import centraid.core.v1.RoomMenuItem
+import centraid.core.v1.RoomMenuSection
 import centraid.core.v1.RoomReady
 import dev.centraid.android.kit.HeaderKey
 import dev.centraid.android.kit.LocalBandOpaqueFallback
@@ -56,6 +60,24 @@ class RoomHeaderTest {
         subtitle = "One version for each time you edit",
         back = RoomBack(label = "Lisbon trip", selector_id = "back", shown = "Lisbon trip"),
     )
+
+    @Test
+    fun anAddKeyWithAMenuOpensItAndSendsTheChoice() {
+        val sent = mutableListOf<String>()
+        val file = RoomMenuItem(selector_id = "add/picture", label = "Choose a file", enabled = true)
+        val key = RoomKey(
+            selector_id = "header/add",
+            role = RoomKeyRole.ROOM_KEY_ROLE_ADD,
+            icon = "Plus",
+            label = "Add a photo",
+            enabled = true,
+            menu = RoomMenu(sections = listOf(RoomMenuSection(items = listOf(file)))),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomKeyButton(key) { sent += it } } }
+        rule.onNodeWithTag("header/add").performClick()
+        rule.onNodeWithText("Choose a file").performClick()
+        assertEquals(listOf("add/picture"), sent)
+    }
 
     @Test
     fun aPushedPagesBackKeyIsA48dpTargetOnTheTitlesRow() {
