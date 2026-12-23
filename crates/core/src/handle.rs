@@ -944,7 +944,7 @@ impl HandleState {
                     state.index_draining.store(false, Ordering::SeqCst);
                     if total > 0 {
                         crate::events::ChangeFeed::new(state.events())
-                            .tables_changed(&["search_index".to_owned()]);
+                            .tables_changed(&[centraid_vault::index::SEARCH_ANY.to_owned()]);
                     }
                 }
             });

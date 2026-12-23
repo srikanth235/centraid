@@ -1333,9 +1333,6 @@ impl RoomHost for RoomRuntime {
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
-        if tables.iter().any(|s| super::rooms::invalidates_search(s)) {
-            ctx.search_invalidate();
-        }
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);

@@ -635,15 +635,16 @@ impl Vault {
                 {
                     tracing::warn!(%error,"backup ledger will reconcile");
                 }
-                crate::index::after_commit(&self.connection(), self.clock().now_ms());
+                let searched =
+                    crate::index::after_commit(&self.connection(), self.clock().now_ms());
                 let rows = tally.rows;
-                let tables: Vec<String> = tally.tables.into_iter().collect();
+                let tables: BTreeSet<String> = tally.tables.into_iter().chain(searched).collect();
                 tracing::debug!(rows, tables = tables.len(), "commit");
                 Ok(CommitResult {
                     value,
                     settled_entities,
                     rows,
-                    tables,
+                    tables: tables.into_iter().collect(),
                 })
             }
             Err(error) => {

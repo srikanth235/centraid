@@ -254,12 +254,6 @@ struct Entry {
     unread: Option<String>,
 }
 
-// The backup ledger publishes progress while the member types. Clearing search on
-// those notifications also removes the tap handlers for the displayed results.
-pub(super) fn invalidates_search(table: &str) -> bool {
-    table != "backup" && !table.starts_with("search_complete:")
-}
-
 pub struct Rooms {
     registry: Registry,
     stacks: BTreeMap<String, Vec<Entry>>,
@@ -448,6 +442,7 @@ impl Rooms {
                 .filter(|tag| is_owner_prompt(tag))
                 .count();
             for entry in stack.iter() {
+                door.search_cancel(entry.ui.search_channel);
                 for tag in entry.pending.values() {
                     super::export::cleanup_pending(door, tag);
                 }
@@ -937,6 +932,9 @@ impl Rooms {
                 }
             }
             let popped = stack.pop();
+            if let Some(entry) = &popped {
+                door.search_cancel(entry.ui.search_channel);
+            }
             let popped_status = popped.as_ref().and_then(|entry| entry.status.clone());
             let popped_undo_generation = popped
                 .as_ref()
@@ -1046,8 +1044,6 @@ impl Rooms {
                     .and_then(|s| s.parse::<u64>().ok())
             })
             .collect();
-        let has_writes = written.iter().any(|s| !s.starts_with("search_complete:"));
-        let search_changed = written.iter().any(|s| invalidates_search(s));
         let mut shown = Vec::new();
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in tabs {
@@ -1056,6 +1052,7 @@ impl Rooms {
                 continue;
             };
             let mut top_changed = false;
+            let mut results_due = false;
             for (index, entry) in stack.iter_mut().enumerate() {
                 let secret_source_changed = entry.screen.key().starts_with("chat/")
                     && written
@@ -1065,31 +1062,24 @@ impl Rooms {
                     clear_chat_entry(entry, Some(door));
                 }
                 let channel = entry.ui.search_channel;
-                if entry.ui.search_pending
-                    && search_completions.contains(&channel)
-                    && door.search_ready(channel)
-                {
-                    top_changed |= index == last;
+                if search_completions.contains(&channel) && door.search_ready(channel) {
+                    results_due |= index == last;
                 }
-                if !has_writes {
-                    continue;
+                for change in &written {
+                    results_due |= entry.ui.search_changed(change) && index == last;
                 }
                 if entry.reads.intersects(written.iter().copied())
                     || entry.watched.iter().any(|table| written.contains(table))
                     || secret_source_changed
-                    || (search_changed && (entry.ui.search_pending || entry.ui.search_open()))
                 {
                     entry.screen.invalidate_reads();
-                    if search_changed {
-                        door.search_cancel(entry.ui.search_channel);
-                        entry.ui.refresh_search();
-                    }
                     top_changed |= index == last;
                 }
             }
-            if top_changed {
+            if top_changed || results_due {
                 let entry = stack.last_mut().expect("nonempty stack");
-                if rebuild(entry, door).is_ok() {
+                let before = (!top_changed).then(|| entry.last.clone());
+                if rebuild(entry, door).is_ok() && before.is_none_or(|room| room != entry.last) {
                     shown.push(self.shown(&tab, Move::Reload));
                 }
             }
@@ -1907,7 +1897,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         }
         Handler::Tag(tag) if tag == "retry" && entry.ui.search_open() => {
             door.search_cancel(entry.ui.search_channel);
-            entry.ui.refresh_search();
+            entry.ui.restart_search();
             own(entry, &tag, input, door)
         }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
@@ -1939,9 +1929,6 @@ fn next_page(
     let turn = entry.ui.page_turns.entry(section.to_owned()).or_default();
     *turn = turn.wrapping_add(1);
     if is_search_section(section) {
-        if entry.ui.search_page_failed {
-            door.search_cancel(entry.ui.search_channel);
-        }
         entry.ui.advance_search_page();
         return Then::Rebuild;
     }
@@ -2285,14 +2272,28 @@ mod hue_tests {
         }
     }
 
+    /// A search worker the test moves by hand: a run is answered only once it is finished.
     #[derive(Default)]
     struct TestDoor {
-        ready: Vec<u64>,
+        runs: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
+        finished: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
+    }
+
+    impl TestDoor {
+        fn finish(&self, channel: u64) -> String {
+            let run = self.runs.borrow()[&channel];
+            self.finished.borrow_mut().insert(channel, run);
+            format!("search_complete:{channel}")
+        }
+
+        fn runs(&self, channel: u64) -> u64 {
+            self.runs.borrow()[&channel]
+        }
     }
 
     impl Door for TestDoor {
         fn search_ready(&self, channel: u64) -> bool {
-            self.ready.contains(&channel)
+            self.runs.borrow().get(&channel) == self.finished.borrow().get(&channel)
         }
 
         fn undo_generation(&self) -> u64 {
@@ -2313,9 +2314,28 @@ mod hue_tests {
 
         fn search_latest(
             &self,
-            _: &centraid_search::runner::Job,
+            job: &centraid_search::runner::Job,
         ) -> Option<centraid_search::runner::Status> {
-            Some(centraid_search::runner::Status::Pending)
+            self.runs.borrow_mut().insert(job.channel, job.run);
+            if self.finished.borrow().get(&job.channel) != Some(&job.run) {
+                return Some(centraid_search::runner::Status::Pending);
+            }
+            Some(centraid_search::runner::Status::Ready(Ok(
+                centraid_search::runner::Batch {
+                    page: centraid_search::Page {
+                        rows: vec![centraid_search::Target {
+                            id: format!("found-{}", job.run),
+                            entity: "note".to_owned(),
+                            title: "Lisbon".to_owned(),
+                            ..Default::default()
+                        }],
+                        next: None,
+                    },
+                    corrected: String::new(),
+                    indexing: false,
+                    scope: String::new(),
+                },
+            )))
         }
     }
 
@@ -2332,7 +2352,7 @@ mod hue_tests {
                 .expect("the search is pending");
             crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
                 .search(&mut b.sel, b.ui, "Search")
-                .ready(Vec::new())
+                .ready(crate::room::search_view::rows(&mut b.sel, b.ui, false))
                 .build()
         }
     }
@@ -2492,107 +2512,70 @@ mod hue_tests {
         let a = rooms.stacks["first"][0].ui.search_channel;
         let b = rooms.stacks["second"][0].ui.search_channel;
         assert_ne!(a, b);
+        door.finish(a);
         assert!(
             rooms
-                .changed(
-                    &TestDoor { ready: vec![a] },
-                    [&*format!("search_complete:{b}")]
-                )
+                .changed(&door, [&*format!("search_complete:{b}")])
                 .is_empty()
         );
-        let updated = rooms.changed(
-            &TestDoor { ready: vec![b] },
-            [&*format!("search_complete:{b}")],
-        );
+        let done = door.finish(b);
+        let updated = rooms.changed(&door, [&*done]);
         assert_eq!(updated.len(), 1);
         assert_eq!(updated[0].instance, second.instance);
         assert!(updated[0].revision > second.revision && second.revision > first.revision);
         assert!(
-            rooms
-                .changed(
-                    &TestDoor { ready: vec![b] },
-                    [&*format!("search_complete:{a}")]
-                )
-                .is_empty()
+            rooms.changed(&door, [&*done]).is_empty(),
+            "the same results are not drawn twice"
         );
     }
 
     #[test]
-    fn coalesced_search_completions_and_commits_refresh_every_affected_room() {
+    fn a_burst_of_writes_searches_once_more_and_keeps_the_results_until_then() {
         let mut rooms =
             Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
         let door = TestDoor::default();
-        rooms
-            .open(&door, "pending-search", "first", true)
-            .expect("first");
-        rooms
-            .open(&door, "pending-search", "second", true)
-            .expect("second");
-        let a = rooms.stacks["first"][0].ui.search_channel;
-        let b = rooms.stacks["second"][0].ui.search_channel;
-        let first = format!("search_complete:{a}");
-        let second = format!("search_complete:{b}");
-        let ready = TestDoor { ready: vec![a, b] };
-        assert_eq!(
-            rooms
-                .changed(&ready, [first.as_str(), second.as_str()])
-                .len(),
-            2
-        );
-        assert_eq!(rooms.changed(&ready, [first.as_str(), "entity"]).len(), 2);
-    }
-
-    #[test]
-    fn backup_progress_keeps_search_results_even_when_the_room_watches_the_ledger() {
-        let mut rooms =
-            Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
-        let door = TestDoor::default();
-        rooms
+        let opened = rooms
             .open(&door, "pending-search", "main", true)
-            .expect("room");
-        assert!(rooms.changed(&door, ["backup"]).is_empty());
+            .expect("the search opens");
+        assert_eq!(opened.room.search.unwrap().feedback, "Searching…");
         let channel = rooms.stacks["main"][0].ui.search_channel;
-        let completion = format!("search_complete:{channel}");
-        let ready = TestDoor {
-            ready: vec![channel],
-        };
+        let done = door.finish(channel);
+        assert_eq!(rooms.changed(&door, [&*done]).len(), 1);
+        let first = door.runs(channel);
+
+        for table in ["photo", "entity", "search:photo", "backup"] {
+            assert!(rooms.changed(&door, [table]).is_empty(), "{table}");
+        }
+        assert_eq!(door.runs(channel), first, "nothing it covers was written");
+
+        for _ in 0..20 {
+            assert!(rooms.changed(&door, ["note", "search:note"]).is_empty());
+        }
+        assert_eq!(door.runs(channel), first + 1);
+        let entry = &rooms.stacks["main"][0];
         assert_eq!(
-            rooms.changed(&ready, ["backup", completion.as_str()]).len(),
-            1
+            entry.ui.search_hits()[0].id,
+            format!("found-{first}"),
+            "the old results stay while the new ones are looked for"
         );
+        let shown = entry.last.as_ref().unwrap();
+        assert!(shown.search.as_ref().unwrap().feedback.is_empty());
 
-        let entry = &mut rooms.stacks.get_mut("main").unwrap()[0];
-        entry.watched.insert("backup");
-        entry.ui.search_pending = false;
-        entry.ui.append_search_page(
-            vec![centraid_search::Target {
-                id: "note".to_owned(),
-                ..Default::default()
-            }],
-            None,
-        );
-        assert_eq!(rooms.changed(&door, ["backup"]).len(), 1);
-        assert_eq!(rooms.stacks["main"][0].ui.search_hits()[0].id, "note");
-        assert_eq!(rooms.changed(&door, ["backup", "entity"]).len(), 1);
-        assert!(rooms.stacks["main"][0].ui.search_hits().is_empty());
-    }
-
-    #[test]
-    fn an_unrelated_write_restarts_a_pending_search_after_worker_invalidation() {
-        let registry = Registry::new().exact("pending-search", || Box::new(PendingSearch));
-        let mut rooms = Rooms::new(registry);
-        let first = rooms
-            .open(&TestDoor::default(), "pending-search", "main", true)
-            .expect("room");
-        assert_eq!(first.room.search.unwrap().feedback, "Searching…");
-        let updated = rooms.changed(&TestDoor::default(), ["txn"]);
+        let done = door.finish(channel);
+        let updated = rooms.changed(&door, [&*done]);
         assert_eq!(updated.len(), 1);
-        assert_eq!(updated[0].instance, first.instance);
         assert_eq!(
-            updated[0].room.search.as_ref().unwrap().feedback,
-            "Searching…"
+            door.runs(channel),
+            first + 2,
+            "the writes that landed while it ran are one more search"
         );
-        assert!(updated[0].revision > first.revision);
+        let done = door.finish(channel);
+        rooms.changed(&door, [&*done]);
+        assert_eq!(door.runs(channel), first + 2);
+        assert_eq!(
+            rooms.stacks["main"][0].ui.search_hits()[0].id,
+            format!("found-{}", first + 2)
+        );
     }
 
     #[test]

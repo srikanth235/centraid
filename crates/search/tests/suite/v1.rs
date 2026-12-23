@@ -66,6 +66,8 @@ impl Fixture {
                     &SqliteDoor::open(c, self.vault.words()).expect("door"),
                     &Job {
                         channel: 0,
+                        run: 1,
+                        refresh: false,
                         request: SearchRequest::across(Vec::<String>::new(), query, 4),
                         home: true,
                     },
@@ -368,11 +370,15 @@ fn latest_worker_wins_and_invalidation_allows_a_new_query() {
     let (send, receive) = std::sync::mpsc::channel();
     let first = Job {
         channel: 1,
+        run: 1,
+        refresh: false,
         request: SearchRequest::new("note", "missing", 10),
         home: false,
     };
     let latest = Job {
         channel: 2,
+        run: 1,
+        refresh: false,
         request: SearchRequest::new("note", "cabin", 10),
         home: false,
     };
@@ -1030,6 +1036,8 @@ fn a_large_thread_does_not_leave_other_literal_or_corrected_threads_unreachable(
             let door = SqliteDoor::open(connection, f.vault.words()).expect("door");
             let mut job = Job {
                 channel: 1,
+                run: 1,
+                refresh: false,
                 home: false,
                 request: SearchRequest::new("thread", "budegt", 3),
             };
@@ -1094,6 +1102,8 @@ fn background_worker_reads_a_protected_vault_and_its_index() {
     let runner = Arc::new(Runner::default());
     let job = Job {
         channel: 1,
+        run: 1,
+        refresh: false,
         request: SearchRequest::new("note", "lakeside", 10),
         home: false,
     };

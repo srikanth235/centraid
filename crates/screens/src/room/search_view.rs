@@ -35,52 +35,41 @@ fn load_inner(
     ui.search_private |= kinds == ["locker_item"]
         || (home
             && centraid_search::runner::home_scope(term).is_some_and(|(app, _)| app == "locker"));
-    if ui.search_page_loaded() {
-        return Ok(());
-    }
-    let mut request = SearchRequest::across(
-        kinds.iter().map(|s| (*s).to_owned()),
-        ui.search_applied(),
-        if home { 4 } else { 10 },
-    );
-    request.page.after = ui.search_after().cloned();
     if ui.search_channel == 0 {
         ui.search_channel = SEARCH_CHANNEL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    let job = centraid_search::runner::Job {
-        channel: ui.search_channel,
-        request,
-        home,
-    };
     if kinds == ["locker_item"] {
         ui.search_scope = "locker".to_owned();
-    } else if home {
-        ui.search_scope.clear();
     }
-    let status = door.search_latest(&job).unwrap_or_else(|| {
-        centraid_search::runner::Status::Ready(
-            centraid_search::runner::load(&SyncDoor(door), &job, false).map_err(|e| e.to_string()),
-        )
-    });
-    match status {
-        centraid_search::runner::Status::Pending => ui.search_pending = true,
-        centraid_search::runner::Status::Ready(Ok(mut batch)) => {
-            if kinds == ["locker_item"] {
-                batch.scope = "locker".to_owned();
+    while let Some(job) = ui.next_search(home, kinds, if home { 4 } else { 10 }) {
+        let status = door.search_latest(&job).unwrap_or_else(|| {
+            centraid_search::runner::Status::Ready(
+                centraid_search::runner::load(&SyncDoor(door), &job, false)
+                    .map_err(|e| e.to_string()),
+            )
+        });
+        match status {
+            centraid_search::runner::Status::Pending => {
+                ui.search_pending = !job.refresh;
+                return Ok(());
             }
-            for hit in &mut batch.page.rows {
-                if hit.entity == "workout"
-                    && let Some(name) = super::health::name_of(door, &hit.id)
-                {
-                    hit.title = name;
+            centraid_search::runner::Status::Ready(Ok(mut batch)) => {
+                if kinds == ["locker_item"] {
+                    batch.scope = "locker".to_owned();
                 }
+                for hit in &mut batch.page.rows {
+                    if hit.entity == "workout"
+                        && let Some(name) = super::health::name_of(door, &hit.id)
+                    {
+                        hit.title = name;
+                    }
+                }
+                ui.accept_search(batch);
             }
-            ui.accept_search(batch);
-        }
-        centraid_search::runner::Status::Ready(Err(_)) => {
-            ui.search_pending = false;
-            if !ui.keep_after_failed_page() {
-                return Err(unavailable());
+            centraid_search::runner::Status::Ready(Err(_)) => {
+                if !ui.finish_search() && !ui.keep_after_failed_page() {
+                    return Err(unavailable());
+                }
             }
         }
     }
