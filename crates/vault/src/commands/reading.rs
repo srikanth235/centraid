@@ -206,7 +206,9 @@ pub(super) fn metric_refusal(
     if value
         .is_some_and(|v| row.min.is_some_and(|min| v < min) || row.max.is_some_and(|max| v > max))
     {
-        return Ok(Some("That number looks too high or too low. Check it and try again.".to_string()));
+        return Ok(Some(
+            "That number looks too high or too low. Check it and try again.".to_string(),
+        ));
     }
     Ok((value2 != row.has_value2).then(|| {
         if row.has_value2 {
