@@ -83,6 +83,58 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     );
 }
 
+#[test]
+fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word_adds_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-kept");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Trip", "body": "Packing", "format": "plain" }),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("a note")
+        .to_owned();
+    let worn = || {
+        super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", &note),
+        )
+        .into_iter()
+        .map(|tag| tag.title)
+        .collect::<Vec<_>>()
+    };
+    let sheet = |typed: &str| {
+        open(&handle, &format!("notes/note/{note}"));
+        let shown = push(&handle, &format!("organize/{note}"));
+        let shown = last(send(
+            &handle,
+            &shown,
+            text_change("field/tag-field", 1, typed),
+        ));
+        rendered(&last(send(&handle, &shown, tap("form/save"))))
+    };
+
+    assert!(sheet("family").contains("Tagged 1 note"));
+    assert_eq!(worn(), ["family"]);
+    assert!(!sheet("Family").contains("Tagged"));
+    assert!(!sheet("  ").contains("Tagged"));
+    assert_eq!(worn(), ["family"]);
+
+    let shown = open(&handle, &format!("notes/note/{note}"));
+    let shown = last(send(&handle, &shown, tap("tag-field/open")));
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 1, "travel"),
+    ));
+    let text = rendered(&last(send(&handle, &shown, tap("tag-field/close"))));
+    assert!(!text.contains("#field/tag-field"), "{text}");
+    assert_eq!(worn(), ["family", "travel"]);
+}
+
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
     centraid_api_proto::core_v1::room_event::Kind::Canvas(
         centraid_api_proto::core_v1::RoomCanvasEvent {
