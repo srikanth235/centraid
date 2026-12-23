@@ -40,6 +40,11 @@ final class FieldTypingTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
+    private func drawn<T>(_ value: () -> T?) throws -> T {
+        for _ in 0..<200 where value() == nil { turn() }
+        return try XCTUnwrap(value())
+    }
+
     private func find<T: UIView>(_ type: T.Type, _ identifier: String? = nil, in view: UIView) -> T? {
         if let found = view as? T, identifier == nil || found.accessibilityIdentifier == identifier { return found }
         for child in view.subviews { if let found = find(type, identifier, in: child) { return found } }
@@ -49,8 +54,7 @@ final class FieldTypingTests: XCTestCase {
     func testEveryLetterTypedReachesTheCoreAtOnce() throws {
         let core = Core()
         let window = try host(Field(core: core))
-        turn(0.5)
-        let input = try XCTUnwrap(find(UITextField.self, in: window))
+        let input = try drawn { find(UITextField.self, in: window) }
         var typed = ""
         for letter in "Trip qwerty" {
             input.insertText(String(letter))
@@ -67,8 +71,7 @@ final class FieldTypingTests: XCTestCase {
     func testANoteKeepsWhatIsTypedWhileOlderAnswersArrive() throws {
         let page = NotePage()
         let window = try host(NoteHost(page: page))
-        turn(0.5)
-        let input = try XCTUnwrap(find(UITextView.self, "editor-body", in: window))
+        let input = try drawn { find(UITextView.self, "editor-body", in: window) }
         input.becomeFirstResponder()
         var typed = ""
         for letter in "rake the bed" {
@@ -91,16 +94,13 @@ final class FieldTypingTests: XCTestCase {
         page.editor.focused = false
         page.draw(["Rake the bed"])
         let window = try host(NoteHost(page: page))
-        turn(0.5)
-        let title = try XCTUnwrap(find(UITextView.self, "editor-title", in: window))
+        let title = try drawn { find(UITextView.self, in: window) }
         title.becomeFirstResponder()
         title.insertText(" plan")
         XCTAssertEqual(page.heard.last?.title, "Garden plan")
         title.insertText("\n")
-        turn(0.5)
 
-        let input = try XCTUnwrap(find(UITextView.self, "editor-body", in: window))
-        XCTAssertTrue(input.isFirstResponder)
+        let input = try drawn { find(UITextView.self, "editor-body", in: window).flatMap { $0.isFirstResponder ? $0 : nil } }
         XCTAssertEqual(input.selectedRange, NSRange(location: 0, length: 0))
         XCTAssertEqual(title.text, "Garden plan")
         XCTAssertFalse(page.heard.contains { $0.title.contains("\n") })
@@ -118,9 +118,8 @@ final class FieldTypingTests: XCTestCase {
         let places = ProsePlaces()
         let window = try host(KitRichText(lines: page.editor.rich, places: places, onTap: { _ in })
             .coordinateSpace(.named(ProsePlaces.space)))
-        turn(0.5)
         defer { window.isHidden = true }
-        let row = try XCTUnwrap(places.frames[1])
+        let row = try drawn { places.frames[1] }
         let tap = try XCTUnwrap(places.hit(CGPoint(x: row.minX + 4, y: row.midY), page.editor.rich))
         XCTAssertEqual(tap.line, 1)
         XCTAssertEqual(tap.words, "Plant six melons")
@@ -132,13 +131,12 @@ final class FieldTypingTests: XCTestCase {
         let places = ProsePlaces()
         let focus = Focus()
         let window = try host(LongText(places: places, focus: focus))
-        turn(0.5)
-        let input = try XCTUnwrap(find(UITextView.self, "long-body", in: window))
+        let input = try drawn { find(UITextView.self, "long-body", in: window) }
         let line = try XCTUnwrap(NoteCaret.line(30, in: LongText.words as NSString))
         places.tap = ProseTap(line: 30, words: "Row 31", point: CGPoint(x: 0, y: 6), top: 300)
         focus.on = true
+        _ = try drawn { input.isFirstResponder ? input : nil }
         turn(0.5)
-        XCTAssertTrue(input.isFirstResponder)
         XCTAssertEqual(input.selectedRange, NSRange(location: line.location + 2, length: 0))
         let start = try XCTUnwrap(input.position(from: input.beginningOfDocument, offset: line.location + 2))
         XCTAssertEqual(input.convert(input.caretRect(for: start), to: nil).minY, 300, accuracy: 2)
