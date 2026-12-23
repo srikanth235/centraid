@@ -529,12 +529,12 @@ extension View {
     /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
     func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
 
-    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284), light on a light page and dark on a dark
-    /// one, so it reads on any photo. The one place that plate is drawn.
+    /// A key over a photograph: the band's plate, light on a light page and dark on a dark one.
     func mediaKeyPlate(_ page: ColorScheme, words: Bool = false) -> some View {
         padding(.horizontal, words ? 8 : 0)
             .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-            .bandGround(Capsule(), interactive: true)
+            .bandGround(Capsule())
+            .environment(\.platesOverPhotos, true)
             .environment(\.colorScheme, page)
     }
 

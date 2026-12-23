@@ -2135,6 +2135,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         && let Some(search) = room.search.as_mut().filter(|search| search.open)
     {
         super::search_view::decorate(&mut sel, search, &entry.ui, door, &room.key);
+        super::search_view::say_state(room.header.get_or_insert_default(), &entry.ui);
     }
     if entry.ui.search_open()
         && !entry.ui.search_term().trim().is_empty()
@@ -2674,7 +2675,7 @@ mod hue_tests {
         let opened = rooms
             .open(&door, "pending-search", "main", true)
             .expect("the search opens");
-        assert_eq!(opened.room.search.unwrap().feedback, "Searching…");
+        assert_eq!(opened.room.header.unwrap().subtitle, "Searching…");
         let channel = rooms.stacks["main"][0].ui.search_channel;
         let done = door.finish(channel);
         assert_eq!(rooms.changed(&door, [&*done]).len(), 1);
@@ -2696,7 +2697,7 @@ mod hue_tests {
             "the old results stay while the new ones are looked for"
         );
         let shown = entry.last.as_ref().unwrap();
-        assert!(shown.search.as_ref().unwrap().feedback.is_empty());
+        assert!(shown.header.as_ref().unwrap().subtitle.is_empty());
 
         let done = door.finish(channel);
         let updated = rooms.changed(&door, [&*done]);

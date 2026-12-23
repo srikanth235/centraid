@@ -70,26 +70,26 @@ private struct PageFades: ViewModifier {
             .environment(\.pageTop, top)
             .contentMargins(.bottom, hasBar ? PageFadeMetrics.rest : 12, for: .scrollContent)
             .hidesScrollEdges()
-            .overlay {
-                GeometryReader { geometry in
-                    VStack(spacing: 0) {
-                        Group {
-                            ground.frame(height: geometry.safeAreaInsets.top)
-                            LinearGradient(colors: [ground, ground.opacity(0)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: PageFadeMetrics.top)
-                        }
-                        .opacity(top.under ? 1 : 0)
-                        Spacer(minLength: 0)
-                        if hasBar {
-                            LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
-                                .frame(height: PageFadeMetrics.bottom)
-                            ground.frame(height: geometry.safeAreaInsets.bottom)
-                        }
-                    }
-                    .ignoresSafeArea()
+            .overlay(alignment: .top) {
+                VStack(spacing: 0) {
+                    ground.ignoresSafeArea(edges: .top).frame(height: 1)
+                    LinearGradient(colors: [ground, ground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: PageFadeMetrics.top)
                 }
+                .opacity(top.under ? 1 : 0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottom) {
+                if hasBar {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
+                            .frame(height: PageFadeMetrics.bottom)
+                        ground.ignoresSafeArea(edges: .bottom).frame(height: 1)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
             }
     }
 }

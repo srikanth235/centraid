@@ -1033,7 +1033,6 @@ impl RoomScreen for Home {
             term: b.ui.search_term().to_owned(),
             accepted_seq: b.ui.fields.get("search").map_or(0, |field| field.seq()),
             placeholder: home_words::home_search_placeholder(EN),
-            corrected: String::new(),
             close_selector_id: if b.ui.search_open() {
                 b.sel.on("search/close", Handler::SearchClose)
             } else {

@@ -264,28 +264,6 @@ class RoomInteractionParityTest {
     }
 
     @Test
-    fun aCorrectionFollowsHomeSearchAndPrecedesInAppSearch() {
-        val home = mutableStateOf(true)
-        val search = RoomSearch(
-            selector_id = "query",
-            corrected = "Including results for sunscreen",
-            term = "suncreen",
-            close_selector_id = "close",
-        )
-        rule.setContent {
-            CentraidTheme(dark = false) { RoomSearchSlot(search, {}, {}, hintsBelow = home.value) }
-        }
-        rule.onNodeWithTag("search-clear").assertExists()
-        rule.onNodeWithTag("close").assertIsDisplayed()
-        for (below in listOf(true, false)) {
-            rule.runOnIdle { home.value = below }
-            val query = rule.onNodeWithTag("query").fetchSemanticsNode().boundsInRoot
-            val hint = rule.onNodeWithTag("search-corrected").fetchSemanticsNode().boundsInRoot
-            assertTrue(if (below) hint.top >= query.bottom else hint.bottom <= query.top)
-        }
-    }
-
-    @Test
     fun anEmptyStateReadsTitleThenBodyThenActionThenHint() {
         val taps = mutableListOf<String>()
         val empty = RoomEmpty(

@@ -1,6 +1,8 @@
 package dev.centraid.android.room.chat
 
 import dev.centraid.android.kit.navigationFootPadding
+import dev.centraid.android.kit.KitText
+import dev.centraid.android.kit.KitType
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -69,7 +71,6 @@ import dev.centraid.android.room.RoomBlockView
 import dev.centraid.android.room.RoomRowBlock
 import dev.centraid.android.room.RoomDropdownMenu
 import dev.centraid.android.room.RoomPlaceholder
-import dev.centraid.android.room.RoomSearchHints
 import dev.centraid.android.room.RoomStatusLineSlot
 import dev.centraid.android.room.searchHighlighted
 import centraid.core.v1.RoomAction
@@ -134,7 +135,10 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
             Box(Modifier.padding(top = 12.dp))
             room.search?.let { search ->
                 DrawerSearch(search, onTap, onChange)
-                if (search.open_) RoomSearchHints(search)
+                val state = room.header_?.subtitle.orEmpty()
+                if (search.open_ && state.isNotEmpty()) {
+                    KitText(state, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-state"))
+                }
             }
             room.status_line?.let { line ->
                 if (line.refused && line.action_label.isEmpty()) DrawerRefusal(line.sentence) else RoomStatusLineSlot(line, onTap, Modifier.padding(top = 8.dp))

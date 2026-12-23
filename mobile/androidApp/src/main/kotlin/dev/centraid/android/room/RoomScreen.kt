@@ -239,8 +239,9 @@ internal fun RoomView(
     DisposableEffect(cacheScope) {
         onDispose { clearContentImageCacheScope(cacheScope) }
     }
-    val canCaptureBackdrop = !room.secure && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rememberHighTextContrast()
-    val hazeState = remember(room.key, room.secure, canCaptureBackdrop) {
+    val solidPlates = room.secure || room.ready?.blocks.orEmpty().any { it.photo_grid != null }
+    val canCaptureBackdrop = !solidPlates && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rememberHighTextContrast()
+    val hazeState = remember(room.key, canCaptureBackdrop) {
         if (canCaptureBackdrop) HazeState(initialBlurEnabled = true) else null
     }
     CompositionLocalProvider(
@@ -248,7 +249,7 @@ internal fun RoomView(
         LocalSearchPhotoPaths provides rememberSearchPhotoPaths(room),
         LocalAppAccentId provides room.hue_key,
         LocalBandHazeState provides hazeState,
-        LocalBandOpaqueFallback provides room.secure,
+        LocalBandOpaqueFallback provides solidPlates,
     ) {
         if (room.secure) SecureWindow(secure = true)
         val backSelector = appRoomBackSelector(room)
@@ -642,7 +643,6 @@ private fun RoomStandardLayout(
                         room.search!!,
                         onTap,
                         onChange,
-                        hintsBelow = room.kind == RoomKind.ROOM_KIND_HOME,
                     )
                     room.foot != null -> {
                         val worded = room.foot_caption.isNotEmpty() || room.foot_note.isNotEmpty()
@@ -1349,29 +1349,11 @@ internal fun RoomStatusLineSlot(
 }
 
 @Composable
-internal fun RoomSearchHints(search: RoomSearch) {
-    if (search.feedback.isNotEmpty()) {
-        KitText(search.feedback, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-feedback"))
-    }
-    if (search.corrected.isNotEmpty()) {
-        KitText(
-            search.corrected,
-            KitType.Meta,
-            Surface.meta,
-            Modifier
-                .padding(start = 12.dp)
-                .testTag("search-corrected"),
-        )
-    }
-}
-
-@Composable
 internal fun RoomSearchSlot(
     search: RoomSearch,
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
-    hintsBelow: Boolean = false,
 ) {
     val textState = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
     var term by remember(search.selector_id) { mutableStateOf(search.term) }
@@ -1390,7 +1372,6 @@ internal fun RoomSearchSlot(
             .testTag("room-search"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (!hintsBelow) RoomSearchHints(search)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1455,7 +1436,6 @@ internal fun RoomSearchSlot(
                 )
             }
         }
-        if (hintsBelow) RoomSearchHints(search)
     }
 }
 

@@ -48,6 +48,10 @@ private struct PhotoHeaderInsetKey: EnvironmentKey {
     static let defaultValue = PhotoGridMath.headerInset
 }
 
+private struct PlatesOverPhotosKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
 private struct OverMediaKey: EnvironmentKey {
     static var defaultValue: ColorScheme? { nil }
 }
@@ -61,6 +65,12 @@ extension EnvironmentValues {
     var photoScroll: PhotoScrollState? {
         get { self[PhotoScrollStateKey.self] }
         set { self[PhotoScrollStateKey.self] = newValue }
+    }
+
+    /// The page is photographs, so every plate over it is solid and its words read on any of them.
+    var platesOverPhotos: Bool {
+        get { self[PlatesOverPhotosKey.self] }
+        set { self[PlatesOverPhotosKey.self] = newValue }
     }
 
     /// The page's own scheme while photographs are under its header. The bar is dark then and hands its

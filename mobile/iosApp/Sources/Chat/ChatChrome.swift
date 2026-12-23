@@ -131,7 +131,14 @@ struct ChatDrawerPanel<Fallback: View>: View {
             if room.hasSearch {
                 ChatDrawerSearch(search: room.search, callbacks: callbacks)
                     .accessibilityFocused($focused)
-                if room.search.open { RoomSearchHints(search: room.search) }
+                if room.search.open, !room.header.subtitle.isEmpty {
+                    Text(room.header.subtitle)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .accessibilityIdentifier("search-state")
+                }
             }
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 if room.statusLine.refused, room.statusLine.actionLabel.isEmpty {

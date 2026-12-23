@@ -59,7 +59,7 @@ struct HomeBand: View {
         .bandGround(Capsule())
         .padding(.horizontal, BandMetrics.inset)
         .padding(.top, BandMetrics.topGap)
-        .padding(.bottom, BandMetrics.floorPadding)
+        .bandFloor()
         // THE SHELL'S BAND CAPS AT THE READABLE COLUMN and centres (ruling 27, #1202): on an iPad it
         // stood the screen's whole width under Home, Chat and Backup while the apps' bands were capped.
         .readableColumn()
@@ -138,9 +138,10 @@ struct BandKey: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.platesOverPhotos) private var overPhotos
 
     var body: some View {
-        let liquid = !flat && BandMetrics.usesLiquidGlass(reduceTransparency: reduceTransparency, contrast: contrast)
+        let liquid = !flat && !overPhotos && BandMetrics.usesLiquidGlass(reduceTransparency: reduceTransparency, contrast: contrast)
         Button(action: action) {
             CentraidIconView(
                 iconKey: iconKey,
@@ -235,9 +236,17 @@ struct BandGround<S: InsettableShape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.platesOverPhotos) private var overPhotos
 
     func body(content: Content) -> some View {
-        if #available(iOS 26, *), BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
+        if overPhotos {
+            content
+                .background {
+                    shape.fill(Surface.card)
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.08), radius: 10, y: 6)
+                }
+                .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+        } else if #available(iOS 26, *), BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
             let tint = BandMetrics.glassTint(scheme)
             let glass = Glass.regular.tint(tint)
             // LIQUID GLASS ALONE LETS A BUSY PHOTO READ THROUGH THE PLATE (#1284): the card at the
@@ -296,7 +305,29 @@ struct BandStrip: ViewModifier {
     }
 }
 
+private struct KeyboardRaisedKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    var keyboardRaised: Bool {
+        get { self[KeyboardRaisedKey.self] }
+        set { self[KeyboardRaisedKey.self] = newValue }
+    }
+}
+
+private struct BandFloor: ViewModifier {
+    @Environment(\.keyboardRaised) private var raised
+
+    func body(content: Content) -> some View {
+        content.padding(.bottom, raised ? BandMetrics.keyboardGap : BandMetrics.floorPadding)
+    }
+}
+
 extension View {
+    /// A bar's distance from the screen's edge, or from the keyboard and its suggestions.
+    func bandFloor() -> some View { modifier(BandFloor()) }
+
     /// A band plate's ground, in `shape`: the platform's glass, or `solid` where glass is off.
     /// `interactive` is for a round key, whose glass answers the finger.
     func bandGround<S: InsettableShape>(_ shape: S, solid: String = "bgElev", interactive: Bool = false) -> some View {
@@ -339,11 +370,9 @@ enum BandMetrics {
 
     // THE SYSTEM PHOTOS APP'S STRUCTURE AT HOME'S SIZE: a pill whose tabs stand 4
     // in from its edge, 21 from the screen's bottom edge; the mark is the tiles'
-    // own 22, the tab what a 22 mark and one label line need, and the sides the
-    // page margin, so the band's edges fall on the tiles' edges.
-    /// From the screen's side edges — the page margin, so the band's edges fall
-    /// on the tiles'.
-    static let inset: CGFloat = 18
+    // own 22, the tab what a 22 mark and one label line need.
+    /// The page margin, so the band's edges fall on the cards' and the header keys'.
+    static let inset: CGFloat = CentraidGeometry.pageMargin
     /// From the screen's BOTTOM EDGE, into the home-indicator zone — see
     /// `floorPadding`.
     static let floor: CGFloat = 21
@@ -376,21 +405,9 @@ enum BandMetrics {
     /// The selection rule's thickness; it is as wide as the mark it marks.
     static let activeRule: CGFloat = 2
 
-    // THE SEARCH BAR'S, read off the system Photos app with its keyboard up:
-    // a 48 field and a 48 close circle, 8 from the screen's sides, 8 apart and
-    // 8 above the keyboard; the magnifier (17) sits 10 into the field and the
-    // text starts 36 in.
     static let searchHeight: CGFloat = 48
-    static let searchInset: CGFloat = 8
     static let searchGlyph: CGFloat = 17
-    static let searchGlyphLead: CGFloat = 10
-    static let searchTextLead: CGFloat = 36
-    // AND WITH THE KEYBOARD DOWN: the row moves into the band's slot — the
-    // same 62 box, 21 from the edges — and its 48 circles and field sit
-    // centred in it (7 in), 12 apart, with the tab the member came from as a
-    // circle on the leading end.
-    static let searchRestPad: CGFloat = (height - searchHeight) / 2
-    static let searchRestGap: CGFloat = 12
+    static let keyboardGap: CGFloat = 8
 
     /// THE BOTTOM PADDING THAT PUTS THE PLATE `floor` FROM THE SCREEN'S EDGE.
     ///

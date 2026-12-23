@@ -1054,7 +1054,8 @@ struct RoomRowBlock: View {
         }
         .padding(
             .trailing,
-            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse
+            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty && !(row.menuKey && row.hasMenu)
+                ? 0 : CentraidGeometry.targetMinCoarse
         )
         .modifier(RoomRowBox(hueKey: row.boxHue))
         .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
@@ -1065,14 +1066,17 @@ struct RoomRowBlock: View {
             swipes: row.swipeBefore + (row.hasSwipe ? [row.swipe] : []),
             onTap: onTap
         ))
+        .overlay(alignment: dynamicTypeSize.isAccessibilitySize ? .bottomLeading : .trailing) {
+            // `rowBody` holds this key's room, so a long title wraps beside it and never runs under it.
+            if !row.trailingSelectorID.isEmpty {
+                trailingKey
+                    .padding(.horizontal, inCard == .no ? CentraidGeometry.pageMargin : 14)
+                    .padding(.bottom, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
+            }
+        }
         .overlay(alignment: .trailing) {
             // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
-            if !row.trailingSelectorID.isEmpty {
-                // Its own control beside the row's: a version row's Restore.
-                KitLink(label: row.trailing, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
-                    .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin : 14)
-            }
             if !row.removeSelectorID.isEmpty {
                 Button { onTap(row.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 14)
@@ -1123,6 +1127,10 @@ struct RoomRowBlock: View {
                 }
             }
         }
+    }
+
+    private var trailingKey: some View {
+        KitLink(label: row.trailing, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
     }
 
     private func metaRuns(_ text: String) -> AttributedString {
@@ -1251,7 +1259,9 @@ struct RoomRowBlock: View {
             if !stacked { Spacer(minLength: 8) }
             if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
-                    if !row.trailing.isEmpty, row.trailingSelectorID.isEmpty {
+                    if !row.trailingSelectorID.isEmpty {
+                        trailingKey.hidden().frame(height: stacked ? nil : 1)
+                    } else if !row.trailing.isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(row.trailing)
                             .centraidType(row.trailingFigure ? "smallStrong" : "small")

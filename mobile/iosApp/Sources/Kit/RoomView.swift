@@ -277,6 +277,11 @@ struct RoomView: View {
         return grid.library && !grid.hasViewer
     }
 
+    private var showsPhotos: Bool {
+        guard case .ready(let ready)? = room.state else { return false }
+        return ready.blocks.contains { if case .photoGrid? = $0.kind { true } else { false } }
+    }
+
     private var photosUnderBar: Bool { photoLibrary && photoScroll.underBar }
 
     /// The Photos grid's zoom level, when this room is the library grid.
@@ -331,6 +336,7 @@ struct RoomView: View {
         .environment(\.photoScroll, photoScroll)
         .environment(\.photoHeaderInset, photoHeaderInset)
         .environment(\.overMedia, photosUnderBar ? scheme : nil)
+        .environment(\.platesOverPhotos, showsPhotos)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
         .sheet(
             isPresented: Binding(
@@ -403,7 +409,7 @@ struct RoomView: View {
         .background(alignment: .top) { roundHeroWash }
         .overlay(alignment: .leading) { chatDrawerEdge }
         .environment(\.chatStatus, chatStatus)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = room.kind == .chat }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .navigationTitle(largeRootTitleInContent ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -420,8 +426,11 @@ struct RoomView: View {
         // THE CONTENT SCROLLS UNDER THE BAND (#1284): the chrome is an inset, so a list ends a band's height
         // above the foot and shows through the clear gaps around the band's glass, never a page-coloured strip.
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            // VoiceOver reads the bar after the page, and a touch on a key finds the key, not the row under it.
             roomBottomChrome
                 .readableColumn()
+                .accessibilityElement(children: .contain)
+                .accessibilitySortPriority(-1)
         }
         .accessibilityHidden(moreMenuPresented)
         #if DEBUG
@@ -790,7 +799,7 @@ struct RoomView: View {
                         }
                     }
             } else if room.hasSearch, room.search.open {
-                RoomSearchBar(search: room.search, callbacks: callbacks, hintsBelow: room.kind == .home)
+                RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)
             } else if ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp) {
                 RoomBandBar(
@@ -805,6 +814,7 @@ struct RoomView: View {
             }
         }
         .bandStrip()
+        .environment(\.keyboardRaised, keyboardUp)
     }
 }
 
@@ -1367,25 +1377,6 @@ struct RoomSearchResultsHeader: View {
     }
 }
 
-struct RoomSearchHints: View {
-    let search: Centraid_Core_V1_RoomSearch
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !search.feedback.isEmpty {
-                Text(search.feedback).kitType(.meta).foregroundStyle(Surface.meta)
-                    .accessibilityIdentifier("search-feedback")
-            }
-            if !search.corrected.isEmpty {
-                Text(search.corrected).kitType(.meta).foregroundStyle(Surface.meta)
-                    .accessibilityIdentifier("search-corrected")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-    }
-}
-
 struct RoomSearchDraft {
     private(set) var term = ""
     private var selector: String?
@@ -1459,18 +1450,9 @@ struct RoomSearchInput: View {
 private struct RoomSearchBar: View {
     let search: Centraid_Core_V1_RoomSearch
     let callbacks: RoomCallbacks
-    let hintsBelow: Bool
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !hintsBelow { RoomSearchHints(search: search) }
-            field
-            if hintsBelow { RoomSearchHints(search: search) }
-        }
-    }
-
-    private var field: some View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 CentraidIconView(iconKey: "Search", tint: Surface.meta, size: BandMetrics.searchGlyph)
@@ -1496,7 +1478,7 @@ private struct RoomSearchBar: View {
         }
         .padding(.horizontal, BandMetrics.inset)
         .padding(.top, BandMetrics.topGap)
-        .padding(.bottom, BandMetrics.floorPadding)
+        .bandFloor()
         .onAppear { focused = true }
     }
 }
@@ -1538,7 +1520,7 @@ private struct RoomSelectionBar: View {
         .padding(.vertical, 6)
         .bandGround(RoundedRectangle(cornerRadius: 32, style: .continuous), solid: "bgElev")
         .padding(.horizontal, BandMetrics.inset)
-        .padding(.bottom, BandMetrics.floorPadding)
+        .bandFloor()
     }
 }
 
@@ -1645,7 +1627,7 @@ private struct RoomBandBar: View {
         }
         .padding(.horizontal, BandMetrics.inset)
         .padding(.top, BandMetrics.topGap)
-        .padding(.bottom, BandMetrics.floorPadding)
+        .bandFloor()
     }
 
     private func roomTabButton(

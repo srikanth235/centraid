@@ -211,18 +211,19 @@ message RoomStatusLine {
   reserved 7;
 }
 
+// What a search is doing ("Searching…", "Including results for …") is the header's subtitle.
 message RoomSearch {
+  reserved 5, 10;
+  reserved "corrected", "feedback";
   bool open = 1;
   string selector_id = 2;
   string term = 3;
   string placeholder = 4;
-  string corrected = 5;
   string close_selector_id = 6;
   repeated RoomRow containers = 7;
   RoomRow ask = 8;
   // Highest shell text-change seq Rust has accepted for this search input.
   uint64 accepted_seq = 9;
-  string feedback = 10;
   string scope_label = 11;
   repeated RoomRow recent = 12;
   // Keep the text as typed: no automatic capital on its first letter.

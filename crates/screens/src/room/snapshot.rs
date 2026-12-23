@@ -176,7 +176,6 @@ pub fn render(room: &wire::Room) -> String {
                 ("open", flag(search.open)),
                 ("term", q(&search.term)),
                 ("placeholder", q(&search.placeholder)),
-                ("corrected", q(&search.corrected)),
                 ("", sel(&search.selector_id)),
                 ("close", sel(&search.close_selector_id)),
             ],
