@@ -431,6 +431,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn grouped(mut self) -> Self {
+        self.0.grouped = true;
+        self
+    }
+
+    #[must_use]
     pub fn count_label(mut self, label: &str) -> Self {
         self.0.count_label = label.to_owned();
         self

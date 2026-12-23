@@ -163,7 +163,7 @@ private fun BackupPage(
             .imePadding()
             .verticalScroll(rememberScrollState())
             .readableColumn()
-            .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp, vertical = 16.dp)
+            .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 16.dp)
             .testTag("backup-screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -633,7 +633,7 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp)
+                .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp)
                 .padding(bottom = 24.dp)
                 .testTag("backup-device-page"),
             verticalArrangement = Arrangement.spacedBy(16.dp),

@@ -194,7 +194,10 @@ struct SheetRow: View {
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse + 8)
             .overlay(alignment: .bottom) {
                 if divider {
-                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.horizontal, 12)
+                    KitHairline(inset: KitRowDivider.start(
+                        inset: 12,
+                        marks: (tickFirst ? [16] : []) + (dot != nil || !iconKey.isEmpty ? [32] : [])
+                    ))
                 }
             }
             .contentShape(Rectangle())

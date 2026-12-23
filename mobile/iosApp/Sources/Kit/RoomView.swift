@@ -901,6 +901,13 @@ private struct RoomReadyContent: View {
     var pullsMark = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var railRowHeight: CGFloat = 15
+    @State private var scrollHeight: CGFloat = 0
+
+    private var showsRail: Bool {
+        !dynamicTypeSize.isAccessibilitySize
+            && (scrollHeight == 0 || CGFloat(railSections.count) * railRowHeight <= scrollHeight)
+    }
 
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
@@ -954,6 +961,9 @@ private struct RoomReadyContent: View {
                             LazyVStack(spacing: 0) { columnContent }
                         }
                     }
+                    .environment(\.letterJump, railSections.isEmpty || showsRail ? nil : LetterJump(letters: railSections) {
+                        proxy.scrollTo($0, anchor: .top)
+                    })
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
@@ -965,10 +975,10 @@ private struct RoomReadyContent: View {
                 .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
                     applyRestore(using: proxy)
                 }
-                .safeAreaInset(edge: .trailing, spacing: 0) {
-                    if !railSections.isEmpty {
-                        IndexRail(letters: railSections) { proxy.scrollTo($0, anchor: .top) }
-                            .background(Surface.page)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
+                .overlay(alignment: .trailing) {
+                    if !railSections.isEmpty, showsRail {
+                        IndexRail(letters: railSections, rowHeight: railRowHeight) { proxy.scrollTo($0, anchor: .top) }
                     }
                 }
             }
@@ -1973,12 +1983,11 @@ extension Centraid_Core_V1_Room {
 /// A trailing rail of index letters: a tap or a drag along it scrolls to that letter's section.
 private struct IndexRail: View {
     let letters: [(letter: String, anchor: String)]
+    let rowHeight: CGFloat
     let onPick: (String) -> Void
 
     @State private var selected = ""
     @State private var lastPicked = ""
-    @ScaledMetric(relativeTo: .caption2) private var rowHeight: CGFloat = 15
-    @ScaledMetric(relativeTo: .caption2) private var railWidth: CGFloat = 22
 
     private var position: Int {
         letters.firstIndex { $0.anchor == selected } ?? 0
@@ -1991,30 +2000,7 @@ private struct IndexRail: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            if CGFloat(letters.count) * rowHeight <= geometry.size.height {
-                rail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            } else {
-                jumpMenu
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            }
-        }
-        .frame(width: max(railWidth + 2, 44))
-        .background(Surface.page)
-    }
-
-    private var jumpMenu: some View {
-        Menu {
-            ForEach(Array(letters.enumerated()), id: \.offset) { index, entry in
-                Button(entry.letter) { pick(index) }
-            }
-        } label: {
-            Image(systemName: "list.bullet")
-                .foregroundStyle(Surface.ink)
-                .frame(minWidth: 44, minHeight: 44)
-        }
-        .accessibilityLabel(KitWords.JUMP_TO_LETTER)
+        rail.frame(maxHeight: .infinity)
     }
 
     private var rail: some View {
@@ -2024,11 +2010,10 @@ private struct IndexRail: View {
                     .kitType(.badge)
                     .kitStrong()
                     .foregroundStyle(Surface.ink)
-                    .frame(width: railWidth, height: rowHeight)
+                    .frame(width: CentraidGeometry.pageMargin, height: rowHeight)
                     .accessibilityHidden(true)
             }
         }
-        .padding(.trailing, 2)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local)

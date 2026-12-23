@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -1582,7 +1583,7 @@ private fun RoomIndexRail(letters: List<Pair<String, Int>>, list: LazyListState,
             .onSizeChanged { height = it.height }
             .pointerInput(letters) { detectTapGestures { jump(it.y) } }
             .pointerInput(letters) { detectVerticalDragGestures { change, _ -> jump(change.position.y) } }
-            .padding(horizontal = 4.dp)
+            .width(KitGeometry.GUTTER)
             .testTag("room-index-rail"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

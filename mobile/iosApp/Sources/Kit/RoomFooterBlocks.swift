@@ -56,9 +56,9 @@ private struct FooterCard<Trailing: View>: View {
             }
             trailing()
         }
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.horizontal, 16)
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 }
 

@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.textGrowth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,7 +67,7 @@ import androidx.compose.foundation.layout.width
 private const val COLUMNS = CentraidGeometry.WIDGET_COLUMNS
 private const val SMALL_SPAN = COLUMNS / 3
 private val GAP = CentraidGeometry.WIDGET_ANDROID_GAP.dp
-private val INSET = CentraidGeometry.WIDGET_ANDROID_INSET.dp
+private val INSET = KitGeometry.GUTTER
 private val ROW = CentraidGeometry.WIDGET_ANDROID_ROW_FLOOR.dp
 private val PAD = CentraidGeometry.WIDGET_PAD.dp
 private val PAD_WIDE = 16.dp

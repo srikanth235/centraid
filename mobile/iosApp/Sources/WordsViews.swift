@@ -514,7 +514,7 @@ private struct WordsRestoreSteps: View {
                 .padding(.vertical, 10)
                 .accessibilityElement(children: .combine)
                 if at < steps.count - 1 {
-                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
+                    KitHairline(inset: 12)
                 }
             }
         }
@@ -557,7 +557,7 @@ private struct WordsOfferRows: View {
                 .padding(.vertical, 10)
                 .accessibilityElement(children: .combine)
                 if at < rows.count - 1 {
-                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
+                    KitHairline(inset: KitRowDivider.start(inset: 12, marks: [side]))
                 }
             }
         }

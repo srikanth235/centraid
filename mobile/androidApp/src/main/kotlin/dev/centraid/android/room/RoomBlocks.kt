@@ -711,6 +711,21 @@ internal fun RoomSectionBlock(
                 }
             }
             }
+        } else if (section.grouped) {
+            CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
+                    section.blocks.forEachIndexed { index, child ->
+                        GroupedRow(first = index == 0, last = index == section.blocks.lastIndex) {
+                            val row = child.row
+                            if (row != null) {
+                                RoomRowBlock(row, onTap, hairline = false)
+                            } else {
+                                RoomBlockView(child, onTap = onTap, onChange = onChange, modifier = Modifier.padding(vertical = 8.dp), onCanvas = onCanvas)
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CompositionLocalProvider(LocalBlockInSection provides true) {
@@ -773,8 +788,8 @@ internal fun RoomGroupHeading(text: String, modifier: Modifier = Modifier, ink: 
 /** One row of Android's grouped list, rounded at the group's ends (the Android boards): tonal on a plain page, white on the grey page of facts and forms. */
 @Composable
 internal fun GroupedRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val top = if (first) 20.dp else 4.dp
-    val bottom = if (last) 20.dp else 4.dp
+    val top = if (first) CentraidScale.cardRadius.dp else 4.dp
+    val bottom = if (last) CentraidScale.cardRadius.dp else 4.dp
     val ground = if (LocalOnPlainPage.current) Surface.fill else Surface.card
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(ground)) {
         CompositionLocalProvider(LocalRowGround provides ground) { content() }
@@ -977,7 +992,7 @@ internal fun RoomRowBlock(
     val modifier = if (ground == null) {
         modifier
     } else {
-        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current && row.box_hue != "card") 24.dp else 16.dp)).background(ground)
+        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current && row.box_hue != "card") 24.dp else CentraidScale.cardRadius.dp)).background(ground)
     }
     CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
         if (swipeActions.isNotEmpty()) {
@@ -1083,7 +1098,7 @@ internal fun RoomActionsBlock(
             Row(
                 keyModifier
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
                     .background(Surface.card)
                     .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                     .padding(horizontal = 8.dp, vertical = 12.dp)
@@ -1183,6 +1198,7 @@ internal fun RoomFactsBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val inset = KitGeometry.GUTTER
     Column(
         modifier
             .fillMaxWidth()
@@ -1206,7 +1222,7 @@ internal fun RoomFactsBlock(
                         .offset(y = (-6).dp)
                         .testTag(fact.open_selector_id),
                 )
-                if (index < facts.facts.lastIndex) RoomHairline(startIndent = 14.dp)
+                if (index < facts.facts.lastIndex) RoomHairline(startIndent = inset)
                 return@forEachIndexed
             }
             val tint = if (fact.changed) appAccent().wash(centraidDark()) else Color.Transparent
@@ -1215,7 +1231,7 @@ internal fun RoomFactsBlock(
                     .fillMaxWidth()
                     .background(tint)
                     .heightIn(min = KitGeometry.ROW_MIN)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = inset, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -1282,7 +1298,7 @@ internal fun RoomFactsBlock(
             val next = facts.facts.getOrNull(index + 1)
             val nextIsAction = next != null && next.value_.isEmpty() && next.open_selector_id.isNotEmpty()
             if (index < facts.facts.lastIndex && !nextIsAction) {
-                RoomHairline(startIndent = 14.dp)
+                RoomHairline(startIndent = inset)
             }
         }
     }
@@ -1885,7 +1901,7 @@ internal fun RoomProseBlock(
             modifier
                 .fillMaxWidth()
                 .padding(horizontal = gutter, vertical = 4.dp)
-                .background(Surface.card, RoundedCornerShape(12.dp))
+                .background(Surface.card, RoundedCornerShape(CentraidScale.cardRadius.dp))
                 .padding(vertical = 40.dp, horizontal = 16.dp)
                 .testTag(tag),
             contentAlignment = Alignment.Center,

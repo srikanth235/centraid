@@ -626,7 +626,9 @@ hairline = 1
 iconChipRadiusRatio = 0.26
 iconChipTintDark = 0.2
 iconChipTintLight = 0.13
-pageMargin = 18
+# The side inset of everything on a page: titles, header keys, cards and Home. `pageMargin` is the iPhone's, matching where the system draws the header keys.
+pageAndroidMargin = 18
+pageMargin = 20
 # Wide screens (ruling 27): page content and the floating band stand in one column this wide (dp / pt), centred.
 readableWidth = 720
 # How long a done-line with Undo stays before it fades (seconds, ruling R4); refusals, failures and progress never fade.
@@ -637,7 +639,6 @@ targetMinFine = 34
 # inner padding between them. A small widget takes two columns, a medium three, a large all six.
 widgetColumns = 6
 widgetGap = 14
-widgetInset = 20
 widgetMosaicGap = 2
 widgetPad = 12
 widgetRadiusLarge = 22
@@ -645,7 +646,6 @@ widgetRadiusSmall = 18
 widgetRowFloor = 74
 # The Android board draws the same grid with its own metrics.
 widgetAndroidGap = 12
-widgetAndroidInset = 16
 widgetAndroidMosaicGap = 4
 widgetAndroidRadiusLarge = 28
 widgetAndroidRadiusSmall = 24

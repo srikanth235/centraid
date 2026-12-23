@@ -34,7 +34,7 @@ struct RoomBannerBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             warning ? StateColor.amber.tint : (KitHue.color("violet", scheme: scheme) ?? Surface.fill).opacity(0.14),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
         )
         .accessibilityElement(children: .combine)
         .padding(.horizontal, CentraidGeometry.pageMargin)

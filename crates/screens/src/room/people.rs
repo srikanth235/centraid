@@ -2249,7 +2249,8 @@ impl RoomScreen for PersonDetail {
 
         let mut notes_section =
             blocks::section(&mut b.sel, "with/notes", &words::section_notes(EN))
-                .style(wire::RoomSectionStyle::Eyebrow);
+                .style(wire::RoomSectionStyle::Eyebrow)
+                .grouped();
         let mut note_rows = Vec::new();
         if let Some(notes_text) = person
             .notes

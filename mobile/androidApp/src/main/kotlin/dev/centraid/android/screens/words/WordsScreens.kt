@@ -831,7 +831,7 @@ internal fun WordsPage(
         if (closeLabel.isNotEmpty()) {
             Box(
                 Modifier
-                    .padding(start = CentraidGeometry.PAGE_MARGIN.dp, top = 8.dp)
+                    .padding(start = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, top = 8.dp)
                     .size(KitGeometry.ROW_MIN)
                     .clip(CircleShape)
                     .background(Surface.card)
@@ -851,14 +851,14 @@ internal fun WordsPage(
             Modifier
                 .weight(1f, fill = footer != null)
                 .verticalScroll(scroll)
-                .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp, vertical = 16.dp),
+                .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             content()
         }
         if (footer != null) {
             Column(
-                Modifier.padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp, vertical = 12.dp),
+                Modifier.padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 footer()

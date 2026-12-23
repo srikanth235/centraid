@@ -43,7 +43,7 @@ internal fun SetupGuideView(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp, vertical = 8.dp),
+                .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card)) {

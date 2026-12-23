@@ -95,7 +95,7 @@ struct RoomWidgetsBlock: View {
                 }
             }
         }
-        .padding(.horizontal, CentraidGeometry.widgetInset)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-grid")
@@ -108,6 +108,10 @@ private struct RoomWidgetCard: View {
 
     private var radius: CGFloat {
         widget.tall || widget.size == .large ? CentraidGeometry.widgetRadiusLarge : CentraidGeometry.widgetRadiusSmall
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
     var body: some View {
@@ -125,7 +129,8 @@ private struct RoomWidgetCard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Surface.card)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .clipShape(shape)
+            .contentShape([.interaction, .accessibility], shape)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(widget.selectorID)

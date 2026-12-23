@@ -979,6 +979,8 @@ message RoomSection {
   string icon_hue_key = 65;
   // A hairline across the top of a pinned section: the foot of an earlier-version page.
   bool ruled = 66;
+  // Its blocks stand in one card under the heading, the member's own words as well as rows.
+  bool grouped = 67;
 }
 
 // How a section's heading reads. UNSPECIFIED: the group heading, a sentence in ink. TITLE: a page heading in

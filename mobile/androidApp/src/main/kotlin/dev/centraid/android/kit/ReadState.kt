@@ -481,10 +481,10 @@ public fun ChoiceRow(
 /** The kit's geometry, in one place. */
 public object KitGeometry {
     /**
-     * The page margin: the emitted `CentraidGeometry.PAGE_MARGIN` (design/tokens.toml fixes it), the one
+     * The page margin: the emitted `CentraidGeometry.PAGE_ANDROID_MARGIN` (design/tokens.toml fixes it), the one
      * definition every kit and screen inset reads. The name stays; the value is no longer typed here.
      */
-    public val GUTTER: Dp = CentraidGeometry.PAGE_MARGIN.dp
+    public val GUTTER: Dp = CentraidGeometry.PAGE_ANDROID_MARGIN.dp
 
     /** The readable column's cap on a wide screen (ruling 27): the emitted `CentraidGeometry.READABLE_WIDTH`. */
     public val READABLE_WIDTH: Dp = CentraidGeometry.READABLE_WIDTH.dp

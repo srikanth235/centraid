@@ -33,7 +33,7 @@ struct KitHeader: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CentraidGeometry.pageMargin + 2)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 2)
         .padding(.bottom, 8)
     }

@@ -42,7 +42,7 @@ struct RoomCategoryGridBlock: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(list.a11YLabel.isEmpty ? list.label : list.a11YLabel)

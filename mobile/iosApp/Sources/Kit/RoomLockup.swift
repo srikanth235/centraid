@@ -128,7 +128,7 @@ struct RoomLockupBar: View {
             text.accessibilitySortPriority(1)
             keys.accessibilitySortPriority(0)
         }
-        .padding(.horizontal, CentraidGeometry.widgetInset)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 12)
         .padding(.bottom, 8)
     }

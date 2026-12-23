@@ -56,6 +56,15 @@ struct ShowMoreFooter: View {
     }
 }
 
+/// Where the words of a grouped row start, past the card's own inset and each mark before them.
+enum KitRowDivider {
+    static let gap: CGFloat = 12
+
+    static func start(inset: CGFloat, marks: [CGFloat]) -> CGFloat {
+        marks.reduce(inset) { $0 + $1 + gap }
+    }
+}
+
 /// The row divider every kit row draws: a hairline inset by the page margin,
 /// or by `inset` where the row's words start further in (Tasks' circle).
 struct KitHairline: View {

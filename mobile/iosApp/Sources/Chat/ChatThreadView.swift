@@ -116,7 +116,7 @@ struct RoomChatThreadBlock: View {
                         Spacer(minLength: 0)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
@@ -146,7 +146,7 @@ struct RoomChatThreadBlock: View {
                     if setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap) }
                     Color.clear.frame(height: 1).id(Self.bottomID)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
@@ -230,7 +230,7 @@ struct RoomChatThreadBlock: View {
             if thread.hasSetup, !setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap) }
             if thread.hasComposer { composerArea(thread.composer) }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 4)
         .padding(.bottom, 8)
         .background(Surface.plainPage.opacity(0.94).ignoresSafeArea(edges: .bottom))
