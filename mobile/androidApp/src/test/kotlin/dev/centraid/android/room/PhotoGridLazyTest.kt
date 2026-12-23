@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
@@ -299,6 +300,49 @@ class PhotoGridLazyTest {
         val list = rule.onNodeWithTag("photo-grid-lazy-list").fetchSemanticsNode().boundsInRoot
         val last = rule.onNodeWithTag("photo/119").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue(last.bottom <= list.bottom - with(rule.density) { 112.dp.toPx() })
+    }
+
+    @Test
+    fun aDragMarksThePhotosUnderTheFingerAndASecondOneUnmarksThem() {
+        var marked by mutableStateOf(emptySet<String>())
+        rule.setContent {
+            val tiles = (0 until 120).map {
+                RoomPhotoTile(selector_id = "tile/$it", thumb = RoomThumb(ref = "$it"), selected = "$it" in marked)
+            }
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(library = true, selecting = true, sections = listOf(RoomPhotoSection(tiles = tiles))),
+                    onTap = {},
+                    onChange = {},
+                    onCanvas = { event ->
+                        event.photo_run?.let { marked = if (it.picked) marked + it.photo_ids else marked - it.photo_ids.toSet() }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        rule.onNodeWithTag("photo-grid-lazy-list").performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+            scrollBy(0f, 100_000f)
+        }
+        rule.waitForIdle()
+        fun drag(from: String, tilesAcross: Int) = rule.onNodeWithTag(from).assertIsDisplayed().performTouchInput {
+            down(center)
+            repeat(kotlin.math.abs(tilesAcross)) {
+                moveBy(androidx.compose.ui.geometry.Offset(width * tilesAcross.toFloat() / kotlin.math.abs(tilesAcross), 0f))
+            }
+            up()
+        }
+        drag("tile/12", 2)
+        rule.runOnIdle { assertEquals(setOf("12", "13", "14"), marked) }
+        drag("tile/14", -1)
+        rule.runOnIdle { assertEquals(setOf("12"), marked) }
+        rule.onNodeWithTag("tile/14").performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(width.toFloat(), 0f))
+            moveBy(androidx.compose.ui.geometry.Offset(-2f * width, height.toFloat()))
+            up()
+        }
+        rule.runOnIdle { assertEquals(setOf("12", "14", "15", "16", "17"), marked) }
     }
 
     @Test

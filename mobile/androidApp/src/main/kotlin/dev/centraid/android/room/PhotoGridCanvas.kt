@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,9 +53,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import kotlin.math.abs
@@ -351,8 +349,7 @@ internal fun PhotoGridCanvas(
                     dateState?.value = ""
                 }
             }
-            val tileBounds = remember { HashMap<String, androidx.compose.ui.geometry.Rect>() }
-            var listOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            val currentRows by rememberUpdatedState(rows)
             var pendingFromNewest by remember { mutableStateOf<Int?>(null) }
             if (grid.library) {
                 LaunchedEffect(state, rows) {
@@ -438,7 +435,6 @@ internal fun PhotoGridCanvas(
                         else -> estimatedContentHeight.coerceAtMost(viewportHeight)
                     },
                 )
-                .onGloballyPositioned { listOrigin = it.positionInRoot() }
                 .pointerInput(grid.zoom, grid.selecting) {
                     if (grid.selecting) return@pointerInput
                     awaitEachGesture {
@@ -469,12 +465,16 @@ internal fun PhotoGridCanvas(
                     if (!grid.selecting) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val flat = rows.filterIsInstance<PhotoGridLayoutItem.Tiles>()
+                        val rows = currentRows
+                        val flat = (if (grid.library) rows.asReversed() else rows)
+                            .filterIsInstance<PhotoGridLayoutItem.Tiles>()
                             .flatMap { it.row.tiles }
                         val refs = flat.map { it.thumb?.ref.orEmpty() }
                         fun tileAt(point: androidx.compose.ui.geometry.Offset): Int? {
-                            val root = point + listOrigin
-                            return refs.indices.firstOrNull { tileBounds[refs[it]]?.contains(root) == true }
+                            val item = state.layoutInfo.itemAt(point.y) ?: return null
+                            val row = (rows.getOrNull(item) as? PhotoGridLayoutItem.Tiles)?.row ?: return null
+                            val column = (point.x / (row.sideDp.dp + GRID_GAP).toPx()).toInt()
+                            return row.tiles.getOrNull(column)?.let { refs.indexOf(it.thumb?.ref.orEmpty()) }
                         }
                         val start = tileAt(down.position) ?: return@awaitEachGesture
                         var run: PhotoRunDrag? = null
@@ -528,16 +528,7 @@ internal fun PhotoGridCanvas(
                                 onTap = onTap,
                                 selecting = grid.selecting,
                                 picker = grid.selecting && !grid.library,
-                                modifier = Modifier
-                                    .size(item.row.sideDp.dp)
-                                    .then(
-                                        if (grid.selecting) {
-                                            val ref = tile.thumb?.ref.orEmpty()
-                                            Modifier.onGloballyPositioned { tileBounds[ref] = it.boundsInRoot() }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
+                                modifier = Modifier.size(item.row.sideDp.dp),
                             )
                         }
                     }
@@ -601,6 +592,12 @@ internal val LocalPhotoScrollDate = androidx.compose.runtime.compositionLocalOf<
 private val PHOTO_HEADER_INSET = 84.dp
 
 internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
+
+/** The row drawn at [y] in the list's own frame, asked of the layout itself so a scroll leaves nothing stale. */
+internal fun LazyListLayoutInfo.itemAt(y: Float): Int? {
+    val fromStart = viewportStartOffset + if (reverseLayout) viewportSize.height - y else y
+    return visibleItemsInfo.firstOrNull { fromStart >= it.offset && fromStart < it.offset + it.size }?.index
+}
 
 private sealed class PhotoGridLayoutItem(val key: String) {
     abstract val date: String
