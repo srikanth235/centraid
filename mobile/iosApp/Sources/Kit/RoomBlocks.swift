@@ -549,6 +549,7 @@ struct RoomActionsBlock: View {
     @Environment(\.appAccent) private var tonalAccent
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLargestText) private var largestText
+    @Environment(\.blockInCard) private var inCard
 
     private var keysBody: some View {
         let layout = largestText ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
@@ -724,7 +725,7 @@ struct RoomActionsBlock: View {
         }
         .environment(\.inChoiceStack, stacked || pills.actions.count > 1)
         .environment(\.inChoiceRow, !stacked && pills.actions.count > 2)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, inCard ? 14 : CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
 }
@@ -1343,7 +1344,9 @@ struct RoomRowBlock: View {
                                 .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
                         }
                     }
-                    if row.chipsInline, !row.chips.isEmpty {
+                    if row.chipsInline, !row.chips.isEmpty, metaText.isEmpty, row.metaAccent.isEmpty, !row.repeats {
+                        inlineChips
+                    } else if row.chipsInline, !row.chips.isEmpty {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 6) {
                                 words
