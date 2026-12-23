@@ -158,8 +158,8 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
-                let month = app.el("header/month")
-                let rootHeader = root.name == "Calendar" && month.exists ? month : app.el("kit-header-title")
+                let period = app.el("header/period")
+                let rootHeader = root.name == "Calendar" && period.exists ? period : app.el("kit-header-title")
                 let rootTitle = rootHeader.label
                 XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
                 app.el("band/more").tap()
@@ -1358,6 +1358,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 continue
             }
             let visibleFrame = target.frame
+            let judged = viewport.contains(visibleFrame) ? viewport : aboveBar(viewport)
             let proofScreenshot = app.screenshot()
             let proofTree = Data(app.debugDescription.utf8)
 
@@ -1370,7 +1371,7 @@ final class AccessibilityAuditTests: XCTestCase {
                     if snapshot?.identifier == record.identifier,
                        snapshot?.label == record.label,
                        snapshot?.elementType.rawValue == record.elementType,
-                       viewport.contains(issueFrame) {
+                       judged.contains(issueFrame) {
                         matchingVisibleIssues.append((issueFrame, issue.detailedDescription))
                     }
                     return true
@@ -1442,6 +1443,9 @@ final class AccessibilityAuditTests: XCTestCase {
         return ContrastVerification(retained: visible, visibleConfirmed: visibleConfirmed)
     }
 
+    /// A page fades out above its bar; words are judged once scrolled clear of both.
+    private static let fadeAboveBar: CGFloat = 32
+
     @MainActor private func contentViewport(_ app: XCUIApplication, scroll: XCUIElement) -> CGRect {
         let appFrame = app.frame
         let scrollFrame = scroll.frame.intersection(appFrame)
@@ -1450,11 +1454,13 @@ final class AccessibilityAuditTests: XCTestCase {
             .max { $0.frame.maxY < $1.frame.maxY }
         let navigationBottom = navigationBar.map { $0.frame.maxY } ?? scrollFrame.minY
         let top = max(scrollFrame.minY, navigationBottom)
+        let bar = app.el("band/home")
+        let bottom = bar.exists ? min(scrollFrame.maxY, bar.frame.minY - Self.fadeAboveBar) : scrollFrame.maxY
         return CGRect(
             x: scrollFrame.minX,
             y: top,
             width: scrollFrame.width,
-            height: max(0, scrollFrame.maxY - top)
+            height: max(0, bottom - top)
         )
     }
 
@@ -1514,7 +1520,12 @@ final class AccessibilityAuditTests: XCTestCase {
             return lhs.frame.minY < rhs.frame.minY
         }
         guard let element = ranked.first else { return nil }
-        return ScrollAnchor(element: element, identifier: element.identifier, label: element.label, frame: element.frame)
+        let named = NSPredicate(format: "identifier == %@ AND label == %@", element.identifier, element.label)
+        let byName = scroll.descendants(matching: element.elementType).matching(named).firstMatch
+        return ScrollAnchor(
+            element: byName.frame == element.frame ? byName : element,
+            identifier: element.identifier, label: element.label, frame: element.frame
+        )
     }
 
     @MainActor private func scrollToVisible(
@@ -1533,13 +1544,20 @@ final class AccessibilityAuditTests: XCTestCase {
             let distance = moveContentUp
                 ? reference.maxY - viewport.maxY
                 : viewport.minY - reference.minY
-            dragScroll(scroll, contentUp: moveContentUp, fraction: distance / max(viewport.height, 1) + 0.03)
+            dragScroll(scroll, contentUp: moveContentUp, distance: distance + viewport.height * 0.03)
             _ = waitForStableHierarchy(app)
             let current = element.frame
-            guard frameDistance(previous, current) >= 0.5 else { return false }
+            guard frameDistance(previous, current) >= 0.5 else {
+                return !current.isEmpty && aboveBar(viewport).contains(current)
+            }
             previous = current
         }
         return false
+    }
+
+    /// The end of a page stands just above the bar and scrolls no further.
+    private func aboveBar(_ viewport: CGRect) -> CGRect {
+        CGRect(x: viewport.minX, y: viewport.minY, width: viewport.width, height: viewport.height + Self.fadeAboveBar)
     }
 
     @MainActor private func restoreScrollAnchor(
@@ -1555,7 +1573,7 @@ final class AccessibilityAuditTests: XCTestCase {
             guard !frame.isEmpty else { return false }
             let moveContentUp = frame.minY > anchor.frame.minY
             let distance = abs(frame.minY - anchor.frame.minY)
-            dragScroll(scroll, contentUp: moveContentUp, fraction: distance / max(viewport.height, 1))
+            dragScroll(scroll, contentUp: moveContentUp, distance: distance)
             _ = waitForStableHierarchy(app)
             let current = anchor.element.frame
             guard frameDistance(previous, current) >= 0.5 else { return false }
@@ -1564,8 +1582,11 @@ final class AccessibilityAuditTests: XCTestCase {
         return false
     }
 
-    @MainActor private func dragScroll(_ scroll: XCUIElement, contentUp: Bool, fraction: CGFloat) {
-        let travel = min(max(fraction, 0.003), 0.5)
+    /// A shorter drag is a tap to iOS, and a longer one scrolls by what is left after it.
+    private static let dragSlop: CGFloat = 10
+
+    @MainActor private func dragScroll(_ scroll: XCUIElement, contentUp: Bool, distance: CGFloat) {
+        let travel = min((distance + Self.dragSlop) / max(scroll.frame.height, 1), 0.5)
         let startY: CGFloat = contentUp ? 0.75 : 0.25
         let endY = contentUp ? startY - travel : startY + travel
         let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))

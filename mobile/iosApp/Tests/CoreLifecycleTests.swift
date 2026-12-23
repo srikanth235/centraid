@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import SwiftProtobuf
+import os
 
 @testable import CentraidApp
 
@@ -61,5 +62,22 @@ final class CoreLifecycleTests: XCTestCase {
             return
         }
         try await exercise.value
+    }
+
+    func testALaneRunsInOrderOnAStackAsLargeAsRustsOwnThreads() async {
+        let lane = CoreLane("dev.centraid.test.lane")
+        let order = OSAllocatedUnfairLock(initialState: [Int]())
+        for index in 0..<200 {
+            lane.async { order.withLock { $0.append(index) } }
+        }
+        let stack = await withCheckedContinuation { done in
+            lane.async { done.resume(returning: pthread_get_stacksize_np(pthread_self())) }
+        }
+        XCTAssertEqual(order.withLock { $0 }, Array(0..<200))
+        XCTAssertGreaterThanOrEqual(stack, 2 << 20)
+        let last = expectation(description: "work sent before the stop still runs")
+        lane.async { last.fulfill() }
+        lane.stop()
+        await fulfillment(of: [last], timeout: 10)
     }
 }

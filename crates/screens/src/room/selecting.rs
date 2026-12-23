@@ -96,7 +96,7 @@ pub(super) fn header(
         },
         wire::RoomKey {
             selector_id: done.clone(),
-            role: wire::RoomKeyRole::Verb.into(),
+            role: wire::RoomKeyRole::Word.into(),
             label: shared::kit_done(EN),
             enabled: true,
             ..wire::RoomKey::default()

@@ -95,6 +95,7 @@ import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
@@ -442,7 +443,7 @@ private fun RoomStandardLayout(
                         compactTitle = compactCapture,
                         writing = writing != null,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
-                        appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE }.orEmpty(),
+                        appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && room.selection?.on != true }.orEmpty(),
                     )
                 }
                 header.filter?.chip?.let { chip -> RoomFilterChipBar(chip, onTap) }
@@ -515,12 +516,11 @@ private fun RoomStandardLayout(
                                         after?.let { RoomFactsBlock(it, onTap) }
                                     }
                                 }
-                            } else if (row != null && row.box_hue.isNotEmpty()) {
+                            } else if (row != null && block.looseRow == null) {
                                 RoomRowBlock(row, onTap, hairline = false)
                             } else if (row != null) {
-                                // Neighbouring loose rows read as one grouped card.
-                                val first = readyBlocks.getOrNull(index - 1)?.row.let { it == null || it.box_hue.isNotEmpty() }
-                                val last = readyBlocks.getOrNull(index + 1)?.row.let { it == null || it.box_hue.isNotEmpty() }
+                                val first = readyBlocks.getOrNull(index - 1)?.looseRow == null
+                                val last = readyBlocks.getOrNull(index + 1)?.looseRow == null
                                 GroupedRow(
                                     first = first,
                                     last = last,
@@ -859,6 +859,17 @@ internal fun RoomSheetBody(
                                 after?.let { RoomFactsBlock(it, onTap) }
                             }
                         }
+                    } else if (block.looseRow != null) {
+                        if (blocks.getOrNull(index - 1)?.looseRow != null) return@forEachIndexed
+                        val run = blocks.drop(index).map { it.looseRow }.takeWhile { it != null }.filterNotNull()
+                        Column(
+                            Modifier.padding(horizontal = KitGeometry.GUTTER),
+                            verticalArrangement = Arrangement.spacedBy(GROUP_GAP),
+                        ) {
+                            run.forEachIndexed { at, row ->
+                                GroupedRow(first = at == 0, last = at == run.lastIndex) { RoomRowBlock(row, onTap, hairline = false) }
+                            }
+                        }
                     } else {
                         RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                     }
@@ -871,6 +882,10 @@ internal fun RoomSheetBody(
         RoomFoot(room, onTap)
     }
 }
+
+/** A row outside any section: with its neighbours it reads as one grouped card, on a page and in a sheet. */
+private val RoomBlock.looseRow: RoomRow?
+    get() = row?.takeIf { it.box_hue.isEmpty() }
 
 /** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp

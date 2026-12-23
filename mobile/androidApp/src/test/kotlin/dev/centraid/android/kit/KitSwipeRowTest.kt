@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,30 @@ class KitSwipeRowTest {
         val all = swipes + menu.filter { it == "Open" || it == "Share" }.map { KitRowAction(it, it, menuOnly = true) {} }
         assertEquals(menu, menuOrdered(all, menu).map { it.label })
         assertEquals(listOf("Star", "Open", "Move to trash"), menuOrdered(swipes + KitRowAction("Open", "Open") {}, listOf("Open")).map { it.label })
+    }
+
+    @Test
+    fun theMenuPutsAGlyphBeforeEachNameAndSetsTheTrashApart() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                KitSwipeRow(
+                    actions = listOf(
+                        KitRowAction("bare", "Bare", menuOnly = true) {},
+                        KitRowAction("share", "Share", icon = "Share", menuOnly = true) {},
+                        KitRowAction("star", "Star", icon = "Star", menuOnly = true) {},
+                        KitRowAction("trash", "Move to trash", KitRowAction.Tone.Red, icon = "Trash", menuOnly = true) {},
+                    ),
+                    modifier = Modifier.testTag("swipe"),
+                ) { Box(Modifier.fillMaxWidth().height(60.dp)) }
+            }
+        }
+        rule.onNodeWithTag("swipe").performTouchInput { longClick() }
+        val row = { id: String -> rule.onNodeWithTag("row-menu-$id").fetchSemanticsNode().boundsInRoot }
+        val words = { label: String -> rule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left }
+        assertTrue(words("Share") > words("Bare"))
+        assertEquals(words("Share"), words("Move to trash"), 0.5f)
+        assertEquals(row("share").bottom, row("star").top, 0.5f)
+        assertTrue(row("trash").top > row("star").bottom)
     }
 
     private fun swipeBy(fraction: Float, millis: Long) {

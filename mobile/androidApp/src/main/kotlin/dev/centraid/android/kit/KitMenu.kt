@@ -2,13 +2,16 @@ package dev.centraid.android.kit
 
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -26,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import dev.centraid.design.CentraidScale
@@ -33,8 +38,13 @@ import dev.centraid.design.CentraidScale
 /** The menu row's height: the 44 of the boards inside Android's 48 dp hit area. */
 internal val KIT_MENU_ROW = 48.dp
 
-/** The check column's width, drawn only in a section that holds a choice. */
-internal val KIT_MENU_CHECK = 16.dp
+/** The column a tick or a glyph stands in, before the words. */
+internal val KIT_MENU_LEAD = 20.dp
+
+private val LEAD_GAP = 12.dp
+
+/** Where words start when a menu has that column. */
+internal val KIT_MENU_WORDS = 16.dp + KIT_MENU_LEAD + LEAD_GAP
 
 /**
  * THE KIT MENU (`FilterMenu.dc.html`, behaviour.md): every Android menu (the funnel, "…", a row's
@@ -93,11 +103,11 @@ internal fun KitMenuItem(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(LEAD_GAP),
     ) {
         CompositionLocalProvider(LocalContentColor provides if (enabled) Surface.ink else Surface.meta) {
             ProvideTextStyle(kitTextStyle(KitType.Row)) {
-                leadingIcon?.let { Box(Modifier.size(KIT_MENU_CHECK), contentAlignment = Alignment.Center) { it() } }
+                leadingIcon?.let { Box(Modifier.size(KIT_MENU_LEAD), contentAlignment = Alignment.Center) { it() } }
                 Box(Modifier.weight(1f)) { text() }
                 trailingIcon?.invoke()
             }
@@ -108,5 +118,44 @@ internal fun KitMenuItem(
 /** The check column's mark: a tick when `checked`, the column's empty width otherwise. */
 @Composable
 internal fun KitMenuCheck(checked: Boolean) {
-    if (checked) CentraidIcon("Check", tint = Surface.ink, size = KIT_MENU_CHECK) else Spacer(Modifier.size(KIT_MENU_CHECK))
+    if (checked) CentraidIcon("Check", tint = Surface.ink, size = 16.dp) else Spacer(Modifier.size(KIT_MENU_LEAD))
+}
+
+/** One thing to do, its glyph before its name; what destroys is red. */
+@Composable
+internal fun KitMenuAction(
+    label: String,
+    icon: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    secondary: String = "",
+    destructive: Boolean = false,
+    enabled: Boolean = true,
+    opens: Boolean = false,
+    check: (@Composable () -> Unit)? = null,
+) {
+    val ink = when {
+        !enabled -> Surface.meta
+        destructive -> StateColor.Red.text
+        else -> Surface.ink
+    }
+    KitMenuItem(
+        text = {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(label, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (secondary.isNotEmpty()) KitText(secondary, KitType.Meta, Surface.meta, maxLines = 2)
+            }
+        },
+        leadingIcon = check ?: if (icon.isEmpty()) null else ({ CentraidIcon(icon, tint = ink, size = KIT_MENU_LEAD) }),
+        trailingIcon = if (opens) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
+/** Sets one group of a menu apart from the next. */
+@Composable
+internal fun KitMenuDivider() {
+    Spacer(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(KitGeometry.HAIRLINE).background(Surface.border))
 }
