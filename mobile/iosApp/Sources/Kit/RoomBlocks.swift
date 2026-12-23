@@ -2051,18 +2051,33 @@ struct RoomChoiceBlock: View {
 
             case .list, .radio, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
-                    ForEach(choice.options, id: \.id) { option in
-                        SheetRow(
-                            label: option.label,
-                            selected: option.selected,
-                            identifier: "\(choice.selectorID)-\(option.id)",
-                            onTap: { pick(option.id) }
-                        )
+                    ForEach(Array(choice.options.enumerated()), id: \.element.id) { index, option in
+                        let last = index == choice.options.count - 1
+                        if option.selected, let choiceInline {
+                            HStack(spacing: 12) {
+                                choiceInline.environment(\.roomCardField, true)
+                                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                                    .accessibilityLabel(option.label)
+                                    .accessibilityAddTraits(.isSelected)
+                                    .accessibilityIdentifier("\(choice.selectorID)-\(option.id)")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse + 8)
+                            if !last { KitHairline(inset: 12) }
+                        } else {
+                            SheetRow(
+                                label: option.label,
+                                selected: option.selected,
+                                identifier: "\(choice.selectorID)-\(option.id)",
+                                divider: !last,
+                                onTap: { pick(option.id) }
+                            )
+                        }
                     }
                 }
                 .kitCard()
                 .padding(.horizontal, margin)
-                if let choiceInline { choiceInline }
             }
         }
         .padding(.vertical, inCard ? 0 : 4)

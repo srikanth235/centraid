@@ -249,7 +249,7 @@ private fun CalendarDayView(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .heightIn(min = 48.dp)
                                 .clickable(role = Role.Button) { unfolded = true }
                                 .padding(horizontal = 8.dp)
                                 .testTag("calendar-all-day-more"),
@@ -295,7 +295,7 @@ private fun CalendarDayView(
                 Modifier
                     .fillMaxWidth()
                     .clickable(role = Role.Button) { onTap(grid.overdue_selector_id) }
-                    .heightIn(min = KitGeometry.ROW_MIN)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = KitGeometry.GUTTER)
                     .testTag(grid.overdue_selector_id),
                 verticalAlignment = Alignment.CenterVertically,

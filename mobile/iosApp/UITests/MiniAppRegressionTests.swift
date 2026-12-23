@@ -488,11 +488,10 @@ final class MiniAppRegressionTests: XCTestCase {
             XCTAssertGreaterThanOrEqual((check.frame.height * pixelsPerPoint).rounded(), 44 * pixelsPerPoint)
             XCTAssertFalse(check.label.isEmpty, "A reminder control names its task")
         }
-        let overdue = app.buttons["overdue/open"].firstMatch
+        let overdue = overdueLine
         XCTAssertTrue(overdue.exists)
         if overdue.exists {
             XCTAssertGreaterThanOrEqual((overdue.frame.height * pixelsPerPoint).rounded(), 44 * pixelsPerPoint)
-            XCTAssertTrue(overdue.label.hasSuffix("overdue reminders"), overdue.label)
         }
         let events = app.buttons.matching(NSPredicate(format: "identifier CONTAINS %@", "/event/")).allElementsBoundByIndex
         XCTAssertFalse(events.isEmpty)
@@ -527,17 +526,22 @@ final class MiniAppRegressionTests: XCTestCase {
         }
     }
 
+    @MainActor private var overdueLine: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH 'overdue reminders'")).firstMatch
+    }
+
     @MainActor func testCalendarFoldsAllDayAndOpensOverdueInReminders() {
         launch()
         openCalendarDay()
         let more = app.buttons["calendar-all-day-more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 10))
         guard more.exists else { return }
-        let hours = app.buttons["overdue/open"].firstMatch.frame.minY
+        let folded = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Ana Díaz’s birthday'")).firstMatch
+        XCTAssertFalse(folded.exists, "The lane shows two items")
         more.tap()
         XCTAssertTrue(more.waitForNonExistence(timeout: 5), "The folded items are all shown")
-        XCTAssertGreaterThan(app.buttons["overdue/open"].firstMatch.frame.minY, hours)
-        app.buttons["overdue/open"].firstMatch.tap()
+        XCTAssertTrue(folded.exists)
+        overdueLine.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task/'")).firstMatch.waitForExistence(timeout: 10))
         capture("calendar-overdue-in-reminders")
     }
@@ -553,18 +557,25 @@ final class MiniAppRegressionTests: XCTestCase {
 
     @MainActor func testCustomRepeatDaysAreSevenEqualKeys() {
         launch(room: "calendar/new")
-        let repeats = app.buttons["field/repeat"].firstMatch
+        let repeats = app.buttons["field/repeat/choice"].firstMatch
         XCTAssertTrue(repeats.waitForExistence(timeout: 40))
         guard repeats.exists else { return }
         repeats.tap()
-        app.buttons["Custom"].firstMatch.tap()
-        let days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map { app.buttons[$0].firstMatch }
+        app.buttons["Custom repeat"].firstMatch.tap()
+        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map { app.buttons[$0].firstMatch }
         XCTAssertTrue(days[0].waitForExistence(timeout: 10))
         capture("calendar-custom-repeat")
         guard days.allSatisfy(\.exists) else { XCTFail("Each day has a key"); return }
         XCTAssertEqual(Set(days.map { Int($0.frame.width.rounded()) }).count, 1)
         XCTAssertEqual(Set(days.map { Int($0.frame.midY.rounded()) }).count, 1)
         XCTAssertTrue(days.allSatisfy { $0.frame.height >= 43.5 })
+        app.buttons["field/repeat_ends/choice-on"].firstMatch.tap()
+        XCTAssertTrue(app.el("field/until-day").waitForExistence(timeout: 5), "The end date stands in its own row")
+        capture("calendar-custom-repeat-on-a-date")
+        app.buttons["field/repeat_ends/choice-after"].firstMatch.tap()
+        let count = app.textFields["field/count"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout: 5), "The count stands in its own row")
+        capture("calendar-custom-repeat-after")
     }
 
     @MainActor func testAListSectionIsRenamedAndRemovedFromItsHeading() {
@@ -574,8 +585,8 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         guard list.exists else { return }
         list.tap()
-        XCTAssertTrue(app.el("list/menu").waitForExistence(timeout: 10))
-        app.el("list/menu").tap()
+        XCTAssertTrue(app.el("key/menu").waitForExistence(timeout: 10))
+        app.el("key/menu").tap()
         app.buttons["New section"].firstMatch.tap()
         let field = app.textFields["field/title"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))

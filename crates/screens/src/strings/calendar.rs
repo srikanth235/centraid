@@ -237,7 +237,6 @@ catalog! {
     plain ends_never = ("Never", "Never");
     plain ends_on_date = ("On a date", "On a date");
     plain ends_after = ("After", "After");
-    plain field_until = ("End date", "End date");
     counted field_count = ("time", "times");
 }
 

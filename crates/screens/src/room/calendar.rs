@@ -5126,7 +5126,7 @@ impl RepeatSheet {
                         &mut b.sel,
                         b.door,
                         "until",
-                        &words::field_until(EN),
+                        &words::ends_on_date(EN),
                         form::When::Day(&day),
                     )
                     .inline_with_previous()

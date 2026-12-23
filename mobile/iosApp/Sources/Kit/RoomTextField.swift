@@ -135,6 +135,10 @@ struct RoomTextField: View {
         }
     }
 
+    private var hasUnit: Bool { !suffix.isEmpty }
+    private var unitOnOneLine: Bool { hasUnit && dynamicTypeSize < Theme.reflowSize }
+    private var unitWidth: CGFloat { dynamicTypeSize < Theme.reflowSize ? 72 : 160 }
+
     private var spokenLabel: String {
         let visibleLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         if !visibleLabel.isEmpty { return visibleLabel }
@@ -152,7 +156,7 @@ struct RoomTextField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard || !infoSelectorID.isEmpty ? 2 : 6) {
-            if !label.isEmpty, !text.row, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
+            if !label.isEmpty, !text.row, !unitOnOneLine, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
@@ -189,6 +193,10 @@ struct RoomTextField: View {
                         .accessibilityHidden(true)
                 }
             }
+            if unitOnOneLine {
+                Text(label).kitType(.row).foregroundStyle(Surface.ink).accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
             HStack(spacing: 8) {
                 if text.kind == .search {
                     CentraidIconView(iconKey: "Search", tint: Surface.meta, size: 18)
@@ -198,7 +206,7 @@ struct RoomTextField: View {
                     Text(label).kitType(.row).foregroundStyle(Surface.ink).fixedSize()
                 }
                 inputControl
-                    .multilineTextAlignment(text.row ? .trailing : .leading)
+                    .multilineTextAlignment(text.row ? .trailing : hasUnit ? .center : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint(error)
@@ -221,16 +229,18 @@ struct RoomTextField: View {
             }
                 .kitType(rung)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
-                .padding(.horizontal, inCard || bare ? 0 : 12)
+                .padding(.horizontal, hasUnit ? 8 : inCard || bare ? 0 : 12)
                 .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
-                .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : hasUnit ? 36 : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
-                    if !inCard && !bare {
+                    if hasUnit {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.fill)
+                    } else if !inCard && !bare {
                         RoundedRectangle(cornerRadius: text.compact ? CentraidScale.cardRadius : 10, style: .continuous).fill(Surface.card)
                     }
                 }
                 .overlay {
-                    if !inCard && !bare && (!text.compact || !error.isEmpty) {
+                    if !hasUnit && !inCard && !bare && (!text.compact || !error.isEmpty) {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
                                 error.isEmpty ? Surface.border : StateColor.red.text,
@@ -238,8 +248,8 @@ struct RoomTextField: View {
                             )
                     }
                 }
-                .frame(maxWidth: suffix.isEmpty ? .infinity : 88)
-            if !suffix.isEmpty {
+                .frame(maxWidth: hasUnit ? unitWidth : .infinity)
+            if hasUnit {
                 Text(suffix).kitType(.row).foregroundStyle(Surface.ink)
             }
             }

@@ -1178,7 +1178,7 @@ internal fun RoomActionsBlock(
             pills.actions.forEach { action ->
                 Box(
                     Modifier
-                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .heightIn(min = 48.dp)
                         .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                         .semantics { selected = action.primary }
                         .testTag(action.selector_id),
@@ -1529,7 +1529,7 @@ internal fun RoomChoiceBlock(
                         Box(
                             Modifier
                                 .weight(1f)
-                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .heightIn(min = 48.dp)
                                 .toggleable(value = option.selected, role = Role.Checkbox) { pick(option.id) }
                                 .semantics { contentDescription = option.label }
                                 .testTag("${choice.selector_id}-${option.id}"),
@@ -1688,8 +1688,10 @@ internal fun RoomChoiceBlock(
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO -> {
                 val ink = appAccent().fill
+                val inside = LocalChoiceInline.current
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     choice.options.forEachIndexed { index, option ->
+                        val holds = option.selected && inside != null
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -1699,6 +1701,7 @@ internal fun RoomChoiceBlock(
                                 .semantics {
                                     role = Role.RadioButton
                                     selected = option.selected
+                                    if (holds) contentDescription = option.label
                                 }
                                 .testTag("${choice.selector_id}-${option.id}"),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1716,14 +1719,19 @@ internal fun RoomChoiceBlock(
                             ) {
                                 if (option.selected) CentraidIcon(iconKey = "Check", tint = appAccent().onFill, size = 14.dp)
                             }
-                            KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+                            if (holds) {
+                                CompositionLocalProvider(LocalFlatFields provides true) {
+                                    Box(Modifier.weight(1f)) { inside?.invoke() }
+                                }
+                            } else {
+                                KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+                            }
                         }
                         if (index < choice.options.lastIndex) RoomHairline(startIndent = 48.dp)
                     }
                 }
             }
             else -> {
-                val inside = LocalChoiceInline.current
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     choice.options.forEachIndexed { index, option ->
                         SheetRow(
@@ -1733,9 +1741,6 @@ internal fun RoomChoiceBlock(
                             testTag = "${choice.selector_id}-${option.id}",
                             onTap = { pick(option.id) },
                         )
-                        if (option.selected && inside != null) {
-                            Box(Modifier.padding(start = 28.dp, end = 12.dp, bottom = 10.dp)) { inside() }
-                        }
                     }
                 }
             }
