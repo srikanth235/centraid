@@ -3,16 +3,13 @@ import UIKit
 
 /// THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), read from the generated colour sets.
 ///
-/// Two page colours: `page` for every app and `plainPage` for Chat. In dark there
-/// is one page colour, so both resolve to it (the tokens say so, `surface.dark.plain_page`).
-/// Cards are white (`card`) and carry the card radius; only floating glass casts a shadow, so
+/// Every page stands on `page`. Cards are white (`card`) and carry the card radius; only floating glass casts a shadow, so
 /// nothing here has one. A sheet sits one level up in dark (`sheet`, with `sheetCard` on it).
 ///
 /// Light and dark are built into each set, so the appearance in force (the system's, or the
 /// member's own override) chooses. A view never reads a hex.
 enum Surface {
     static let page = Color(CentraidAsset.surfacePage)
-    static let plainPage = Color(CentraidAsset.surfacePlainPage)
     static let card = Color(CentraidAsset.surfaceCard)
     static let sheet = Color(CentraidAsset.surfaceSheet)
     static let sheetCard = Color(CentraidAsset.surfaceSheetCard)

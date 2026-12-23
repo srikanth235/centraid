@@ -503,19 +503,28 @@ fn thread_block(
     )))
 }
 
-/// The chats a search found, as the chats list draws them: the title and when it last moved.
+/// The chats a search found, as the chats list draws them: the title, when it last moved and the
+/// words that were found in it.
 fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
-    let hits: Vec<_> = b.ui.search_hits().to_vec();
+    let hits: Vec<_> =
+        b.ui.search_hits()
+            .iter()
+            .filter(|hit| hit.entity == "thread")
+            .cloned()
+            .collect();
+    let mut threads = BTreeMap::new();
+    for batch in hits.chunks(cards::BATCH) {
+        let ids: Vec<String> = batch.iter().map(|hit| hit.id.clone()).collect();
+        if let Ok(found) = b.run(&reads::THREADS_OF, &cards::args(&ids)) {
+            threads.extend(found.rows.into_iter().map(|row| (row.id.clone(), row)));
+        }
+    }
     let mut rows = Vec::new();
-    for hit in hits.iter().filter(|hit| hit.entity == "thread") {
-        let Ok(found) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", &hit.id)) else {
+    for hit in &hits {
+        let Some(thread) = threads.get(&hit.id) else {
             continue;
         };
-        let Some(thread) = found.rows.into_iter().next() else {
-            continue;
-        };
-        let meta = ago(b.door, &thread.updated_at);
-        let mut row = blocks::row(
+        let row = blocks::row(
             &mut b.sel,
             &format!("search/hit/{}", hit.id),
             &thread.title,
@@ -1485,7 +1494,7 @@ impl RoomScreen for ThreadRenameForm {
             THREAD_TITLE_MAX_CHARS,
         )
         .build();
-        let dirty = b.ui.fields.value("title").unwrap_or("") != self.original;
+        let named = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -1493,8 +1502,8 @@ impl RoomScreen for ThreadRenameForm {
                 save: Handler::Tag("chat:rename".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
+                save_enabled: !named.is_empty(),
+                dirty: named != self.original,
                 drafted: false,
             },
         );

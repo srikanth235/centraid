@@ -7,7 +7,6 @@
 -->
 <resources>
     <color name="centraid_surface_page">#0E0D0C</color>
-    <color name="centraid_surface_plain_page">#0E0D0C</color>
     <color name="centraid_surface_card">#1F1E1C</color>
     <color name="centraid_surface_sheet">#1A1918</color>
     <color name="centraid_surface_sheet_card">#2B2927</color>

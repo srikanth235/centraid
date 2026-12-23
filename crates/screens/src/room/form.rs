@@ -10,7 +10,7 @@ use super::door::Door;
 use super::field::Fields;
 use super::selector::{Handler, Sel};
 use crate::kit::civil;
-use crate::strings::{Locale, shared};
+use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
 
@@ -38,6 +38,7 @@ pub fn text(
     fields.limit(name, max_chars);
     let error = fields.error(name).to_owned();
     let state = fields.get_or(name, initial);
+    let full = state.value().chars().count() >= max_chars;
     let text = field(
         sel,
         name,
@@ -56,7 +57,13 @@ pub fn text(
             lines: 0,
         }),
     );
-    text.error(&error)
+    let text = text.error(&error);
+    if full {
+        let letters = crate::kit::quantity::grouped(i64::try_from(max_chars).unwrap_or(i64::MAX));
+        text.note(&fill(&shared::field_full(EN), &[("n", &letters)]))
+    } else {
+        text
+    }
 }
 
 fn amount_entry(minor: i64, exponent: u32) -> String {

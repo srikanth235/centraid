@@ -1427,3 +1427,19 @@ fn search_finds_a_chat_by_its_title_and_the_members_words_never_the_assistants()
         0
     );
 }
+
+#[test]
+fn a_long_first_question_names_the_chat_by_whole_words() {
+    let title = centraid_vault::chat::title_of;
+    assert_eq!(title("weekend\n plans"), "weekend plans");
+    assert_eq!(
+        title("When does my passport expire, and what do I need to bring to renew it?"),
+        "When does my passport expire, and what do I need to bring to…"
+    );
+    assert_eq!(
+        title("What should I pack for the weekend in Lisbon with my family, please"),
+        "What should I pack for the weekend in Lisbon with my family…"
+    );
+    assert_eq!(title(&"a".repeat(80)), format!("{}…", "a".repeat(60)));
+    assert_eq!(title(&"a".repeat(60)), "a".repeat(60));
+}

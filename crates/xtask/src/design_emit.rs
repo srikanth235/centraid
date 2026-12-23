@@ -926,7 +926,6 @@ fn color_assets(tokens: &Tokens) -> Vec<ColorAsset> {
     let (ls, ds) = (&tokens.surface.light, &tokens.surface.dark);
     for (name, light, dark) in [
         ("page", &ls.page, &ds.page),
-        ("plain_page", &ls.plain_page, &ds.plain_page),
         ("card", &ls.card, &ds.card),
         ("sheet", &ls.sheet, &ds.sheet),
         ("sheet_card", &ls.sheet_card, &ds.sheet_card),

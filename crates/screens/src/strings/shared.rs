@@ -69,6 +69,7 @@ catalog! {
     plain viewer_cut = ("Only the start is shown. Share the file to get all of it.", "Only the start is shown. Share the file to get all of it.");
     plain page_of = ("Page {n} of {m}", "Page {n} of {m}");
     plain field_required = ("Required", "Required");
+    plain field_full = ("Up to {n} letters fit here.", "Up to {n} letters fit here.");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
     plain kit_clear_search = ("Clear search", "Clear search");
     plain kit_close_search = ("Close search", "Close search");

@@ -6,7 +6,7 @@ private struct ChatSelection: Identifiable {
     let text: String
 }
 
-/// Chat's conversation (`PartChatThread`, `Chat*` boards): the plain page with the member's words in
+/// Chat's conversation (`PartChatThread`, `Chat*` boards): the page with the member's words in
 /// tinted bubbles and the answers as prose, then the composer pinned above the shell's band. Rust states
 /// every word, selector and state; this draws them and keeps the reader where they are.
 struct RoomChatThreadBlock: View {
@@ -225,7 +225,7 @@ struct RoomChatThreadBlock: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .pageFoot(Surface.plainPage)
+        .pageFoot()
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 latestKey(toLatest)

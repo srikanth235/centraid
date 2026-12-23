@@ -44,7 +44,6 @@ public enum CentraidScale {
 
 public enum CentraidAsset {
     public static let surfacePage = "CentraidSurfacePage"
-    public static let surfacePlainPage = "CentraidSurfacePlainPage"
     public static let surfaceCard = "CentraidSurfaceCard"
     public static let surfaceSheet = "CentraidSurfaceSheet"
     public static let surfaceSheetCard = "CentraidSurfaceSheetCard"

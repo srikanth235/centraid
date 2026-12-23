@@ -394,13 +394,12 @@ private fun RoomStandardLayout(
         },
         LocalPhotoHeaderInset provides photoHeaderInset,
         LocalLockupTurn provides { pull.degrees },
-        LocalOnPlainPage provides roomOnPlainPage(room),
     ) {
     Column(
         modifier
             .fillMaxSize()
             .then(if (capturing) Modifier.onSizeChanged { captureHeightPx = it.height } else Modifier)
-            .background(roomGround(room))
+            .background(roomGround())
             .then(
                 if (roundHero) {
                     Modifier.drawBehind {
@@ -575,7 +574,7 @@ private fun RoomStandardLayout(
             }
             if (!photoLibrary && listState.canScrollBackward) {
                 // WHAT SCROLLS UNDER THE HEADER FADES INTO IT (#1284), never a hard cut at its edge.
-                val ground = roomGround(room)
+                val ground = roomGround()
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -586,7 +585,7 @@ private fun RoomStandardLayout(
                 )
             }
             if (!photoLibrary && hasBar && footerHeightPx > 0) {
-                val ground = roomGround(room)
+                val ground = roomGround()
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -634,14 +633,14 @@ private fun RoomStandardLayout(
                     .fillMaxWidth()
                     .readableColumn()
                     .bandStrip()
-                    .then(if (room.action_bar != null) Modifier.background(roomGround(room)) else Modifier)
+                    .then(if (room.action_bar != null) Modifier.background(roomGround()) else Modifier)
                     .onSizeChanged { footerHeightPx = it.height }
                     .navigationFootPadding()
                     .testTag("room-glass-footer"),
             ) {
                 readyBlocks.filter { it.section?.pinned == true }.forEach { pinned ->
                     if (pinned.section?.ruled == true) {
-                        Column(Modifier.fillMaxWidth().background(roomGround(room))) {
+                        Column(Modifier.fillMaxWidth().background(roomGround())) {
                             RoomHairline()
                             RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                         }
@@ -656,7 +655,7 @@ private fun RoomStandardLayout(
                         onTap,
                         onChange,
                     )
-                    room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround(room)))
+                    room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround()))
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
@@ -857,7 +856,6 @@ internal fun RoomSheetBody(
             if (room.ready == null) RoomPlaceholder(room, onTap)
             CompositionLocalProvider(
                 LocalSaveInHeader provides (sheetSave != null),
-                LocalOnPlainPage provides roomOnPlainPage(room),
                 LocalPhotoHeaderInset provides 0.dp,
             ) {
                 blocks.forEachIndexed { index, block ->

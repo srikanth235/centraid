@@ -156,8 +156,6 @@ struct RoomView: View {
         }
     }
 
-    private var plainGround: Bool { room.kind == .chat }
-
     @State private var keyboardUp = false
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
@@ -417,11 +415,10 @@ struct RoomView: View {
             }
         }
         .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn() } }
-        .environment(\.pageGround, plainGround ? Surface.plainPage : Surface.page)
         .environment(\.pageHasBar, hasBottomBar)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
-        .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background(Surface.page.ignoresSafeArea())
         .background(alignment: .top) { roundHeroWash }
         .overlay(alignment: .leading) { chatDrawerEdge }
         .environment(\.chatStatus, chatStatus)
@@ -431,7 +428,7 @@ struct RoomView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground(plainGround ? Surface.plainPage : Surface.page, for: .navigationBar)
+        .toolbarBackground(Surface.page, for: .navigationBar)
         .toolbarColorScheme(photosUnderBar ? .dark : nil, for: .navigationBar)
         .toolbar {
             if !lockedUp && !ownsChrome {
@@ -554,7 +551,7 @@ struct RoomView: View {
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background(Surface.page.ignoresSafeArea())
         .navigationTitle(editorTitleBelow || barAutosaveWords != nil ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -1458,6 +1455,7 @@ struct RoomSearchInput: View {
     let search: Centraid_Core_V1_RoomSearch
     let callbacks: RoomCallbacks
     let focused: FocusState<Bool>.Binding
+    var clears = true
     @State private var draft = RoomSearchDraft()
     @Environment(\.roomTyping) private var typing
 
@@ -1485,7 +1483,7 @@ struct RoomSearchInput: View {
             .autocorrectionDisabled(search.verbatim)
             .accessibilityIdentifier(search.selectorID)
             .onChange(of: search, initial: true) { _, current in receive(current) }
-        if !draft.term.isEmpty, search.open {
+        if clears, !draft.term.isEmpty, search.open {
             Button { text.wrappedValue = "" } label: {
                 ZStack {
                     Circle().fill(Surface.meta)
@@ -1914,7 +1912,6 @@ private struct RoomActionBarView: View {
     let onTap: (String) -> Void
 
     @Environment(\.appAccent) private var accent
-    @Environment(\.pageGround) private var ground
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1937,7 +1934,7 @@ private struct RoomActionBarView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
-        .background { ground.ignoresSafeArea(edges: .bottom) }
+        .background { Surface.page.ignoresSafeArea(edges: .bottom) }
         .overlay(alignment: .top) { KitHairline(inset: 0) }
     }
 }

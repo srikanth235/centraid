@@ -11,10 +11,6 @@ private struct PageTopKey: EnvironmentKey {
     static let defaultValue: PageTop? = nil
 }
 
-private struct PageGroundKey: EnvironmentKey {
-    static let defaultValue: Color = Surface.page
-}
-
 private struct PageHasBarKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -23,11 +19,6 @@ extension EnvironmentValues {
     var pageTop: PageTop? {
         get { self[PageTopKey.self] }
         set { self[PageTopKey.self] = newValue }
-    }
-
-    var pageGround: Color {
-        get { self[PageGroundKey.self] }
-        set { self[PageGroundKey.self] = newValue }
     }
 
     /// The page has a bar floating at its foot (tabs, selecting, search).
@@ -49,20 +40,19 @@ extension View {
     func pageFades() -> some View { modifier(PageFades()) }
 
     /// The page's own colour behind a bar the page scrolls under, fading out above it.
-    func pageFoot(_ ground: Color) -> some View {
+    func pageFoot() -> some View {
         background(alignment: .top) {
-            LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Surface.page.opacity(0), Surface.page], startPoint: .top, endPoint: .bottom)
                 .frame(height: PageFadeMetrics.bottom)
                 .offset(y: -PageFadeMetrics.bottom)
                 .allowsHitTesting(false)
         }
-        .background(ground.ignoresSafeArea(edges: .bottom))
+        .background(Surface.page.ignoresSafeArea(edges: .bottom))
     }
 }
 
 private struct PageFades: ViewModifier {
     @State private var top = PageTop()
-    @Environment(\.pageGround) private var ground
     @Environment(\.pageHasBar) private var hasBar
 
     func body(content: Content) -> some View {
@@ -72,8 +62,8 @@ private struct PageFades: ViewModifier {
             .hidesScrollEdges()
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {
-                    ground.ignoresSafeArea(edges: .top).frame(height: 1)
-                    LinearGradient(colors: [ground, ground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    Surface.page.ignoresSafeArea(edges: .top).frame(height: 1)
+                    LinearGradient(colors: [Surface.page, Surface.page.opacity(0)], startPoint: .top, endPoint: .bottom)
                         .frame(height: PageFadeMetrics.top)
                 }
                 .opacity(top.under ? 1 : 0)
@@ -82,9 +72,9 @@ private struct PageFades: ViewModifier {
             .overlay(alignment: .bottom) {
                 if hasBar {
                     VStack(spacing: 0) {
-                        LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [Surface.page.opacity(0), Surface.page], startPoint: .top, endPoint: .bottom)
                             .frame(height: PageFadeMetrics.bottom)
-                        ground.ignoresSafeArea(edges: .bottom).frame(height: 1)
+                        Surface.page.ignoresSafeArea(edges: .bottom).frame(height: 1)
                     }
                     .allowsHitTesting(false)
                 }

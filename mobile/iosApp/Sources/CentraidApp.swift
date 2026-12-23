@@ -131,7 +131,7 @@ private struct BackupPlaceView: View {
                         onSelect: { shell.selectBandPlace($0) }
                     )
                     .frame(maxWidth: .infinity)
-                    .pageFoot(Surface.page)
+                    .pageFoot()
                 }
         }
     }

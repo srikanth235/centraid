@@ -288,7 +288,6 @@ pub struct Accent {
 #[serde(deny_unknown_fields)]
 pub struct LightSurfaces {
     pub page: String,
-    pub plain_page: String,
     pub card: String,
     /// A sheet's ground: the page colour, with white cards on it.
     pub sheet: String,
@@ -309,8 +308,6 @@ pub struct LightSurfaces {
 #[serde(deny_unknown_fields)]
 pub struct DarkSurfaces {
     pub page: String,
-    /// The plain list page. Dark has one page colour, so this is the page's.
-    pub plain_page: String,
     pub card: String,
     pub sheet: String,
     pub sheet_card: String,
@@ -664,7 +661,6 @@ impl Tokens {
         let dark = &self.surface.dark;
         for (name, value) in [
             ("surface.light.page", &light.page),
-            ("surface.light.plain_page", &light.plain_page),
             ("surface.light.card", &light.card),
             ("surface.light.sheet", &light.sheet),
             ("surface.light.sheet_card", &light.sheet_card),
@@ -675,7 +671,6 @@ impl Tokens {
             ("surface.light.stroke", &light.stroke),
             ("surface.light.tile", &light.tile),
             ("surface.dark.page", &dark.page),
-            ("surface.dark.plain_page", &dark.plain_page),
             ("surface.dark.card", &dark.card),
             ("surface.dark.sheet", &dark.sheet),
             ("surface.dark.sheet_card", &dark.sheet_card),
@@ -974,7 +969,6 @@ mod tests {
         assert_eq!(tokens.state["amber"].light, "#874300");
         assert_eq!(tokens.state["green"].light, "#2B7B51");
         assert_eq!(tokens.surface.light.page, "#F4F2EE");
-        assert_eq!(tokens.surface.light.plain_page, "#FBFAF8");
         assert_eq!(tokens.surface.dark.card, "#1F1E1C");
         assert_eq!(tokens.radius.card, 16);
         assert_eq!(tokens.scale["title"].size, 34);
@@ -1050,12 +1044,6 @@ mod tests {
             assert!(state.tint.is_some(), "state.{id} has no tint");
             assert!(state.dark_tint.is_some(), "state.{id} has no dark_tint");
         }
-    }
-
-    #[test]
-    fn dark_has_one_page_colour() {
-        let tokens = committed();
-        assert_eq!(tokens.surface.dark.plain_page, tokens.surface.dark.page);
     }
 
     fn committed_text(file: &str) -> String {

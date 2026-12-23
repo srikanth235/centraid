@@ -94,7 +94,7 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
     val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val env = ChatEnv(onTap, onChange, reader, dictation.listening)
     val opener = room.header_?.keys?.firstOrNull { it.role == RoomKeyRole.ROOM_KEY_ROLE_LEADING }?.selector_id.orEmpty()
-    Column(modifier.fillMaxSize().background(Surface.plainPage).navigationFootPadding().testTag("room-chat")) {
+    Column(modifier.fillMaxSize().background(Surface.page).navigationFootPadding().testTag("room-chat")) {
         room.header_?.let { ChatHeader(it, onTap) }
         var statusPx by remember { mutableIntStateOf(0) }
         val message = roomMessage(room)

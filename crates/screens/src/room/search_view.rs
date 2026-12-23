@@ -437,7 +437,7 @@ pub(super) fn plain_row(
         .build()
 }
 
-fn explained(mut row: wire::RoomRow, target: &centraid_search::Target) -> wire::RoomRow {
+pub(super) fn explained(mut row: wire::RoomRow, target: &centraid_search::Target) -> wire::RoomRow {
     row.title_highlights = title_highlights(&row.title, target);
     if target.entity == "document"
         && !target.in_earlier_version

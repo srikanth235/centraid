@@ -39,11 +39,10 @@ identity_hues = [
   ["teal", 210.0], ["slate", 255.0], ["indigo", 290.0], ["violet", 320.0],
 ]
 
-# Surfaces. Two page colours (page for every app, plain_page for Chat) and white cards.
+# Surfaces. One page colour and white cards.
 # `line` is the 1px rule between rows inside a card; `border` is a card's edge.
 [surface.light]
 page = "#F4F2EE"
-plain_page = "#FBFAF8"
 card = "#FFFFFF"
 sheet = "#F4F2EE"
 sheet_card = "#FFFFFF"
@@ -60,7 +59,6 @@ tile = "#1C1B19"
 # Dark is designed, not inverted: sheets sit one level up (sheet, sheet_card).
 [surface.dark]
 page = "#0E0D0C"
-plain_page = "#0E0D0C"
 card = "#1F1E1C"
 sheet = "#1A1918"
 sheet_card = "#2B2927"

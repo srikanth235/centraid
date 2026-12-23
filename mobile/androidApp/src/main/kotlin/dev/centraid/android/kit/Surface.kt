@@ -41,15 +41,13 @@ import dev.centraid.design.CentraidScale
 /**
  * THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), from the generated `centraid_*` resources.
  *
- * Two page colours: [page] for every app and [plainPage] for Chat. In dark there
- * is one page colour, so both resolve to it. Cards are white ([card]) with the card radius;
+ * Every page stands on [page]. Cards are white ([card]) with the card radius;
  * Material 3 Expressive draws elevation as tone, so nothing here casts a shadow. A sheet sits one
  * level up in dark ([sheet], with [sheetCard] on it). The scheme is the member's own choice, not
  * only the phone's (see [centraidResource]).
  */
 public object Surface {
     public val page: Color @Composable get() = centraidResource(R.color.centraid_surface_page)
-    public val plainPage: Color @Composable get() = centraidResource(R.color.centraid_surface_plain_page)
     public val card: Color @Composable get() = centraidResource(R.color.centraid_surface_card)
     public val sheet: Color @Composable get() = centraidResource(R.color.centraid_surface_sheet)
     public val sheetCard: Color @Composable get() = centraidResource(R.color.centraid_surface_sheet_card)
