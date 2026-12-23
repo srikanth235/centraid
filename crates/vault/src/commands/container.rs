@@ -69,7 +69,7 @@ fn style_refusal(input: &serde_json::Value, kind: Kind) -> Option<String> {
         && !LIST_COLORS.contains(&color)
     {
         return Some(format!(
-            "“{color}” is not one of the list colours: {}",
+            "`{color}` is not one of the list colours: {}",
             LIST_COLORS.join(", ")
         ));
     }
@@ -78,7 +78,7 @@ fn style_refusal(input: &serde_json::Value, kind: Kind) -> Option<String> {
             return Some(format!("a {} does not wear an icon", kind.noun()));
         }
         if !LIST_ICONS.contains(&icon) {
-            return Some(format!("“{icon}” is not an icon a list can wear"));
+            return Some(format!("`{icon}` is not an icon a list can wear"));
         }
     }
     None
@@ -106,7 +106,7 @@ fn parent_refusal(
 fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let kind = kind_of(ctx.required_str("kind")?)?;
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some(format!("a {} needs a name", kind.noun())));
+        return Ok(Some(format!("Enter a name for the {}.", kind.noun())));
     }
     if let Some(sentence) = style_refusal(&ctx.input, kind) {
         return Ok(Some(sentence));

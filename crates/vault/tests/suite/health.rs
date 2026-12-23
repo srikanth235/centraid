@@ -194,7 +194,7 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
             "workout.log",
             json!({"starts": "2026-03-04T08:00:00Z", "ends": "2026-03-04T07:00:00Z"})
         )
-        .contains("cannot end before it starts")
+        .contains("A workout can’t end before it starts.")
     );
     assert!(
         w.refused("workout.log", json!({"starts": "last tuesday"}))
@@ -220,13 +220,13 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
             "workout.log",
             json!({"starts": "2026-03-04", "notes": long})
         )
-        .contains("budget")
+        .contains("Those notes are too long. Shorten them and try again.")
     );
     // the shared verbs: trash, restore, delete forever
     w.ok("entity.trash", json!({"id": id}));
     assert!(
         w.refused("workout.edit", json!({"id": id, "title": "x"}))
-            .contains("trash")
+            .contains("Restore “Morning run” from Trash first.")
     );
     w.ok("entity.restore", json!({"id": id}));
     w.ok("entity.trash", json!({"id": id}));
@@ -329,7 +329,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
             "reading.add",
             json!({"metric": "blood_pressure", "at": "2026-03-04T07:01:00Z", "value": 120})
         )
-        .contains("two figures")
+        .contains("Enter both numbers.")
     );
     assert!(
         w.refused(
@@ -372,7 +372,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     w.ok("reading.edit", json!({"id": bp, "value2": 85}));
     assert!(
         w.refused("reading.edit", json!({"id": bp, "value2": null}))
-            .contains("two figures")
+            .contains("Enter both numbers.")
     );
     assert_eq!(
         w.count_where(
@@ -399,7 +399,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     w.ok("entity.trash", json!({"id": id}));
     assert!(
         w.refused("reading.edit", json!({"id": id, "value": 1}))
-            .contains("trash")
+            .contains("Restore “” from Trash first.")
     );
     w.ok("entity.restore", json!({"id": id}));
     w.ok("entity.trash", json!({"id": id}));
@@ -541,7 +541,7 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
             "measurement.log",
             json!({"day": "2026-02-30", "metric": "steps", "value": 1})
         )
-        .contains("not a calendar day")
+        .contains("Enter a real date.")
     );
     assert!(
         w.refused(
@@ -558,7 +558,7 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
             "measurement.clear",
             json!({"day": "2026-03-04", "metric": "steps"})
         ),
-        "There is no steps figure for 2026-03-04."
+        "Nothing is recorded for that day."
     );
 }
 
@@ -632,13 +632,13 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
             "measurement.record",
             with(json!([{"day": "2026-02-30", "metric": "steps", "value": 1}]))
         )
-        .contains("not a calendar day")
+        .contains("Enter a real date.")
     );
     let mut nobody = with(json!([{"day": "2026-03-01", "metric": "steps", "value": 1}]));
     nobody["person_id"] = json!("nobody");
     assert!(
         w.refused("measurement.record", nobody)
-            .contains("no such person")
+            .contains("That person is no longer here.")
     );
     // while the store is followed a figure typed over it is an override the next read keeps
     let held = |day: &str| {
@@ -1008,7 +1008,7 @@ fn the_health_store_followed_again_after_stop_adds_nothing_twice() {
         "follow.stop",
         json!({"system": "health", "ref": "store:apple-health"}),
     );
-    assert!(w.refused("measurement.record", json!({"origin": {"system": "health", "ref": "store:apple-health"}, "days": [{"day": "2026-03-04", "metric": "steps", "value": 1}]})).contains("not followed"));
+    assert!(w.refused("measurement.record", json!({"origin": {"system": "health", "ref": "store:apple-health"}, "days": [{"day": "2026-03-04", "metric": "steps", "value": 1}]})).contains("That health app isn’t connected now."));
     let again = pass(
         &w,
         "follow.health",

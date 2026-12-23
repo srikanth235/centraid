@@ -66,7 +66,7 @@ fn a_merge_inside_itself_or_across_kinds_is_refused() {
         .to_owned();
     assert!(
         w.refused("concept.merge", json!({ "from": &tag_id, "into": &tag_id }))
-            .contains("itself")
+            .contains("Choose two different tags.")
     );
     assert!(
         w.refused(

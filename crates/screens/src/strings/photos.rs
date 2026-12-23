@@ -202,7 +202,7 @@ catalog! {
     plain roll_gone_keep = ("Keep", "Keep");
     plain roll_gone_deleted = ("Moved to trash", "Moved to trash");
     plain roll_gone_kept = ("Kept in Centraid", "Kept in Centraid");
-    plain delete_phone_failed = ("Could not delete from this phone. Nothing was removed.", "Could not delete from this phone. Nothing was removed.");
+    plain delete_phone_failed = ("Couldn’t delete from this phone. Nothing was removed.", "Couldn’t delete from this phone. Nothing was removed.");
     counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
     plain purge_goes_too = ("Captions, tags and album entries go too.", "Captions, tags and album entries go too.");
 

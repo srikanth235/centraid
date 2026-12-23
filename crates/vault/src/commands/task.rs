@@ -141,7 +141,8 @@ fn vault_zone(connection: &Connection) -> Result<Option<String>> {
 
 /// The zone a name says, or the sentence for why it says none.
 fn zone_named(name: &str) -> std::result::Result<FireZone, String> {
-    FireZone::named(name).map_err(|_| format!("“{name}” is not a time zone this vault knows"))
+    FireZone::named(name)
+        .map_err(|_| format!("Centraid doesn’t know the time zone “{name}”. Choose another."))
 }
 
 /// A due as a command states it, in the form its columns hold, or the sentence for why not.
@@ -227,7 +228,7 @@ pub fn due_of(
 
 /// The leads a stated list names, each once, smallest first; or the sentence for why not.
 fn leads_of(value: &Json) -> std::result::Result<Vec<i64>, String> {
-    let sentence = || "a reminder comes 0 minutes to a year before, not after".to_owned();
+    let sentence = || "Choose a reminder time up to a year before.".to_owned();
     let list = value.as_array().ok_or_else(sentence)?;
     let mut leads = Vec::with_capacity(list.len());
     for item in list {
@@ -304,14 +305,10 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
         }
         None => ctx.insert_entity_under(Kind::Task, title, task.parent)?,
     };
-    let invalid = |name: &str, detail: String| VaultError::InvalidInput {
-        name: name.to_owned(),
-        detail,
-    };
     let due = match task.due {
         Some(text) => Some(
             due_of(ctx.connection(), text, task.zone, None)?
-                .map_err(|sentence| invalid("due", sentence))?,
+                .map_err(|sentence| VaultError::Refused { sentence })?,
         ),
         None => None,
     };
@@ -501,10 +498,10 @@ fn resulting_due(
 }
 
 /// A sentence when `day` is not a calendar date.
-fn day_refusal(connection: &Connection, key: &str, day: Option<&str>) -> Result<Option<String>> {
+fn day_refusal(connection: &Connection, day: Option<&str>) -> Result<Option<String>> {
     let Some(day) = day else { return Ok(None) };
     let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))?;
-    Ok((!valid).then(|| format!("{key}: “{day}” is not a day; write it as 2026-03-01")))
+    Ok((!valid).then(|| "Enter a real date, like 2026-03-01.".to_owned()))
 }
 
 /// The sentence a member reads when the task, as it would be, is not allowed.
@@ -517,7 +514,7 @@ fn model_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Result<Option
     if let Some(Some(rule)) = &rule_stated
         && let Err(why) = rrule::inspect(rule)
     {
-        return Ok(Some(format!("{rule}: {}", why.message())));
+        return Ok(Some(format!("rule `{rule}`: {}", why.message())));
     }
     let rule = match rule_stated {
         Some(rule) => rule,
@@ -540,7 +537,7 @@ fn model_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Result<Option
         }
     }
     if let Some(day) = ctx.optional_str("scheduled_on")
-        && let Some(sentence) = day_refusal(ctx.connection(), "scheduled_on", Some(day))?
+        && let Some(sentence) = day_refusal(ctx.connection(), Some(day))?
     {
         return Ok(Some(sentence));
     }
@@ -559,12 +556,12 @@ fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<Str
     let has_lat = ctx.input.get("location_lat").is_some();
     let has_lon = ctx.input.get("location_lon").is_some();
     if has_lat != has_lon {
-        return Some("location coordinates need both latitude and longitude".to_owned());
+        return Some("Enter both latitude and longitude.".to_owned());
     }
     let lat = ctx.input.get("location_lat").filter(|v| !v.is_null());
     let lon = ctx.input.get("location_lon").filter(|v| !v.is_null());
     if lat.is_some() != lon.is_some() {
-        return Some("location coordinates need both latitude and longitude".to_owned());
+        return Some("Enter both latitude and longitude.".to_owned());
     }
     let has_coords = if has_lat {
         if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
@@ -572,13 +569,13 @@ fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<Str
                 .as_f64()
                 .is_some_and(|v| v.is_finite() && (-90.0..=90.0).contains(&v))
             {
-                return Some("latitude must be between -90 and 90".to_owned());
+                return Some("Enter a latitude from -90 to 90.".to_owned());
             }
             if !lon_v
                 .as_f64()
                 .is_some_and(|v| v.is_finite() && (-180.0..=180.0).contains(&v))
             {
-                return Some("longitude must be between -180 and 180".to_owned());
+                return Some("Enter a longitude from -180 to 180.".to_owned());
             }
             true
         } else {
@@ -589,10 +586,10 @@ fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<Str
     };
     if let Some(radius) = ctx.input.get("location_radius_m").filter(|v| !v.is_null()) {
         if !radius.as_f64().is_some_and(|r| r.is_finite() && r > 0.0) {
-            return Some("a location radius must be positive".to_owned());
+            return Some("Enter a distance greater than zero.".to_owned());
         }
         if !has_coords {
-            return Some("a location radius needs coordinates".to_owned());
+            return Some("Enter a latitude and longitude for the distance.".to_owned());
         }
     }
     if let Some(prox) = ctx.input.get("location_proximity").filter(|v| !v.is_null()) {
@@ -603,7 +600,7 @@ fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<Str
             return Some("location proximity must be enter or leave".to_owned());
         }
         if !has_coords {
-            return Some("a location trigger needs coordinates".to_owned());
+            return Some("Enter a latitude and longitude for the trigger.".to_owned());
         }
     }
     None
@@ -616,7 +613,7 @@ fn section_refusal(ctx: &CommandCtx<'_, '_>, home: Option<&str>) -> Result<Optio
         return Ok(None);
     };
     let Ok(section_bytes) = crate::id::parse_id_bytes(section) else {
-        return Ok(Some("that section is not there".to_owned()));
+        return Ok(Some("That section is no longer here.".to_owned()));
     };
     let list: Option<String> = ctx
         .connection()
@@ -627,7 +624,7 @@ fn section_refusal(ctx: &CommandCtx<'_, '_>, home: Option<&str>) -> Result<Optio
         )
         .optional()?;
     Ok(match list {
-        None => Some("that section is not there".to_owned()),
+        None => Some("That section is no longer here.".to_owned()),
         Some(list) if Some(list.as_str()) != home => {
             Some("that section is in another list; a subtask has none".to_owned())
         }
@@ -658,7 +655,7 @@ fn url_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
 
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("a task needs a title".to_owned()));
+        return Ok(Some("Enter a title for the reminder.".to_owned()));
     }
     if let Some(sentence) = url_refusal(ctx) {
         return Ok(Some(sentence));
@@ -696,7 +693,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if ctx.input.get("title").is_some() && ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("a task needs a title".to_owned()));
+        return Ok(Some("Enter a title for the reminder.".to_owned()));
     }
     if let Some(sentence) = url_refusal(ctx) {
         return Ok(Some(sentence));
@@ -868,10 +865,8 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             input.id
         ),
     })?;
-    let due = resulting_due(ctx, Some(&was))?.map_err(|sentence| VaultError::InvalidInput {
-        name: "due".to_owned(),
-        detail: sentence,
-    })?;
+    let due = resulting_due(ctx, Some(&was))?
+        .map_err(|sentence| crate::error::VaultError::Refused { sentence })?;
     let mut sets = Sets::default();
     sets.change("due", &was.due, due.as_ref().map(|due| due.at.clone()));
     sets.change(
@@ -988,10 +983,8 @@ fn organize(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             input.id
         ),
     })?;
-    let due = resulting_due(ctx, Some(&was))?.map_err(|sentence| VaultError::InvalidInput {
-        name: "zone".to_owned(),
-        detail: sentence,
-    })?;
+    let due = resulting_due(ctx, Some(&was))?
+        .map_err(|sentence| crate::error::VaultError::Refused { sentence })?;
     let mut sets = Sets::default();
     sets.change("zone", &was.zone, due.and_then(|due| due.zone));
     if let Some(anchor) = input.anchor {
@@ -1614,7 +1607,7 @@ fn shape(
         .and_then(Json::as_str)
         .is_none_or(|title| title.trim().is_empty())
     {
-        return Err("a reminder needs a title".to_owned());
+        return Err("Enter a title for the reminder.".to_owned());
     }
     // The due: any spelling, one form; its timing and zone are the vault's reading of it.
     let zone = fields.remove("zone");
@@ -1646,7 +1639,7 @@ fn shape(
     if let Some(status) = fields.get("status") {
         let status = status.as_str().unwrap_or_default();
         if !STATUSES.contains(&status) {
-            return Err(format!("“{status}” is not a status of a reminder"));
+            return Err(format!("`{status}` is not a status of a reminder"));
         }
         let done_at = fields.get("done_at").is_some_and(|at| !at.is_null());
         if (status == "done") != done_at {
@@ -1728,7 +1721,7 @@ fn shape(
         let lat = fields.get("location_lat").filter(|v| !v.is_null());
         let lon = fields.get("location_lon").filter(|v| !v.is_null());
         if lat.is_some() != lon.is_some() {
-            return Err("location_lat and location_lon must be provided together".to_owned());
+            return Err("Enter both latitude and longitude.".to_owned());
         }
         let has_coords = if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
             if !lat_v

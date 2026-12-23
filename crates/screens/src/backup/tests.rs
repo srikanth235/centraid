@@ -427,7 +427,7 @@ fn the_waits_a_member_acts_on_have_rows_of_their_own() {
             .collect::<Vec<_>>(),
         vec![
             "4 waiting. Tap Back up now.",
-            "2 waiting. Wrong device answered."
+            "2 waiting. The device that answered isn’t your backup device."
         ]
     );
     // THE ROW'S NUMBERS ARE THE CORE'S, so a shell reading either sees one value.
@@ -557,7 +557,7 @@ fn every_gateway_refusing_this_phones_token_reads_pair_again_never_all_backed_up
     let mut refused = steady();
     refused.destinations[0].pair_again = true;
     let line = lined(&refused, false);
-    assert_eq!(line.sentence, "Home laptop doesn’t know this phone");
+    assert_eq!(line.sentence, "Home laptop doesn’t recognize this phone");
     assert_eq!(line.status, words::backup_status_pair_again(EN));
     assert!(!line.sentence.starts_with("Backed up"));
     assert!(!line.status.starts_with("Backed up"));
@@ -880,9 +880,15 @@ fn a_gateway_that_refused_this_phones_token_says_to_pair_it_again_where_it_says_
         data.destinations[0].detail,
         "192.168.1.20:7443 · Reached 2 minutes ago"
     );
-    assert_eq!(page.line().sentence, "Home laptop doesn’t know this phone");
+    assert_eq!(
+        page.line().sentence,
+        "Home laptop doesn’t recognize this phone"
+    );
     let all_line = Page::open(status(vec![refused])).line();
-    assert_eq!(all_line.sentence, "Home laptop doesn’t know this phone");
+    assert_eq!(
+        all_line.sentence,
+        "Home laptop doesn’t recognize this phone"
+    );
 }
 
 #[test]
@@ -948,7 +954,7 @@ fn a_phone_that_will_not_wake_centraid_says_so_in_the_platforms_terms() {
     android.serve();
     assert_eq!(
         android.data().background_notice,
-        "Centraid cannot catch up in the background on this phone."
+        "This phone doesn’t let Centraid back up in the background."
     );
     assert_eq!(Page::open(paired()).data().background_notice, "");
 }
@@ -1341,7 +1347,7 @@ fn forgetting_asks_nothing_reaches_only_a_gateway_the_screen_draws_and_says_whet
     assert_eq!(page.reads(), reads + 1);
     assert_eq!(
         page.data().notice,
-        "Forgot Home laptop. It now refuses this phone."
+        "Forgot Home laptop. It no longer accepts this phone."
     );
     assert!(page.data().destinations.is_empty());
 
@@ -2650,7 +2656,10 @@ mod one_device_behind {
             d.reach = wire::WaitReason::TooLarge as i32;
             d.refused_limit_bytes = 80 * 1024 * 1024;
         }));
-        assert_eq!(too_large.line().status, "Office Mac refused a file");
+        assert_eq!(
+            too_large.line().status,
+            "A file is too large for Office Mac"
+        );
         let card = too_large.card();
         assert_eq!(card.title, "Office Mac can’t take the backup");
         assert_eq!(
@@ -2662,7 +2671,7 @@ mod one_device_behind {
             d.behind_files = 3;
             d.reach = wire::WaitReason::RefusedOther as i32;
         }));
-        assert_eq!(other.line().status, "Office Mac is refusing the backup");
+        assert_eq!(other.line().status, "Office Mac isn’t accepting the backup");
         let card = other.card();
         assert_eq!(card.title, "Office Mac can’t take the backup");
         assert!(!card.sentence.contains("full"), "{}", card.sentence);
@@ -3694,7 +3703,7 @@ mod one_state_one_sentence {
             said(&page),
             (
                 "Pair again".to_owned(),
-                "Office Mac doesn’t know this phone any more.".to_owned()
+                "Office Mac doesn’t recognize this phone any more.".to_owned()
             )
         );
         let data = page.data();

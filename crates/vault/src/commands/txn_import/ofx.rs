@@ -89,10 +89,10 @@ impl StatementRefusal {
     #[must_use]
     pub fn sentence(&self) -> String {
         match self {
-            Self::NoAccountId => "This statement does not say which account it is for.".to_owned(),
+            Self::NoAccountId => "This statement doesn’t say which account it’s for.".to_owned(),
             Self::NoAccount => "No account matches this statement.".to_owned(),
             Self::Ambiguous => "More than one account matches this statement.".to_owned(),
-            Self::NoCurrency => "This statement does not say its currency.".to_owned(),
+            Self::NoCurrency => "This statement doesn’t say its currency.".to_owned(),
             Self::CurrencyMismatch { statement, account } => {
                 format!("This statement is in {statement}; the account is in {account}.")
             }

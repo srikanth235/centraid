@@ -30,7 +30,7 @@ fn go(vault: &Vault, registry: &Registry, name: &str, input: Value) -> Value {
         outcome.status,
         CommandStatus::Executed,
         "{name}: {:?}",
-        outcome.reason
+        outcome.detail
     );
     outcome.output
 }

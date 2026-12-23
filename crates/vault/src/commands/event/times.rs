@@ -81,12 +81,12 @@ pub(super) fn resolve_one(
                 .map(crate::clock::format_iso_ms)
                 .ok_or_else(|| shape("an instant or a wall clock in its zone")),
             Some(temporal::Kind::FloatingDateTime) => {
-                let zone = zone.ok_or("a zoned time needs the zone it is in.")?;
+                let zone = zone.ok_or("Choose a time zone for the event.")?;
                 let wall = parse_wall_iso(value)
                     .ok_or_else(|| shape("an instant or a wall clock in its zone"))?;
                 zone.resolve_wall_time(wall)
                     .map(|resolved| resolved.instant)
-                    .ok_or_else(|| format!("{value} does not exist in {zone}: the clocks skip it."))
+                    .ok_or_else(|| crate::error::SKIPPED_TIME.to_owned())
             }
             _ => Err(shape("an instant or a wall clock in its zone")),
         },
@@ -135,11 +135,15 @@ pub(super) fn resolve_times(
         },
     };
     let zone = if timing == Semantics::Zoned {
-        let name = zone_name.ok_or("A zoned event needs the zone it is in.")?;
-        Some(FireZone::named(&name).map_err(|_| format!("{name} is not a time zone."))?)
+        let name = zone_name.ok_or("Choose a time zone for the event.")?;
+        Some(FireZone::named(&name).map_err(|_| {
+            format!("Centraid doesn’t know the time zone “{name}”. Choose another.")
+        })?)
     } else {
         if matches!(zone_word, Some(Json::String(_))) {
-            return Err("A time in a zone is zoned; it cannot also be floating or all-day.".into());
+            return Err(
+                "A time in a zone is `zoned`; it cannot also be floating or all-day.".into(),
+            );
         }
         None
     };
@@ -383,7 +387,7 @@ pub(super) fn rekey_stranded(connection: &Connection, id: &str) -> Result<()> {
 pub(super) fn rule_refusal(rule: &str) -> Option<String> {
     rrule::inspect(rule)
         .err()
-        .map(|refusal| format!("{rule}: {}", refusal.message()))
+        .map(|refusal| format!("rule `{rule}`: {}", refusal.message()))
 }
 
 // ---------------------------------------------------------------------------

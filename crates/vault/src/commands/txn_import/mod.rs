@@ -179,9 +179,9 @@ impl RejectReason {
     pub const fn sentence(self) -> &'static str {
         match self {
             Self::MissingDate => "No date.",
-            Self::UnreadableDate => "The date could not be read.",
+            Self::UnreadableDate => "Couldn’t read the date.",
             Self::MissingAmount => "No amount.",
-            Self::UnreadableAmount => "The amount could not be read.",
+            Self::UnreadableAmount => "Couldn’t read the amount.",
             Self::ZeroAmount => "The amount is zero.",
             Self::AmountTooLarge => "The amount is too large to be a transaction.",
             Self::BothDebitAndCredit => "Both a debit and a credit are filled.",
@@ -205,13 +205,13 @@ pub struct ParsedRow {
 pub enum Refusal {
     #[error("The file is empty.")]
     Empty,
-    #[error("The file is larger than {limit} bytes.")]
+    #[error("That file is too large.")]
     TooLarge { bytes: usize, limit: usize },
-    #[error("The file has more than {limit} rows.")]
+    #[error("That file has too many rows. The limit is {limit}.")]
     TooManyRows { limit: usize },
-    #[error("This does not look like a bank statement.")]
+    #[error("This doesn’t look like a bank statement.")]
     NotAStatement,
-    #[error("This OFX file could not be read.")]
+    #[error("Couldn’t read this OFX file.")]
     UnreadableOfx,
 }
 

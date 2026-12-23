@@ -195,7 +195,7 @@ catalog! {
     plain add_member_title = ("Add to {list}", "Add to {list}");
     plain add_member_empty = ("Everyone is already in this list", "Everyone is already in this list");
     plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
-    plain import_failed = ("This contacts file could not be imported.", "This contacts file could not be imported.");
+    plain import_failed = ("Couldn’t import this contacts file.", "Couldn’t import this contacts file.");
     plain import_review_title = ("Import people", "Import people");
     plain import_intro = ("vCard files. People you already have are merged, not repeated.", "vCard files. People you already have are merged, not repeated.");
     plain import_new_people = ("New people", "New people");

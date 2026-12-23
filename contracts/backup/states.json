@@ -89,7 +89,7 @@
       },
       "standing": "Up to date",
       "notes": [
-        "A stored piece was damaged. Sending it again."
+        "Part of a backup was damaged. Sending it again."
       ],
       "undo": false
     },
@@ -164,7 +164,7 @@
       "standing": "Up to date",
       "notes": [
         "One old backup can’t be read",
-        "A stored piece was damaged. Sending it again.",
+        "Part of a backup was damaged. Sending it again.",
         "3 old files are removed on Friday 20 November"
       ],
       "undo": true
@@ -191,7 +191,7 @@
         "reach": "too_large",
         "behind_files": 184
       },
-      "standing": "Refused a file as too large",
+      "standing": "A file is too large for it",
       "refused_behind": "184 photos behind",
       "warns": true,
       "notes": [],
@@ -247,9 +247,9 @@
           }
         ]
       },
-      "sentence": "This phone’s vault is damaged. No new backup is made.",
-      "detail": "The backups already on your backup devices are untouched.",
-      "status": "Vault damaged",
+      "sentence": "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup.",
+      "detail": "Backups you already made aren’t affected.",
+      "status": "Your vault needs restoring",
       "tone": "urgent"
     },
     {
@@ -284,8 +284,8 @@
           }
         ]
       },
-      "sentence": "Office Mac doesn’t know this phone",
-      "reason": "Your backup device doesn’t know this phone. Pair it again.",
+      "sentence": "Office Mac doesn’t recognize this phone",
+      "reason": "Your backup device doesn’t recognize this phone. Pair it again.",
       "tone": "attention"
     },
     {
@@ -1253,9 +1253,9 @@
   ],
   "vault_damaged_at_launch": {
     "$comment": "The launch screen when the core's open answers VAULT_DAMAGED. No core is open, so the shells draw these four words from their generated KitWords tables (VAULT_DAMAGED_*); the test reads both tables.",
-    "title": "Vault damaged",
-    "line": "This phone’s vault is damaged. No new backup is made.",
-    "safe": "The backups already on your backup devices are untouched.",
+    "title": "Your vault needs restoring",
+    "line": "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup.",
+    "safe": "Backups you already made aren’t affected.",
     "action": "Restore my vault"
   }
 }

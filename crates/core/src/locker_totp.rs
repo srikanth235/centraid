@@ -121,13 +121,13 @@ impl SeedRefusal {
     pub const fn sentence(self) -> &'static str {
         match self {
             Self::NotASeed => {
-                "That is not a one-time-code setup key. Paste the key or the otpauth:// link the site showed."
+                "That isn’t a one-time-code setup key. Paste the key or the otpauth:// link the site showed."
             }
             Self::CounterBased => {
-                "That link is for counter-based codes, which Locker does not make. Ask the site for a time-based code."
+                "Locker can’t make counter-based codes. Ask the site for a time-based code."
             }
             Self::Unsupported => {
-                "That link asks for a code Locker does not make: only six digits every thirty seconds, with SHA-1."
+                "Locker can’t make that kind of code. Ask the site for six digits every thirty seconds, with SHA-1."
             }
         }
     }

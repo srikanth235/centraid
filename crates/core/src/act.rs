@@ -32,6 +32,7 @@
 //! vault keeps a digest, not answers, so a caller that needs more than "it
 //! landed" reads it again.
 
+use centraid_vault::error::{COULD_NOT_SAVE, TOO_LONG, member_sentence};
 use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
@@ -137,8 +138,12 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
         Ok(input) => input,
         Err(detail) => return Ok(refused_check("input_decode", detail)),
     };
-    if let Some(detail) = first_schema_error(&entry.input, &input)? {
-        return Ok(refused_check("input_schema", detail));
+    if let Some((detail, too_long)) = first_schema_error(&entry.input, &input)? {
+        let mut answer = refused_check("input_schema", detail);
+        if too_long {
+            answer.reason = TOO_LONG.to_owned();
+        }
+        return Ok(answer);
     }
 
     // The minted metadata says Core supplies this id when the caller leaves it out. If a caller
@@ -187,6 +192,9 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
         Err(CoreError::Vault(centraid_vault::VaultError::InvalidInput { detail, .. })) => {
             return Ok(refused_check("command_input", detail));
         }
+        Err(CoreError::Vault(centraid_vault::VaultError::Refused { sentence })) => {
+            return Ok(refused_check("command_input", sentence));
+        }
         Err(other) => return Err(other),
     };
 
@@ -218,7 +226,7 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
                     .predicate
                     .clone()
                     .unwrap_or_else(|| "command_refused".to_owned()),
-                detail: outcome.reason.clone().unwrap_or_default(),
+                detail: outcome.detail.unwrap_or_default(),
             },
             outcome.reason.unwrap_or_default(),
         ),
@@ -311,6 +319,9 @@ pub(crate) fn command_keyed(
         Err(CoreError::Vault(centraid_vault::VaultError::InvalidInput { detail, .. })) => {
             return Ok(refused_check("command_input", detail));
         }
+        Err(CoreError::Vault(centraid_vault::VaultError::Refused { sentence })) => {
+            return Ok(refused_check("command_input", sentence));
+        }
         Err(other) => return Err(other),
     };
     if outcome.replayed {
@@ -337,7 +348,7 @@ pub(crate) fn command_keyed(
                     .predicate
                     .clone()
                     .unwrap_or_else(|| "command_refused".to_owned()),
-                detail: outcome.reason.clone().unwrap_or_default(),
+                detail: outcome.detail.unwrap_or_default(),
             },
             outcome.reason.unwrap_or_default(),
         ),
@@ -379,12 +390,15 @@ fn refused(refusal: wire::ActRefusal, reason: String) -> wire::ActResponse {
 }
 
 fn refused_check(check: &str, detail: String) -> wire::ActResponse {
+    let reason = member_sentence(&detail)
+        .unwrap_or(COULD_NOT_SAVE)
+        .to_owned();
     refused(
         wire::ActRefusal {
             check: check.to_owned(),
-            detail: detail.clone(),
+            detail,
         },
-        detail,
+        reason,
     )
 }
 
@@ -462,14 +476,19 @@ fn kinds_of<'a>(schema: &'a Value, name: &str) -> Vec<&'a str> {
     }
 }
 
-/// The first way `input` fails `schema`, as `<path>: <message>`.
-fn first_schema_error(schema: &Value, input: &Value) -> Result<Option<String>> {
+/// The first way `input` fails `schema`, as `<path>: <message>`, and whether it is a length.
+fn first_schema_error(schema: &Value, input: &Value) -> Result<Option<(String, bool)>> {
     let validator = jsonschema::validator_for(schema).map_err(|error| CoreError::Invariant {
         context: format!("a manifest's input schema does not compile: {error}"),
     })?;
     Ok(validator.iter_errors(input).next().map(|error| {
         let path = error.instance_path.to_string();
-        format!("{}: {error}", if path.is_empty() { "/" } else { &path })
+        let too_long = matches!(
+            error.kind,
+            jsonschema::error::ValidationErrorKind::MaxLength { .. }
+        );
+        let detail = format!("{}: {error}", if path.is_empty() { "/" } else { &path });
+        (detail, too_long)
     }))
 }
 

@@ -29,7 +29,7 @@ fn an_edge_joins_what_edge_shape_allows_and_says_so_in_a_sentence_when_it_does_n
             "edge.add",
             json!({"from": &ada, "rel": "related", "to": &grace})
         )
-        .contains("say how")
+        .contains("Choose how they’re related.")
     );
     assert!(
         w.refused(
@@ -43,7 +43,7 @@ fn an_edge_joins_what_edge_shape_allows_and_says_so_in_a_sentence_when_it_does_n
             "edge.add",
             json!({"from": &ada, "rel": "related", "to": &ada, "label": "self"})
         )
-        .contains("itself")
+        .contains("Choose a different item to link.")
     );
     // A place only where the relation is ordered, a label only where it is labelled, an anchor
     // only where a note's words point.

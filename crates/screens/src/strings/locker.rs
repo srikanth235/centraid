@@ -21,6 +21,7 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
     plain menu_select = ("Select", "Select");
 
+    plain open_failed = ("Couldn’t open Locker. Try again.", "Couldn’t open Locker. Try again.");
     plain wall_title = ("Locker is locked", "Locker is locked");
     plain wall_body = ("Items stay hidden until you unlock with your face.", "Items stay hidden until you unlock with your face.");
     plain wall_relock = ("Locker relocks when you leave the app.", "Locker relocks when you leave the app.");
@@ -83,7 +84,7 @@ catalog! {
     plain item_file_hidden = ("Protected file", "Protected file");
     plain item_reveal_note = ("Confirm it’s you to reveal this value.", "Confirm it’s you to reveal this value.");
     plain item_copied = ("Copied to clipboard.", "Copied to clipboard.");
-    plain item_copy_failed = ("The value could not be copied.", "The value could not be copied.");
+    plain item_copy_failed = ("Couldn’t copy it. Try again.", "Couldn’t copy it. Try again.");
     plain item_passkey_remove = ("Remove passkey", "Remove passkey");
     plain item_passkey_removed = ("Passkey removed", "Passkey removed");
     plain item_field_add = ("Add field", "Add field");
@@ -118,7 +119,7 @@ catalog! {
     plain item_reveal_hint = ("Lock Locker to hide revealed values. Copies stay until they expire.", "Lock Locker to hide revealed values. Copies stay until they expire.");
     plain item_address = ("Address", "Address");
     plain item_change_password = ("Change password on website", "Change password on website");
-    plain item_website_failed = ("The website could not be opened.", "The website could not be opened.");
+    plain item_website_failed = ("Couldn’t open the website.", "Couldn’t open the website.");
     plain item_passkey = ("Passkey", "Passkey");
     plain item_passkey_stored = ("Stored", "Stored");
     plain item_passkey_for = ("Passkey for {site}", "Passkey for {site}");

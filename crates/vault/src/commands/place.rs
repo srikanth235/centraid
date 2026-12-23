@@ -31,7 +31,7 @@ const PLACE_COLUMNS: [&str; 4] = ["event", "occurrence", "activity", "photo"];
 fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let (from, into) = (ctx.required_str("from")?, ctx.required_str("into")?);
     if from == into {
-        return Ok(Some("a place cannot be merged into itself".to_owned()));
+        return Ok(Some("Choose two different places.".to_owned()));
     }
     for id in [from, into] {
         let found = match lookup_live(ctx.connection(), id)? {
@@ -93,7 +93,7 @@ struct AddInput {
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: AddInput = ctx.parse_input()?;
     if input.title.trim().is_empty() {
-        return Ok(Some("a place needs a name".to_owned()));
+        return Ok(Some("Enter a name for the place.".to_owned()));
     }
     Ok((input.lat.is_some() != input.lon.is_some())
         .then(|| "a place's coordinates are a latitude and a longitude together".to_owned()))
@@ -140,7 +140,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .optional_str("title")
         .is_some_and(|title| title.trim().is_empty())
     {
-        return Ok(Some("a place needs a name".to_owned()));
+        return Ok(Some("Enter a name for the place.".to_owned()));
     }
     let given = |key: &str| ctx.input.get(key).is_some_and(|value| !value.is_null());
     Ok((given("lat") != given("lon"))

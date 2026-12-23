@@ -451,7 +451,7 @@ fn a_failed_merge_clears_asking_and_reports_a_plain_sentence() {
     assert!(response.declined);
     assert_eq!(
         response.sentence,
-        "The phone store could not be read. Try again."
+        "Couldn’t read from your phone. Try again."
     );
     let status = call(
         &handle,

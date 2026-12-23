@@ -203,7 +203,7 @@ fn a_command_executes_and_reports_the_tables_it_changed() {
         outcome.status,
         CommandStatus::Executed,
         "{:?}",
-        outcome.reason
+        outcome.detail
     );
     // The census names the model's tables, never the action keys, the write counter or the index.
     assert!(outcome.tables.contains(&"entity".to_owned()));
@@ -232,7 +232,7 @@ fn a_failed_precondition_refuses_with_a_sentence_and_writes_nothing() {
     assert_eq!(outcome.status, CommandStatus::Failed);
     assert_eq!(outcome.predicate.as_deref(), Some("title_is_changeable"));
     assert_eq!(
-        outcome.reason.as_deref(),
+        crate::common::said(&outcome).as_deref(),
         Some("there is nothing with the id `nothing-here`")
     );
     assert!(outcome.tables.is_empty(), "{:?}", outcome.tables);

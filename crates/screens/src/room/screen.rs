@@ -263,7 +263,7 @@ impl<'a> Build<'a> {
         if result.is_err() {
             self.read_failed = true;
         }
-        result.map_err(|error| super::door::Refused(error.to_string()))
+        result.map_err(super::door::Refused::unread)
     }
 
     /// Reload a paged read up to `loaded` rows using bounded cursor pages, and record its tables
@@ -314,7 +314,7 @@ impl<'a> Build<'a> {
                 (None, Some(count)) => reader.reload(read, args, count),
                 (None, None) => reader.run(read, args),
             }
-            .map_err(|error| super::door::Refused(error.to_string()))
+            .map_err(super::door::Refused::unread)
         });
         self.read_failed |= result.is_err();
         result

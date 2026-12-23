@@ -32,7 +32,7 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
         "field/amount",
         "12.3.4",
     ));
-    assert!(text(&typed).contains("correctly grouped digits"));
+    assert!(text(&typed).contains("Check the commas and decimal point"));
 
     let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)
@@ -148,7 +148,8 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
         for (seq, malformed) in [(2, "1x2"), (3, "−5"), (4, "1,234,56")] {
             let invalid = edit(seq, malformed);
             assert!(
-                invalid.contains("correctly grouped digits") && invalid.contains("save_disabled"),
+                invalid.contains("Check the commas and decimal point")
+                    && invalid.contains("save_disabled"),
                 "{route}: {invalid}"
             );
         }
@@ -164,7 +165,8 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
         }
         let corrected = edit(5, "25");
         assert!(
-            !corrected.contains("correctly grouped digits") && !corrected.contains("save_disabled"),
+            !corrected.contains("Check the commas and decimal point")
+                && !corrected.contains("save_disabled"),
             "{route}: {corrected}"
         );
     }
@@ -187,7 +189,7 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
     change_text(&handle, id, "field/split_amt_1", "1x2");
     let after = text(&first(tap(&handle, id, "split/0/remove")));
     assert!(after.contains("split/1/remove") && after.contains("split_cat_1"));
-    assert!(after.contains("split_amt_1") && after.contains("correctly grouped digits"));
+    assert!(after.contains("split_amt_1") && after.contains("Check the commas and decimal point"));
     let added = text(&first(tap(&handle, id, "repeat/splits/add")));
     assert!(!added.contains("split/0/remove"));
     assert!(added.contains("split/2/remove") && added.contains("split_amt_2"));
@@ -198,7 +200,7 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
         2,
         "12",
     ));
-    assert!(!text(&fixed).contains("correctly grouped digits"));
+    assert!(!text(&fixed).contains("Check the commas and decimal point"));
 }
 
 #[test]

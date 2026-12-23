@@ -40,7 +40,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -253,5 +253,5 @@ fn an_album_that_is_not_there_is_refused_in_words() {
     let w = World::new();
     let outcome = w.run("photo.export_zip", json!({ "album_id": "nope" }));
     assert_eq!(outcome.status, CommandStatus::Failed);
-    assert!(outcome.reason.is_some_and(|reason| !reason.is_empty()));
+    assert!(crate::common::said(&outcome).is_some_and(|reason| !reason.is_empty()));
 }

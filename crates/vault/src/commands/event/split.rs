@@ -144,7 +144,7 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
         ctx.input.as_object().unwrap_or(&serde_json::Map::new()),
         Some(&base),
     )
-    .map_err(|sentence| invalid("starts", &sentence))?;
+    .map_err(|sentence| VaultError::Refused { sentence })?;
 
     // The new half's rule: the one stated, else the old one less what the old half keeps.
     let new_rule = match &input.rule {

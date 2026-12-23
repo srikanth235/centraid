@@ -149,7 +149,7 @@ impl AdjustWhen {
             .and_then(|reader| {
                 reader
                     .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-                    .map_err(|error| super::super::door::Refused(error.to_string()))
+                    .map_err(super::super::door::Refused::unread)
             })
             .map(|answer| answer.rows.into_iter().next())
         {

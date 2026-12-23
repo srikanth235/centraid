@@ -476,7 +476,7 @@ fn nothing_is_ever_made_from_a_sealed_file_and_it_is_always_kept_and_sent() {
                 json!({ "blob": hash, "variant": "text", "text": "words" }),
             ),
         )
-        .map(|outcome| format!("{:?}", outcome.reason))
+        .map(|outcome| format!("{:?}", outcome.detail))
         .unwrap_or_else(|error| error.to_string());
     assert!(refusal.contains("nothing is made from it"), "{refusal}");
     assert_eq!(

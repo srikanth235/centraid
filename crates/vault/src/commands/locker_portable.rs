@@ -139,25 +139,25 @@ pub struct ParsedImport {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportRefusal {
-    #[error("this file is larger than the 16 MiB import limit")]
+    #[error("That file is too large. The limit is 16 MB.")]
     TooLarge,
-    #[error("too many items in one import file")]
+    #[error("That file has too many items. Split it into smaller files.")]
     TooManyItems,
-    #[error("this file is not valid UTF-8 text")]
+    #[error("Couldn’t read that file. Export it again as CSV or JSON.")]
     InvalidUtf8,
     #[error(
         "This Bitwarden export is encrypted. Export an unencrypted JSON file from Bitwarden and try again."
     )]
     EncryptedBitwardenJson,
     #[error(
-        "this file does not match any supported password export (Bitwarden JSON/CSV, Chrome, Firefox, or Safari CSV)"
+        "Couldn’t read that file. Export your passwords from Bitwarden, Chrome, Firefox or Safari."
     )]
     UnrecognizedFormat,
-    #[error("could not read this JSON export: {0}")]
+    #[error("Couldn’t read that export. Export it again.")]
     MalformedJson(String),
-    #[error("could not read this CSV export: {0}")]
+    #[error("Couldn’t read that export. Export it again.")]
     MalformedCsv(String),
-    #[error("could not read the import stream: {0}")]
+    #[error("Couldn’t read that file. Choose it again.")]
     Io(String),
 }
 

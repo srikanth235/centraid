@@ -418,7 +418,7 @@ public class CentraidCore private constructor(
                             code = error.code.value,
                             detail = error.detail,
                             diagnosticId = error.diagnostic_id,
-                            sentence = error.sentence.ifBlank { "Centraid refused that." },
+                            sentence = error.sentence.ifBlank { "Something went wrong. Try again." },
                             movedAtMs = error.moved?.moved_at_ms,
                         ),
                     )
@@ -475,7 +475,7 @@ public class CentraidCore private constructor(
             code = error.code.value,
             detail = error.detail,
             diagnosticId = error.diagnostic_id,
-            sentence = error.sentence.ifBlank { "Centraid refused that." },
+            sentence = error.sentence.ifBlank { "Something went wrong. Try again." },
             movedAtMs = error.moved?.moved_at_ms,
         )
     }

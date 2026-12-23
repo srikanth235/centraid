@@ -52,10 +52,10 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         None => false,
     };
     if !live {
-        return Ok(Some("There is no such account.".to_owned()));
+        return Ok(Some("That account is no longer here.".to_owned()));
     }
     if input.rows.is_empty() {
-        return Ok(Some("This statement has no readable rows.".to_owned()));
+        return Ok(Some("Couldn’t read any rows in this statement.".to_owned()));
     }
     if input.layout.is_some() && input.rows.iter().any(|row| row.source != "csv") {
         return Ok(Some(
@@ -68,7 +68,7 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .is_some_and(|layout| !layout.is_valid())
     {
         return Ok(Some(
-            "The saved CSV layout is incomplete or invalid.".to_owned(),
+            "Couldn’t use the saved columns. Choose them again.".to_owned(),
         ));
     }
     if input.checkpoint.is_some() && input.rows.iter().any(|row| row.source != "ofx") {
@@ -80,7 +80,9 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         && (checkpoint.balance_minor.unsigned_abs() > MAX_AMOUNT as u64
             || !crate::commands::money::is_day(connection, &checkpoint.as_of)?)
     {
-        return Ok(Some("The statement closing balance is invalid.".to_owned()));
+        return Ok(Some(
+            "Couldn’t read the statement’s closing balance.".to_owned(),
+        ));
     }
     if input.rows.len() > MAX_ROWS {
         return Ok(Some(format!(
@@ -92,39 +94,35 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         let number = at + 1;
         if row.external_id.is_empty() || row.external_id.trim() != row.external_id {
             return Ok(Some(format!(
-                "Statement row {number} has no stable source key."
+                "Couldn’t read row {number} of this statement."
             )));
         }
         if !keys.insert(&row.external_id) {
             return Ok(Some(format!(
-                "Statement row {number} repeats a source key."
+                "Row {number} appears twice in this statement."
             )));
         }
         let Some(day) =
             super::date::resolve(super::date::shape(&row.posted_on), super::DateOrder::Ymd)
         else {
-            return Ok(Some(format!("Statement row {number} has an invalid date.")));
+            return Ok(Some(format!("Couldn’t read the date in row {number}.")));
         };
         if !crate::commands::money::is_day(connection, &day)? {
-            return Ok(Some(format!("Statement row {number} has an invalid date.")));
+            return Ok(Some(format!("Couldn’t read the date in row {number}.")));
         }
         if let Some(value_date) = row.value_date.as_deref()
             && !crate::commands::money::is_day(connection, value_date)?
         {
             return Ok(Some(format!(
-                "Statement row {number} has an invalid value date."
+                "Couldn’t read the value date in row {number}."
             )));
         }
         if row.amount_minor == 0 || row.amount_minor.unsigned_abs() > MAX_AMOUNT as u64 {
-            return Ok(Some(format!(
-                "Statement row {number} has an invalid amount."
-            )));
+            return Ok(Some(format!("Couldn’t read the amount in row {number}.")));
         }
         let title = row.display_name.as_deref().unwrap_or(&row.description);
         if title.chars().count() > 200 || row.description.chars().count() > 2_000 {
-            return Ok(Some(format!(
-                "Statement row {number} has text that is too long."
-            )));
+            return Ok(Some(format!("Row {number} has text that’s too long.")));
         }
         if row
             .memo
@@ -139,13 +137,11 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 .as_ref()
                 .is_some_and(|text| text.chars().count() > 200)
         {
-            return Ok(Some(format!(
-                "Statement row {number} has text that is too long."
-            )));
+            return Ok(Some(format!("Row {number} has text that’s too long.")));
         }
         if !matches!(row.source.as_str(), "csv" | "ofx") {
             return Ok(Some(format!(
-                "Statement row {number} has an unknown file type."
+                "Couldn’t read row {number} of this statement."
             )));
         }
         if row
@@ -154,12 +150,12 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             .is_some_and(|status| !crate::lookups::TXN_INPUT_STATUS.contains(&status))
         {
             return Ok(Some(format!(
-                "Statement row {number} has an invalid status."
+                "Couldn’t read row {number} of this statement."
             )));
         }
         if row.original_amount_minor.is_some() != row.original_currency.is_some() {
             return Ok(Some(format!(
-                "Statement row {number} has an incomplete original amount."
+                "Row {number} is missing part of its original amount."
             )));
         }
         if row
@@ -170,7 +166,7 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             })
         {
             return Ok(Some(format!(
-                "Statement row {number} has an invalid original amount."
+                "Couldn’t read the original amount in row {number}."
             )));
         }
     }

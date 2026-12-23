@@ -606,3 +606,16 @@ pub fn plant_canary(vault: &Vault, canary: &str) -> Result<()> {
     })?;
     Ok(())
 }
+
+/// What refused, as its author wrote it. A screen's sentence is that text or a plain one.
+pub fn said(outcome: &centraid_vault::commands::CommandOutcome) -> Option<String> {
+    let reason = outcome.reason.clone()?;
+    let detail = outcome.detail.clone().unwrap_or_else(|| reason.clone());
+    assert!(
+        reason == detail
+            || reason == centraid_vault::error::COULD_NOT_SAVE
+            || reason == centraid_vault::error::TOO_LONG,
+        "a screen says {reason:?} of {detail:?}"
+    );
+    Some(detail)
+}

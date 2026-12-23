@@ -302,7 +302,7 @@ fn latest_revision(
             &centraid_domain::apps::entity::REVISION_HEAD,
             &centraid_domain::read::Args::new().text("id", entity_id),
         )
-        .map_err(|error| Refused(error.to_string()))?;
+        .map_err(Refused::unread)?;
     Ok(answer.rows.first().map(|row| row.seq))
 }
 

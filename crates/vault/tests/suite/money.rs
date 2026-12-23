@@ -142,7 +142,7 @@ fn an_account_has_a_type_from_the_lookup_and_an_origin_only_when_a_statement_nee
             "account.add",
             json!({ "title": "Mortgage", "type": "mortgage" })
         )
-        .contains("not a kind of account")
+        .contains("Choose a type of account.")
     );
     // No bank number and no statement yet: no origin. A number makes the account's one origin.
     let plain = account(&w, "Everyday");
@@ -213,7 +213,7 @@ fn an_account_has_a_type_from_the_lookup_and_an_origin_only_when_a_statement_nee
     );
     assert!(
         w.refused("account.edit", json!({ "id": plain, "type": "nonsense" }))
-            .contains("not a kind of account")
+            .contains("Choose a type of account.")
     );
 }
 
@@ -456,7 +456,7 @@ fn a_layout_is_remembered_on_the_statement_origin_and_forgotten_with_null() {
                 "header_fingerprint": "x", "delimiter": ",", "date_order": "ymd",
                 "sign_mode": "debit_credit", "date_col": 0, "desc_col": 1, "debit_col": 2 } })
         )
-        .contains("which columns hold the amount")
+        .contains("Choose which column holds the amount.")
     );
     let first = w.ok(
         "account.remember_layout",
@@ -651,7 +651,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
             "txn.add",
             json!({ "account_id": "nobody", "posted_on": "2026-03-05", "amount_minor": 1 })
         )
-        .contains("no such account")
+        .contains("That account is no longer here.")
     );
 }
 
@@ -1260,7 +1260,7 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
             json!({ "id": line, "parts": [
                 { "category_id": "category:nope", "amount_minor": -1_000 } ] })
         )
-        .contains("no such category")
+        .contains("That category is no longer here.")
     );
     // A split line's amount is edited only with the new parts.
     assert!(
@@ -2114,7 +2114,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     );
     assert!(
         w.refused("rule.apply", json!({ "id": "no-such-rule" }))
-            .contains("no such rule")
+            .contains("That rule is no longer here.")
     );
     assert_eq!(w.ok("rule.delete", json!({ "id": first }))["deleted"], true);
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM rule", &[]), 1);

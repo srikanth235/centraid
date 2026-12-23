@@ -50,7 +50,7 @@ fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )));
     }
     if parse_instant_ms(&temporal::canonical(until)) <= parse_instant_ms(ctx.now.as_str()) {
-        return Ok(Some("A snooze ends in the future.".to_owned()));
+        return Ok(Some("Choose a time later than now.".to_owned()));
     }
     if found.kind == Kind::Task && !is_open(ctx.connection(), entity_id)? {
         return Ok(Some("Only an open task can be snoozed.".to_owned()));

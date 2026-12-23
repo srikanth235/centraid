@@ -98,10 +98,7 @@ pub(crate) fn lookup_live(
 ) -> Result<std::result::Result<Found, String>> {
     Ok(lookup(connection, id)?.and_then(|found| {
         if found.deleted_at.is_some() {
-            Err(format!(
-                "“{}” is in the trash; restore it first",
-                found.title
-            ))
+            Err(format!("Restore “{}” from Trash first.", found.title))
         } else {
             Ok(found)
         }
@@ -403,7 +400,7 @@ pub(crate) fn home_refusal(
             .map(|home| Kind::parse(home).map_or_else(|| home.clone(), Kind::noun))
             .collect();
         return Ok(Some(format!(
-            "a {} belongs in a {}",
+            "That {} has to go in a {}.",
             kind.noun(),
             homes.join(" or a ")
         )));
@@ -420,7 +417,7 @@ pub(crate) fn home_refusal(
     )?;
     if !allowed {
         return Ok(Some(format!(
-            "a {} does not go inside a {}",
+            "That {} can’t go inside a {}.",
             kind.noun(),
             parent.kind.noun()
         )));
@@ -442,7 +439,7 @@ pub(crate) fn home_refusal(
         )?;
         if parent_is_nested {
             return Ok(Some(format!(
-                "“{}” is already a subtask, and a subtask cannot have subtasks of its own",
+                "“{}” is already a subtask, so it can’t have subtasks.",
                 parent.title
             )));
         }
@@ -457,7 +454,7 @@ pub(crate) fn home_refusal(
             )?;
             if has_nested {
                 return Ok(Some(
-                    "a task that has subtasks cannot become a subtask itself".to_owned(),
+                    "A reminder with subtasks can’t become a subtask.".to_owned(),
                 ));
             }
         }
@@ -474,7 +471,7 @@ pub(crate) fn home_refusal(
             |row| row.get(0),
         )?;
         if inside {
-            return Ok(Some(format!("“{}” cannot go inside itself", parent.title)));
+            return Ok(Some(format!("“{}” can’t go inside itself.", parent.title)));
         }
     }
     Ok(None)
@@ -529,9 +526,7 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Err(sentence) => return Ok(Some(sentence)),
     };
     if is_self(ctx.connection(), &found.id)? {
-        return Ok(Some(
-            "this is you; a vault cannot do without its owner".to_owned(),
-        ));
+        return Ok(Some("You can’t delete your own card.".to_owned()));
     }
     home_refusal(
         ctx.connection(),
@@ -618,13 +613,11 @@ pub const PURGE_RULES: &[(&str, &str, PurgeRule)] = &[
 /// calendar it is founded with. Neither is trashed, purged or merged away.
 pub(crate) fn protected(connection: &Connection, found: &Found) -> Result<Option<String>> {
     if is_self(connection, &found.id)? {
-        return Ok(Some(
-            "this is you; a vault cannot do without its owner".to_owned(),
-        ));
+        return Ok(Some("You can’t delete your own card.".to_owned()));
     }
     if found.id == DEFAULT_CALENDAR_ID {
         return Ok(Some(
-            "this is the calendar every vault is founded with; it cannot be removed".to_owned(),
+            "This is your first calendar, so it can’t be removed.".to_owned(),
         ));
     }
     Ok(None)
@@ -729,9 +722,8 @@ pub(crate) fn trash_one(
     trashed: &mut Vec<String>,
 ) -> Result<()> {
     if is_self(ctx.connection(), id)? {
-        return Err(VaultError::InvalidInput {
-            name: "id".to_owned(),
-            detail: "this is you; a vault cannot do without its owner".to_owned(),
+        return Err(crate::error::VaultError::Refused {
+            sentence: "You can’t delete your own card.".to_owned(),
         });
     }
     trash_row(ctx, id, None, stamp, trashed)
@@ -1100,7 +1092,11 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // A photograph may have no title at all; nothing else that is named may.
     if may_be_named && found.kind != Kind::Photo && title.is_empty() {
-        return Ok(Some(format!("a {} needs a name", found.kind.noun())));
+        let mut noun = found.kind.noun();
+        if noun == "thread" {
+            "chat".clone_into(&mut noun);
+        }
+        return Ok(Some(format!("Enter a name for the {noun}.")));
     }
     if found.kind == Kind::Category
         && let Some(sentence) =
@@ -1114,7 +1110,7 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         && other != found.id
     {
         return Ok(Some(format!(
-            "there is already a tag called “{title}”: merge the two instead"
+            "There’s already a tag called “{title}”. Merge the two instead."
         )));
     }
     Ok(None)
@@ -1231,7 +1227,7 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>, batch: &[String]) -> Result<Option<Stri
         Err(sentence) => return Ok(Some(sentence)),
     };
     if found.deleted_at.is_none() {
-        return Ok(Some(format!("“{}” is not in the trash", found.title)));
+        return Ok(Some(format!("“{}” isn’t in Trash.", found.title)));
     }
     // ONE ITEM COMES OUT OF A TRASHED HOLDER ("I trashed the folder but need this file"): at the
     // top level, where its kind may sit. A kind that needs a home (an event, a section) is not
@@ -1242,18 +1238,12 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>, batch: &[String]) -> Result<Option<Stri
         && !found.kind.spec().may_be_top
         && !batch.contains(&home)
     {
-        return Ok(Some(format!(
-            "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
-            found.title
-        )));
+        return Ok(Some(format!("Restore “{title}” from Trash first.")));
     }
     if let Some((host, title)) = trashed_capture_host(ctx.connection(), &found)?
         && !batch.contains(&host)
     {
-        return Ok(Some(format!(
-            "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
-            found.title
-        )));
+        return Ok(Some(format!("Restore “{title}” from Trash first.")));
     }
     // THE GRACE WINDOW REFUSES NOTHING. An overdue row is emptied by the pass
     // at launch (`Vault::empty_overdue_trash`); until that pass runs it is a
@@ -1365,10 +1355,7 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if found.kind.has_trash() && found.deleted_at.is_none() {
-        return Ok(Some(format!(
-            "“{}” is not in the trash; move it there first",
-            found.title
-        )));
+        return Ok(Some(format!("Move “{}” to Trash first.", found.title)));
     }
     purge_refusal(ctx.connection(), &found)
 }

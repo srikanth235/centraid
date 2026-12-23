@@ -116,7 +116,7 @@ fn shape(
     fields.entry("title").or_insert_with(|| Json::String(named));
     fields.insert("type_id".to_owned(), Json::String(kind));
     if !fields.contains_key("starts") {
-        return Err("a workout states when it started".to_owned());
+        return Err("Choose when the workout started.".to_owned());
     }
     canonical_instants(fields, &["starts", "ends"]);
     for name in ["starts", "ends"] {
@@ -138,7 +138,7 @@ fn shape(
         fields.get("ends").and_then(Json::as_str),
     ) && ends < starts
     {
-        return Err("a workout cannot end before it starts".to_owned());
+        return Err("A workout can’t end before it starts.".to_owned());
     }
     if fields.get("offset_min").is_some_and(Json::is_null) {
         fields.remove("offset_min");
@@ -204,7 +204,9 @@ fn with_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(None);
     };
     if people.len() > MAX_WITH {
-        return Ok(Some(format!("a workout is with at most {MAX_WITH} people")));
+        return Ok(Some(format!(
+            "Choose at most {MAX_WITH} people for a workout."
+        )));
     }
     for person in people.iter().filter_map(Json::as_str) {
         match lookup_live(ctx.connection(), person)? {
@@ -224,12 +226,8 @@ fn with_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn notes_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let notes = ctx.optional_str("notes")?;
-    (notes.len() > NOTES_BUDGET_BYTES).then(|| {
-        format!(
-            "Those notes are {} bytes, over the {NOTES_BUDGET_BYTES}-byte budget for a workout.",
-            notes.len()
-        )
-    })
+    (notes.len() > NOTES_BUDGET_BYTES)
+        .then(|| "Those notes are too long. Shorten them and try again.".to_owned())
 }
 
 fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -241,7 +239,7 @@ fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(ends) = ctx.optional_str("ends") {
         match instant(connection, ends)? {
             Ok(ends) if ends < starts => {
-                return Ok(Some("A workout cannot end before it starts.".to_owned()));
+                return Ok(Some("A workout can’t end before it starts.".to_owned()));
             }
             Ok(_) => {}
             Err(sentence) => return Ok(Some(sentence)),
@@ -391,7 +389,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .and_then(Json::as_str)
         .is_some_and(|title| title.trim().is_empty())
     {
-        return Ok(Some("A workout's title cannot be blank.".to_owned()));
+        return Ok(Some("Enter a title for the workout.".to_owned()));
     }
     // NOTHING HERE REFUSES A FOLLOWED WORKOUT (L6): the merge keeps the member's figure.
     let (starts, ends): (String, Option<String>) = connection.query_row(
@@ -421,7 +419,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         None => ends,
     };
     if ends.is_some_and(|ends| ends < starts) {
-        return Ok(Some("A workout cannot end before it starts.".to_owned()));
+        return Ok(Some("A workout can’t end before it starts.".to_owned()));
     }
     if let Some(place) = ctx.optional_str("place_id")
         && let Some(sentence) = place_refusal(connection, place)?

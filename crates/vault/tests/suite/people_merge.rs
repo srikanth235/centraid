@@ -93,11 +93,11 @@ fn a_merge_is_refused_for_the_owner_a_stranger_a_trashed_person_and_two_who_are_
     let owner = common::self_person(w.vault()).expect("owner");
     assert!(
         w.refused("person.merge", json!({ "from": ada, "into": ada }))
-            .contains("themselves")
+            .contains("Choose two different people.")
     );
     assert!(
         w.refused("person.merge", json!({ "from": owner, "into": ada }))
-            .contains("this is you")
+            .contains("This is you. Merge the other person into your card instead.")
     );
     let note = w.note("n");
     assert!(
@@ -111,7 +111,7 @@ fn a_merge_is_refused_for_the_owner_a_stranger_a_trashed_person_and_two_who_are_
     w.ok("entity.trash", json!({ "id": bea }));
     assert!(
         w.refused("person.merge", json!({ "from": bea, "into": ada }))
-            .contains("trash")
+            .contains("Restore “Bea” from Trash first.")
     );
     w.ok("entity.restore", json!({ "id": bea }));
     // Someone is merged INTO the owner: their words fill the owner's blanks; the owner stays.

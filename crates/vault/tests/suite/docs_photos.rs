@@ -163,12 +163,18 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
         json!({ "title": "Late", "blob": bytes(&w, "x"), "media_type": "text/plain",
                  "folder_id": taxes }),
     );
-    assert!(sentence.contains("trash"), "{sentence}");
+    assert!(
+        sentence.contains("Restore “Taxes” from Trash first."),
+        "{sentence}"
+    );
     let sentence = w.refused(
         "document.add",
         json!({ "title": " ", "blob": bytes(&w, "x"), "media_type": "text/plain" }),
     );
-    assert!(sentence.contains("needs a name"), "{sentence}");
+    assert!(
+        sentence.contains("Enter a name for the document."),
+        "{sentence}"
+    );
     let list = w.container("list", "A list");
     let sentence = w.refused(
         "document.add",
@@ -260,14 +266,14 @@ fn replacing_keeps_the_earlier_bytes_through_its_history_slot_and_a_restore_brin
     );
     let sentence = w.refused("document.restore_version", json!({ "id": id, "seq": 99 }));
     assert!(
-        sentence.contains("not in this document's history"),
+        sentence.contains("That version is no longer here."),
         "{sentence}"
     );
     // A trashed document is frozen, and its bytes survive a collection.
     w.ok("entity.trash", json!({ "id": id }));
     assert!(
         w.refused("document.replace", json!({ "id": id, "blob": second }))
-            .contains("trash")
+            .contains("Restore “Scan” from Trash first.")
     );
     assert_eq!(w.ok("blob.collect", json!({}))["released"], json!([]));
 }
@@ -360,7 +366,7 @@ fn text_is_written_through_the_blob_door_and_found_by_its_words() {
     let big = "x".repeat(64 * 1024 + 1);
     assert!(
         w.refused("document.edit", json!({ "id": id, "body_text": big }))
-            .contains("budget")
+            .contains("That text is too long to write here. Add it as a file instead.")
     );
 }
 
@@ -814,7 +820,7 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     assert!(!on_map(&w, &tower));
     assert!(
         w.refused("photo.set_place", json!({ "id": id, "place_id": tower }))
-            .contains("trash")
+            .contains("Restore “Tour Eiffel” from Trash first.")
     );
 }
 
@@ -874,7 +880,7 @@ fn a_place_is_made_edited_and_trashed_by_the_member_only() {
     assert!(on_map(&w, &cabin));
     assert!(
         w.refused("place.add", json!({ "title": " " }))
-            .contains("needs a name")
+            .contains("Enter a name for the place.")
     );
     assert!(
         w.refused("place.add", json!({ "title": "Half", "lat": 1.0 }))
@@ -899,7 +905,7 @@ fn a_place_is_made_edited_and_trashed_by_the_member_only() {
     );
     assert!(
         w.refused("place.edit", json!({ "id": cabin, "title": "  " }))
-            .contains("needs a name")
+            .contains("Enter a name for the place.")
     );
     assert!(
         w.refused("place.edit", json!({ "id": cabin, "lat": 1.0 }))
@@ -914,7 +920,7 @@ fn a_place_is_made_edited_and_trashed_by_the_member_only() {
     w.ok("entity.trash", json!({ "id": cabin }));
     assert!(
         w.refused("place.edit", json!({ "id": cabin, "title": "x" }))
-            .contains("trash")
+            .contains("Restore “The lake house” from Trash first.")
     );
     w.ok("entity.restore", json!({ "id": cabin }));
     w.ok("place.edit", json!({ "id": cabin, "title": "Back" }));
@@ -1027,7 +1033,7 @@ fn an_album_keeps_its_cover_while_the_photograph_is_there() {
             "album.set_cover",
             json!({ "id": album, "photo_id": outsider })
         )
-        .contains("not in")
+        .contains("That photo isn’t in “Summer”.")
     );
     w.ok("entity.trash", json!({ "id": id }));
     let purged = w.ok("entity.purge", json!({ "id": id }));
@@ -1631,7 +1637,11 @@ fn document_expiry_date_fires_reminder_and_clears_when_removed() {
         "reminder.add",
         json!({ "entity_id": &doc_id, "offset_min": 0 }),
     );
-    assert!(refused.reason.unwrap_or_default().contains("expiry"));
+    assert!(
+        crate::common::said(&refused)
+            .unwrap_or_default()
+            .contains("expiry")
+    );
 }
 
 #[test]
@@ -1868,7 +1878,10 @@ fn what_is_held_by_a_trashed_holder_is_still_not_restored_without_it() {
     ));
     w.ok("entity.trash", json!({ "id": calendar }));
     for input in [json!({ "id": event }), json!({ "ids": [event] })] {
-        assert!(w.refused("entity.restore", input).contains("restore"));
+        assert!(
+            w.refused("entity.restore", input)
+                .contains("Restore “Family” from Trash first.")
+        );
         assert!(trashed(&w, &event));
     }
 }

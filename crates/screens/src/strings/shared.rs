@@ -5,7 +5,7 @@
 //! sentence adds it here in its own block.
 
 catalog! {
-    plain search_unavailable = ("Search is unavailable right now. Try again.", "Search is unavailable right now. Try again.");
+    plain search_unavailable = ("Search isn’t working right now. Try again.", "Search isn’t working right now. Try again.");
     plain search_indexing = ("Still indexing. Some items may not show yet.", "Still indexing. Some items may not show yet.");
     plain search_searching = ("Searching…", "Searching…");
     plain search_top_hit = ("Top hit", "Top hit");
@@ -32,11 +32,6 @@ catalog! {
     plain find_or_create_tag = ("Find or create a tag", "Find or create a tag");
 
     // How fetching one original back ended (`SharedCopy.FETCH_*`).
-    plain fetch_unreachable = ("Can’t reach your backup device. Try again later.", "Can’t reach your backup device. Try again later.");
-    plain fetch_not_in_backup = ("Your backup device doesn’t hold this original.", "Your backup device doesn’t hold this original.");
-    plain fetch_untrusted = ("That isn’t your backup device.", "That isn’t your backup device.");
-    plain fetch_damaged = ("Couldn’t open the backup copy of this original.", "Couldn’t open the backup copy of this original.");
-    plain fetch_no_answer = ("Couldn’t get the original back. Try again.", "Couldn’t get the original back. Try again.");
 
     plain download_original = ("Download original", "Download original");
     plain original_downloading = ("Downloading the original…", "Downloading the original…");
@@ -72,8 +67,8 @@ catalog! {
     plain kit_band_more = ("More", "More");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
-    plain viewer_cant_draw = ("Centraid can't show this kind of file yet. Share it to open it in another app.", "Centraid can't show this kind of file yet. Share it to open it in another app.");
-    plain viewer_unreadable = ("This file can't be read. It may be locked with a password or damaged. Share it to open it in another app.", "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app.");
+    plain viewer_cant_draw = ("Centraid can’t show this kind of file yet. Share it to open it in another app.", "Centraid can’t show this kind of file yet. Share it to open it in another app.");
+    plain viewer_unreadable = ("Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app.", "Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app.");
     plain viewer_cut = ("Only the start is shown. Share the file to get all of it.", "Only the start is shown. Share the file to get all of it.");
     plain page_of = ("Page {n} of {m}", "Page {n} of {m}");
     plain field_required = ("Required", "Required");
@@ -209,12 +204,12 @@ catalog! {
     plain weekday_tue = ("Tue", "Tue");
     plain weekday_wed = ("Wed", "Wed");
     plain yesterday = ("Yesterday", "Yesterday");
-    plain read_failed = ("Couldn’t read this. Try again.", "Couldn’t read this. Try again.");
-    plain core_request_failed = ("Couldn’t reach your vault. Try again.", "Couldn’t reach your vault. Try again.");
-    plain read_refresh_failed = ("Couldn’t refresh; showing what was here.", "Couldn’t refresh; showing what was here.");
-    plain read_more_failed = ("Couldn’t load the rest; showing what loaded.", "Couldn’t load the rest; showing what loaded.");
-    plain read_incomplete = ("Part of this didn’t arrive. Try again.", "Part of this didn’t arrive. Try again.");
-    plain write_refused = ("That change wasn’t saved.", "That change wasn’t saved.");
+    plain read_failed = ("Couldn’t load this. Try again.", "Couldn’t load this. Try again.");
+    plain core_request_failed = ("Something went wrong. Try again.", "Something went wrong. Try again.");
+    plain read_refresh_failed = ("Couldn’t refresh. Showing what was here before.", "Couldn’t refresh. Showing what was here before.");
+    plain read_more_failed = ("Couldn’t load the rest. Try again.", "Couldn’t load the rest. Try again.");
+    plain read_incomplete = ("Some of this didn’t load. Try again.", "Some of this didn’t load. Try again.");
+    plain write_refused = ("Couldn’t save your change. Try again.", "Couldn’t save your change. Try again.");
     plain owner_locked_out = ("Too many tries. Unlock the phone with its passcode, then try again.", "Too many tries. Unlock the phone with its passcode, then try again.");
     plain owner_not_confirmed = ("Couldn’t confirm it’s you. Nothing was done.", "Couldn’t confirm it’s you. Nothing was done.");
     plain owner_no_passcode = ("This phone has no passcode. Set one in Settings, then try again.", "This phone has no passcode. Set one in Settings, then try again.");
@@ -227,24 +222,23 @@ catalog! {
     // TAKE OUT (#1185): the one export screen and the one Share entry, said the same in every app.
     plain export_done = ("Export saved", "Export saved");
     plain export_done_unprotected = ("Export saved. This phone has no passcode, so nothing confirmed it’s you.", "Export saved. This phone has no passcode, so nothing confirmed it’s you.");
-    plain export_unverified = ("Export could not be verified on this phone.", "Export could not be verified on this phone.");
-    plain export_unavailable = ("This export is not available.", "This export is not available.");
+    plain export_unavailable = ("This can’t be exported.", "This can’t be exported.");
     plain export_missing_file = ("The export did not produce a file.", "The export did not produce a file.");
-    plain export_unreadable = ("The export file could not be read.", "The export file could not be read.");
-    plain export_prepare_failed = ("The export file could not be prepared.", "The export file could not be prepared.");
-    plain export_save_failed = ("The export could not be saved.", "The export could not be saved.");
+    plain export_unreadable = ("Couldn’t read the export file.", "Couldn’t read the export file.");
+    plain export_prepare_failed = ("Couldn’t make the export file. Try again.", "Couldn’t make the export file. Try again.");
+    plain export_save_failed = ("Couldn’t save the export. Try again.", "Couldn’t save the export. Try again.");
     plain original_downloaded = ("Original downloaded to this vault.", "Original downloaded to this vault.");
     plain original_already_here = ("The original is already in this vault.", "The original is already in this vault.");
-    plain original_unreachable = ("The backup device is not reachable right now.", "The backup device is not reachable right now.");
-    plain original_not_in_backup = ("This backup does not contain the original.", "This backup does not contain the original.");
-    plain original_untrusted = ("The original could not be verified.", "The original could not be verified.");
-    plain original_damaged = ("The original could not be read safely.", "The original could not be read safely.");
-    plain original_unavailable = ("The original could not be downloaded.", "The original could not be downloaded.");
+    plain original_unreachable = ("Can’t reach your backup device. Try again later.", "Can’t reach your backup device. Try again later.");
+    plain original_not_in_backup = ("Your backup device doesn’t have the original.", "Your backup device doesn’t have the original.");
+    plain original_untrusted = ("The device that answered isn’t your backup device.", "The device that answered isn’t your backup device.");
+    plain original_damaged = ("Couldn’t open the backup copy of the original.", "Couldn’t open the backup copy of the original.");
+    plain original_unavailable = ("Couldn’t download the original. Try again.", "Couldn’t download the original. Try again.");
     counted export_saved_files = ("Export saved: {n} file", "Export saved: {n} files");
     counted export_missing = ("{n} original was left out", "{n} originals were left out");
     counted export_more = ("and {n} more", "and {n} more");
     plain export_entry = ("Export", "Export");
-    plain export_failed = ("Could not export", "Could not export");
+    plain export_failed = ("Couldn’t export", "Couldn’t export");
     plain footer_attachments = ("Attachments", "Attachments");
     plain attachments_none = ("No attachments", "No attachments");
     plain people_about = ("About", "About");
@@ -270,7 +264,7 @@ catalog! {
     plain footer_photo = ("Photo", "Photo");
     plain footer_date_size = ("{date} · {size}", "{date} · {size}");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
-    plain attachment_unavailable = ("The attachment could not be added. Try choosing it again.", "The attachment could not be added. Try choosing it again.");
+    plain attachment_unavailable = ("Couldn’t add the attachment. Choose it again.", "Couldn’t add the attachment. Choose it again.");
     plain link_remove_named = ("Remove link to {title}", "Remove link to {title}");
     plain mention_remove_named = ("Remove mention in {title}", "Remove mention in {title}");
     plain link_kind_document = ("Document", "Document");
@@ -297,13 +291,13 @@ catalog! {
     plain around_heading = ("Around this", "Around this");
     plain show_all = ("Show all", "Show all");
     plain show_more = ("Show more", "Show more");
-    plain link_unavailable = ("This link could not be added.", "This link could not be added.");
+    plain link_unavailable = ("Couldn’t add this link.", "Couldn’t add this link.");
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");
-    plain share_failed = ("Could not share", "Could not share");
-    plain share_in_failed_one = ("1 shared item could not be added.", "1 shared item could not be added.");
-    plain share_in_failed_many = ("{n} shared items could not be added.", "{n} shared items could not be added.");
-    plain copy_failed = ("Could not copy.", "Could not copy.");
+    plain share_failed = ("Couldn’t share", "Couldn’t share");
+    plain share_in_failed_one = ("Couldn’t add 1 shared item.", "Couldn’t add 1 shared item.");
+    plain share_in_failed_many = ("Couldn’t add {n} shared items.", "Couldn’t add {n} shared items.");
+    plain copy_failed = ("Couldn’t copy.", "Couldn’t copy.");
     plain share_title = ("Share a copy", "Share a copy");
     plain undo_label = ("Undo", "Undo");
     plain versions_title = ("History", "History");

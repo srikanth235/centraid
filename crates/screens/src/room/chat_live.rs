@@ -2559,7 +2559,7 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 } else {
                     row.receipt = one.map_or_else(|| words::change_done(EN), |one| one.result);
                     if change.lost.get(idx).copied().unwrap_or(false) {
-                        row.note = words::change_no_undo(EN);
+                        row.note = crate::strings::room::act_changed_since(EN);
                     } else if change
                         .undo
                         .get(idx)
@@ -3131,7 +3131,7 @@ mod tests {
         assert!(done.steps[1].undo.is_none());
         assert_eq!(
             done.steps[1].note,
-            "This can no longer be undone: it has changed since."
+            "This has changed since, so it can’t be undone."
         );
 
         change.undone = vec![true, false];

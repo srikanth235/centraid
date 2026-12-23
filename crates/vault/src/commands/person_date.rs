@@ -221,7 +221,7 @@ fn single_refusal(
 fn day_refusal(raw: &str) -> Option<String> {
     normalize(raw)
         .is_none()
-        .then(|| format!("{raw} is not a day; write YYYY-MM-DD, or --MM-DD without a year"))
+        .then(|| "Enter a real date, with or without a year.".to_string())
 }
 
 /// Add a date; returns its id. The one writer ([`add`] and a card's import call it). `kind` is a
@@ -282,7 +282,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     for lead in leads(ctx) {
         if !(0..=reminder::MAX_OFFSET_MIN).contains(&lead) {
             return Ok(Some(
-                "a reminder comes 0 minutes to a year before, not after".to_owned(),
+                "Choose a reminder time up to a year before.".to_owned(),
             ));
         }
     }

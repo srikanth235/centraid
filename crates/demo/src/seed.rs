@@ -138,7 +138,7 @@ impl Seeder {
         } else {
             Err(format!(
                 "{name} refused {input}: {}",
-                outcome.reason.unwrap_or_default()
+                outcome.detail.or(outcome.reason).unwrap_or_default()
             ))
         }
     }

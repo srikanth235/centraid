@@ -90,7 +90,7 @@ fn a_thing_is_not_linked_to_itself_and_a_missing_or_trashed_end_is_refused() {
     let a = w.person("Ada");
     assert!(
         w.refused("link.add", json!({"a": &a, "b": &a}))
-            .contains("itself")
+            .contains("Choose a different item to link.")
     );
     assert!(
         w.refused(
@@ -103,7 +103,7 @@ fn a_thing_is_not_linked_to_itself_and_a_missing_or_trashed_end_is_refused() {
     w.ok("entity.trash", json!({"id": &b}));
     assert!(
         w.refused("link.add", json!({"a": &a, "b": &b}))
-            .contains("in the trash")
+            .contains("Restore “Bo” from Trash first.")
     );
     assert_eq!(link_rows(&w), 0);
 }

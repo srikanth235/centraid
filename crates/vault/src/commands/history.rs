@@ -75,9 +75,7 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
         |row| row.get(0),
     )?;
     if held == 0 {
-        return Ok(Some(
-            "That version is not in this record's history.".to_owned(),
-        ));
+        return Ok(Some("That version is no longer here.".to_owned()));
     }
     let connection = ctx.connection();
     let (Some(wanted), Some(now)) = (
@@ -276,9 +274,7 @@ fn pre_import_metadata(
     input: &RestoreManyInput,
 ) -> Result<Option<String>> {
     if input.statement_layouts.len() > 1 || input.checkpoints.len() > 1 {
-        return Ok(Some(
-            "A statement import can restore one layout and one closing balance.".to_owned(),
-        ));
+        return Ok(Some("Couldn’t undo this import.".to_owned()));
     }
     let statement_account = input
         .statement_layouts
@@ -296,9 +292,7 @@ fn pre_import_metadata(
             .iter()
             .any(|item| item.account_id != account_id)
     }) {
-        return Ok(Some(
-            "A statement import can restore metadata for only one account.".to_owned(),
-        ));
+        return Ok(Some("Couldn’t undo this import.".to_owned()));
     }
     let mut accounts = std::collections::BTreeSet::new();
     for item in &input.statement_layouts {
@@ -309,14 +303,12 @@ fn pre_import_metadata(
             .is_ok_and(|profile| profile.is_valid());
             if !valid {
                 return Ok(Some(
-                    "That saved statement layout cannot be restored.".to_owned(),
+                    "Couldn’t restore the saved columns for this account.".to_owned(),
                 ));
             }
         }
         if !accounts.insert(item.account_id.as_str()) {
-            return Ok(Some(
-                "A statement account was included more than once.".to_owned(),
-            ));
+            return Ok(Some("Couldn’t undo this import.".to_owned()));
         }
         let Some(entity) = crate::commands::entity::find(ctx.connection(), &item.account_id)?
         else {
@@ -342,12 +334,10 @@ fn pre_import_metadata(
     let mut checkpoint_keys = std::collections::BTreeSet::new();
     for item in &input.checkpoints {
         if !crate::commands::money::is_day(ctx.connection(), &item.day)? {
-            return Ok(Some("That statement date is not a real day.".to_owned()));
+            return Ok(Some("Couldn’t undo this import.".to_owned()));
         }
         if !checkpoint_keys.insert((item.account_id.as_str(), item.day.as_str())) {
-            return Ok(Some(
-                "A statement account was included more than once.".to_owned(),
-            ));
+            return Ok(Some("Couldn’t undo this import.".to_owned()));
         }
         let Some(entity) = crate::commands::entity::find(ctx.connection(), &item.account_id)?
         else {
@@ -394,9 +384,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if input.measurements.len() > 1 || input.budgets.len() > 1 {
-        return Ok(Some(
-            "One undo can restore at most one daily figure and one budget.".to_owned(),
-        ));
+        return Ok(Some("Couldn’t undo that in one step.".to_owned()));
     }
     let mut measurement_keys = std::collections::BTreeSet::new();
     for item in &input.measurements {
@@ -405,9 +393,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             item.day.as_str(),
             item.metric.as_str(),
         )) {
-            return Ok(Some(
-                "A daily figure was included more than once.".to_owned(),
-            ));
+            return Ok(Some("Couldn’t undo that in one step.".to_owned()));
         }
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
         let live_person: bool = ctx.connection().query_row(
@@ -448,7 +434,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let mut budget_keys = std::collections::BTreeSet::new();
     for item in &input.budgets {
         if !budget_keys.insert((item.category_id.as_str(), item.month.as_str())) {
-            return Ok(Some("A budget was included more than once.".to_owned()));
+            return Ok(Some("Couldn’t undo that in one step.".to_owned()));
         }
         let valid_month: bool = ctx.connection().query_row(
             "SELECT date(?1 || '-01') IS (?1 || '-01')",
@@ -490,7 +476,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     for chunk in input.items.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             if !seen.insert(item.id.as_str()) {
-                return Ok(Some("A record was included more than once.".to_owned()));
+                return Ok(Some("Couldn’t undo that in one step.".to_owned()));
             }
             if let Some(sentence) = pre_restore_pair(ctx, &item.id, item.seq)? {
                 return Ok(Some(sentence));
@@ -503,7 +489,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     for chunk in input.trash_items.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             if !seen.insert(item.id.as_str()) {
-                return Ok(Some("A record was included more than once.".to_owned()));
+                return Ok(Some("Couldn’t undo that in one step.".to_owned()));
             }
             let Some(found) = crate::commands::entity::find(ctx.connection(), &item.id)? else {
                 return Ok(Some("That record is no longer here.".to_owned()));
@@ -512,9 +498,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 return Ok(Some(CHANGED_SINCE.to_owned()));
             }
             if !found.kind.has_trash() {
-                return Ok(Some(
-                    "That kind of record cannot be moved to the trash.".to_owned(),
-                ));
+                return Ok(Some("That can’t be moved to Trash.".to_owned()));
             }
             if let Some(sentence) = crate::commands::entity::protected(ctx.connection(), &found)? {
                 return Ok(Some(sentence));
@@ -536,8 +520,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 .any(|id| !trash_targets.contains(id.as_str()))
         {
             return Ok(Some(
-                "That holder now contains records outside this import, so it cannot be undone as one unit."
-                    .to_owned(),
+                "More was added after this import, so it can’t be undone in one step.".to_owned(),
             ));
         }
     }
@@ -762,7 +745,7 @@ fn is_statement_line(connection: &rusqlite::Connection, id: &str) -> Result<bool
 }
 
 /// What an undo that names its version says when the record has changed again since.
-pub const CHANGED_SINCE: &str = "This can no longer be undone: it has changed since.";
+pub const CHANGED_SINCE: &str = "This has changed since, so it can’t be undone.";
 
 fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = alive(ctx)? {

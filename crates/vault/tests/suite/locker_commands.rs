@@ -783,14 +783,14 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
             "reminder.add",
             json!({ "entity_id": card, "field_id": id_of(&card, "cardholder"), "offset_min": 0 }),
         )
-        .contains("not a date field")
+        .contains("“Cardholder” isn’t a date field. Choose a date field.")
     );
     assert!(
         w.refused(
             "reminder.add",
             json!({ "entity_id": card, "field_id": id_of(&card, "card_number"), "offset_min": 0 }),
         )
-        .contains("not a date field")
+        .contains("“Card number” isn’t a date field. Choose a date field.")
     );
     // The notification names the item and the field's label, and nothing else.
     let notice = w
@@ -1133,10 +1133,7 @@ fn a_passkeys_private_key_is_held_to_the_budget_of_every_other_sealed_value() {
         json!({ "item_id": item, "passkey_id": id, "rp_id": "bank.example",
                 "private_key": oversized, "key_id": key_id(&w) }),
     );
-    assert!(
-        sentence.contains("byte budget for a sealed field"),
-        "{sentence}"
-    );
+    assert!(sentence.contains("That’s too long."), "{sentence}");
     assert_eq!(
         w.one::<i64>(
             "SELECT COUNT(*) FROM locker_item_passkey WHERE id = ?1",

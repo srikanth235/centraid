@@ -7,7 +7,7 @@ catalog! {
     plain act_done = ("Done", "Done");
     plain act_undone = ("Undone", "Undone");
     plain act_refused = ("That didn’t work. Try again.", "That didn’t work. Try again.");
-    plain act_changed_since = ("This can no longer be undone: it has changed since.", "This can no longer be undone: it has changed since.");
+    plain act_changed_since = ("This has changed since, so it can’t be undone.", "This has changed since, so it can’t be undone.");
     plain notify_snooze = ("Snooze", "Snooze");
     plain notify_done = ("Done", "Done");
     plain notify_channel = ("Reminders and events", "Reminders and events");

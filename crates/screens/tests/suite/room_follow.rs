@@ -1331,7 +1331,7 @@ fn a_followed_contact_says_it_could_not_check_only_while_the_store_is_blocked_an
         .command("person.add", &json!({ "title": "Leo Park" }), "leo")
         .expect("added");
     people_enrolled(&mut shell);
-    let unchecked = "Couldn’t check what your phone says.";
+    let unchecked = "Couldn’t check your phone’s contacts for changes.";
 
     let (_, followed) = person_page(&handle, "Grace Hopper");
     assert!(!snapshot::render(followed.room.as_ref().unwrap()).contains(unchecked));

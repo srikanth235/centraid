@@ -203,8 +203,8 @@ fn unusable(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<String>> {
     Ok(match find(ctx.connection(), id)? {
         Some(found) if found.kind == Kind::Thread => found
             .deleted_at
-            .map(|_| "This chat is in the trash; restore it first.".to_owned()),
-        _ => Some("This chat is gone.".to_owned()),
+            .map(|_| "Restore this chat from Trash first.".to_owned()),
+        _ => Some("This chat is no longer here.".to_owned()),
     })
 }
 
@@ -265,7 +265,7 @@ fn pre_revise(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(None);
     }
     if ctx.input.get("append_to").is_some() {
-        return Ok(Some("A new version cannot extend an answer.".to_owned()));
+        return Ok(Some("A new `version` cannot extend an answer.".to_owned()));
     }
     let nothing = || Some("There is no earlier question to ask again.".to_owned());
     let Some(thread_id) = ctx.optional_str("thread_id") else {
@@ -276,7 +276,7 @@ fn pre_revise(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     };
     if outcome == "applied" {
         return Ok(Some(
-            "That answer already made a change, so it cannot be asked again.".to_owned(),
+            "That answer already made a change, so it can’t be asked again.".to_owned(),
         ));
     }
     let versions: i64 = ctx.connection().query_row(
@@ -294,7 +294,7 @@ fn pre_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let answer = &turn(ctx)["answer"];
     let refused = str_of(answer, "outcome") == "refused";
     Ok((refused != answer.get("refusal").is_some())
-        .then(|| "A refused turn names its reason, and no other does.".to_owned()))
+        .then(|| "A `refused` turn names its reason, and no other does.".to_owned()))
 }
 
 /// A reason and a notice are rows of their lookups: an unknown one is refused with a sentence that
@@ -305,12 +305,12 @@ fn pre_lookups(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         (
             "refusal",
             "message_refusal",
-            "That is not a reason a reply is refused for.",
+            "That isn’t a `reason` a reply is refused for.",
         ),
         (
             "notice",
             "message_notice",
-            "That is not a notice a reply carries.",
+            "That isn’t a `notice` a reply carries.",
         ),
     ] {
         let Some(code) = answer.get(key).and_then(Value::as_str) else {
@@ -591,9 +591,8 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         if created
             || !target.is_some_and(|(last, outcome)| last == ordinal && outcome == "answered")
         {
-            return Err(VaultError::InvalidInput {
-                name: "thread.save_turn".into(),
-                detail: "This result belongs to an earlier answer.".into(),
+            return Err(crate::error::VaultError::Refused {
+                sentence: "This result belongs to an earlier answer.".into(),
             });
         }
         append_cards(connection, &thread_bytes, ordinal, &answer.cards)?;

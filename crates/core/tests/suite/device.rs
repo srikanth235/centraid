@@ -432,13 +432,13 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
             (
                 "a-bank",
                 Fate::Kept(
-                    "a spreadsheet of money or Locker items needs its column mapping".into()
+                    "Open Money or Locker to import this and choose which column is which.".into()
                 )
             ),
             (
                 "a-password-export",
                 Fate::Kept(
-                    "a spreadsheet of money or Locker items needs its column mapping".into()
+                    "Open Money or Locker to import this and choose which column is which.".into()
                 )
             ),
             ("an-ics", Fate::Filed(Route::Ics)),

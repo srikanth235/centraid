@@ -153,7 +153,7 @@ fn a_viewport_is_the_photos_and_places_in_the_box_and_a_point_follows_its_row() 
             out.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            out.reason
+            out.detail
         );
     };
     run("entity.trash", &rome);

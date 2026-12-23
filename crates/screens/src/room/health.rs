@@ -2864,11 +2864,7 @@ impl RoomScreen for WorkoutForm {
                 let Some(head) = head else {
                     return room(wire::RoomKind::Editor, &self.key())
                         .title(&words::workout_edit(EN))
-                        .failed(
-                            &mut b.sel,
-                            &words::workout_not_found(EN),
-                            &shared::kit_retry(EN),
-                        )
+                        .failed(&mut b.sel, &words::workout_gone(EN), &shared::kit_retry(EN))
                         .build();
                 };
                 self.expected_rev = Some(head.seq);
@@ -2884,11 +2880,7 @@ impl RoomScreen for WorkoutForm {
                 let Some(w) = workout else {
                     return room(wire::RoomKind::Editor, &self.key())
                         .title(&words::workout_edit(EN))
-                        .failed(
-                            &mut b.sel,
-                            &words::workout_not_found(EN),
-                            &shared::kit_retry(EN),
-                        )
+                        .failed(&mut b.sel, &words::workout_gone(EN), &shared::kit_retry(EN))
                         .build();
                 };
                 let kind_title = kinds.iter().find(|k| k.id == w.type_id).map(|k| {
@@ -3246,7 +3238,7 @@ impl RoomScreen for WorkoutForm {
         let act = if let Some(id) = &self.id {
             obj.insert("id".to_owned(), Value::String(id.clone()));
             let Some(rev) = self.expected_rev else {
-                return Outcome::refuse(&words::workout_not_found(EN));
+                return Outcome::refuse(&words::workout_gone(EN));
             };
             obj.insert("expected_rev".to_owned(), json!(rev));
             Act::new("workout.edit", Value::Object(obj))

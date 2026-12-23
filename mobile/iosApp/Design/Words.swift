@@ -25,7 +25,7 @@ public enum KitWords {
     public static let CLEAR_SEARCH = "Clear search"
     public static let CLOSE_SEARCH = "Close search"
     public static let CONTACTS_LABEL = "Contacts"
-    public static let CORE_REQUEST_FAILED = "Couldn’t reach your vault. Try again."
+    public static let CORE_REQUEST_FAILED = "Something went wrong. Try again."
     public static let DELETE = "Delete"
     public static let DETAILS = "Details"
     public static let DISMISS = "Dismiss"
@@ -80,10 +80,10 @@ public enum KitWords {
     public static let SELECT = "Select"
     public static let SELECTION_LIMIT = "Select no more than 500 items at once."
     public static let SHARE = "Share"
-    public static let VIEWER_CANT_DRAW = "Centraid can't show this kind of file yet. Share it to open it in another app."
-    public static let VIEWER_UNREADABLE = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public static let VIEWER_CANT_DRAW = "Centraid can’t show this kind of file yet. Share it to open it in another app."
+    public static let VIEWER_UNREADABLE = "Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app."
     public static let VIEWER_CUT = "Only the start is shown. Share the file to get all of it."
-    public static let SHARE_IN_FAILED_ONE = "1 shared item could not be added."
+    public static let SHARE_IN_FAILED_ONE = "Couldn’t add 1 shared item."
     public static let SHOW_MORE = "Show more"
     public static let SNOOZE = "Snooze"
     public static let TODAY = "Today"
@@ -100,9 +100,9 @@ public enum KitWords {
     public static let VAULT_OPENING_TITLE = "Opening your vault"
     public static let VAULT_LOADING_LINE = "It lives on this phone."
     public static let VAULT_STILL_WORKING = "Still working. Keep Centraid open."
-    public static let VAULT_KEY_MISSING_TITLE = "Vault locked"
-    public static let VAULT_KEY_MISSING_LINE = "This phone can’t find the key for your vault. Restore a separate copy from your backup."
-    public static let VAULT_PARTIAL_DAMAGE = "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault."
+    public static let VAULT_KEY_MISSING_TITLE = "Couldn’t unlock your vault"
+    public static let VAULT_KEY_MISSING_LINE = "The key that opens it is missing from this phone. Restore a separate copy from your backup."
+    public static let VAULT_PARTIAL_DAMAGE = "Some of your data couldn’t open. You can still use the rest. Open Backup to restore what’s missing."
     public static let VAULT_PARTIAL_UNAVAILABLE_TITLE = "Couldn’t open some of your data"
     public static let VAULT_PARTIAL_UNAVAILABLE = "You can still use the rest. Restart your phone, then open Centraid again. If that doesn’t help, free up some space."
     public static let VAULT_CONTINUE = "Continue"
@@ -110,9 +110,9 @@ public enum KitWords {
     public static let VAULT_STORAGE_UNAVAILABLE_LINE = "Nothing was deleted. Restart your phone, then try again. If that doesn’t help, free up some space."
     public static let VAULT_RESTORE_COPY_TITLE = "Restore a separate copy?"
     public static let VAULT_RESTORE_COPY_LINE = "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused."
-    public static let VAULT_DAMAGED_TITLE = "Vault damaged"
-    public static let VAULT_DAMAGED_LINE = "This phone’s vault is damaged. No new backup is made."
-    public static let VAULT_DAMAGED_SAFE = "The backups already on your backup devices are untouched."
+    public static let VAULT_DAMAGED_TITLE = "Your vault needs restoring"
+    public static let VAULT_DAMAGED_LINE = "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup."
+    public static let VAULT_DAMAGED_SAFE = "Backups you already made aren’t affected."
     public static let VAULT_DAMAGED_RESTORE = "Restore my vault"
 
     /// A pushed page's back control, spoken: "Back to People"; "Back" with no parent.
@@ -171,6 +171,6 @@ public enum KitWords {
     }
 
     public static func shareInFailed(count: Int) -> String {
-        count == 1 ? SHARE_IN_FAILED_ONE : "{n} shared items could not be added.".replacingOccurrences(of: "{n}", with: String(count))
+        count == 1 ? SHARE_IN_FAILED_ONE : "Couldn’t add {n} shared items.".replacingOccurrences(of: "{n}", with: String(count))
     }
 }

@@ -40,7 +40,7 @@ catalog! {
 
     // WHY THE PHONE WILL NOT WAKE CENTRAID when the platform refused every window.
     plain background_off_ios = ("Background App Refresh is off, so Centraid only catches up when you open it.", "Background App Refresh is off, so Centraid only catches up when you open it.");
-    plain background_off_android = ("Centraid cannot catch up in the background on this phone.", "Centraid cannot catch up in the background on this phone.");
+    plain background_off_android = ("This phone doesn’t let Centraid back up in the background.", "This phone doesn’t let Centraid back up in the background.");
 
     // HOW BACKUP RUNS, on the Backup page under "Wi-Fi and cellular": it is foreground work and
     // the windows the OS grants, never continuous, and a force-quit stops it until the next launch.
@@ -57,11 +57,11 @@ catalog! {
     plain device_older = ("{name} has an older backup", "{name} has an older backup");
     plain device_silent_since = ("It hasn’t answered since {day}, so check it’s awake and on this network.", "It hasn’t answered since {day}, so check it’s awake and on this network.");
     plain device_missed_last = ("It didn’t take the last backup, so check it’s awake and on this network.", "It didn’t take the last backup, so check it’s awake and on this network.");
-    plain device_too_large = ("{name} refused a file", "{name} refused a file");
-    plain device_refusing = ("{name} is refusing the backup", "{name} is refusing the backup");
-    plain device_unknown = ("{name} doesn’t know this phone", "{name} doesn’t know this phone");
+    plain device_too_large = ("A file is too large for {name}", "A file is too large for {name}");
+    plain device_refusing = ("{name} isn’t accepting the backup", "{name} isn’t accepting the backup");
+    plain device_unknown = ("{name} doesn’t recognize this phone", "{name} doesn’t recognize this phone");
     plain device_too_large_reason = ("A file is over its {limit} limit. Update Centraid on this phone and on {name}.", "A file is over its {limit} limit. Update Centraid on this phone and on {name}.");
-    plain device_refusing_reason = ("It keeps refusing part of the backup. Check its disk and that Centraid on it is up to date, then back up again.", "It keeps refusing part of the backup. Check its disk and that Centraid on it is up to date, then back up again.");
+    plain device_refusing_reason = ("Check that it has free space and its Centraid is up to date, then back up again.", "Check that it has free space and its Centraid is up to date, then back up again.");
     plain device_full_reason = ("Its disk is full, so free some space on it, then back up again.", "Its disk is full, so free some space on it, then back up again.");
     plain device_older_reason = ("{name} holds an older copy than this phone sent.", "{name} holds an older copy than this phone sent.");
     plain device_catching_up = ("{name} is catching up. Back up now to send what it is missing.", "{name} is catching up. Back up now to send what it is missing.");
@@ -71,8 +71,8 @@ catalog! {
     plain row_catching_up = ("Catching up", "Catching up");
     plain row_records_waiting = ("Records waiting", "Records waiting");
     plain row_full = ("Full", "Full");
-    plain row_too_large = ("Refused a file as too large", "Refused a file as too large");
-    plain row_refusing = ("Refusing the backup", "Refusing the backup");
+    plain row_too_large = ("A file is too large for it", "A file is too large for it");
+    plain row_refusing = ("Not accepting the backup", "Not accepting the backup");
     plain row_older = ("Older backup than this phone sent", "Older backup than this phone sent");
     // WHAT A BACKUP DEVICE SAYS ABOUT ITSELF WHEN IT IS NOT A PLAIN "BEHIND" (#1191, B16): another
     // phone took over there, whoever runs it paused it, it runs an older version, one old backup
@@ -82,7 +82,7 @@ catalog! {
     plain row_paused = ("Paused by whoever runs it", "Paused by whoever runs it");
     plain row_too_old = ("Needs an update", "Needs an update");
     plain row_unreadable = ("One old backup can’t be read", "One old backup can’t be read");
-    plain row_damage_resent = ("A stored piece was damaged. Sending it again.", "A stored piece was damaged. Sending it again.");
+    plain row_damage_resent = ("Part of a backup was damaged. Sending it again.", "Part of a backup was damaged. Sending it again.");
     counted row_held = ("{count} old file is removed on {date}", "{count} old files are removed on {date}");
     counted row_held_paused = ("{count} old file kept while it is paused", "{count} old files kept while it is paused");
     plain row_undo_action = ("Undo", "Undo");
@@ -104,8 +104,8 @@ catalog! {
     plain card_paused = ("Paused on {name}", "Paused on {name}");
     plain card_moved = ("Moved to another phone", "Moved to another phone");
     plain card_restoring = ("Restoring", "Restoring");
-    plain card_damaged = ("Vault damaged", "Vault damaged");
-    plain card_unknown_reason = ("{name} doesn’t know this phone any more.", "{name} doesn’t know this phone any more.");
+    plain card_damaged = ("Your vault needs restoring", "Your vault needs restoring");
+    plain card_unknown_reason = ("{name} doesn’t recognize this phone any more.", "{name} doesn’t recognize this phone any more.");
     plain card_never = ("Nothing has reached {name} yet.", "Nothing has reached {name} yet.");
     plain card_all = ("All {total} was backed up {when}.", "All {total} was backed up {when}.");
     plain card_all_left_out = ("All {total} was backed up {when}, with {size} of videos left out.", "All {total} was backed up {when}, with {size} of videos left out.");
@@ -126,9 +126,9 @@ catalog! {
     plain card_finding = ("Still finding your photos.", "Still finding your photos.");
     plain card_finding_because = ("Still finding your photos: {why}.", "Still finding your photos: {why}.");
     counted card_finding_icloud = ("{count} is waiting in iCloud", "{count} are waiting in iCloud");
-    plain card_finding_unread = ("{count} couldn’t be read", "{count} couldn’t be read");
+    plain card_finding_unread = ("{count} can’t be read", "{count} can’t be read");
     plain card_and = ("{a} and {b}", "{a} and {b}");
-    plain card_resending = ("A damaged piece is being sent to {name} again.", "A damaged piece is being sent to {name} again.");
+    plain card_resending = ("Sending {name} a damaged part of the backup again.", "Sending {name} a damaged part of the backup again.");
 
     // THE REST OF THE PAGE: the setup row before pairing, and Backup options.
     plain setup_row = ("Set up your computer", "Set up your computer");

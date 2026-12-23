@@ -53,16 +53,15 @@ pub fn import_reader<R: BufRead>(
     file_name: Option<&str>,
 ) -> Result<ImportSummary> {
     if !RoomCtx::locker_unlocked(&**handle) {
-        return Err(CoreError::InvalidRequest {
-            detail: "Locker is locked".to_owned(),
+        return Err(CoreError::Refused {
+            sentence: crate::words::locker_locked().to_owned(),
         });
     }
     let epoch = RoomCtx::locker_epoch(&**handle);
 
-    let parsed =
-        parse_import_reader(reader, file_name).map_err(|refusal| CoreError::InvalidRequest {
-            detail: refusal.to_string(),
-        })?;
+    let parsed = parse_import_reader(reader, file_name).map_err(|refusal| CoreError::Refused {
+        sentence: refusal.to_string(),
+    })?;
 
     ensure_same_session(handle, epoch)?;
 
@@ -221,7 +220,7 @@ pub fn import_reader<R: BufRead>(
                         title: item.title,
                         reason: star_outcome
                             .reason
-                            .unwrap_or_else(|| "could not star imported item".to_owned()),
+                            .unwrap_or_else(|| crate::words::import_not_starred().to_owned()),
                     });
                 }
             }
@@ -231,7 +230,7 @@ pub fn import_reader<R: BufRead>(
                 title: item.title,
                 reason: outcome
                     .reason
-                    .unwrap_or_else(|| "could not save imported item".to_owned()),
+                    .unwrap_or_else(|| crate::words::import_not_saved().to_owned()),
             });
         }
     }
@@ -248,8 +247,8 @@ pub fn import_reader<R: BufRead>(
 
 fn ensure_same_session(handle: &Handle, epoch: u64) -> Result<()> {
     if RoomCtx::locker_epoch(&**handle) != epoch || !RoomCtx::locker_unlocked(&**handle) {
-        return Err(CoreError::InvalidRequest {
-            detail: "Locker is locked".to_owned(),
+        return Err(CoreError::Refused {
+            sentence: crate::words::locker_locked().to_owned(),
         });
     }
     Ok(())

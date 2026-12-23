@@ -298,9 +298,8 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
             .zip(fills.as_ref())
             .is_some_and(|(old, new)| old != new)
     {
-        return Err(VaultError::InvalidInput {
-            name: "origin.fills".to_owned(),
-            detail: "that store already fills another home; stop it first".to_owned(),
+        return Err(crate::error::VaultError::Refused {
+            sentence: "That’s already connected somewhere else. Disconnect it first.".to_owned(),
         });
     }
     let label_was = known.as_ref().map(|known| known.label.clone());

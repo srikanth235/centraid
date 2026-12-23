@@ -79,21 +79,21 @@ fn invalid(kind: &str, key: &str) -> Option<&'static str> {
                     && !domain.contains('@')
                     && !key.contains(char::is_whitespace)
             }) && key.len() <= 320;
-            (!valid).then_some("enter a valid email address")
+            (!valid).then_some("Enter a valid email address, like name@example.com.")
         }
         "phone" => {
             let digits = key.trim_start_matches('+');
             (!(7..=15).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()))
-                .then_some("enter a phone number with 7 to 15 digits")
+                .then_some("Enter a phone number with 7 to 15 digits.")
         }
         "handle" | "social" | "im" => {
             let valid = (2..=100).contains(&key.chars().count())
                 && key
                     .chars()
                     .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | ':' | '@' | '/' | '-'));
-            (!valid).then_some("enter a valid handle")
+            (!valid).then_some("Enter a username with 2 to 100 characters and no spaces.")
         }
-        _ => (!(3..=500).contains(&key.len())).then_some("enter a complete address"),
+        _ => (!(3..=500).contains(&key.len())).then_some("Enter the full address."),
     }
 }
 
@@ -289,7 +289,7 @@ fn pre_save(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         |row| row.get(0),
     )?;
     if !known {
-        return Ok(Some(format!("“{kind}” is not a way to reach someone")));
+        return Ok(Some(format!("`{kind}` is not a way to reach someone")));
     }
     let key = reach_key(kind, value);
     if let Some(sentence) = invalid(kind, &key) {
@@ -328,7 +328,7 @@ fn pre_save(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         rusqlite::params![person_bytes, kind, key, label, point_bytes],
         |row| row.get(0),
     )?;
-    Ok((held > 0).then(|| "this contact point is already saved".to_owned()))
+    Ok((held > 0).then(|| "That’s already saved.".to_owned()))
 }
 
 #[derive(serde::Deserialize)]

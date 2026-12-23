@@ -92,7 +92,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     };
     let rel = parse_rel(ctx.required_str("rel")?)?;
     if from.id == to.id {
-        return Ok(Some("a thing cannot be joined to itself".to_owned()));
+        return Ok(Some("Choose a different item to link.".to_owned()));
     }
     let Some(shape) = shape_of(ctx.connection(), rel, from.kind, to.kind)? else {
         return Ok(Some(format!(
@@ -113,7 +113,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let labelled = shape.label_kind.is_some();
     let refusal = if labelled != given("label") {
         Some(if labelled {
-            "say how they are related".to_owned()
+            "Choose how they’re related.".to_owned()
         } else {
             format!("only a relation is labelled; `{}` is not one", rel.as_str())
         })
@@ -122,7 +122,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     } else if given("anchor") && !shape.anchored {
         Some("only a note's own words point at a place in the text".to_owned())
     } else if labelled && fold_label(ctx.required_str("label")?).is_empty() {
-        Some("say how they are related".to_owned())
+        Some("Choose how they’re related.".to_owned())
     } else {
         None
     };
@@ -381,7 +381,7 @@ fn move_edge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 
 fn pre_link(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("a")? == ctx.required_str("b")? {
-        return Ok(Some("a thing cannot be linked to itself".to_owned()));
+        return Ok(Some("Choose a different item to link.".to_owned()));
     }
     for key in ["a", "b"] {
         let found = match lookup_live(ctx.connection(), ctx.required_str(key)?)? {

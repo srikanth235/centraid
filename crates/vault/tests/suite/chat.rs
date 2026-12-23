@@ -211,7 +211,7 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
     );
     assert!(
         w.refused("entity.retitle", json!({ "id": thread, "title": "  " }))
-            .contains("needs a name")
+            .contains("Enter a name for the chat.")
     );
     assert!(finds(&w, "repairs", &thread));
     assert_eq!(listed(&w).len(), 2);
@@ -246,14 +246,14 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
             "thread.save_turn",
             turn_input(Some(&thread), "more", answered("a"))
         )
-        .contains("in the trash")
+        .contains("Restore this chat from Trash first.")
     );
     assert!(
         w.refused(
             "thread.settle_proposal",
             json!({ "thread_id": thread, "outcome": "applied" })
         )
-        .contains("in the trash")
+        .contains("Restore this chat from Trash first.")
     );
 
     // Restored: back in the list and in search, as it was.
@@ -274,7 +274,7 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
     // with every message, attachment and word.
     assert!(
         w.refused("entity.purge", json!({ "id": thread }))
-            .contains("not in the trash")
+            .contains("Move “Home repairs” to Trash first.")
     );
     w.ok("entity.trash", json!({ "id": thread }));
     w.ok("entity.purge", json!({ "id": thread }));
@@ -505,7 +505,7 @@ fn a_refusal_names_a_seeded_reason_and_a_notice_a_seeded_notice() {
             json!({ "outcome": "refused", "refusal": "zebra_secret" }),
         ),
     );
-    assert!(sentence.contains("not a reason"), "{sentence}");
+    assert!(sentence.contains("isn’t a `reason`"), "{sentence}");
     assert!(!sentence.contains("zebra_secret"), "{sentence}");
     assert!(
         w.refused(
@@ -554,7 +554,7 @@ fn a_refusal_names_a_seeded_reason_and_a_notice_a_seeded_notice() {
             json!({ "outcome": "answered", "notice": "zebra_secret" }),
         ),
     );
-    assert!(sentence.contains("not a notice"), "{sentence}");
+    assert!(sentence.contains("isn’t a `notice`"), "{sentence}");
     assert!(!sentence.contains("zebra_secret"), "{sentence}");
     // The reasons are rows a migration writes: nothing else adds one, so the command's list is the
     // table's and never a copy of it.
@@ -1356,7 +1356,7 @@ fn a_change_the_assistant_makes_is_the_assistants_in_history() {
             outcome.status,
             CommandStatus::Executed,
             "{:?}",
-            outcome.reason
+            outcome.detail
         );
     };
     retitle("Two", false);

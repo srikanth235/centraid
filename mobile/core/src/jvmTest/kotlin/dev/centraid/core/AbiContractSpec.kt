@@ -145,7 +145,7 @@ class AbiContractSpec : StringSpec({
             UI_THREAD,
         )
         val failure = ((core.call(hello()) as CoreOutcome.Failed).failure) as CoreFailure.Refused
-        failure.sentence shouldBe "Centraid refused that."
+        failure.sentence shouldBe "Something went wrong. Try again."
         failure.sentence shouldNotContain "UNIQUE constraint"
         failure.detail shouldContain "UNIQUE constraint"
         core.close()

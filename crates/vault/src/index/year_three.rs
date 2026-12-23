@@ -151,7 +151,7 @@ fn changing_one_occurrence_updates_its_posting_and_missing_hints_recover_after_r
             out.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            out.reason
+            out.detail
         );
         out.output
     };

@@ -18,19 +18,32 @@ pub struct Done {
     pub output: Option<serde_json::Value>,
 }
 
-/// An action the core refused, in the core's own sentence.
+/// An action the core refused, in words written for the member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
 impl Refused {
-    /// What a room says for `error`: the core's own words, except for a vault that moved to
-    /// another phone, whose error is written for a log.
+    /// What a room says for `error`: the core's member-facing sentence. The error itself is
+    /// written for a log, and goes there.
     #[must_use]
     pub fn of(error: &centraid_core::CoreError) -> Self {
-        Self(match error {
-            centraid_core::CoreError::VaultMoved { .. } => error.sentence(),
-            other => other.to_string(),
-        })
+        tracing::debug!(%error, "the core refused a room");
+        Self(error.sentence())
+    }
+
+    fn no_locker() -> Self {
+        Self(crate::strings::locker::open_failed(
+            crate::strings::Locale::En,
+        ))
+    }
+
+    /// A read that failed below the core's door.
+    #[must_use]
+    pub fn unread(error: impl std::fmt::Display) -> Self {
+        tracing::debug!(%error, "a room's read failed");
+        Self(crate::strings::shared::read_failed(
+            crate::strings::Locale::En,
+        ))
     }
 }
 
@@ -164,19 +177,19 @@ pub trait Door {
     /// The ids of the items whose password equals another item's, compared in memory under the open
     /// session; refused while Locker is locked.
     fn locker_shared_password_items(&self) -> Result<Vec<String>, Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_unlock(&self) -> Result<(u32, Option<String>), Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_unlock_failed(&self) -> Result<u32, Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_failed_unlocks(&self) -> Result<(u32, Option<String>), Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_lock(&self) -> Result<(), Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_reveal_field(
         &self,
@@ -184,7 +197,7 @@ pub trait Door {
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
         let _ = (item_id, field_id);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_otp_code(
         &self,
@@ -192,7 +205,7 @@ pub trait Door {
         field_id: &str,
     ) -> Result<centraid_core::rooms::LockerCode, Refused> {
         let _ = (item_id, field_id);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_reveal_earlier_field(
         &self,
@@ -201,7 +214,7 @@ pub trait Door {
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
         let _ = (item_id, seq, field_id);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
 
     fn locker_earlier_preview(
@@ -211,7 +224,7 @@ pub trait Door {
         against: Option<i64>,
     ) -> Result<LockerEarlierPreview, Refused> {
         let _ = (item_id, seq, against);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_seal_field(
         &self,
@@ -219,7 +232,7 @@ pub trait Door {
         plaintext: &str,
     ) -> Result<(String, String), Refused> {
         let _ = (field_id, plaintext);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
 
     /// Take back the last action the status line offered Undo for.
@@ -300,7 +313,7 @@ pub trait Door {
     /// one-off edits; an overlapping time selects the earlier instant and marks
     /// the result so the room can explain that choice.
     fn resolve_wall_time(&self, wall: &str) -> Result<ResolvedRoomMoment, Refused> {
-        let invalid = || Refused("Enter a valid local date and time.".to_owned());
+        let invalid = || Refused("Enter a real date and time.".to_owned());
         if centraid_vault::time::has_zone_designator(wall) {
             return Err(invalid());
         }
@@ -309,9 +322,9 @@ pub trait Door {
             .time_zone()
             .or_else(|| centraid_vault::time::FireZone::named("Etc/UTC").ok())
             .ok_or_else(invalid)?;
-        let resolved = zone.resolve_wall_time(wall).ok_or_else(|| {
-            Refused("That local time does not exist because the clocks change.".to_owned())
-        })?;
+        let resolved = zone
+            .resolve_wall_time(wall)
+            .ok_or_else(|| Refused(centraid_vault::error::SKIPPED_TIME.to_owned()))?;
         Ok(ResolvedRoomMoment {
             instant: resolved.instant,
             overlap: resolved.overlap,
@@ -570,9 +583,28 @@ mod tests {
         let gap = Clock
             .resolve_wall_time("2026-03-08T02:30")
             .expect_err("one-off edits cannot normalize a nonexistent time");
-        assert_eq!(
-            gap.0,
-            "That local time does not exist because the clocks change."
-        );
+        assert_eq!(gap.0, centraid_vault::error::SKIPPED_TIME);
+    }
+}
+
+#[cfg(test)]
+mod error_words_tests {
+    use centraid_core::CoreError;
+
+    use super::Refused;
+    use crate::strings::{Locale, shared};
+
+    #[test]
+    fn an_internal_failure_never_shows_its_log_text() {
+        let error = CoreError::InvalidRequest {
+            detail: "`page_query` has no order column".to_owned(),
+        };
+        assert_eq!(Refused::of(&error).0, centraid_vault::error::COULD_NOT_SAVE);
+        assert_eq!(Refused::unread(error).0, shared::read_failed(Locale::En));
+
+        let meant = CoreError::Refused {
+            sentence: "That item is no longer here.".to_owned(),
+        };
+        assert_eq!(Refused::of(&meant).0, "That item is no longer here.");
     }
 }

@@ -333,7 +333,7 @@
             {"name": "PhotosDisconnect", "title": "Photos connected · disconnect"},
             {"name": "PhotosFreeUp", "title": "Photos · Free up space, albums to keep"},
             {"name": "CalendarConnectedDetail", "title": "Calendar connected · detail"},
-            {"name": "BackupTooLarge", "title": "Backup, a device refused a file as too large (#1188)"}
+            {"name": "BackupTooLarge", "title": "Backup, a file is too large for a device (#1188)"}
           ]
         },
         {
@@ -449,12 +449,12 @@
             {"name": "DocsFolderPath", "title": "6 · A folder's path, ready and empty"},
             {"name": "TrashHealthEmpty", "title": "7 · Health trash, empty"},
             {"name": "RemindersInboxQuickAdd", "title": "Reminders inbox and quick add"},
-            {"name": "BackupKeyMissing", "title": "Vault locked"},
-            {"name": "BackupPartialDamage", "title": "Vault damaged"},
+            {"name": "BackupKeyMissing", "title": "Couldn’t unlock your vault"},
+            {"name": "BackupPartialDamage", "title": "Your vault needs restoring"},
             {"name": "BackupPartialUnavailable", "title": "Couldn’t open some of your data"},
             {"name": "BackupStorageUnavailable", "title": "Couldn’t open your vault"},
             {"name": "BackupStorageRestore", "title": "Couldn’t open your vault, restore a separate copy: confirm (#1301)"},
-            {"name": "BackupVaultDamagedOpen", "title": "5 · Vault damaged at launch (#1191)"}
+            {"name": "BackupVaultDamagedOpen", "title": "5 · Your vault needs restoring at launch (#1191)"}
           ]
         },
         {

@@ -130,7 +130,7 @@ fn budget_choice_refusal(
                     .is_none()
                 {
                     return Ok(Some(format!(
-                        "The combined budget for {} ({}) is too large to represent.",
+                        "The combined budget for {} ({}) is too large. Check both amounts.",
                         row.month, row.currency
                     )));
                 }
@@ -256,7 +256,7 @@ fn apply_budget_choices(
 fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let (from, into) = (ctx.required_str("from")?, ctx.required_str("into")?);
     if from == into {
-        return Ok(Some("a word cannot be merged into itself".to_owned()));
+        return Ok(Some("Choose two different tags.".to_owned()));
     }
     let mut kinds = Vec::new();
     for id in [from, into] {

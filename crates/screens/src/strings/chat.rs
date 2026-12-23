@@ -41,7 +41,7 @@ catalog! {
     plain model_remove_confirm = ("Remove", "Remove");
     plain model_busy = ("Chat is busy. Try again in a moment.", "Chat is busy. Try again in a moment.");
     plain delete_all_chats = ("Delete all chats", "Delete all chats");
-    plain empty_title = ("Chat isn’t available yet", "Chat isn’t available yet");
+    plain empty_title = ("Chat isn’t ready yet", "Chat isn’t ready yet");
     plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when Chat is ready.", "Saved chats stay on this phone. Sending a question will be available when Chat is ready.");
     plain threads_empty_title = ("Your chats appear here.", "Your chats appear here.");
     plain threads_no_match = ("No chats match “{term}”.", "No chats match “{term}”.");
@@ -71,7 +71,7 @@ catalog! {
     plain composer_getting_ready = ("Getting Chat ready", "Getting Chat ready");
     plain composer_after_download = ("Ready after the download", "Ready after the download");
     plain composer_after_update = ("Ready after the update", "Ready after the update");
-    plain composer_unavailable = ("Chat isn’t available", "Chat isn’t available");
+    plain composer_unavailable = ("Chat isn’t ready", "Chat isn’t ready");
 
     plain clear_action = ("Move all chats to Trash", "Move all chats to Trash");
     plain cleared = ("Chats cleared", "Chats cleared");
@@ -103,9 +103,9 @@ catalog! {
     plain try_again = ("Try again", "Try again");
     plain not_understood = ("I didn’t understand that. Try asking another way.", "I didn’t understand that. Try asking another way.");
     plain did_not_finish = ("Didn’t finish.", "Didn’t finish.");
-    plain failed_notice = ("Chat could not answer. Try again.", "Chat could not answer. Try again.");
-    plain too_long = ("That is too long for Chat to read at once. Shorten it and try again.", "That is too long for Chat to read at once. Shorten it and try again.");
-    plain photo_unreadable = ("Chat could not read that photo. Try another.", "Chat could not read that photo. Try another.");
+    plain failed_notice = ("Chat couldn’t answer. Try again.", "Chat couldn’t answer. Try again.");
+    plain too_long = ("That’s too long for Chat. Shorten it and try again.", "That’s too long for Chat. Shorten it and try again.");
+    plain photo_unreadable = ("Chat couldn’t read that photo. Try another.", "Chat couldn’t read that photo. Try another.");
     plain thinking = ("Thinking…", "Thinking…");
     plain lookup = ("{app} · Lookup", "{app} · Lookup");
     plain preview_step = ("{app} · Change preview", "{app} · Change preview");
@@ -148,7 +148,6 @@ catalog! {
     plain change_dismissed = ("No changes made", "No changes made");
     plain change_stale = ("That changed since. Ask again.", "That changed since. Ask again.");
     plain change_gone = ("This item is gone.", "This item is gone.");
-    plain change_no_undo = ("This can no longer be undone: it has changed since.", "This can no longer be undone: it has changed since.");
     plain undo = ("Undo", "Undo");
     plain not_now = ("Not now", "Not now");
     plain primary_add = ("Add", "Add");
@@ -194,8 +193,8 @@ catalog! {
     plain update = ("Update", "Update");
     plain update_needed_title = ("Chat needs a newer model", "Chat needs a newer model");
     plain update_needed_body = ("This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.", "This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.");
-    plain photo_unavailable = ("This model cannot read photos.", "This model cannot read photos.");
-    plain load_failed = ("Chat could not open the model on this phone.", "Chat could not open the model on this phone.");
+    plain photo_unavailable = ("This model can’t read photos.", "This model can’t read photos.");
+    plain load_failed = ("Chat couldn’t start on this phone.", "Chat couldn’t start on this phone.");
     plain image_attachment = ("Photo", "Photo");
     plain one_more_change = ("And 1 more affected item", "And 1 more affected item");
     plain more_changes = ("And {count} more affected items", "And {count} more affected items");

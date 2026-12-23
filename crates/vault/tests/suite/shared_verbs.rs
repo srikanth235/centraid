@@ -93,7 +93,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -105,7 +105,7 @@ impl World {
             CommandStatus::Failed,
             "{name} was not refused"
         );
-        outcome.reason.expect("a sentence")
+        crate::common::said(&outcome).expect("a sentence")
     }
 
     fn commit(&self, body: impl FnOnce(&CommitTx<'_>) -> centraid_vault::Result<()>) {
@@ -340,7 +340,7 @@ fn retitle_changes_the_title_once_and_refuses_what_it_does_not_serve() {
     assert_ne!(w.stamp(&person), AT, "a retitle is a change");
     assert!(
         w.refused("entity.retitle", json!({"id": &person, "title": "  "}))
-            .contains("needs a name")
+            .contains("Enter a name for the person.")
     );
     // A reading carries no title: the screen formats the figure.
     let reading = w.bare(Kind::Reading, "", None);
@@ -355,7 +355,7 @@ fn retitle_changes_the_title_once_and_refuses_what_it_does_not_serve() {
     w.ok("entity.trash", json!({"id": &person}));
     assert!(
         w.refused("entity.retitle", json!({"id": &person, "title": "x"}))
-            .contains("in the trash")
+            .contains("Restore “Ada L.” from Trash first.")
     );
 }
 
@@ -436,29 +436,29 @@ fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence(
     // The kind of the home is `home_shape`'s.
     assert!(
         w.refused("entity.move", json!({"id": &note, "parent": &folder}))
-            .contains("does not go inside a folder")
+            .contains("That note can’t go inside a folder.")
     );
     assert!(
         w.refused(
             "container.create",
             json!({"kind": "notebook", "title": "x", "parent": &folder})
         )
-        .contains("does not go inside a folder")
+        .contains("That notebook can’t go inside a folder.")
     );
     // A loop, and a thing inside itself.
     assert!(
         w.refused("entity.move", json!({"id": &book, "parent": &inner}))
-            .contains("cannot go inside itself")
+            .contains("“Inner” can’t go inside itself.")
     );
     assert!(
         w.refused("container.move", json!({"id": &book, "parent": &book}))
-            .contains("cannot go inside itself")
+            .contains("“Book” can’t go inside itself.")
     );
     // A kind that may not sit at the top needs a home: an event a calendar.
     let event = w.event("calendar:default");
     assert!(
         w.refused("entity.move", json!({"id": &event, "parent": null}))
-            .contains("belongs in a calendar")
+            .contains("That event has to go in a calendar.")
     );
     // The home is there and is live.
     assert!(
@@ -469,7 +469,7 @@ fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence(
     w.ok("entity.trash", json!({"id": &gone}));
     assert!(
         w.refused("entity.move", json!({"id": &note, "parent": &gone}))
-            .contains("in the trash")
+            .contains("Restore “Gone” from Trash first.")
     );
     // The owner is nobody's to file.
     let me = w
@@ -479,7 +479,7 @@ fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence(
         .expect("a founded vault has an owner");
     assert!(
         w.refused("entity.move", json!({"id": me, "parent": &book}))
-            .contains("this is you")
+            .contains("You can’t delete your own card.")
     );
     // Refusals wrote nothing.
     assert_eq!(w.home(&note), None);
@@ -686,7 +686,7 @@ fn one_item_comes_out_of_a_trashed_holder_at_the_top_and_one_that_needs_a_home_d
     w.ok("entity.trash", json!({"id": &cal}));
     assert!(
         w.refused("entity.restore", json!({"id": &event}))
-            .contains("restore “Work” first")
+            .contains("Restore “Work” from Trash first.")
     );
     assert!(w.trashed(&event));
     w.ok("entity.restore", json!({"id": &cal}));
@@ -746,15 +746,15 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
         .expect("a founded vault has an owner");
     assert!(
         w.refused("entity.purge", json!({"id": me}))
-            .contains("this is you")
+            .contains("You can’t delete your own card.")
     );
     assert!(
         w.refused("entity.trash", json!({"id": "calendar:default"}))
-            .contains("founded with")
+            .contains("This is your first calendar, so it can’t be removed.")
     );
     assert!(
         w.refused("entity.purge", json!({"id": "calendar:default"}))
-            .contains("founded with")
+            .contains("This is your first calendar, so it can’t be removed.")
     );
     // A calendar holding an event trashed on its own is deleted for ever with it.
     let cal = w.container("calendar", "Work", None);
@@ -840,7 +840,7 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
     let note = w.note("N", None);
     assert!(
         w.refused("entity.purge", json!({"id": &note}))
-            .contains("not in the trash")
+            .contains("Move “N” to Trash first.")
     );
 }
 
@@ -1130,7 +1130,7 @@ fn a_flag_is_an_instant_on_the_row_and_setting_it_is_not_an_edit() {
     w.ok("entity.trash", json!({"id": &note}));
     assert!(
         w.refused("flag.set", json!({"id": &note, "flag": "starred"}))
-            .contains("in the trash")
+            .contains("Restore “N” from Trash first.")
     );
     // The shelves read the column: two flags, two partial indexes.
     assert_eq!(
@@ -1226,7 +1226,7 @@ fn a_caller_chosen_id_is_a_uuid_v7_or_it_is_refused() {
     let outcome = outcome.expect("command outcome");
     assert_eq!(outcome.status, CommandStatus::Failed);
     assert_eq!(
-        outcome.reason.as_deref(),
+        crate::common::said(&outcome).as_deref(),
         Some("`id` must be a lowercase UUIDv7 minted by this phone.")
     );
     assert!(!w.exists("list:mine"));
@@ -1388,14 +1388,14 @@ fn a_concept_hierarchy_is_the_home_of_its_own_kind() {
     // A loop of tags, and a tag inside a category, are refused.
     assert!(
         w.refused("entity.move", json!({"id": &food, "parent": &soup}))
-            .contains("cannot go inside itself")
+            .contains("“Soup” can’t go inside itself.")
     );
     assert!(
         w.refused(
             "entity.move",
             json!({"id": &soup, "parent": "category:food"})
         )
-        .contains("does not go inside a category")
+        .contains("That tag can’t go inside a category.")
     );
     // A category goes under a category (the seeded ones are the member's too).
     w.ok(
@@ -1425,11 +1425,11 @@ fn the_vault_is_renamed_by_its_own_command_and_never_to_nothing() {
     );
     assert!(
         w.refused("vault.rename", json!({"name": "   "}))
-            .contains("something in it")
+            .contains("Enter a name for your vault.")
     );
     assert!(
         w.refused("vault.rename", json!({"name": "x".repeat(61)}))
-            .contains("at most 60")
+            .contains("Enter a name of up to 60 characters.")
     );
     assert_eq!(
         named(&w),

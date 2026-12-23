@@ -122,11 +122,11 @@ catalog! {
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");
     plain field_amount_required = ("Enter an amount", "Enter an amount");
-    plain field_amount_invalid = ("Enter a valid amount with correctly grouped digits.", "Enter a valid amount with correctly grouped digits.");
+    plain field_amount_invalid = ("Enter a valid amount. Check the commas and decimal point.", "Enter a valid amount. Check the commas and decimal point.");
     plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
     plain field_account_required = ("Choose an account", "Choose an account");
     plain add_account_row = ("Add an account", "Add an account");
-    plain field_splits_mismatch = ("Split parts must sum to the amount.", "Split parts must sum to the amount.");
+    plain field_splits_mismatch = ("The parts must add up to the amount.", "The parts must add up to the amount.");
 
     plain repeat_splits = ("Splits", "Splits");
     plain add_split = ("Add split", "Add split");
@@ -229,7 +229,7 @@ catalog! {
     plain csv_sign_flip = ("Flip sign", "Flip sign");
     plain csv_missing_amount = ("This layout does not say which columns hold the amount.", "This layout does not say which columns hold the amount.");
     plain csv_missing_date = ("This layout does not say which column holds the date.", "This layout does not say which column holds the date.");
-    plain csv_bad_rows = ("Could not read date or amount with this layout.", "Could not read date or amount with this layout.");
+    plain csv_bad_rows = ("Couldn’t read the date or amount. Check which column is which.", "Couldn’t read the date or amount. Check which column is which.");
     plain csv_no_rows = ("Paste or choose a CSV file with a header row.", "Paste or choose a CSV file with a header row.");
     counted csv_imported = ("1 transaction imported", "{n} transactions imported");
     plain csv_done = ("Done", "Done");
@@ -273,7 +273,7 @@ catalog! {
 
     plain currency_title = ("Change currency", "Change currency");
     plain currency_confirm_title = ("Change currency to {currency}?", "Change currency to {currency}?");
-    plain currency_confirm_body = ("Existing figures keep their written value in {currency}. Refused if any figure would lose a fraction.", "Existing figures keep their written value in {currency}. Refused if any figure would lose a fraction.");
+    plain currency_confirm_body = ("Amounts keep their numbers and change to {currency}. If any amount would lose its decimals, nothing changes.", "Amounts keep their numbers and change to {currency}. If any amount would lose its decimals, nothing changes.");
     plain currency_confirm_warning = ("This rescales every line in {account}.", "This rescales every line in {account}.");
     plain currency_confirm_action = ("Change currency", "Change currency");
     plain currency_changed = ("Currency changed", "Currency changed");
@@ -349,7 +349,7 @@ catalog! {
     plain category_merge_carry_sentence = ("If you combine, carry unused money? {does} does, {not} doesn’t.", "If you combine, carry unused money? {does} does, {not} doesn’t.");
     plain category_merge_button = ("Merge categories", "Merge categories");
     plain category_merge_unresolved_note = ("This merge cannot be undone. No budgets change until every month is chosen.", "This merge cannot be undone. No budgets change until every month is chosen.");
-    plain category_merge_unresolved = ("Resolve all choices to continue", "Resolve all choices to continue");
+    plain category_merge_unresolved = ("Choose what to do for each month to continue.", "Choose what to do for each month to continue.");
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 
 

@@ -1551,7 +1551,7 @@ impl RoomScreen for PasskeyRenameForm {
                     &reads::PASSKEYS_OF_ITEM,
                     &Args::new().text("item_id", &self.item_id),
                 )
-                .map_err(|error| super::door::Refused(error.to_string()))
+                .map_err(super::door::Refused::unread)
         }) {
             Ok(answer) => answer
                 .rows

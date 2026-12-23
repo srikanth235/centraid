@@ -125,7 +125,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let media_type = ctx.required_str("media_type")?;
     if Form::of(media_type).is_none() {
         return Ok(Some(
-            "sound is kept in Docs; Photos holds photographs, video and scans".to_owned(),
+            "Add sound files in Docs. Photos holds photos, videos and scans.".to_owned(),
         ));
     }
     if let Some(form) = ctx.optional_str("form") {
@@ -136,7 +136,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )?;
         if !known {
             return Ok(Some(format!(
-                "“{form}” is not a kind of picture this library keeps"
+                "`{form}` is not a kind of picture this library keeps"
             )));
         }
     }
@@ -647,7 +647,7 @@ fn pre_cover(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         rusqlite::params![album_bytes, photo_bytes],
         |row| row.get(0),
     )?;
-    Ok((member == 0).then(|| format!("that photograph is not in “{}”", album.title)))
+    Ok((member == 0).then(|| format!("That photo isn’t in “{}”.", album.title)))
 }
 
 #[derive(serde::Deserialize)]

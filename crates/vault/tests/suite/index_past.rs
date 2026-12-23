@@ -167,7 +167,7 @@ fn what_a_locker_item_said_before_is_found_in_the_past_and_a_trashed_item_has_no
             &Command::new("entity.trash", json!({"id": id})),
         )
         .expect("runs");
-    assert_eq!(trash.status, CommandStatus::Executed, "{:?}", trash.reason);
+    assert_eq!(trash.status, CommandStatus::Executed, "{:?}", trash.detail);
     drain(vault);
     assert_eq!(
         hits(vault, "search_past", "lovelace"),
@@ -187,7 +187,7 @@ fn what_a_locker_item_said_before_is_found_in_the_past_and_a_trashed_item_has_no
         restore.status,
         CommandStatus::Executed,
         "{:?}",
-        restore.reason
+        restore.detail
     );
     drain(vault);
     assert_eq!(

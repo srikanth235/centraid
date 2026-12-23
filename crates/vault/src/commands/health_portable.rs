@@ -656,14 +656,14 @@ fn pre_import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let has_xml = ctx.optional_str("xml").is_some();
     if has_path == has_xml {
         return Ok(Some(
-            "Provide either 'path' or 'xml' for the Apple Health export.".to_owned(),
+            "Provide either `path` or `xml` for the Apple Health export.".to_owned(),
         ));
     }
     if let Some(path) = ctx.optional_str("path") {
         let p = Path::new(path);
         if !p.is_file() {
             return Ok(Some(
-                "There is no readable Apple Health export file at that path.".to_owned(),
+                "Couldn’t read that Apple Health export. Choose the file again.".to_owned(),
             ));
         }
     }

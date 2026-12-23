@@ -163,7 +163,7 @@ catalog! {
     counted import_confirm = ("Import 1 note", "Import {n} notes");
     counted import_files = ("1 file", "{n} files");
     plain import_again = ("Choose again", "Choose again");
-    plain import_failed = ("This file could not be imported.", "This file could not be imported.");
+    plain import_failed = ("Couldn’t import this file.", "Couldn’t import this file.");
 
     plain trash_notebook_title = ("Move notebook to trash?", "Move notebook to trash?");
     counted trash_notebook_body = ("“{title}” and its 1 note move to trash. Restore brings them back.", "“{title}” and its {n} notes move to trash. Restore brings them back.");
@@ -177,7 +177,7 @@ catalog! {
     plain merge_empty_body = ("Add another tag before merging.", "Add another tag before merging.");
     plain merge_confirm_title = ("Merge tags?", "Merge tags?");
     plain merge_confirm_body = ("#{into} already exists. Merge {notes} into #{into}?", "#{into} already exists. Merge {notes} into #{into}?");
-    plain tag_too_widely_worn = ("Too many things wear this tag to delete it at once.", "Too many things wear this tag to delete it at once.");
+    plain tag_too_widely_worn = ("This tag is on too many things to delete at once.", "This tag is on too many things to delete at once.");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
 }

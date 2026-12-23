@@ -680,7 +680,10 @@ fn a_purged_phone_calendar_ends_its_follow_and_the_next_pass_makes_it_again() {
     read_into(&w, "home", Some("teal"), vec![dated(1, "home")], true);
     let home: String = w.one("SELECT fills FROM origin WHERE ref = 'calendar:home'", &[]);
     let sentence = w.refused("entity.purge", json!({ "id": home }));
-    assert!(sentence.contains("trash"), "{sentence}");
+    assert!(
+        sentence.contains("Move “home” to Trash first."),
+        "{sentence}"
+    );
     w.ok("entity.trash", json!({ "id": home }));
     w.ok("entity.purge", json!({ "id": home }));
     assert_eq!(

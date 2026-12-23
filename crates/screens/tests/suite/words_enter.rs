@@ -575,12 +575,12 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
         ),
         (
             restore_refused(wire::ErrorCode::Unauthorized),
-            "Your backup device refused the restore. Try again, and check it’s the one you paired.",
+            "Your backup device didn’t accept the restore. Check it’s the one you paired, then try again.",
         ),
         // A BACKUP THIS PHONE WOULD NOT ACCEPT says so, never "could not reach".
         (
             restore_refused(wire::ErrorCode::Internal),
-            "The restore failed a check, so nothing changed. Try again.",
+            "The restored copy didn’t pass its check, so nothing changed. Try again.",
         ),
     ];
     for (done, sentence) in cases {

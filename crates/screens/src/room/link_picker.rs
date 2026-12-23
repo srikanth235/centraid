@@ -585,7 +585,7 @@ mod tests {
 
         fn reader(&self) -> Result<centraid_domain::read::Reader, super::super::door::Refused> {
             centraid_domain::read::Reader::open(&self.0)
-                .map_err(|error| super::super::door::Refused(error.to_string()))
+                .map_err(super::super::door::Refused::unread)
         }
     }
 

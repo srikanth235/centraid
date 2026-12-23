@@ -66,9 +66,7 @@ fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .as_deref()
         .is_some_and(|key| key.len() > SEALED_VALUE_BUDGET_BYTES)
     {
-        return Ok(Some(format!(
-            "that value is over the {SEALED_VALUE_BUDGET_BYTES}-byte budget for a sealed field"
-        )));
+        return Ok(Some(crate::error::TOO_LONG.to_owned()));
     }
     if input.sign_count.is_some_and(|count| count < 0) {
         return Ok(Some("a passkey sign count cannot be negative".to_owned()));

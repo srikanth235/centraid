@@ -58,7 +58,7 @@ public sealed interface CoreFailure {
 
     /** The bytes were not a decodable envelope, in either direction. */
     public data class Malformed(val detail: String) : CoreFailure {
-        override val sentence: String = "Couldn't read the answer. Try again."
+        override val sentence: String = "Couldn’t read the reply. Try again."
     }
 
     /**
@@ -91,7 +91,7 @@ public sealed interface CoreFailure {
         val reportedDigest: String,
         val detail: String,
     ) : CoreFailure {
-        override val sentence: String = "Centraid is out of step with itself. Update it."
+        override val sentence: String = "Centraid needs an update. Update it, then open it again."
     }
 
     /**
@@ -100,20 +100,20 @@ public sealed interface CoreFailure {
      * as "the core is closed" would send a developer looking at lifecycles.
      */
     public data class LibraryMissing(val detail: String) : CoreFailure {
-        override val sentence: String = "Centraid's engine is missing. Reinstall it."
+        override val sentence: String = "Part of Centraid is missing. Reinstall it."
     }
 
     /**
      * `centraid_open` found the vault file damaged. The file is untouched; the shell offers a
-     * restore. The sentence is the generic one until the member-facing words are written.
+     * restore.
      */
     public data object VaultDamaged : CoreFailure {
-        override val sentence: String = "Something went wrong. Restart Centraid."
+        override val sentence: String = "Your vault needs restoring. Open Backup to restore it."
     }
 
     /** A status code this build does not define. See [CoreStatus.of]. */
     public data class UnknownStatus(val code: Int) : CoreFailure {
-        override val sentence: String = "Unrecognized reply. Update Centraid."
+        override val sentence: String = "Couldn’t read the reply. Update Centraid."
     }
 }
 

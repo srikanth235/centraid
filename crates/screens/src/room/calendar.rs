@@ -4121,7 +4121,7 @@ impl RoomScreen for QuickAddRoom {
                 let calendars = e.door.reader().and_then(|reader| {
                     reader
                         .run(&reads::CALENDARS, &Args::new())
-                        .map_err(|error| super::door::Refused(error.to_string()))
+                        .map_err(super::door::Refused::unread)
                 });
                 form.calendar_id = match calendars {
                     Ok(answer) => answer

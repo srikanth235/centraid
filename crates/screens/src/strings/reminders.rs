@@ -113,7 +113,7 @@ catalog! {
     plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
-    plain error_not_found = ("Reminder not found.", "Reminder not found.");
+    plain error_not_found = ("This reminder is no longer here.", "This reminder is no longer here.");
     plain purge_title = ("Erase forever?", "Erase forever?");
     plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
     plain trash_list_title = ("Move list to trash?", "Move list to trash?");
@@ -174,8 +174,8 @@ catalog! {
     plain proximity_leave = ("Leaving", "Leaving");
     plain location_coords_pair = ("Enter both latitude and longitude.", "Enter both latitude and longitude.");
     plain location_invalid_number = ("Enter a valid number.", "Enter a valid number.");
-    plain location_radius_positive = ("Radius must be greater than zero.", "Radius must be greater than zero.");
-    plain location_coords_required = ("Coordinates are required for radius or trigger.", "Coordinates are required for radius or trigger.");
+    plain location_radius_positive = ("Enter a radius greater than zero.", "Enter a radius greater than zero.");
+    plain location_coords_required = ("Enter a latitude and longitude for the radius or trigger.", "Enter a latitude and longitude for the radius or trigger.");
     plain repeat_none = ("Never", "Never");
     plain repeat_daily = ("Daily", "Daily");
     plain repeat_weekly = ("Weekly", "Weekly");

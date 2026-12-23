@@ -65,14 +65,8 @@ pub const EXPORT_ASSET_BYTES: i64 = 64 * 1024 * 1024;
 
 fn body_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let body = ctx.optional_str("body")?;
-    (body.len() > BODY_BUDGET_BYTES).then(|| {
-        format!(
-            "That note is {} bytes of text, over the {BODY_BUDGET_BYTES}-byte budget; a note's \
-             words are kept in the vault row they are indexed from, so a body this long is \
-             refused rather than silently bloating the file.",
-            body.len()
-        )
-    })
+    (body.len() > BODY_BUDGET_BYTES)
+        .then(|| "That note is too long. Shorten it, or split it into two notes.".to_owned())
 }
 
 /// A sentence when `day` is not a calendar date (`note.journal_on`'s own check).
@@ -83,7 +77,7 @@ fn day_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let valid: bool = ctx
         .connection()
         .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))?;
-    Ok((!valid).then(|| format!("“{day}” is not a day; write it as 2026-03-01")))
+    Ok((!valid).then(|| "Enter a real date, like 2026-03-01.".to_string()))
 }
 
 /// A live note: a trashed one is frozen, restore it first.
@@ -184,7 +178,7 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         rusqlite::params![id_bytes, ctx.input["seq"].as_i64()],
         |row| row.get(0),
     )?;
-    Ok((held == 0).then(|| "That version is not in this note's history.".to_owned()))
+    Ok((held == 0).then(|| "That version is no longer here.".to_owned()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1176,11 +1170,10 @@ fn export(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     for asset in std::mem::take(&mut archive.assets) {
         weight += asset.size;
         if weight > EXPORT_ASSET_BYTES {
-            return Err(VaultError::InvalidInput {
-                name: "notebook_id".to_owned(),
-                detail: "the files in these notes are too many bytes for one archive; export \
-                         a smaller notebook, or the whole vault"
-                    .to_owned(),
+            return Err(VaultError::Refused {
+                sentence:
+                    "Those files are too large to export at once. Export one notebook at a time."
+                        .to_owned(),
             });
         }
         match ctx.blobs().and_then(|store| store.get(&asset.hash).ok()) {

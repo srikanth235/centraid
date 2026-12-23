@@ -386,7 +386,7 @@ impl Follow {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -398,7 +398,7 @@ impl Follow {
             CommandStatus::Failed,
             "{name} was not refused"
         );
-        outcome.reason.expect("a sentence")
+        crate::common::said(&outcome).expect("a sentence")
     }
 
     /// One pass of `command`: the origin, the records `(external id, fields)`, and whether the

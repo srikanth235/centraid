@@ -451,7 +451,7 @@ fn a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data()
     let Some(wire::room::State::Failed(failed)) = opened.room.state.as_ref() else {
         panic!("a failed primary read must not become an empty editor")
     };
-    assert_eq!(failed.sentence, "Couldn’t read this. Try again.");
+    assert_eq!(failed.sentence, "Couldn’t load this. Try again.");
     assert!(opened.room.header.as_ref().unwrap().keys.is_empty());
     assert_eq!(door.read_calls.load(Ordering::Relaxed), 1);
 

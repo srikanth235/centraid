@@ -795,8 +795,8 @@ impl crate::rooms::RoomCtx for HandleState {
                 return crate::rooms::RoomCtx::command(&*front, name, input, invoke_key);
             }
             if !self.locker_session_live(true) {
-                return Err(crate::error::CoreError::InvalidRequest {
-                    detail: "unlock Locker before exporting".to_owned(),
+                return Err(crate::error::CoreError::Refused {
+                    sentence: crate::words::locker_locked().to_owned(),
                 });
             }
             let (key, expected_key_id) = {
@@ -805,8 +805,8 @@ impl crate::rooms::RoomCtx for HandleState {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let Some(active) = session.as_ref() else {
-                    return Err(crate::error::CoreError::InvalidRequest {
-                        detail: "unlock Locker before exporting".to_owned(),
+                    return Err(crate::error::CoreError::Refused {
+                        sentence: crate::words::locker_locked().to_owned(),
                     });
                 };
                 (active.key.clone(), active.key_id.clone())
@@ -1182,8 +1182,8 @@ impl crate::rooms::RoomCtx for HandleState {
             return crate::rooms::RoomCtx::locker_shared_password_items(&*front);
         }
         if !self.locker_session_live(false) {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: "Locker is locked".to_owned(),
+            return Err(crate::error::CoreError::Refused {
+                sentence: crate::words::locker_locked().to_owned(),
             });
         }
         use std::sync::atomic::Ordering;
@@ -1322,10 +1322,10 @@ impl crate::rooms::RoomCtx for HandleState {
             &invoke_key,
         )?;
         if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: outcome
+            return Err(crate::error::CoreError::Refused {
+                sentence: outcome
                     .reason
-                    .unwrap_or_else(|| "Locker could not record the unlock".to_owned()),
+                    .unwrap_or_else(|| crate::words::locker_not_saved().to_owned()),
             });
         }
         let cleared = outcome
@@ -1386,10 +1386,10 @@ impl crate::rooms::RoomCtx for HandleState {
             &invoke_key,
         )?;
         if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: outcome
+            return Err(crate::error::CoreError::Refused {
+                sentence: outcome
                     .reason
-                    .unwrap_or_else(|| "Locker could not record the refusal".to_owned()),
+                    .unwrap_or_else(|| crate::words::locker_not_saved().to_owned()),
             });
         }
         Ok(outcome
@@ -1454,8 +1454,8 @@ impl crate::rooms::RoomCtx for HandleState {
             vault.locker_otp_field_cell(item_id, field_id)
         })?;
         let code = crate::locker_totp::code_at(&seed, crate::rooms::RoomCtx::now_ms(self))
-            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                detail: crate::locker_totp::SeedRefusal::NotASeed
+            .ok_or_else(|| crate::error::CoreError::Refused {
+                sentence: crate::locker_totp::SeedRefusal::NotASeed
                     .sentence()
                     .to_owned(),
             })?;
@@ -1477,8 +1477,8 @@ impl crate::rooms::RoomCtx for HandleState {
             );
         }
         if !self.locker_session_live(true) {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: "Locker is locked".to_owned(),
+            return Err(crate::error::CoreError::Refused {
+                sentence: crate::words::locker_locked().to_owned(),
             });
         }
         use std::sync::atomic::Ordering;
@@ -1487,12 +1487,11 @@ impl crate::rooms::RoomCtx for HandleState {
                 .locker_session
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let session =
-                session
-                    .as_ref()
-                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                        detail: "Locker is locked".to_owned(),
-                    })?;
+            let session = session
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::Refused {
+                    sentence: crate::words::locker_locked().to_owned(),
+                })?;
             (session.key.clone(), session.key_id.clone(), session.epoch)
         };
         let invoke_key = format!(
@@ -1507,10 +1506,10 @@ impl crate::rooms::RoomCtx for HandleState {
             &invoke_key,
         )?;
         if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: outcome
+            return Err(crate::error::CoreError::Refused {
+                sentence: outcome
                     .reason
-                    .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+                    .unwrap_or_else(|| crate::words::locker_not_saved().to_owned()),
             });
         }
         let cell = {
@@ -1582,12 +1581,11 @@ impl crate::rooms::RoomCtx for HandleState {
                 .locker_session
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let session =
-                session
-                    .as_ref()
-                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                        detail: "Locker is locked".to_owned(),
-                    })?;
+            let session = session
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::Refused {
+                    sentence: crate::words::locker_locked().to_owned(),
+                })?;
             session.epoch
         };
 
@@ -1775,8 +1773,8 @@ impl crate::rooms::RoomCtx for HandleState {
             return crate::rooms::RoomCtx::locker_seal_field(&*front, field_id, plaintext);
         }
         if !self.locker_session_live(true) {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: "Locker is locked".to_owned(),
+            return Err(crate::error::CoreError::Refused {
+                sentence: crate::words::locker_locked().to_owned(),
             });
         }
         use std::sync::atomic::Ordering;
@@ -1785,12 +1783,11 @@ impl crate::rooms::RoomCtx for HandleState {
                 .locker_session
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let session =
-                session
-                    .as_ref()
-                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                        detail: "Locker is locked".to_owned(),
-                    })?;
+            let session = session
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::Refused {
+                    sentence: crate::words::locker_locked().to_owned(),
+                })?;
             (session.key.clone(), session.key_id.clone(), session.epoch)
         };
         let ciphertext = centraid_vault::custody::locker_key::encrypt_under_locker_key(
@@ -1887,8 +1884,8 @@ impl HandleState {
         >,
     ) -> Result<zeroize::Zeroizing<String>> {
         if !self.locker_session_live(stamp) {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: "Locker is locked".to_owned(),
+            return Err(crate::error::CoreError::Refused {
+                sentence: crate::words::locker_locked().to_owned(),
             });
         }
         use std::sync::atomic::Ordering;
@@ -1897,12 +1894,11 @@ impl HandleState {
                 .locker_session
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let session =
-                session
-                    .as_ref()
-                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                        detail: "Locker is locked".to_owned(),
-                    })?;
+            let session = session
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::Refused {
+                    sentence: crate::words::locker_locked().to_owned(),
+                })?;
             (session.key.clone(), session.key_id.clone(), session.epoch)
         };
         if stamp {
@@ -1918,10 +1914,10 @@ impl HandleState {
                 &invoke_key,
             )?;
             if outcome.status != centraid_vault::CommandStatus::Executed {
-                return Err(crate::error::CoreError::InvalidRequest {
-                    detail: outcome
+                return Err(crate::error::CoreError::Refused {
+                    sentence: outcome
                         .reason
-                        .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+                        .unwrap_or_else(|| crate::words::locker_not_saved().to_owned()),
                 });
             }
         }

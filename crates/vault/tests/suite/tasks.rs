@@ -187,7 +187,7 @@ fn a_task_is_refused_what_a_sentence_says_and_the_database_holds_too() {
     let w = World::new("task_refusals");
     assert!(
         w.refused("task.add", json!({ "title": "   " }))
-            .contains("needs a title")
+            .contains("Enter a title for the reminder.")
     );
     assert!(
         w.refused("task.add", json!({ "title": "x", "url": "  " }))
@@ -213,12 +213,12 @@ fn a_task_is_refused_what_a_sentence_says_and_the_database_holds_too() {
             "task.add",
             json!({ "title": "x", "scheduled_on": "2026-02-30" })
         )
-        .contains("not a day")
+        .contains("Enter a real date, like 2026-03-01.")
     );
     let id = task(&w, json!({ "title": "x" }));
     assert!(
         w.refused("task.edit", json!({ "id": id, "title": " " }))
-            .contains("needs a title")
+            .contains("Enter a title for the reminder.")
     );
     assert!(
         w.refused("task.edit", json!({ "id": id, "rule": "FREQ=DAILY" }))
@@ -269,7 +269,7 @@ fn a_task_is_made_in_a_task_list_or_under_a_task_and_moved_by_entity_move() {
     let note = w.note("N");
     assert!(
         w.refused("task.add", json!({ "title": "x", "parent_id": note }))
-            .contains("does not go inside")
+            .contains("That task can’t go inside a note.")
     );
     // The one verb that moves it: a task to another task list, under a task, to the top level.
     w.ok("entity.move", json!({ "id": in_list, "parent": garden }));
@@ -288,16 +288,16 @@ fn a_task_is_made_in_a_task_list_or_under_a_task_and_moved_by_entity_move() {
     );
     assert!(
         w.refused("task.add", json!({ "title": "Deeper", "parent_id": sub }))
-            .contains("subtasks of its own")
+            .contains("“Stamps” is already a subtask, so it can’t have subtasks.")
     );
     assert!(
         w.refused("entity.move", json!({ "id": in_other, "parent": in_list }))
-            .contains("has subtasks")
+            .contains("A reminder with subtasks can’t become a subtask.")
     );
     // A task cannot be moved to a note either.
     assert!(
         w.refused("entity.move", json!({ "id": loose, "parent": note }))
-            .contains("does not go inside")
+            .contains("That task can’t go inside a note.")
     );
     // The old per-kind verbs are gone: organising is order and repeat measure only.
     w.ok("task.organize", json!({ "id": loose, "position": 7.5 }));
@@ -323,7 +323,7 @@ fn trashing_a_task_takes_its_subtasks_and_a_restore_brings_them_back() {
     // A task in the trash is frozen: an edit says so.
     assert!(
         w.refused("task.edit", json!({ "id": child, "title": "x" }))
-            .contains("trash")
+            .contains("Restore “Box up books” from Trash first.")
     );
     w.ok("entity.restore", json!({ "id": parent }));
     assert_eq!(both(&w), 0);
@@ -425,7 +425,7 @@ fn a_due_is_a_zoned_instant_a_floating_minute_or_a_day_and_its_timing_follows() 
         ),
         (
             json!({ "due": "2026-03-02T10:00:00Z", "zone": "Mars/Olympus" }),
-            "not a time zone",
+            "doesn’t know the time zone",
         ),
         (json!({ "due": null, "zone": "Europe/Paris" }), "zone"),
     ] {
@@ -522,7 +522,7 @@ fn the_planned_day_is_not_the_due_and_today_reads_both() {
     );
     assert!(
         w.refused("task.edit", json!({ "id": id, "scheduled_on": "tomorrow" }))
-            .contains("not a day")
+            .contains("Enter a real date, like 2026-03-01.")
     );
 }
 
@@ -1034,7 +1034,7 @@ fn an_edit_states_the_leads_or_leaves_them_and_a_due_moves_their_alerts() {
             "reminder.add",
             json!({ "entity_id": bare, "offset_min": 5 })
         )
-        .contains("no due date")
+        .contains("Add a due date to “bare” first.")
     );
     // Clearing the due takes the reminders with it.
     w.ok("task.edit", json!({ "id": id, "due": null }));
@@ -1530,14 +1530,14 @@ fn task_location_triggers_add_edit_complete_and_follow() {
             "task.add",
             json!({ "title": "Bad", "location_proximity": "enter" })
         )
-        .contains("coordinates")
+        .contains("Enter a latitude and longitude for the trigger.")
     );
     assert!(
         w.refused(
             "task.add",
             json!({ "title": "Bad", "location_radius_m": 100.0 })
         )
-        .contains("coordinates")
+        .contains("Enter a latitude and longitude for the distance.")
     );
 
     let id = task(

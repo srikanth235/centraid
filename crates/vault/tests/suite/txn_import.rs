@@ -111,7 +111,7 @@ fn shared_csv_reader_and_atomic_import_keep_identity_and_one_undo() {
             }]
         }),
     );
-    assert!(refused.contains("invalid date"));
+    assert!(refused.contains("Couldn’t read the date in row 2."));
     assert_eq!(w.one::<i64>("SELECT writes FROM vault", &[]), before);
     assert_eq!(
         w.one::<i64>(

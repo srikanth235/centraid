@@ -81,9 +81,7 @@ fn password_history_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> 
             ));
         }
         if entry.value.len() > SEALED_VALUE_BUDGET_BYTES {
-            return Ok(Some(format!(
-                "that value is over the {SEALED_VALUE_BUDGET_BYTES}-byte budget for a sealed field"
-            )));
+            return Ok(Some(crate::error::TOO_LONG.to_owned()));
         }
         if let Err(error) = assert_key_generation(Some(&entry.key_id), true, ctx) {
             return Ok(Some(sentence_of(error)));
@@ -107,7 +105,9 @@ fn record_password_history(
     history: &[PasswordHistoryIn],
 ) -> Result<()> {
     let Some(base_state) = crate::history::current_state(ctx.connection(), item_id)? else {
-        return Err(invalid("item_id", "there is no locker item with that id"));
+        return Err(crate::error::VaultError::Refused {
+            sentence: "That item is no longer here.".to_owned(),
+        });
     };
     let pwd_id = field_id_of(item_id, "password");
     let pwd_spec = built_in(item_type, "password").ok_or_else(|| {
@@ -395,7 +395,7 @@ pub(super) fn edit_item() -> CommandDefinition {
                     Some(stated) if ITEM_TYPES.contains(&stated) => stated.to_owned(),
                     Some(stated) => {
                         return Ok(Some(format!(
-                            "“{stated}” is not a kind of item Locker keeps"
+                            "`{stated}` is not a kind of item Locker keeps"
                         )));
                     }
                     None => item_type_of(ctx, item_id)?,

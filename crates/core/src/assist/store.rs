@@ -270,7 +270,7 @@ fn run_save(
     if outcome.status != CommandStatus::Executed {
         tracing::warn!(
             "a chat turn was not saved: {}",
-            outcome.reason.unwrap_or_default()
+            outcome.detail.or(outcome.reason).unwrap_or_default()
         );
         return None;
     }

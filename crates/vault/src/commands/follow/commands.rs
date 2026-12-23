@@ -277,7 +277,7 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(gone) = gone {
         if gone.len() > 20_000 {
             return Ok(Some(
-                "At most 20,000 explicitly gone source IDs can be sent at once.".to_owned(),
+                "At most 20,000 explicitly gone `source_id`s can be sent at once.".to_owned(),
             ));
         }
         let explicit_trash = matches!(map.command, "follow.files" | "follow.calendar")
@@ -291,16 +291,16 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         let mut seen = std::collections::BTreeSet::new();
         for value in gone {
             let Some(id) = value.as_str() else {
-                return Ok(Some("A gone source ID is not readable.".to_owned()));
+                return Ok(Some("A gone `source_id` is not readable.".to_owned()));
             };
             if id.trim().is_empty() || id.trim() != id {
                 return Ok(Some(
-                    "Every gone source needs its stable source ID.".to_owned(),
+                    "Every gone source needs its stable `source_id`.".to_owned(),
                 ));
             }
             if !seen.insert(id) {
                 return Ok(Some(
-                    "A source ID was listed as gone more than once.".to_owned(),
+                    "A `source_id` was listed as gone more than once.".to_owned(),
                 ));
             }
             if records.into_iter().flatten().any(|record| {
@@ -312,7 +312,7 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                         == device_id
             }) {
                 return Ok(Some(
-                    "A source ID cannot be both present and gone in one pass.".to_owned(),
+                    "A `source_id` cannot be both present and gone in one pass.".to_owned(),
                 ));
             }
         }

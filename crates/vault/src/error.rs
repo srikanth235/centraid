@@ -14,6 +14,35 @@
 
 use std::path::PathBuf;
 
+pub const COULD_NOT_SAVE: &str = "Couldn’t save that. Check what you entered and try again.";
+pub const TOO_LONG: &str = "That’s too long. Shorten it and try again.";
+
+pub const SKIPPED_TIME: &str = "That time doesn’t exist because the clocks change. Choose another.";
+
+/// `sentence` when it reads as written for the member. Code in backticks, a `snake_case` name or a
+/// lowercase fragment outside quoted member text marks a sentence written for a developer.
+#[must_use]
+pub fn member_sentence(sentence: &str) -> Option<&str> {
+    let mut quoted = 0_u32;
+    let unquoted: String = sentence
+        .chars()
+        .filter(|c| {
+            match c {
+                '“' => quoted += 1,
+                '”' => quoted = quoted.saturating_sub(1),
+                _ => return quoted == 0,
+            }
+            false
+        })
+        .collect();
+    let developer = unquoted.contains(['`', '_'])
+        || sentence
+            .chars()
+            .next()
+            .is_none_or(|first| first.is_ascii_lowercase());
+    (!developer).then_some(sentence)
+}
+
 /// Why a seat's cursor cannot be served, in v0's closed vocabulary.
 ///
 /// Ten values wide on the wire; the three a cursor can earn at the log door
@@ -156,6 +185,10 @@ pub enum VaultError {
 
     #[error("`{name}`: {detail}")]
     InvalidInput { name: String, detail: String },
+
+    /// A command's handler refusing in words written for the member.
+    #[error("{sentence}")]
+    Refused { sentence: String },
 
     /// An ontology-version mismatch is a STALE REGISTRATION, not an old
     /// client: there is one served ontology version, so compatibility is

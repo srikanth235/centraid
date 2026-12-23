@@ -145,7 +145,7 @@ fn parts_sentence(connection: &Connection, amount: i64, parts: &[Part]) -> Resul
     }
     let sum: i64 = parts.iter().map(|part| part.amount_minor).sum();
     Ok((!parts.is_empty() && sum != amount)
-        .then(|| "The parts of a split add up to the line's amount.".to_owned()))
+        .then(|| "The parts must add up to the amount.".to_owned()))
 }
 
 // ---------------------------------------------------------------------------
@@ -229,9 +229,10 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
     let Some(group) = &group else {
         let scope = [category.to_owned()];
         if ungrouped_purge_transactions(connection, &scope)? > 0 {
-            return Err(VaultError::InvalidInput {
-                name: "id".to_owned(),
-                detail: "Reassign every transaction part using this ungrouped category before permanently deleting it.".to_owned(),
+            return Err(VaultError::Refused {
+                sentence:
+                    "Move every transaction out of this category before deleting it for good."
+                        .to_owned(),
             });
         }
         connection.execute(
@@ -286,7 +287,7 @@ fn original_sentence(amount: Option<i64>, currency: Option<&str>) -> Option<Stri
     match (amount, currency) {
         (None, None) => None,
         (Some(_), Some(code)) if is_currency_code(code) => None,
-        (Some(_), Some(_)) => Some("A currency is a three-letter code like USD.".to_owned()),
+        (Some(_), Some(_)) => Some("Enter a three-letter currency code, like USD.".to_owned()),
         _ => Some("What was charged needs both its amount and its currency.".to_owned()),
     }
 }
@@ -336,19 +337,19 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         && !is_free(connection, id)?
     {
         return Ok(Some(
-            "A transaction with that id already exists.".to_owned(),
+            "A transaction with that `id` already exists.".to_owned(),
         ));
     }
     if !is_live(connection, &input.account_id, Kind::Account)? {
-        return Ok(Some("There is no such account.".to_owned()));
+        return Ok(Some("That account is no longer here.".to_owned()));
     }
     if !is_day(connection, &input.posted_on)? {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(value_date) = input.value_date.as_deref()
         && !is_day(connection, value_date)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(sentence) = original_sentence(
         input.original_amount_minor,
@@ -427,21 +428,21 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let input: EditInput = ctx.parse_input()?;
     let Some(held) = line(connection, &input.id)? else {
-        return Ok(Some("That is not a transaction.".to_owned()));
+        return Ok(Some("That transaction is no longer here.".to_owned()));
     };
     if let Some(day) = input.posted_on.as_deref()
         && !is_day(connection, day)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(Some(value_date)) = &input.value_date
         && !is_day(connection, value_date)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(account) = input.account_id.as_deref() {
         if !is_live(connection, account, Kind::Account)? {
-            return Ok(Some("There is no such account.".to_owned()));
+            return Ok(Some("That account is no longer here.".to_owned()));
         }
         if account != held.account_id && held.in_transfer {
             return Ok(Some(
@@ -624,7 +625,9 @@ fn pre_categorize(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     for id in ids_of(ctx) {
         if line(connection, &id)?.is_none() {
-            return Ok(Some("One of those is not a transaction.".to_owned()));
+            return Ok(Some(
+                "One of those transactions is no longer here.".to_owned(),
+            ));
         }
     }
     match ctx.optional_str("category_id") {
@@ -707,7 +710,7 @@ struct SplitInput {
 fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: SplitInput = ctx.parse_input()?;
     let Some(found) = line(ctx.connection(), &input.id)? else {
-        return Ok(Some("That is not a transaction.".to_owned()));
+        return Ok(Some("That transaction is no longer here.".to_owned()));
     };
     parts_sentence(ctx.connection(), found.amount_minor, &input.parts)
 }
@@ -780,7 +783,7 @@ fn end_transfer(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<usize> {
 fn pre_line(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(unless(
         line(ctx.connection(), ctx.required_str("id")?)?.is_some(),
-        "That is not a transaction.",
+        "That transaction is no longer here.",
     ))
 }
 
@@ -793,7 +796,9 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ));
     }
     let (Some(first), Some(second)) = (line(connection, a)?, line(connection, b)?) else {
-        return Ok(Some("Both must be transactions.".to_owned()));
+        return Ok(Some(
+            "One of those transactions is no longer here.".to_owned(),
+        ));
     };
     if first.account_id == second.account_id {
         return Ok(Some(
@@ -990,7 +995,9 @@ fn pre_confirm(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.required_str("statement_id")?,
     );
     let (Some(h), Some(s)) = (line(connection, hand)?, line(connection, statement)?) else {
-        return Ok(Some("Both must be transactions.".to_owned()));
+        return Ok(Some(
+            "One of those transactions is no longer here.".to_owned(),
+        ));
     };
     if h.entered != "hand" || s.entered != "statement" {
         return Ok(Some(
@@ -1002,7 +1009,7 @@ fn pre_confirm(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     if h.in_transfer || s.in_transfer {
         return Ok(Some(
-            "A line in a transfer cannot be confirmed: unlink the transfer first.".to_owned(),
+            "Unlink the transfer before confirming this line.".to_owned(),
         ));
     }
     Ok(unless(
@@ -1143,7 +1150,9 @@ fn pre_dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.required_str("statement_id")?,
     );
     let (Some(h), Some(s)) = (line(connection, hand)?, line(connection, statement)?) else {
-        return Ok(Some("Both must be transactions.".to_owned()));
+        return Ok(Some(
+            "One of those transactions is no longer here.".to_owned(),
+        ));
     };
     if h.entered != "hand" || s.entered != "statement" {
         return Ok(Some(

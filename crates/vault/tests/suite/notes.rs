@@ -151,7 +151,7 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
             "history.restore_many",
             json!({ "trash_items": imported["created_items"].clone() })
         ),
-        "This can no longer be undone: it has changed since."
+        "This has changed since, so it can’t be undone."
     );
     assert_eq!(w.one::<i64>("SELECT writes FROM vault", &[]), before);
     assert_eq!(
@@ -183,7 +183,7 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
             "history.restore_many",
             json!({ "trash_items": current_guards })
         ),
-        "That holder now contains records outside this import, so it cannot be undone as one unit."
+        "More was added after this import, so it can’t be undone in one step."
     );
     assert_eq!(
         w.one::<i64>(
@@ -302,11 +302,11 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     for (holder, expected) in [
         (
             person.as_str(),
-            "a note does not go inside a person".to_owned(),
+            "That note can’t go inside a person.".to_owned(),
         ),
         (
             a_note.as_str(),
-            "a note does not go inside a note".to_owned(),
+            "That note can’t go inside a note.".to_owned(),
         ),
         (missing, format!("there is nothing with the id `{missing}`")),
     ] {
@@ -330,7 +330,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     let big = "x".repeat(65 * 1024);
     assert!(
         w.refused("note.create", json!({ "title": "Big", "body": big }))
-            .contains("budget")
+            .contains("That note is too long. Shorten it, or split it into two notes.")
     );
     w.ok("note.edit", json!({ "id": a_note, "title": " " }));
     assert_eq!(
@@ -345,7 +345,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     w.ok("entity.trash", json!({ "id": a_note }));
     assert!(
         w.refused("note.edit", json!({ "id": a_note, "body": "y" }))
-            .contains("trash")
+            .contains("Restore “” from Trash first.")
     );
     assert_eq!(
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&a_note]),
@@ -371,7 +371,7 @@ fn an_autosave_folds_into_one_version_and_an_edit_that_changes_nothing_writes_no
             outcome.status,
             CommandStatus::Executed,
             "{:?}",
-            outcome.reason
+            outcome.detail
         );
     };
     quiet("second");
@@ -863,9 +863,12 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
     // A day is a date.
     for bad in ["yesterday", "2026-13-40", "2026-2-3"] {
         let sentence = w.refused("note.edit", json!({ "id": entry, "journal_on": bad }));
-        assert!(sentence.contains("not a day"), "{sentence}");
+        assert!(
+            sentence.contains("Enter a real date, like 2026-03-01."),
+            "{sentence}"
+        );
         let sentence = w.refused("note.create", json!({ "title": "x", "journal_on": bad }));
-        assert!(sentence.contains("not a day"), "{sentence}");
+        assert!(sentence.contains("Enter a real date, like"), "{sentence}");
     }
 }
 
@@ -969,7 +972,7 @@ fn an_asset_is_added_reordered_and_removed_and_is_in_no_list_or_search() {
             "note.asset_add",
             json!({ "id": id, "blob": hash, "name": "x", "media_type": "image/png" })
         )
-        .contains("trash")
+        .contains("Restore “Trip” from Trash first.")
     );
 }
 

@@ -25,7 +25,7 @@ public object KitWords {
     public const val CLEAR_SEARCH: String = "Clear search"
     public const val CLOSE_SEARCH: String = "Close search"
     public const val CONTACTS_LABEL: String = "Contacts"
-    public const val CORE_REQUEST_FAILED: String = "Couldn’t reach your vault. Try again."
+    public const val CORE_REQUEST_FAILED: String = "Something went wrong. Try again."
     public const val DELETE: String = "Delete"
     public const val DETAILS: String = "Details"
     public const val DISMISS: String = "Dismiss"
@@ -80,10 +80,10 @@ public object KitWords {
     public const val SELECT: String = "Select"
     public const val SELECTION_LIMIT: String = "Select no more than 500 items at once."
     public const val SHARE: String = "Share"
-    public const val VIEWER_CANT_DRAW: String = "Centraid can't show this kind of file yet. Share it to open it in another app."
-    public const val VIEWER_UNREADABLE: String = "This file can't be read. It may be locked with a password or damaged. Share it to open it in another app."
+    public const val VIEWER_CANT_DRAW: String = "Centraid can’t show this kind of file yet. Share it to open it in another app."
+    public const val VIEWER_UNREADABLE: String = "Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app."
     public const val VIEWER_CUT: String = "Only the start is shown. Share the file to get all of it."
-    public const val SHARE_IN_FAILED_ONE: String = "1 shared item could not be added."
+    public const val SHARE_IN_FAILED_ONE: String = "Couldn’t add 1 shared item."
     public const val SHOW_MORE: String = "Show more"
     public const val SNOOZE: String = "Snooze"
     public const val TODAY: String = "Today"
@@ -101,9 +101,9 @@ public object KitWords {
     public const val VAULT_OPENING_TITLE: String = "Opening your vault"
     public const val VAULT_LOADING_LINE: String = "It lives on this phone."
     public const val VAULT_STILL_WORKING: String = "Still working. Keep Centraid open."
-    public const val VAULT_KEY_MISSING_TITLE: String = "Vault locked"
-    public const val VAULT_KEY_MISSING_LINE: String = "This phone can’t find the key for your vault. Restore a separate copy from your backup."
-    public const val VAULT_PARTIAL_DAMAGE: String = "A damaged vault couldn’t open. You can still use your other data. Go to Backup to restore the damaged vault."
+    public const val VAULT_KEY_MISSING_TITLE: String = "Couldn’t unlock your vault"
+    public const val VAULT_KEY_MISSING_LINE: String = "The key that opens it is missing from this phone. Restore a separate copy from your backup."
+    public const val VAULT_PARTIAL_DAMAGE: String = "Some of your data couldn’t open. You can still use the rest. Open Backup to restore what’s missing."
     public const val VAULT_PARTIAL_UNAVAILABLE_TITLE: String = "Couldn’t open some of your data"
     public const val VAULT_PARTIAL_UNAVAILABLE: String = "You can still use the rest. Restart your phone, then open Centraid again. If that doesn’t help, free up some space."
     public const val VAULT_CONTINUE: String = "Continue"
@@ -111,9 +111,9 @@ public object KitWords {
     public const val VAULT_STORAGE_UNAVAILABLE_LINE: String = "Nothing was deleted. Restart your phone, then try again. If that doesn’t help, free up some space."
     public const val VAULT_RESTORE_COPY_TITLE: String = "Restore a separate copy?"
     public const val VAULT_RESTORE_COPY_LINE: String = "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused."
-    public const val VAULT_DAMAGED_TITLE: String = "Vault damaged"
-    public const val VAULT_DAMAGED_LINE: String = "This phone’s vault is damaged. No new backup is made."
-    public const val VAULT_DAMAGED_SAFE: String = "The backups already on your backup devices are untouched."
+    public const val VAULT_DAMAGED_TITLE: String = "Your vault needs restoring"
+    public const val VAULT_DAMAGED_LINE: String = "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup."
+    public const val VAULT_DAMAGED_SAFE: String = "Backups you already made aren’t affected."
     public const val VAULT_DAMAGED_RESTORE: String = "Restore my vault"
 
     /** A pushed page's back control, spoken: "Back to People"; "Back" with no parent. */
@@ -158,5 +158,5 @@ public object KitWords {
         "Page {n} of {m}".replace("{n}", n).replace("{m}", m)
 
     public fun shareInFailed(count: Int): String =
-        if (count == 1) SHARE_IN_FAILED_ONE else "{n} shared items could not be added.".replace("{n}", count.toString())
+        if (count == 1) SHARE_IN_FAILED_ONE else "Couldn’t add {n} shared items.".replace("{n}", count.toString())
 }

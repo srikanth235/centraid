@@ -124,21 +124,21 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     }
     if let Some(spec) = tag.strip_prefix(OWNER) {
         let Some(outcome) = effect_outcome(input) else {
-            return Some(Outcome::refuse(&shared::export_unverified(EN)));
+            return Some(Outcome::refuse(&shared::owner_not_confirmed(EN)));
         };
         let wire::shell_effect_result::Outcome::Owner(owner) = outcome else {
             return Some(match outcome {
                 wire::shell_effect_result::Outcome::Failed(failed) if failed.cancelled => {
                     Outcome::default()
                 }
-                _ => Outcome::refuse(&shared::export_unverified(EN)),
+                _ => Outcome::refuse(&shared::owner_not_confirmed(EN)),
             });
         };
         if owner.cancelled {
             return Some(Outcome::default());
         }
         if !owner.passed && !owner.no_passcode {
-            return Some(Outcome::refuse(&shared::export_unverified(EN)));
+            return Some(Outcome::refuse(&shared::owner_not_confirmed(EN)));
         }
         let Some((command, tail)) = spec.split_once(':') else {
             return Some(Outcome::refuse(&shared::export_unavailable(EN)));

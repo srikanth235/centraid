@@ -62,7 +62,7 @@ catalog! {
     plain offer_wont_open = ("{date} won’t open.", "{date} won’t open.");
     plain offer_under_a_day = ("less than a day older", "less than a day older");
     counted offer_days_older = ("{n} day older", "{n} days older");
-    plain restore_did_not_check = ("The restore failed a check, so nothing changed. Try again.", "The restore failed a check, so nothing changed. Try again.");
+    plain restore_did_not_check = ("The restored copy didn’t pass its check, so nothing changed. Try again.", "The restored copy didn’t pass its check, so nothing changed. Try again.");
     plain restore_first_action = ("Restore my vault", "Restore my vault");
     plain restore_first_body = ("Restore your vault first, so a new vault doesn’t replace it.", "Restore your vault first, so a new vault doesn’t replace it.");
     plain restore_first_title = ("Restore your vault first", "Restore your vault first");
@@ -75,7 +75,7 @@ catalog! {
     plain restore_held_words = ("Type recovery key", "Type recovery key");
     plain restore_nothing_held = ("Your backup device has no backup for that recovery key. Check it’s the right one.", "Your backup device has no backup for that recovery key. Check it’s the right one.");
     plain restore_unfinished = ("Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.", "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.");
-    plain restore_not_taken = ("Your backup device refused the restore. Try again, and check it’s the one you paired.", "Your backup device refused the restore. Try again, and check it’s the one you paired.");
+    plain restore_not_taken = ("Your backup device didn’t accept the restore. Check it’s the one you paired, then try again.", "Your backup device didn’t accept the restore. Check it’s the one you paired, then try again.");
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
     plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or type a new code.", "Couldn’t reach your backup device. Check it is on and connected, or type a new code.");

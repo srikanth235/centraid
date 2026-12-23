@@ -505,7 +505,7 @@ pub(crate) fn shape(
     if let Some(status) = fields.get("status") {
         let status = status.as_str().unwrap_or_default();
         if !super::STATUSES.contains(&status) {
-            return Err(format!("“{status}” is not a status of an event"));
+            return Err(format!("`{status}` is not a status of an event"));
         }
     }
     if let Some(travel_min) = fields.get("travel_min")

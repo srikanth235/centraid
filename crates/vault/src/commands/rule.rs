@@ -272,7 +272,7 @@ fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>)
 fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<String>> {
     let connection = ctx.connection();
     if !SCOPES.contains(&draft.scope.as_str()) {
-        return Ok(Some(format!("Unknown rule scope '{}'.", draft.scope)));
+        return Ok(Some(format!("Unknown rule scope `{}`.", draft.scope)));
     }
     if draft.text.is_empty() {
         return Ok(Some("A rule needs something to look for.".to_owned()));
@@ -291,7 +291,7 @@ fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<
         return Ok(Some("A name needs a letter in it.".to_owned()));
     }
     if draft.min.is_some_and(|min| min < 0) || draft.max.is_some_and(|max| max < 0) {
-        return Ok(Some("An amount range is never negative.".to_owned()));
+        return Ok(Some("Enter amounts of zero or more.".to_owned()));
     }
     if draft.scope != "txn"
         && (draft.category.is_some()
@@ -305,30 +305,30 @@ fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<
     }
     if let Some(action) = &draft.action_json {
         let Some(obj) = action.as_object() else {
-            return Ok(Some("A rule's action must be an object.".to_owned()));
+            return Ok(Some("A rule’s `action` must be an object.".to_owned()));
         };
         if let Some(tag) = obj.get("tag")
             && tag.as_str().is_none_or(|s| s.trim().is_empty())
         {
-            return Ok(Some("A tag action needs a non-empty tag name.".to_owned()));
+            return Ok(Some("A tag action needs a `tag` name.".to_owned()));
         }
         if let Some(star) = obj.get("star")
             && !star.is_boolean()
         {
-            return Ok(Some("A star action must be a boolean.".to_owned()));
+            return Ok(Some("A `star` action must be a boolean.".to_owned()));
         }
         for key in ["display_name", "title"] {
             if let Some(v) = obj.get(key)
                 && v.as_str().is_none_or(|s| s.trim().is_empty())
             {
-                return Ok(Some(format!("A {key} action needs a non-empty string.")));
+                return Ok(Some(format!("A `{key}` action needs a non-empty string.")));
             }
         }
     }
     if let Some(account) = &draft.account
         && !is_live(connection, account, Kind::Account)?
     {
-        return Ok(Some("There is no Money account with that id.".to_owned()));
+        return Ok(Some("That account is no longer here.".to_owned()));
     }
     // A rule that already files under an archived category may be edited in
     // another way; only a new choice of category must be a live one.
@@ -359,7 +359,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(id) = ctx.optional_str("id")
         && stored(ctx, id)?.is_some()
     {
-        return Ok(Some("A rule with that id already exists.".to_owned()));
+        return Ok(Some("A rule with that `id` already exists.".to_owned()));
     }
     judge(ctx, &draft(ctx, None, None), true)
 }
@@ -439,7 +439,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some((rule, held_text)) = stored(ctx, ctx.required_str("id")?)? else {
-        return Ok(Some("There is no such rule.".to_owned()));
+        return Ok(Some("That rule is no longer here.".to_owned()));
     };
     if let Some(expected) = ctx.input.get("expected_current") {
         let expected_mode = expected.get("match_mode").and_then(Json::as_str);
@@ -718,17 +718,17 @@ fn pre_apply(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(scope) = scope
         && !SCOPES.contains(&scope)
     {
-        return Ok(Some(format!("Unknown rule scope '{scope}'.")));
+        return Ok(Some(format!("Unknown rule scope `{scope}`.")));
     }
     if let Some(id) = ctx.optional_str("id") {
         let Some((rule, _)) = stored(ctx, id)? else {
-            return Ok(Some("There is no such rule.".to_owned()));
+            return Ok(Some("That rule is no longer here.".to_owned()));
         };
         if let Some(scope) = scope
             && rule.scope != scope
         {
             return Ok(Some(format!(
-                "Rule belongs to scope '{}', not '{scope}'.",
+                "Rule belongs to scope `{}`, not `{scope}`.",
                 rule.scope
             )));
         }

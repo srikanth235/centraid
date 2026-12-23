@@ -14,10 +14,14 @@ macro_rules! catalog {
 catalog! {
     plain share_in_title_shared = ("Shared", "Shared");
     plain share_in_title_untitled = ("Untitled", "Untitled");
-    plain share_in_needs_mapping = ("a spreadsheet of money or Locker items needs its column mapping", "a spreadsheet of money or Locker items needs its column mapping");
-    plain share_in_kept = ("This item stayed in Share-in because Centraid could not file it.", "This item stayed in Share-in because Centraid could not file it.");
-    plain follow_files_check_failed = ("Files could not be checked safely. Try again.", "Files could not be checked safely. Try again.");
-    plain follow_phone_store_read_failed = ("The phone store could not be read. Try again.", "The phone store could not be read. Try again.");
+    plain share_in_needs_mapping = ("Open Money or Locker to import this and choose which column is which.", "Open Money or Locker to import this and choose which column is which.");
+    plain share_in_kept = ("Couldn’t file this item, so it’s still in Share-in.", "Couldn’t file this item, so it’s still in Share-in.");
+    plain follow_files_check_failed = ("Couldn’t check your files safely. Try again.", "Couldn’t check your files safely. Try again.");
+    plain follow_phone_store_read_failed = ("Couldn’t read from your phone. Try again.", "Couldn’t read from your phone. Try again.");
+    plain locker_locked = ("Locker is locked. Unlock it and try again.", "Locker is locked. Unlock it and try again.");
+    plain locker_not_saved = ("Couldn’t update Locker. Try again.", "Couldn’t update Locker. Try again.");
+    plain import_not_starred = ("Couldn’t star this item.", "Couldn’t star this item.");
+    plain import_not_saved = ("Couldn’t save this item.", "Couldn’t save this item.");
     plain notify_invalid_button = ("That button does nothing.", "That button does nothing.");
 
     plain widget_health_title = ("Health", "Health");
