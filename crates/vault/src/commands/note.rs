@@ -206,14 +206,14 @@ pub struct Founding<'a> {
     pub properties: Option<&'a serde_json::Value>,
 }
 
-/// Derive a note's `sort_title`: its title if non-empty, else the first line of its body
+/// Derive a note's `sort_title`: its title if non-empty, else the words of its body's first line
 /// (bounded to 200 chars), else `"Untitled"`.
 pub(crate) fn compute_sort_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.to_owned();
     }
-    let first_line = body.split('\n').next().unwrap_or("");
-    let bounded: String = first_line.chars().take(200).collect();
+    let first_line = crate::rich_text::parse_one(body.split('\n').next().unwrap_or(""));
+    let bounded: String = first_line.words().trim().chars().take(200).collect();
     if bounded.is_empty() {
         "Untitled".to_owned()
     } else {
