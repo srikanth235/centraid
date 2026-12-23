@@ -18,6 +18,12 @@ internal object ShareCopyCache {
         }
     }
 
+    /**
+     * Where the camera writes a page or a photo for this app. The camera stands in front of the app then,
+     * so no sweep of the copies on their way out may reach it.
+     */
+    fun captures(context: Context): File = File(context.applicationContext.cacheDir, "camera-captures")
+
     fun retain(directory: File) {
         synchronized(lock) { retained += directory.absolutePath }
     }
@@ -36,9 +42,5 @@ internal object ShareCopyCache {
         root(context).listFiles()?.forEach { child ->
             if (child.absolutePath !in keep) child.deleteRecursively()
         }
-    }
-
-    fun sweepScratch(context: Context) {
-        File(context.applicationContext.cacheDir, "photo-original-scratch").deleteRecursively()
     }
 }

@@ -134,7 +134,6 @@ struct PhotoVideoSurface: UIViewRepresentable {
 /// The foot of a video: the play or pause key, the scrubber and "0:25 / 1:00".
 struct PhotoVideoTransport: View {
     @ObservedObject var video: PhotoVideoModel
-    let label: String
 
     var body: some View {
         HStack(spacing: 8) {
@@ -144,8 +143,7 @@ struct PhotoVideoTransport: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityValue(video.clock)
+            .accessibilityLabel(video.playing ? KitWords.PAUSE : KitWords.PLAY)
             .accessibilityIdentifier("photo-video-toggle")
 
             PhotoVideoScrubber(
@@ -157,7 +155,7 @@ struct PhotoVideoTransport: View {
                     video.scrubbing = nil
                 }
             )
-            .accessibilityLabel(label)
+            .accessibilityLabel(KitWords.VIDEO_POSITION)
             .accessibilityValue(video.clock)
             .accessibilityIdentifier("photo-video-scrubber")
 

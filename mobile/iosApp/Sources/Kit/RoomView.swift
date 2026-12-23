@@ -826,12 +826,12 @@ struct RoomView: View {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)
             } else if ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp) {
+                if photoScroll.away, let photoZoom {
+                    PhotoZoomSwitch(zoom: photoZoom, onZoom: emitPhotoZoom)
+                }
                 RoomBandBar(
                     band: room.band,
-                    collapsed: photoScroll.away && photoZoom != nil,
                     folded: bandFolded,
-                    zoom: photoZoom,
-                    onZoom: emitPhotoZoom,
                     onTap: callbacks.tap,
                     onOpenMore: openMore
                 )
@@ -1572,12 +1572,35 @@ private struct RoomSelectionBar: View {
     }
 }
 
+private struct PhotoZoomSwitch: View {
+    let zoom: Centraid_Core_V1_RoomPhotoZoom
+    let onZoom: (Centraid_Core_V1_RoomPhotoZoom) -> Void
+
+    var body: some View {
+        KitSegmented(
+            options: [
+                (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
+                (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
+                (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
+            ],
+            selected: zoom,
+            identifier: "photo-grid-zoom",
+            segmentID: { zoom, _ in
+                switch zoom {
+                case .years: return "years"
+                case .months: return "months"
+                case .all, .unspecified, .UNRECOGNIZED: return "all"
+                }
+            },
+            onSelect: onZoom
+        )
+        .padding(.bottom, 4)
+    }
+}
+
 private struct RoomBandBar: View {
     let band: Centraid_Core_V1_RoomBand
-    var collapsed = false
     var folded = false
-    var zoom: Centraid_Core_V1_RoomPhotoZoom? = nil
-    var onZoom: (Centraid_Core_V1_RoomPhotoZoom) -> Void = { _ in }
     let onTap: (String) -> Void
     let onOpenMore: () -> Void
 
@@ -1618,26 +1641,7 @@ private struct RoomBandBar: View {
                         action: { onTap(band.homeSelectorID) }
                     )
                 }
-                if collapsed, let zoom {
-                    KitSegmented(
-                        options: [
-                            (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
-                            (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
-                            (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
-                        ],
-                        selected: zoom,
-                        identifier: "photo-grid-zoom",
-                        segmentID: { zoom, _ in
-                            switch zoom {
-                            case .years: return "years"
-                            case .months: return "months"
-                            case .all, .unspecified, .UNRECOGNIZED: return "all"
-                            }
-                        },
-                        onSelect: onZoom
-                    )
-                    .frame(maxWidth: .infinity)
-                } else if !band.tabs.isEmpty || band.hasMore || !band.moreSelectorID.isEmpty {
+                if !band.tabs.isEmpty || band.hasMore || !band.moreSelectorID.isEmpty {
                     HStack(spacing: BandMetrics.groupGutter) {
                         ForEach(folded ? band.tabs.filter(\.selected) : band.tabs, id: \.selectorID) { tab in
                             roomTabButton(

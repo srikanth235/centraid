@@ -25,4 +25,16 @@ class ShareCopyCacheTest {
         ShareCopyCache.sweep(context, clearRetained = true)
         assertFalse(active.exists())
     }
+
+    @Test
+    fun aPageTheCameraIsWritingOutlivesTheAppGoingBehindIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val page = ShareCopyCache.captures(context).apply { mkdirs() }.resolve("scan-page.jpg")
+        page.writeText("half written")
+
+        ShareCopyCache.sweep(context)
+        ShareCopyCache.sweep(context, clearRetained = true)
+
+        assertTrue(page.isFile)
+    }
 }

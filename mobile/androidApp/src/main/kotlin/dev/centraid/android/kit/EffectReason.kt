@@ -18,6 +18,7 @@ object EffectReason {
     const val NOT_WATCHED = "not_watched"
     const val NO_WINDOW = "no_window"
     const val UNSUPPORTED = "unsupported"
+    const val LOCATION = "location"
     const val CANCELLED = "cancelled"
     const val FAILED = "failed"
 }

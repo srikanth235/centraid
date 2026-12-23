@@ -2,40 +2,32 @@ package dev.centraid.android.screens
 
 import android.Manifest
 import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
 import android.media.ExifInterface
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.webkit.MimeTypeMap
-import androidx.core.content.FileProvider
-import centraid.core.v1.ContentRef
-import centraid.core.v1.ContentUrlRequest
-import centraid.core.v1.ContentSource
-import centraid.core.v1.ContentUrls
-import centraid.core.v1.EffectFailed
 import centraid.core.v1.EffectResult
-import centraid.core.v1.Envelope
 import centraid.core.v1.ExportOriginals
 import centraid.core.v1.OriginalsExported
-import centraid.core.v1.Request
+import centraid.core.v1.ShellShareItem
 import dev.centraid.android.backup.LibraryRefs
 import dev.centraid.android.kit.EffectReason
 import dev.centraid.android.kit.writeFailureReason
 import dev.centraid.android.session.Stage
-import dev.centraid.design.KitWords
-import dev.centraid.android.session.ShareCopyCache
 import dev.centraid.core.CentraidCore
-import dev.centraid.core.CoreOutcome
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-private const val COPIES_AUTHORITY_SUFFIX = ".photocopies"
-private const val ORIGINAL_SCRATCH_DIR = "photo-original-scratch"
 
 internal fun mediaPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
@@ -50,103 +42,8 @@ internal fun mediaPermissions(): Array<String> = when {
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
+/** One original the phone library holds, streamed to the core for the archive of everything. */
 internal suspend fun performExportOriginals(
-    context: Context,
-    core: CentraidCore,
-    export: ExportOriginals,
-): EffectResult {
-    if (export.mode == ExportOriginals.Mode.MODE_ARCHIVE) {
-        return performArchiveOriginal(context, core, export)
-    }
-    return performExportOriginalsResolved(
-        context = context,
-        export = export,
-        resolve = { refs ->
-            when (
-                val outcome = core.call(
-                    Envelope(request_id = 0, request = Request(content_urls = ContentUrlRequest(refs = refs))),
-                )
-            ) {
-                is CoreOutcome.Answered -> outcome.value.response?.content_urls
-                is CoreOutcome.Failed -> null
-            }
-        },
-        copyLibrary = { uri, destination -> copyLibraryOriginal(context, uri, destination) },
-        launchChooser = { intent -> context.startActivity(intent) },
-    )
-}
-
-/** The non-archive export path, with narrow seams for provider/chooser tests. */
-internal suspend fun performExportOriginalsResolved(
-    context: Context,
-    export: ExportOriginals,
-    resolve: suspend (List<ContentRef>) -> ContentUrls?,
-    copyLibrary: (Uri, File) -> Boolean,
-    launchChooser: (Intent) -> Unit,
-): EffectResult {
-    require(export.mode != ExportOriginals.Mode.MODE_ARCHIVE) { "archive exports use Stage" }
-    val located = withContext(Dispatchers.IO) {
-        locateOriginals(context, export.photo_ids, resolve, copyLibrary)
-    }
-    val missing = located.missing
-    var storageFull = false
-    fun exported(status: OriginalsExported.Status, handed: Int = 0) = EffectResult(
-        originals_exported = OriginalsExported(status = status, handed = handed, missing = missing),
-    )
-    try {
-      if (located.originals.isEmpty()) return exported(OriginalsExported.Status.STATUS_NONE_HERE)
-      return when (export.mode) {
-        ExportOriginals.Mode.MODE_SEND -> {
-            val files = withContext(Dispatchers.IO) {
-                prepareCopies(context, located.originals) { storageFull = true }
-            } ?: return exported(
-                if (storageFull) {
-                    OriginalsExported.Status.STATUS_STORAGE_FULL
-                } else {
-                    OriginalsExported.Status.STATUS_LOCATION_NOT_REMOVABLE
-                },
-            )
-            val directory = files.firstOrNull()?.parentFile
-            try {
-                val authority = context.packageName + COPIES_AUTHORITY_SUFFIX
-                val uris = ArrayList(files.map { FileProvider.getUriForFile(context, authority, it) })
-                val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                    type = when {
-                        located.originals.all { it.isVideo } -> "video/*"
-                        located.originals.none { it.isVideo } -> "image/*"
-                        else -> "*/*"
-                    }
-                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                if (directory != null) ShareCopyCache.retain(directory)
-                launchChooser(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                exported(OriginalsExported.Status.STATUS_DONE, files.size)
-            } catch (_: Exception) {
-                directory?.let(ShareCopyCache::discard)
-                exported(OriginalsExported.Status.STATUS_FAILED)
-            }
-        }
-        ExportOriginals.Mode.MODE_SAVE -> {
-            val saved = withContext(Dispatchers.IO) {
-                saveToLibrary(context, located.originals) { storageFull = true }
-            }
-            if (saved < 0) {
-                exported(
-                    if (storageFull) OriginalsExported.Status.STATUS_STORAGE_FULL else OriginalsExported.Status.STATUS_FAILED,
-                )
-            } else {
-                exported(OriginalsExported.Status.STATUS_DONE, saved)
-            }
-        }
-        else -> EffectResult(failed = EffectFailed(reason = EffectReason.UNSUPPORTED))
-      }
-    } finally {
-        located.scratch?.deleteRecursively()
-    }
-}
-
-private suspend fun performArchiveOriginal(
     context: Context,
     core: CentraidCore,
     export: ExportOriginals,
@@ -154,22 +51,11 @@ private suspend fun performArchiveOriginal(
     if (export.export_job_id.isBlank() || export.export_photo_id.isBlank() ||
         Stage.raw(export.export_content_hash).size != 32 || export.export_byte_size < 0L
     ) {
-        return archiveResult(
-            OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNREADABLE,
-            OriginalsExported.Status.STATUS_FAILED,
-        )
+        return archiveResult(OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNREADABLE)
     }
     val row = LibraryRefs.row(export.export_os_ref)
-        ?: return archiveResult(
-            OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNAVAILABLE,
-            OriginalsExported.Status.STATUS_NONE_HERE,
-        )
-    val baseUri = if (row.video) {
-        MediaStore.Video.Media.getContentUri(row.volume)
-    } else {
-        MediaStore.Images.Media.getContentUri(row.volume)
-    }
-    val uri = ContentUris.withAppendedId(baseUri, row.id)
+        ?: return archiveResult(OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNAVAILABLE)
+    val uri = libraryUri(context, row)
     val stream = try {
         withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri) }
     } catch (cancelled: CancellationException) {
@@ -177,14 +63,8 @@ private suspend fun performArchiveOriginal(
     } catch (_: SecurityException) {
         null
     } catch (_: Exception) {
-        return archiveResult(
-            OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNREADABLE,
-            OriginalsExported.Status.STATUS_FAILED,
-        )
-    } ?: return archiveResult(
-        OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNAVAILABLE,
-        OriginalsExported.Status.STATUS_NONE_HERE,
-    )
+        return archiveResult(OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNREADABLE)
+    } ?: return archiveResult(OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNAVAILABLE)
 
     val outcome = stream.use { input ->
         Stage.stage(
@@ -200,155 +80,162 @@ private suspend fun performArchiveOriginal(
     return when (outcome) {
         is Stage.Outcome.Staged -> archiveResult(
             OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_STAGED,
-            OriginalsExported.Status.STATUS_DONE,
-            handed = 1,
             stageId = outcome.handle.export_stage_id,
         )
-        is Stage.Outcome.Refused -> archiveResult(
-            OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNREADABLE,
-            if (outcome.full) OriginalsExported.Status.STATUS_STORAGE_FULL else OriginalsExported.Status.STATUS_FAILED,
-        )
+        is Stage.Outcome.Refused ->
+            archiveResult(OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_UNREADABLE)
     }
+}
+
+/** Android 10 and up hand over an original without its place unless the reader asks for it as it is. */
+private fun libraryUri(context: Context, row: LibraryRefs.Row): Uri {
+    val base = if (row.video) {
+        MediaStore.Video.Media.getContentUri(row.volume)
+    } else {
+        MediaStore.Images.Media.getContentUri(row.volume)
+    }
+    val uri = ContentUris.withAppendedId(base, row.id)
+    val whole = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+    return if (whole) MediaStore.setRequireOriginal(uri) else uri
 }
 
 private fun archiveResult(
     disposition: OriginalsExported.ArchiveDisposition,
-    status: OriginalsExported.Status,
-    handed: Int = 0,
     stageId: String = "",
 ): EffectResult = EffectResult(
-    originals_exported = OriginalsExported(
-        status = status,
-        handed = handed,
-        missing = if (disposition == OriginalsExported.ArchiveDisposition.ARCHIVE_DISPOSITION_STAGED) 0 else 1,
-        archive_disposition = disposition,
-        archive_stage_id = stageId,
-    ),
+    originals_exported = OriginalsExported(archive_disposition = disposition, archive_stage_id = stageId),
 )
 
-private data class LocatedOriginal(
-    val file: File,
-    val mediaType: String,
-    val isVideo: Boolean,
-)
+/** Why a share did not get its copy: an [EffectReason], which the core words. */
+internal class ShareCopyFailed(val reason: String) : Exception(reason)
 
-private data class LocatedBatch(
-    val originals: List<LocatedOriginal>,
-    val missing: Int,
-    val scratch: File? = null,
-)
-
-private suspend fun locateOriginals(
+/**
+ * One item of a share as a file under its own name in [folder], which the caller keeps for the receiver.
+ *
+ * THE LOCATION IS TAKEN OUT OF THE BYTES, OR NOTHING IS SENT (#816): a photo loses its GPS tags in place
+ * and a video is written anew without its place. A file that holds none goes as it is, and one that still
+ * holds it after that is refused.
+ */
+internal fun shareCopy(
     context: Context,
-    photoIds: List<String>,
-    resolve: suspend (List<ContentRef>) -> ContentUrls?,
-    copyLibrary: (Uri, File) -> Boolean,
-): LocatedBatch {
-    val ids = photoIds.filter { it.isNotEmpty() }.distinct()
-    if (ids.isEmpty()) return LocatedBatch(emptyList(), 0)
-    val found = mutableListOf<LocatedOriginal>()
-    val scratch = File(context.cacheDir, "$ORIGINAL_SCRATCH_DIR/${java.util.UUID.randomUUID()}").apply {
-        deleteRecursively()
-        mkdirs()
-    }
+    item: ShellShareItem,
+    folder: File,
+    copyLibrary: (String, File) -> Boolean = { ref, target -> copyLibraryOriginal(context, ref, target) },
+): File {
+    val target = File(folder, File(item.name.ifBlank { File(item.path).name }).name)
     try {
-      for (chunk in ids.chunked(100)) {
-        val refs = chunk.map { id -> ContentRef(content_id = id, owner_type = "photo", owner_id = id) }
-        val response = resolve(refs) ?: continue
-        for (url in response.urls) {
-            val mime = url.media_type.ifEmpty { "image/jpeg" }
-            val isVideo = mime.startsWith("video/")
-            val localPath = url.path.orEmpty()
-            if (localPath.isNotEmpty()) {
-                val file = File(localPath)
-                if (file.isFile) found.add(LocatedOriginal(file, mime, isVideo))
-            } else if (url.source == ContentSource.CONTENT_SOURCE_OS_LIBRARY && url.os_ref.isNotEmpty()) {
-                val row = LibraryRefs.row(url.os_ref) ?: continue
-                val baseUri = if (row.video) {
-                    MediaStore.Video.Media.getContentUri(row.volume)
-                } else {
-                    MediaStore.Images.Media.getContentUri(row.volume)
-                }
-                val uri = ContentUris.withAppendedId(baseUri, row.id)
-                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty().ifEmpty { "bin" }
-                val dest = File(scratch, "${row.volume}-${row.id}.$ext")
-                val copied = runCatching { copyLibrary(uri, dest) }.getOrDefault(false)
-                if (copied) found.add(LocatedOriginal(dest, mime, isVideo))
-            }
-        }
-      }
-      return LocatedBatch(found, (ids.size - found.size).coerceAtLeast(0), scratch)
-    } catch (error: Throwable) {
-      scratch.deleteRecursively()
-      throw error
-    }
-}
-
-private fun copyLibraryOriginal(context: Context, uri: Uri, destination: File): Boolean =
-    context.contentResolver.openInputStream(uri)?.use { input ->
-        destination.outputStream().use { output -> input.copyTo(output) }
-    } != null
-
-private fun prepareCopies(
-    context: Context,
-    originals: List<LocatedOriginal>,
-    onStorageFull: () -> Unit,
-): List<File>? {
-    val folder = try { ShareCopyCache.create(context) } catch (_: Exception) { return null }
-    val out = mutableListOf<File>()
-    for ((index, item) in originals.withIndex()) {
-        // Fail closed: formats ExifInterface cannot strip are never sent with location intact.
-        if (item.isVideo) return null
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(item.mediaType).orEmpty().ifEmpty { "jpg" }
-        val target = File(folder, "Photo ${index + 1}.$ext")
-        try {
-            item.file.copyTo(target, overwrite = true)
-            val exif = ExifInterface(target.absolutePath)
-            for (tag in GPS_TAGS) exif.setAttribute(tag, null)
-            exif.saveAttributes()
-            out.add(target)
-        } catch (error: Exception) {
-            if (error.writeFailureReason(EffectReason.FAILED) == EffectReason.STORAGE_FULL) onStorageFull()
-            ShareCopyCache.discard(folder)
-            return null
-        }
-    }
-    return out
-}
-
-private fun saveToLibrary(
-    context: Context,
-    originals: List<LocatedOriginal>,
-    onStorageFull: () -> Unit,
-): Int {
-    val resolver = context.contentResolver
-    var saved = 0
-    for ((index, item) in originals.withIndex()) {
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(item.mediaType).orEmpty()
-        val stem = if (item.isVideo) KitWords.PHOTO_KIND_VIDEO else KitWords.PHOTO_KIND_PHOTO
-        val name = if (ext.isEmpty()) "$stem ${index + 1}" else "$stem ${index + 1}.$ext"
-        val collection = if (item.isVideo) {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        if (!folder.isDirectory && !folder.mkdirs()) throw ShareCopyFailed(EffectReason.UNWRITABLE)
+        val copied = if (item.os_ref.isNotEmpty()) {
+            copyLibrary(item.os_ref, target)
         } else {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            File(item.path).isFile && File(item.path).copyTo(target, overwrite = true).isFile
         }
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, item.mediaType)
-        }
-        try {
-            val dest = resolver.insert(collection, values) ?: return -1
-            resolver.openOutputStream(dest)?.use { output ->
-                item.file.inputStream().use { input -> input.copyTo(output) }
-            } ?: return -1
-            saved += 1
-        } catch (error: Exception) {
-            if (error.writeFailureReason(EffectReason.FAILED) == EffectReason.STORAGE_FULL) onStorageFull()
-            return -1
-        }
+        if (!copied) throw ShareCopyFailed(EffectReason.UNREADABLE)
+    } catch (failed: IOException) {
+        throw ShareCopyFailed(failed.writeFailureReason(EffectReason.UNREADABLE))
     }
-    return saved
+    if (item.strip_location) withoutLocation(target, item.media_type)
+    return target
 }
+
+private fun withoutLocation(file: File, mediaType: String) {
+    val video = mediaType.startsWith("video/")
+    val holds = if (video) ::videoHasLocation else ::photoHasLocation
+    try {
+        if (!holds(file)) return
+        if (video) rewriteVideoWithoutLocation(file) else dropPhotoLocation(file)
+        if (holds(file)) throw ShareCopyFailed(EffectReason.LOCATION)
+    } catch (failed: ShareCopyFailed) {
+        throw failed
+    } catch (failed: Exception) {
+        throw ShareCopyFailed(failed.writeFailureReason(EffectReason.LOCATION))
+    }
+}
+
+internal fun photoHasLocation(file: File): Boolean {
+    val about = ExifInterface(file.absolutePath)
+    return GPS_TAGS.any { about.getAttribute(it) != null } || packetHasLocation(about)
+}
+
+private fun packetHasLocation(about: ExifInterface): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        about.getAttributeBytes(ExifInterface.TAG_XMP)?.toString(Charsets.UTF_8)?.contains("GPSLatitude") == true
+
+private fun dropPhotoLocation(file: File) {
+    val about = ExifInterface(file.absolutePath)
+    for (tag in GPS_TAGS) about.setAttribute(tag, null)
+    if (packetHasLocation(about)) about.setAttribute(ExifInterface.TAG_XMP, null)
+    about.saveAttributes()
+}
+
+internal fun videoHasLocation(file: File): Boolean {
+    val about = MediaMetadataRetriever()
+    return try {
+        about.setDataSource(file.absolutePath)
+        about.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION) != null
+    } finally {
+        about.release()
+    }
+}
+
+/** Every sound and picture sample as it is, in a new file that is told nothing but the turn of the picture. */
+private fun rewriteVideoWithoutLocation(file: File) {
+    val clean = File(file.parentFile, "clean-${file.name}")
+    val source = MediaExtractor()
+    try {
+        source.setDataSource(file.absolutePath)
+        val writer = MediaMuxer(clean.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            val tracks = HashMap<Int, Int>()
+            var largest = VIDEO_SAMPLE_BYTES
+            for (index in 0 until source.trackCount) {
+                val format = source.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                    writer.setOrientationHint(format.getInteger(MediaFormat.KEY_ROTATION))
+                }
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    largest = maxOf(largest, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
+                tracks[index] = writer.addTrack(format)
+                source.selectTrack(index)
+            }
+            writer.start()
+            val sample = ByteBuffer.allocate(largest)
+            val about = MediaCodec.BufferInfo()
+            while (true) {
+                val size = source.readSampleData(sample, 0)
+                if (size < 0) break
+                val key = source.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                about.set(0, size, source.sampleTime, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                writer.writeSampleData(tracks.getValue(source.sampleTrackIndex), sample, about)
+                source.advance()
+            }
+            writer.stop()
+        } finally {
+            writer.release()
+        }
+        if (!clean.renameTo(file)) throw IOException("the clean copy could not take the file's place")
+    } finally {
+        source.release()
+        clean.delete()
+    }
+}
+
+private fun copyLibraryOriginal(context: Context, ref: String, target: File): Boolean {
+    val row = LibraryRefs.row(ref) ?: return false
+    return try {
+        context.contentResolver.openInputStream(libraryUri(context, row))?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+        } != null
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
+private const val VIDEO_SAMPLE_BYTES = 4 * 1024 * 1024
 
 private val GPS_TAGS = arrayOf(
     ExifInterface.TAG_GPS_ALTITUDE,

@@ -37,6 +37,7 @@ catalog! {
     plain zoom_years = ("Years", "Years");
     plain zoom_months = ("Months", "Months");
     plain zoom_all = ("All", "All");
+    plain video_position = ("Place in the video", "Place in the video");
     plain viewer_previous = ("Previous photo", "Previous photo");
     plain viewer_next = ("Next photo", "Next photo");
     plain original_coming_note = ("This photo is still coming back. Showing its preview.", "This photo is still coming back. Showing its preview.");

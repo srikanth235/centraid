@@ -110,8 +110,8 @@ enum PhotoGridMath {
         chromeHidden && !detailsOpen && !slideshow
     }
 
-    static func showsStrip(chromeHidden: Bool, detailsOpen: Bool, slideshow: Bool, video: Bool, neighbours: Int) -> Bool {
-        !slideshow && !chromeHidden && !detailsOpen && !video && neighbours > 1
+    static func showsStrip(chromeHidden: Bool, detailsOpen: Bool, slideshow: Bool, neighbours: Int) -> Bool {
+        !slideshow && !chromeHidden && !detailsOpen && neighbours > 1
     }
 
     static let tileGap: CGFloat = 2
@@ -160,19 +160,22 @@ enum PhotoGridMath {
     }
 
     /// At All there are no headings, so the whole grid is one run of full rows, one layout per row so
-    /// the scroll can still read each row's date. In the Library the partial row is the oldest, at the top.
+    /// the scroll can still read each row's date. In a Library taller than `viewport`, which opens at its
+    /// foot, the partial row is the oldest, at the top; a shorter one starts with a full row.
     static func continuousRows(
         _ sections: [Centraid_Core_V1_RoomPhotoSection],
         containerWidth: CGFloat,
         zoom: Centraid_Core_V1_RoomPhotoZoom,
-        library: Bool
+        library: Bool,
+        viewport: CGFloat
     ) -> [PhotoSectionLayout] {
         let columns = columns(for: zoom)
         let side = ((containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
         let flat = sections.flatMap { section in section.tiles.map { (tile: $0, date: section.date) } }
         var ranges: [Range<Int>] = []
         var start = 0
-        let lead = library ? flat.count % columns : 0
+        let lines = (flat.count + columns - 1) / columns
+        let lead = library && CGFloat(lines) * (side + tileGap) > viewport ? flat.count % columns : 0
         if lead > 0 {
             ranges.append(0..<lead)
             start = lead
@@ -204,11 +207,12 @@ enum PhotoGridMath {
         _ sections: [Centraid_Core_V1_RoomPhotoSection],
         containerWidth: CGFloat,
         zoom: Centraid_Core_V1_RoomPhotoZoom,
-        library: Bool = false
+        library: Bool = false,
+        viewport: CGFloat = 0
     ) -> [PhotoSectionLayout] {
         guard containerWidth > 0 else { return [] }
         if zoom == .all || zoom == .unspecified {
-            return continuousRows(sections, containerWidth: containerWidth, zoom: zoom, library: library)
+            return continuousRows(sections, containerWidth: containerWidth, zoom: zoom, library: library, viewport: viewport)
         }
         return sections.enumerated().map { index, section in
             PhotoSectionLayout(
@@ -349,7 +353,7 @@ struct PhotoGridCanvasView: View {
                                 item: item,
                                 imageLocation: imageLocation(for: item.tile.thumb.ref),
                                 places: nil,
-                                selecting: false,
+                                selecting: grid.selecting,
                                 onTap: callbacks.tap
                             )
                         }
@@ -553,13 +557,13 @@ struct PhotoGridCanvasView: View {
             }
             }
             .onAppear {
-                updateLayout(width: geo.size.width)
+                updateLayout(geo.size)
             }
-            .onChange(of: geo.size.width) { _, nextWidth in
-                updateLayout(width: nextWidth)
+            .onChange(of: geo.size) { _, size in
+                updateLayout(size)
             }
             .onChange(of: grid) { _, _ in
-                updateLayout(width: containerWidth > 0 ? containerWidth : geo.size.width)
+                updateLayout(geo.size)
             }
         }
     }
@@ -608,14 +612,16 @@ struct PhotoGridCanvasView: View {
         return layouts.last?.id
     }
 
-    private func updateLayout(width: CGFloat) {
+    private func updateLayout(_ size: CGSize) {
+        let width = size.width > 0 ? size.width : containerWidth
         guard width > 0 else { return }
         containerWidth = width
         sectionLayouts = PhotoGridMath.buildSections(
             grid.sections,
             containerWidth: width,
             zoom: activeZoom,
-            library: grid.library
+            library: grid.library,
+            viewport: grid.nextPageSelectorID.isEmpty ? size.height - headerInset : 0
         )
         layoutZoom = activeZoom
     }
@@ -833,6 +839,7 @@ private struct PhotoViewerView: View {
     @State private var video: PhotoVideoModel?
 
     @State private var slideshowPaused = false
+    @State private var slideshowHeld = false
 
     private var currentRef: String {
         viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.ref : ""
@@ -888,7 +895,7 @@ private struct PhotoViewerView: View {
 
                         videoTransport
 
-                        if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, video: isVideo, neighbours: viewer.strip.count) {
+                        if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, neighbours: viewer.strip.count) {
                             PhotoStrip(
                                 items: viewer.strip,
                                 contentPaths: contentPaths,
@@ -934,8 +941,8 @@ private struct PhotoViewerView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 slideshowPaused = false
             }
-            .task(id: slideshowPaused ? nil : PhotoGridMath.slideshowTaskID(viewer)) {
-                guard viewer.slideshow, viewer.slideshowIntervalMs > 0, !slideshowPaused, viewer.count > 1 else { return }
+            .task(id: slideshowPaused || slideshowHeld ? nil : PhotoGridMath.slideshowTaskID(viewer)) {
+                guard viewer.slideshow, viewer.slideshowIntervalMs > 0, !slideshowPaused, !slideshowHeld, viewer.count > 1 else { return }
                 while !Task.isCancelled {
                     try? await slideshowSleep(.milliseconds(Int64(viewer.slideshowIntervalMs)))
                     if Task.isCancelled { break }
@@ -950,7 +957,7 @@ private struct PhotoViewerView: View {
     @ViewBuilder
     private var videoTransport: some View {
         if let video, showsTransport {
-            PhotoVideoTransport(video: video, label: viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.alt : "")
+            PhotoVideoTransport(video: video)
                 .padding(.vertical, 4)
         }
     }
@@ -998,11 +1005,20 @@ private struct PhotoViewerView: View {
             .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_PHOTO : alt)
             .accessibilityValue(position)
             .accessibilityIdentifier("viewer/media")
+            .accessibilityActions {
+                if viewer.slideshow {
+                    Button(slideshowHeld ? KitWords.PLAY : KitWords.PAUSE) { slideshowHeld.toggle() }
+                }
+            }
             .onTapGesture(count: 2) {
                 toggleDoubleTapZoom()
             }
             .onTapGesture {
-                guard !viewer.slideshow, !detailsOpen else { return }
+                if viewer.slideshow {
+                    slideshowHeld.toggle()
+                    return
+                }
+                guard !detailsOpen else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { chromeHidden.toggle() }
             }
             .gesture(
@@ -1063,16 +1079,22 @@ private struct PhotoViewerView: View {
                     }
             )
             if let video, !video.playing {
-                Button { video.toggle() } label: {
-                    CentraidIconView(iconKey: "Play", tint: .white, size: 28)
-                        .frame(width: 64, height: 64)
-                        .background(Theme.color("stage", scheme).opacity(0.5), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_VIDEO : alt)
-                .accessibilityIdentifier("photo-video-play")
+                playKey("photo-video-play") { video.toggle() }
+            } else if viewer.slideshow, slideshowHeld {
+                playKey("photo-slideshow-play") { slideshowHeld = false }
             }
         }
+    }
+
+    private func playKey(_ identifier: String, _ play: @escaping () -> Void) -> some View {
+        Button(action: play) {
+            CentraidIconView(iconKey: "Play", tint: .white, size: 28)
+                .frame(width: 64, height: 64)
+                .background(Theme.color("stage", scheme).opacity(0.5), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(KitWords.PLAY)
+        .accessibilityIdentifier(identifier)
     }
 
     /// The toolbar in three groups, as iOS Photos draws it: the first verb alone in a circle at the

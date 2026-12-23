@@ -209,7 +209,7 @@ internal fun PhotoStrip(
     onPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val small = 22.dp
+    val small = 44.dp
     val smallHeight = 50.dp
     val large = 56.dp
     val largeHeight = 62.dp

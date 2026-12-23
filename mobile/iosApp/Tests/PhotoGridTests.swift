@@ -93,6 +93,8 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(counts.count, 12)
         XCTAssertEqual(counts.filter { $0 == 4 }.count, 11)
         XCTAssertEqual(counts.first, 1, "the partial row is the oldest, at the top")
+        let short = PhotoGridMath.buildSections(sections, containerWidth: 390, zoom: .all, library: true, viewport: 4000)
+        XCTAssertEqual(short.first?.rows.flatMap(\.items).count, 4, "a library that does not fill the page starts with a full row")
         XCTAssertTrue(layouts.allSatisfy { $0.heading.isEmpty })
     }
 

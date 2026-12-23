@@ -54,11 +54,14 @@ class PhotoIndicatorTest {
     @Test
     fun allPacksTheLibraryAsOneRunOfFullRowsWithTheOldestPartialFirst() {
         val tiles = (0 until 45).map { RoomPhotoTile(selector_id = "tile/$it") }
-        val rows = packFlowRows(tiles, 390f, 4, 2f, partialFirst = true)
+        val rows = packFlowRows(tiles, 390f, 4, 2f, fillsFrom = 700f)
         assertEquals(12, rows.size)
         assertEquals(1, rows.first().tiles.size)
         assertEquals(11, rows.count { it.tiles.size == 4 })
         assertEquals("tile/0", rows.first().tiles.first().selector_id)
-        assertEquals(12, packFlowRows(tiles, 390f, 4, 2f, partialFirst = false).size)
+        val short = packFlowRows(tiles, 390f, 4, 2f, fillsFrom = 4000f)
+        assertEquals("a library that does not fill the page starts with a full row", 4, short.first().tiles.size)
+        assertEquals(1, short.last().tiles.size)
+        assertEquals(4, packFlowRows(tiles, 390f, 4, 2f, fillsFrom = null).first().tiles.size)
     }
 }

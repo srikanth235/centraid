@@ -47,7 +47,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Centraid copies your calendar's events into Calendar, in your own vault on this phone.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Centraid uses the camera to scan paper into Docs, and to read the QR code when you pair a backup device.</string>
+	<string>Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Centraid copies the contacts you choose into People, in your own vault on this phone.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -64,6 +64,8 @@
 	<string>Centraid copies your open reminders into Reminders, in your own vault on this phone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Centraid turns your dictated question into words with the speech recognition built into this phone, which works without a connection.</string>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>UIAppFonts</key>
 	<array>
 		<string>InstrumentSans_470Book.ttf</string>

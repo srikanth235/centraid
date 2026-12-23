@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 105] = [
+const CONSTANTS: [(&str, &str); 108] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -106,6 +106,7 @@ const CONSTANTS: [(&str, &str); 105] = [
     ("OPEN_CENTRAID", "room::widget_open_centraid"),
     ("OPEN_DAY_PROMPT", "room::open_day_prompt"),
     ("OPENING", "kit_opening"),
+    ("PAUSE", "kit_pause"),
     ("PENDING", "kit_pending"),
     ("PHOTO_ALL", "photos::zoom_all"),
     ("PHOTO_MONTHS", "photos::zoom_months"),
@@ -115,6 +116,7 @@ const CONSTANTS: [(&str, &str); 105] = [
     ("PHOTO_KIND_PHOTO", "photos::kind_photo"),
     ("PHOTO_KIND_SCAN", "photos::kind_scan"),
     ("PHOTO_KIND_VIDEO", "photos::kind_video"),
+    ("PLAY", "kit_play"),
     ("PREVIOUS", "kit_previous"),
     ("RETRY", "kit_retry"),
     ("REMINDERS_LABEL", "home::app_reminders"),
@@ -124,6 +126,7 @@ const CONSTANTS: [(&str, &str); 105] = [
     ("SELECT", "kit_select"),
     ("SELECTION_LIMIT", "selection_limit"),
     ("SHARE", "kit_share"),
+    ("VIDEO_POSITION", "photos::video_position"),
     ("VIEWER_CANT_DRAW", "viewer_cant_draw"),
     ("VIEWER_UNREADABLE", "viewer_unreadable"),
     ("VIEWER_CUT", "viewer_cut"),

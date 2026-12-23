@@ -50,6 +50,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.MediaClock
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.theme.centraidColor
+import dev.centraid.design.KitWords
 import java.io.File
 import kotlinx.coroutines.delay
 
@@ -119,35 +120,37 @@ internal fun rememberPhotoVideo(path: String): PhotoVideoState {
 }
 
 @Composable
-internal fun PhotoVideoStage(video: PhotoVideoState, label: String) {
+internal fun PhotoVideoStage(video: PhotoVideoState) {
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { PlayerView(it).apply { useController = false } },
             update = { it.player = video.player },
             modifier = Modifier.fillMaxSize(),
         )
-        if (!video.playing) {
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(centraidColor("stage").copy(alpha = 0.5f))
-                    .clickable(role = Role.Button) { video.toggle() }
-                    .semantics { contentDescription = label }
-                    .testTag("photo-video-play"),
-                contentAlignment = Alignment.Center,
-            ) {
-                CentraidIcon("Play", tint = Color.White, size = 28.dp)
-            }
-        }
+        if (!video.playing) PlayKey("photo-video-play", Modifier.align(Alignment.Center)) { video.toggle() }
+    }
+}
+
+@Composable
+internal fun PlayKey(tag: String, modifier: Modifier = Modifier, onPlay: () -> Unit) {
+    Box(
+        modifier
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(centraidColor("stage").copy(alpha = 0.5f))
+            .clickable(role = Role.Button, onClick = onPlay)
+            .semantics { contentDescription = KitWords.PLAY }
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        CentraidIcon("Play", tint = Color.White, size = 28.dp)
     }
 }
 
 /** The foot of a video: the play or pause key, the scrubber and "0:25 / 1:00". */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun PhotoVideoTransport(video: PhotoVideoState, label: String, modifier: Modifier = Modifier) {
+internal fun PhotoVideoTransport(video: PhotoVideoState, modifier: Modifier = Modifier) {
     var dragging by remember(video) { mutableStateOf<Float?>(null) }
     val progress = dragging ?: videoProgress(video.positionMs, video.durationMs)
     val shownMs = dragging?.let { (video.durationMs * it).toLong() } ?: video.positionMs
@@ -167,10 +170,7 @@ internal fun PhotoVideoTransport(video: PhotoVideoState, label: String, modifier
                 .size(44.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { video.toggle() }
-                .semantics {
-                    contentDescription = label
-                    stateDescription = clock
-                }
+                .semantics { contentDescription = if (video.playing) KitWords.PAUSE else KitWords.PLAY }
                 .testTag("photo-video-toggle"),
             contentAlignment = Alignment.Center,
         ) {
@@ -194,7 +194,10 @@ internal fun PhotoVideoTransport(video: PhotoVideoState, label: String, modifier
             },
             modifier = Modifier
                 .weight(1f)
-                .semantics { contentDescription = label }
+                .semantics {
+                    contentDescription = KitWords.VIDEO_POSITION
+                    stateDescription = clock
+                }
                 .testTag("photo-video-scrubber"),
         )
         KitText(clock, KitType.Meta, Surface.meta, maxLines = 1)

@@ -131,6 +131,9 @@ internal fun HostScreenEffects(
         object : UiHost {
             val screenshotShield = ScreenshotShieldLease()
 
+        private suspend fun mayUseCamera(): Boolean =
+            context.has(Manifest.permission.CAMERA) || asks.permission.ask(Manifest.permission.CAMERA)
+
         override suspend fun askMedia() {
             withContext(Dispatchers.Main) { asks.media.ask(mediaPermissions()) }
         }
@@ -196,6 +199,11 @@ internal fun HostScreenEffects(
                     }
                     pickedItems(context, session.core, result)
                 }
+                effect.pick_photo?.camera == true -> if (mayUseCamera()) {
+                    capturePhoto(context, session.core, asks.scan::ask)
+                } else {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
+                }
                 effect.pick_photo != null -> {
                     val pick = effect.pick_photo!!
                     val media = when {
@@ -209,18 +217,15 @@ internal fun HostScreenEffects(
                     }
                     pickedItems(context, session.core, result, forChat = pick.for_chat)
                 }
-                effect.scan_document != null -> if (
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED &&
-                    !asks.permission.ask(Manifest.permission.CAMERA)
-                ) {
-                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
-                } else {
+                effect.scan_document != null -> if (mayUseCamera()) {
                     captureDocument(
                         context,
                         session.core,
                         asks.scan::ask,
                         scanNextPageDoor::ask,
                     )
+                } else {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
                 }
                 effect.render_edit != null -> renderPhotoEdit(context, session.core, effect.render_edit!!)
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -46,6 +46,8 @@ import dev.centraid.android.kit.SecretStores
 import dev.centraid.android.kit.ChatModelStore
 import dev.centraid.android.kit.ModelFileTransfer
 import dev.centraid.android.kit.effectAttempt
+import dev.centraid.android.screens.ShareCopyFailed
+import dev.centraid.android.screens.shareCopy
 import dev.centraid.android.notify.Notify
 import dev.centraid.core.CentraidCore
 import dev.centraid.core.Screens
@@ -152,7 +154,7 @@ internal class ShellEffects(
 
     fun start() {
         ShareCopyCache.sweep(context)
-        ShareCopyCache.sweepScratch(context)
+        ShareCopyCache.captures(context).deleteRecursively()
         scope.launch {
             screens.views.collect { browsing.retain(screens.views.value.keys) }
         }
@@ -317,6 +319,14 @@ internal class ShellEffects(
     private suspend fun performShellVariant(effect: ShellEffect): ShellEffectResult {
         val outcome = when {
             effect.open_settings != null -> {
+                if (effect.open_settings!!.choose) {
+                    val page = ui ?: return ShellEffectResult(
+                        effect_id = effect.effect_id,
+                        failed = ShellFailed(reason = EffectReason.NO_WINDOW),
+                    )
+                    page.askMedia()
+                    return ShellEffectResult(effect_id = effect.effect_id, done = ShellDone())
+                }
                 val system = effect.open_settings!!.system
                 val intent = if (system == "notifications") {
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -524,24 +534,18 @@ internal class ShellEffects(
 
     private suspend fun share(share: centraid.core.v1.ShellShare): ShellEffectResult {
         val text = share.items.map { it.text }.filter(String::isNotEmpty).joinToString("\n\n")
-        val folder = if (share.items.any { it.path.isNotEmpty() }) ShareCopyCache.create(context) else null
+        val files = share.items.filter { it.path.isNotEmpty() || it.os_ref.isNotEmpty() }
+        val folder = if (files.isEmpty()) null else ShareCopyCache.create(context)
         val staged = try {
             withContext(Dispatchers.IO) {
-                share.items.filter { it.path.isNotEmpty() }.map { item ->
-                    val source = File(item.path)
-                    if (!source.isFile) error("missing share file")
-                    val name = File(item.name.ifBlank { source.name }).name
-                    val target = File(requireNotNull(folder), name)
-                    source.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output, 64 * 1024) } }
-                    target
-                }
+                files.mapIndexed { index, item -> shareCopy(context, item, File(requireNotNull(folder), "$index")) }
             }
         } catch (cancelled: CancellationException) {
             folder?.let(ShareCopyCache::discard)
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failed: ShareCopyFailed) {
             folder?.let(ShareCopyCache::discard)
-            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            return ShellEffectResult(failed = ShellFailed(reason = failed.reason))
         }
         if (text.isEmpty() && staged.isEmpty()) {
             folder?.let(ShareCopyCache::discard)
@@ -550,7 +554,7 @@ internal class ShellEffects(
         val uris = ArrayList(staged.map { file ->
             FileProvider.getUriForFile(context, context.packageName + ".photocopies", file)
         })
-        val types = share.items.filter { it.path.isNotEmpty() }.map { it.media_type }.distinct()
+        val types = files.map { it.media_type }.distinct()
         val send = if (staged.size > 1) Intent(Intent.ACTION_SEND_MULTIPLE) else Intent(Intent.ACTION_SEND)
         send.type = when {
             staged.isEmpty() -> "text/plain"
@@ -578,14 +582,12 @@ internal class ShellEffects(
 
     fun shareReturned() {
         ShareCopyCache.sweep(context, clearRetained = true)
-        ShareCopyCache.sweepScratch(context)
     }
 
     fun backgrounded() {
         resetThumbnails(false)
         // Preserve directories leased to the current share target, and sweep only abandoned copies.
         ShareCopyCache.sweep(context)
-        ShareCopyCache.sweepScratch(context)
     }
 
     private suspend fun run(request: EffectRequest) {

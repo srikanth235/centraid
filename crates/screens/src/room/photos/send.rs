@@ -77,29 +77,10 @@ fn sendable(door: &dyn Door, ids: &[String]) -> Result<Vec<reads::PhotoDetail>, 
 fn hand_over(door: &dyn Door, photos: &[reads::PhotoDetail], asked: Option<bool>) -> Outcome {
     let mut items: Vec<wire::ShellShareItem> = Vec::with_capacity(photos.len());
     let mut names = BTreeSet::new();
-    let undo = |items: &[wire::ShellShareItem]| {
-        for item in items.iter().filter(|item| !item.path.is_empty()) {
-            door.remove_export(&item.path);
-        }
-    };
     let mut originals = originals_at(door, photos);
     for photo in photos {
-        let os_ref = originals
-            .remove(&photo.id)
-            .map(|original| original.os_ref)
-            .unwrap_or_default();
-        let path = if os_ref.is_empty() {
-            let Ok(bytes) = door.held_bytes(&photo.blob, MAX_BYTES) else {
-                undo(&items);
-                return Outcome::refuse(&shared::original_unavailable(EN));
-            };
-            let Ok(path) = door.stage_export(&bytes) else {
-                undo(&items);
-                return Outcome::refuse(&shared::export_prepare_failed(EN));
-            };
-            path
-        } else {
-            String::new()
+        let Some(original) = originals.remove(&photo.id) else {
+            return Outcome::refuse(&shared::original_unavailable(EN));
         };
         let mut name = copy_name(photo);
         if !names.insert(name.clone()) {
@@ -109,8 +90,8 @@ fn hand_over(door: &dyn Door, photos: &[reads::PhotoDetail], asked: Option<bool>
         items.push(wire::ShellShareItem {
             name,
             media_type: photo.media_type.clone(),
-            path,
-            os_ref,
+            path: original.path.unwrap_or_default(),
+            os_ref: original.os_ref,
             strip_location: asked != Some(true),
             ..Default::default()
         });

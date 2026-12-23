@@ -93,9 +93,7 @@ struct PhotoCropCanvasView: View {
                 .kitType(.row)
                 .monospacedDigit()
                 .foregroundStyle(Surface.ink)
-            Slider(value: $straighten, in: -15...15, step: 1) { editing in
-                if !editing { send(committed, straighten: Int32(straighten)) }
-            }
+            straightenSlider
             .tint(accent.fill)
             .accessibilityLabel(crop.straightenLabel)
             .accessibilityIdentifier("\(crop.selectorID)-straighten")
@@ -105,6 +103,26 @@ struct PhotoCropCanvasView: View {
         .kitCard()
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
+    }
+
+    private func straightened(_ editing: Bool) {
+        if !editing { send(committed, straighten: Int32(straighten)) }
+    }
+
+    @ViewBuilder
+    private var straightenSlider: some View {
+        if #available(iOS 26, *) {
+            Slider(
+                value: $straighten,
+                in: -15...15,
+                step: 1,
+                neutralValue: 0,
+                label: { Text(crop.straightenLabel) },
+                onEditingChanged: straightened
+            )
+        } else {
+            Slider(value: $straighten, in: -15...15, step: 1, onEditingChanged: straightened)
+        }
     }
 
     /// The turned photo fitted in the canvas, centred, with a margin.

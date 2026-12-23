@@ -27,6 +27,7 @@ import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
 import centraid.core.v1.ShellPicked
 import centraid.core.v1.ShellPickedItem
+import dev.centraid.android.session.ShareCopyCache
 import dev.centraid.android.session.Stage
 import dev.centraid.core.CentraidCore
 import dev.centraid.design.KitWords
@@ -109,7 +110,7 @@ internal suspend fun captureDocument(
     capture: suspend (Uri) -> Boolean,
     askNextPage: suspend (pageCount: Int) -> ScanNextAction = { ScanNextAction.FINISH },
 ): ShellEffectResult {
-    val directory = File(context.cacheDir, "shared-copies/scans")
+    val directory = ShareCopyCache.captures(context)
     if (!directory.exists() && !directory.mkdirs()) {
         return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
     }
@@ -182,6 +183,49 @@ internal suspend fun captureDocument(
     } finally {
         photos.forEach { it.delete() }
         pdf.delete()
+    }
+}
+
+/** One photo from the camera, staged as the camera wrote it and kept out of the phone's own library. */
+internal suspend fun capturePhoto(
+    context: Context,
+    core: CentraidCore,
+    capture: suspend (Uri) -> Boolean,
+): ShellEffectResult {
+    val directory = ShareCopyCache.captures(context)
+    val photo = runCatching {
+        directory.mkdirs()
+        File.createTempFile("photo-", ".jpg", directory)
+    }.getOrNull() ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
+    try {
+        val taken = capture(FileProvider.getUriForFile(context, context.packageName + ".photocopies", photo))
+        if (!taken || photo.length() == 0L) {
+            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+        }
+        val staged = withContext(Dispatchers.IO) {
+            FileInputStream(photo).use { Stage.stage(core, "image/jpeg", photo.length(), read = Stage.slices(it)) }
+        }
+        return when (staged) {
+            is Stage.Outcome.Staged -> ShellEffectResult(
+                picked = ShellPicked(items = listOf(
+                    ShellPickedItem(
+                        stage_handle = staged.handle,
+                        name = photo.name,
+                        media_type = "image/jpeg",
+                        size = staged.handle.byte_size,
+                    ),
+                )),
+            )
+            is Stage.Outcome.Refused -> ShellEffectResult(
+                failed = ShellFailed(reason = if (staged.full) EffectReason.STORAGE_FULL else EffectReason.UNWRITABLE),
+            )
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+    } finally {
+        photo.delete()
     }
 }
 

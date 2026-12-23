@@ -319,6 +319,9 @@ targets:
         UIBackgroundModes:
           - fetch
           - processing
+        # The Library says itself when only some photos are allowed and offers to choose more, so the
+        # system does not ask on its own at every launch.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         # The sentence says only what a yes does: photos are copied in. A backup device is paired
         # separately and is no part of this permission (owner, #1301).
         NSPhotoLibraryUsageDescription: Centraid copies the photos you allow into Photos, in your own vault on this phone. They go to a backup device only if you pair one.
@@ -334,7 +337,7 @@ targets:
         # document camera, and pairing reads the QR `centraid-gateway serve`
         # or `centraid-gateway pair` prints (#1080). One key, so the sentence
         # names both; Upload runs out of process and needs none.
-        NSCameraUsageDescription: Centraid uses the camera to scan paper into Docs, and to read the QR code when you pair a backup device.
+        NSCameraUsageDescription: Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.
         # WHY PEOPLE ASKS FOR CONTACTS: asked when the member taps "Connect your contacts" on
         # People's day-one empty state, never at launch, and read once into
         # their own vault on this phone.

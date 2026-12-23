@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -295,7 +296,11 @@ internal fun PhotoGridCanvas(
     BoxWithConstraints(
         modifier.fillMaxWidth().testTag("canvas-photo-grid"),
     ) {
-        val rows = remember(grid.sections, maxWidth, columns, grid.library) {
+        val pageDp = when {
+            grid.next_page_selector_id.isNotEmpty() || !constraints.hasBoundedHeight -> 0f
+            else -> (maxHeight - LocalPhotoHeaderInset.current - footerInset).value
+        }
+        val rows = remember(grid.sections, maxWidth, columns, grid.library, pageDp) {
             if (columns == photoGridColumns(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL) || (!grid.library && grid.sections.none { it.heading.isNotEmpty() })) {
                 val flat = grid.sections.flatMap { section -> section.tiles.map { it to section.date } }
                 val dateOf = flat.associate { it.first.selector_id to it.second }
@@ -304,7 +309,7 @@ internal fun PhotoGridCanvas(
                     containerWidthDp = maxWidth.value,
                     columns = columns,
                     gapDp = GRID_GAP.value,
-                    partialFirst = grid.library,
+                    fillsFrom = if (grid.library) pageDp else null,
                 ).mapIndexed { index, row ->
                     val first = row.tiles.first().selector_id
                     PhotoGridLayoutItem.Tiles("photo-row-${first.ifEmpty { "$index" }}", row, dateOf[first].orEmpty())
@@ -626,7 +631,6 @@ private sealed class PhotoGridLayoutItem(val key: String) {
 @Composable
 internal fun PhotoZoomBar(
     zoom: RoomPhotoZoom,
-    inset: Dp = KitGeometry.GUTTER,
     onSelect: (RoomPhotoZoom) -> Unit,
 ) {
     val selectedKey = when (zoom) {
@@ -637,8 +641,9 @@ internal fun PhotoZoomBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = inset, vertical = 4.dp)
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
             .testTag("photo-zoom-bar"),
+        contentAlignment = Alignment.Center,
     ) {
         KitSegmented(
             options = listOf(
@@ -830,8 +835,8 @@ internal object PhotoViewerChrome {
     fun barsHidden(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean): Boolean =
         chromeHidden && !detailsOpen && !slideshow
 
-    fun showsStrip(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean, video: Boolean, neighbours: Int): Boolean =
-        !slideshow && !chromeHidden && !detailsOpen && !video && neighbours > 1
+    fun showsStrip(chromeHidden: Boolean, detailsOpen: Boolean, slideshow: Boolean, neighbours: Int): Boolean =
+        !slideshow && !chromeHidden && !detailsOpen && neighbours > 1
 }
 
 @Composable
@@ -865,7 +870,8 @@ private fun PhotoViewerCanvas(
         }
     }
 
-    if (viewer.slideshow && viewer.count > 1) {
+    var held by remember(viewerSelectorId) { mutableStateOf(false) }
+    if (viewer.slideshow && viewer.count > 1 && !held) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val advance by rememberUpdatedState(pageTo)
         LaunchedEffect(lifecycle, viewerSelectorId, viewer.index, viewer.count, viewer.slideshow_interval_ms) {
@@ -1009,7 +1015,7 @@ private fun PhotoViewerCanvas(
                 )
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
-                        onTap = { if (!viewer.slideshow) chromeHidden = !chromeHidden },
+                        onTap = { if (viewer.slideshow) held = !held else chromeHidden = !chromeHidden },
                         onDoubleTap = {
                             if (scale > 1.05f) {
                                 scale = 1f
@@ -1067,6 +1073,14 @@ private fun PhotoViewerCanvas(
                         },
                     )
                 }
+                .semantics {
+                    if (viewer.slideshow) {
+                        onClick(if (held) KitWords.PLAY else KitWords.PAUSE) {
+                            held = !held
+                            true
+                        }
+                    }
+                }
                 .testTag("photo-viewer-stage"),
             contentAlignment = Alignment.Center,
         ) {
@@ -1082,7 +1096,7 @@ private fun PhotoViewerCanvas(
                 contentAlignment = Alignment.Center,
             ) {
                 if (video != null) {
-                    PhotoVideoStage(video, current?.thumb?.alt.orEmpty())
+                    PhotoVideoStage(video)
                 } else if (imagePath != null) {
                     ContentImage(imagePath, fit = true, revision = resolver.thumbnails)
                 } else {
@@ -1094,6 +1108,8 @@ private fun PhotoViewerCanvas(
                     CentraidIcon(iconKey = icon, tint = mediaTint, size = 48.dp)
                 }
             }
+
+            if (viewer.slideshow && held) PlayKey("photo-slideshow-play") { held = false }
 
             if (current != null && current.duration_label.isNotEmpty() && !showTransport) {
                 Box(
@@ -1110,10 +1126,10 @@ private fun PhotoViewerCanvas(
         }
 
         if (video != null && showTransport) {
-            PhotoVideoTransport(video, current?.thumb?.alt.orEmpty())
+            PhotoVideoTransport(video)
         }
 
-        if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, isVideo, viewer.strip.size)) {
+        if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, viewer.strip.size)) {
             PhotoStrip(
                 items = viewer.strip,
                 resolvedPaths = resolvedPaths,
@@ -1234,17 +1250,21 @@ internal fun photoGridColumns(zoom: RoomPhotoZoom): Int = when (zoom) {
     else -> 4
 }
 
-/** One continuous run of rows: every row full, the partial one first (the oldest, at the top) when [partialFirst]. */
+/**
+ * One continuous run of rows, every one full but one. A Library taller than [fillsFrom], which opens at
+ * its foot, has the partial row at the top, where the oldest are; every other run has it last.
+ */
 internal fun packFlowRows(
     tiles: List<RoomPhotoTile>,
     containerWidthDp: Float,
     columns: Int,
     gapDp: Float,
-    partialFirst: Boolean,
+    fillsFrom: Float?,
 ): List<SquareRow> {
     if (tiles.isEmpty() || containerWidthDp <= 0f) return emptyList()
     val side = kotlin.math.floor((containerWidthDp - gapDp * (columns - 1)) / columns)
-    val lead = if (partialFirst) tiles.size % columns else 0
+    val lines = (tiles.size + columns - 1) / columns
+    val lead = if (fillsFrom != null && lines * (side + gapDp) > fillsFrom) tiles.size % columns else 0
     val head = if (lead > 0) listOf(tiles.take(lead)) else emptyList()
     return (head + tiles.drop(lead).chunked(columns)).map { SquareRow(sideDp = side, tiles = it) }
 }

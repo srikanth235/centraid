@@ -2765,7 +2765,19 @@ final class RoomStore: ObservableObject {
             }
             onOpenScreenRoute(openScreen.route)
             answer(effect, instance: instance, done: true)
-        case .openSettings?:
+        case .openSettings(let open)?:
+            if open.choose {
+                FrontPage.whenSettled { [weak self] page in
+                    guard let page else {
+                        self?.answer(effect, instance: instance, failed: EffectReason.noWindow)
+                        return
+                    }
+                    PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: page) { _ in
+                        Task { @MainActor in self?.answer(effect, instance: instance, done: true) }
+                    }
+                }
+                return
+            }
             guard let url = URL(string: UIApplication.openSettingsURLString) else {
                 answer(effect, instance: instance, failed: EffectReason.unsupported)
                 return
@@ -2800,13 +2812,22 @@ final class RoomStore: ObservableObject {
             var items: [Any] = []
             for item in share.items {
                 if !item.text.isEmpty { items.append(item.text) }
-                if !item.path.isEmpty {
-                    guard let named = try? DocumentPreview.link(item.path, as: item.name, mediaType: item.mediaType, in: folder) else {
-                        answer(effect, instance: instance, failed: EffectReason.unreadable)
+                if !item.path.isEmpty || !item.osRef.isEmpty {
+                    do {
+                        items.append(try await ShelfCopyExport.copy(item, in: folder))
+                    } catch {
+                        try? FileManager.default.removeItem(at: folder)
+                        let reason = (error as? ShelfCopyExport.Failure)?.reason ?? EffectReason.unreadable
+                        answer(effect, instance: instance, failed: reason)
                         return
                     }
-                    items.append(named)
                 }
+            }
+            guard !backgrounded,
+                  Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
+            else {
+                try? FileManager.default.removeItem(at: folder)
+                return
             }
             guard !items.isEmpty else {
                 answer(effect, instance: instance, failed: EffectReason.unavailable)
@@ -2816,13 +2837,17 @@ final class RoomStore: ObservableObject {
             activeShareController = sheet
             sheet.completionWithItemsHandler = { [weak self, weak sheet] activity, completed, _, _ in
                 Task { @MainActor in
-                    if activity == nil || completed { try? FileManager.default.removeItem(at: folder) }
                     if self?.activeShareController === sheet { self?.activeShareController = nil }
+                    guard activity == nil || completed else { return }
+                    try? FileManager.default.removeItem(at: folder)
+                    self?.answer(effect, instance: instance, done: completed, failed: completed ? nil : EffectReason.cancelled)
                 }
             }
             if !share.subject.isEmpty { sheet.setValue(share.subject, forKey: "subject") }
             FrontPage.present(sheet) { [weak self] shown in
-                self?.answer(effect, instance: instance, done: shown, failed: shown ? nil : EffectReason.unavailable)
+                guard !shown else { return }
+                try? FileManager.default.removeItem(at: folder)
+                self?.answer(effect, instance: instance, failed: EffectReason.unavailable)
             }
         case .clipboardCopy(let copy)?:
             if copy.clearOwned_p {
@@ -2971,7 +2996,8 @@ final class RoomStore: ObservableObject {
                 }
             }
         case .pickPhoto(let pick)?:
-            FilePerformer.pickPhotos(pick) { [weak self] result in
+            let pickPhotos = pick.camera ? { FilePerformer.takePhoto($0) } : { FilePerformer.pickPhotos(pick, $0) }
+            pickPhotos { [weak self] result in
                 Task { @MainActor in
                     switch result {
                     case .success(let items):

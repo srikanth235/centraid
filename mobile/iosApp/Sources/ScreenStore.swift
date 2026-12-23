@@ -555,7 +555,7 @@ final class ScreenStore: ObservableObject {
             }
         case .exportOriginals(let export)?:
             // Offer selected originals to the share sheet or photo library.
-            answer(request, await ShelfCopyExport.run(export, core: core))
+            answer(request, await ShelfCopyExport.archiveOriginal(export, core: core))
         case .cameraRoll(let roll)?:
             answer(request, Self.cameraRoll(roll))
         case .openNotificationSettings?:

@@ -198,7 +198,7 @@ struct PhotoStrip: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
 
-    private let small: CGFloat = 22
+    private let small: CGFloat = 44
     private let smallHeight: CGFloat = 50
     private let large: CGFloat = 56
     private let largeHeight: CGFloat = 62

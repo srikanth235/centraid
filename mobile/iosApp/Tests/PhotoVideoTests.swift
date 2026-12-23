@@ -18,10 +18,12 @@ final class PhotoVideoTests: XCTestCase {
         XCTAssertFalse(PhotoGridMath.barsHidden(chromeHidden: true, detailsOpen: false, slideshow: true))
     }
 
-    func testAVideoHasNoStripUnderIt() {
-        XCTAssertTrue(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 5))
-        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: true, neighbours: 5))
-        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 1))
+    func testTheStripStandsUnderEveryKindWhileTheControlsShow() {
+        XCTAssertTrue(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: true, detailsOpen: false, slideshow: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: true, slideshow: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: true, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, neighbours: 1))
     }
 
     func testAPickerTileIsFadedChosenOrOpen() {

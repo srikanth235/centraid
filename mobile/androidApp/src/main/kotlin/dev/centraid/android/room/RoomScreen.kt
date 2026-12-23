@@ -664,10 +664,18 @@ private fun RoomStandardLayout(
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
                             ?.takeIf { it.viewer == null && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
                         if (photoAway.value && zoom != null) {
-                            RoomCollapsedPhotosBand(room.band!!, zoom, onTap, onCanvas)
-                        } else {
-                            RoomBandSlot(room.band!!, onTap, locked = readyBlocks.any { it.wall != null })
+                            PhotoZoomBar(zoom) { chosen ->
+                                if (chosen != zoom) {
+                                    onCanvas(
+                                        RoomCanvasEvent(
+                                            selector_id = "photo-grid-zoom",
+                                            photo_zoom = RoomPhotoZoomed(zoom = chosen),
+                                        ),
+                                    )
+                                }
+                            }
                         }
+                        RoomBandSlot(room.band!!, onTap, locked = readyBlocks.any { it.wall != null })
                     }
                 }
             }
@@ -1258,41 +1266,6 @@ internal fun RoomFilterSlot(
 }
 
 /** Scrolled away from the newest photo: the zoom switch takes the tabs' place between Home and Search. */
-@Composable
-private fun RoomCollapsedPhotosBand(
-    band: RoomBand,
-    zoom: RoomPhotoZoom,
-    onTap: (String) -> Unit,
-    onCanvas: (RoomCanvasEvent) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (band.home_selector_id.isNotEmpty()) {
-            BandKey("Home", KitWords.BAND_HOME, band.home_selector_id, onPress = { onTap(band.home_selector_id) })
-        }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            PhotoZoomBar(zoom, inset = 0.dp) { chosen ->
-                if (chosen != zoom) {
-                    onCanvas(
-                        RoomCanvasEvent(
-                            selector_id = "photo-grid-zoom",
-                            photo_zoom = RoomPhotoZoomed(zoom = chosen),
-                        ),
-                    )
-                }
-            }
-        }
-        if (band.search_selector_id.isNotEmpty()) {
-            BandKey("Search", KitWords.SEARCH, "band-search", onPress = { onTap(band.search_selector_id) })
-        }
-    }
-}
-
 @Composable
 internal fun RoomBandSlot(
     band: RoomBand,

@@ -28,10 +28,11 @@ class PhotoViewerChromeTest {
     }
 
     @Test
-    fun aVideoHasNoStripUnderIt() {
-        assertTrue(PhotoViewerChrome.showsStrip(false, false, false, video = false, neighbours = 5))
-        assertFalse(PhotoViewerChrome.showsStrip(false, false, false, video = true, neighbours = 5))
-        assertFalse(PhotoViewerChrome.showsStrip(false, false, false, video = false, neighbours = 1))
-        assertFalse(PhotoViewerChrome.showsStrip(true, false, false, video = false, neighbours = 5))
+    fun theStripStandsUnderEveryKindWhileTheControlsShow() {
+        assertTrue(PhotoViewerChrome.showsStrip(false, false, false, neighbours = 5))
+        assertFalse(PhotoViewerChrome.showsStrip(false, false, false, neighbours = 1))
+        assertFalse(PhotoViewerChrome.showsStrip(true, false, false, neighbours = 5))
+        assertFalse(PhotoViewerChrome.showsStrip(false, true, false, neighbours = 5))
+        assertFalse(PhotoViewerChrome.showsStrip(false, false, true, neighbours = 5))
     }
 }

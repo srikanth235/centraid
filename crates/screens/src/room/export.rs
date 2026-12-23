@@ -35,26 +35,22 @@ pub fn share(title: &str, noun: &str, text: Option<&str>, done_words: &str) -> O
         text: payload,
         ..Default::default()
     };
-    share_items(vec![item], title, done_words, false)
+    share_items(vec![item], title, done_words, &[], false)
 }
 
 fn share_items(
     mut items: Vec<wire::ShellShareItem>,
     subject: &str,
     done_words: &str,
+    staged: &[&str],
     closes: bool,
 ) -> Outcome {
     for item in items.iter_mut().filter(|item| item.text.is_empty()) {
         item.name = item.name.replace(['/', '\\', ':'], "-");
     }
-    let paths: Vec<&str> = items
-        .iter()
-        .map(|item| item.path.as_str())
-        .filter(|path| !path.is_empty())
-        .collect();
     let tag = format!(
         "{SHARE}{}",
-        serde_json::json!({ "paths": paths, "done_words": done_words, "closes": closes })
+        serde_json::json!({ "paths": staged, "done_words": done_words, "closes": closes })
     );
     Outcome::effect(
         &tag,
@@ -65,10 +61,10 @@ fn share_items(
     )
 }
 
-/// Hand several staged files to the system share sheet at once. The page that asked closes once they
-/// are sent, when it is there only to ask.
+/// Hand several originals to the system share sheet at once, from where this phone keeps them. The
+/// page that asked closes once they are sent, when it is there only to ask.
 pub fn share_files(items: Vec<wire::ShellShareItem>, subject: &str, closes: bool) -> Outcome {
-    share_items(items, subject, "", closes)
+    share_items(items, subject, "", &[], closes)
 }
 
 /// Hand one person to the share sheet as a contact card, with nothing the member wrote about them.
@@ -103,11 +99,12 @@ pub fn share_contact(e: &mut Event<'_>, id: &str, done_words: &str) -> Outcome {
         vec![wire::ShellShareItem {
             name: name.to_owned(),
             media_type: media_type.to_owned(),
-            path,
+            path: path.clone(),
             ..Default::default()
         }],
         name.trim_end_matches(".vcf"),
         done_words,
+        &[&path],
         false,
     )
 }

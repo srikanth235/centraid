@@ -82,6 +82,8 @@ catalog! {
     plain kit_filter_on = ("{label}, on", "{label}, on");
     plain kit_filter_sort = ("Filter and sort", "Filter and sort");
     plain kit_next = ("Next", "Next");
+    plain kit_pause = ("Pause", "Pause");
+    plain kit_play = ("Play", "Play");
     plain kit_previous = ("Previous", "Previous");
     plain chart_next_point = ("Next data point", "Next data point");
     plain chart_previous_point = ("Previous data point", "Previous data point");

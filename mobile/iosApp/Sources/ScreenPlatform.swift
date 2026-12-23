@@ -2,6 +2,8 @@ import Foundation
 import LocalAuthentication
 
 #if os(iOS)
+import AVFoundation
+import ImageIO
 import PDFKit
 import UIKit
 import UniformTypeIdentifiers
@@ -113,6 +115,7 @@ enum FilePerformer {
     private static var holders: [PickerHolder] = []
     private static var photoHolders: [PhotoPickerHolder] = []
     private static var scannerHolders: [DocumentScannerHolder] = []
+    private static var cameraHolders: [CameraHolder] = []
 
     static func pickerResult(_ items: [Centraid_Core_V1_ShellPickedItem]) -> Result<[Centraid_Core_V1_ShellPickedItem], Failure> {
         items.isEmpty ? .failure(.reason(EffectReason.cancelled)) : .success(items)
@@ -147,6 +150,62 @@ enum FilePerformer {
         picker.delegate = holder
         photoHolders.append(holder)
         present(picker, holder)
+    }
+
+    /// One photo from the camera, with what the camera wrote about it, kept out of the phone's own library.
+    static func takePhoto(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            done(.failure(.reason(EffectReason.unavailable)))
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied: return done(.failure(.reason(EffectReason.denied)))
+        case .restricted: return done(.failure(.reason(EffectReason.unavailable)))
+        case .notDetermined:
+            Task {
+                guard await AVCaptureDevice.requestAccess(for: .video) else {
+                    return done(.failure(.reason(EffectReason.denied)))
+                }
+                takePhoto(done)
+            }
+            return
+        default: break
+        }
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        let holder = CameraHolder { info in
+            guard let info else { return done(.failure(.reason(EffectReason.cancelled))) }
+            do { done(.success([try takenPhoto(info)])) }
+            catch {
+                done(.failure(.reason(EffectReason.ofWrite(error, otherwise: EffectReason.unwritable))))
+            }
+        }
+        cameraHolders.append(holder)
+        holder.onFinish = { cameraHolders.removeAll { $0 === holder } }
+        camera.delegate = holder
+        FrontPage.present(camera) { if !$0 { holder.finish(nil) } }
+    }
+
+    static func takenPhoto(_ info: [UIImagePickerController.InfoKey: Any]) throws -> Centraid_Core_V1_ShellPickedItem {
+        guard let image = (info[.originalImage] as? UIImage)?.cgImage else { throw CocoaError(.fileReadCorruptFile) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("\(UUID().uuidString).jpg")
+        var about = info[.mediaMetadata] as? [CFString: Any] ?? [:]
+        about[kCGImageDestinationLossyCompressionQuality] = 0.95
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(writer, image, about as CFDictionary)
+        guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var item = Centraid_Core_V1_ShellPickedItem()
+        item.path = file.path
+        item.name = file.lastPathComponent
+        item.mediaType = "image/jpeg"
+        item.size = UInt64(data.length)
+        return item
     }
 
     static func scanDocument(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
@@ -380,6 +439,22 @@ enum FilePerformer {
         func finish(_ results: [PHPickerResult]) { done(results); onFinish() }
         @MainActor func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true) { self.finish(results) }
+        }
+    }
+
+    private final class CameraHolder: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let done: ([UIImagePickerController.InfoKey: Any]?) -> Void
+        var onFinish: () -> Void = {}
+        init(done: @escaping ([UIImagePickerController.InfoKey: Any]?) -> Void) { self.done = done }
+        func finish(_ info: [UIImagePickerController.InfoKey: Any]?) { done(info); onFinish() }
+        func imagePickerController(
+            _ camera: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            camera.dismiss(animated: true) { self.finish(info) }
+        }
+        func imagePickerControllerDidCancel(_ camera: UIImagePickerController) {
+            camera.dismiss(animated: true) { self.finish(nil) }
         }
     }
 
