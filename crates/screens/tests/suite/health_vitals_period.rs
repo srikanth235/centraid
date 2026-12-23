@@ -31,6 +31,38 @@ fn open_in(handle: &centraid_core::Handle, key: &str, zone: &str) -> wire::RoomS
 }
 
 #[test]
+fn a_reading_sits_on_the_phones_own_day_and_a_typed_one_keeps_its_offset() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "vitals-day");
+    weigh(&handle, "2026-11-25T20:00:00Z", 72.4, "after-midnight");
+    let page = rendered(&open_in(&handle, "health/vitals", "Asia/Kolkata"));
+    assert!(
+        page.contains("26 Nov") && !page.contains("25 Nov"),
+        "{page}"
+    );
+
+    let form = open(&handle, "health/reading/new").instance;
+    change_text(&handle, form, "field/value", "71");
+    tap(&handle, form, "form/save");
+    let owner = read(
+        &handle,
+        &centraid_domain::apps::entity::VAULT_INFO,
+        &Args::new(),
+    )
+    .remove(0)
+    .self_id;
+    let newest = read(
+        &handle,
+        &health_reads::LATEST_READING,
+        &Args::new()
+            .text("person", &owner)
+            .text("metric", "weight_kg"),
+    )
+    .remove(0);
+    assert_eq!((newest.value, newest.offset_min), (71.0, Some(330)));
+}
+
+#[test]
 fn one_reading_or_one_workout_is_shown_on_home_and_summary_in_place_of_connect() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "first-reading");

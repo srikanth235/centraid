@@ -3191,10 +3191,16 @@ impl RoomScreen for WorkoutForm {
         if starts.is_empty() {
             return Outcome::refuse(&words::workout_starts_required(EN));
         }
-        let starts =
-            crate::kit::civil::editor_instant(&starts, None, e.door.time_zone()).unwrap_or(starts);
+        let starts_typed = starts;
+        let starts = crate::kit::civil::editor_instant(&starts_typed, None, e.door.time_zone())
+            .unwrap_or_else(|| starts_typed.clone());
         let mut obj = Map::new();
         obj.insert("type".to_owned(), Value::String(self.selected_type.clone()));
+        if changed("starts", &starts_typed)
+            && let Some(offset) = e.door.offset_min(&starts)
+        {
+            obj.insert("offset_min".to_owned(), json!(offset));
+        }
         obj.insert("starts".to_owned(), Value::String(starts));
 
         let title =
@@ -3411,7 +3417,7 @@ impl RoomScreen for VitalsRoom {
         let shown: Vec<&reads::ReadingRow> = page
             .rows
             .iter()
-            .filter(|r| r.at.get(..10).is_some_and(|day| day >= first.as_str()))
+            .filter(|r| b.door.local_day(&r.at) >= first)
             .collect();
         let mlabel = metric_label(&metric);
         if page.rows.is_empty() {
@@ -3463,18 +3469,16 @@ impl RoomScreen for VitalsRoom {
                         .map_or(idx as f64, |(instant, first)| {
                             (instant - first) as f64 / 86_400_000.0
                         });
+                    let day = crate::kit::civil::short_date(EN, &b.door.local_day(&r.at));
                     wire::RoomChartPoint {
                         id: format!("reading:{}", r.id),
                         x,
                         y: r.value,
                         y_low: r.value2.unwrap_or(0.0),
                         y_high: if r.value2.is_some() { r.value } else { 0.0 },
-                        x_label: crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
-                        y_label: formatted.clone(),
-                        a11y_label: format!(
-                            "{}: {formatted}",
-                            crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
-                        ),
+                        a11y_label: format!("{day}: {formatted}"),
+                        x_label: day,
+                        y_label: formatted,
                     }
                 })
                 .collect();
@@ -3517,12 +3521,10 @@ impl RoomScreen for VitalsRoom {
                 .iter()
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
+                    let day = crate::kit::civil::short_date(EN, &b.door.local_day(&r.at));
                     let meta = match r.context.as_deref() {
-                        Some(ctx) => format!(
-                            "{} · {ctx}",
-                            crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
-                        ),
-                        None => crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
+                        Some(ctx) => format!("{day} · {ctx}"),
+                        None => day,
                     };
                     blocks::row(
                         &mut b.sel,
@@ -3603,6 +3605,7 @@ struct ReadingForm {
     dirty: bool,
     expected_rev: Option<i64>,
     original_value: Option<String>,
+    original_at: Option<String>,
     drafted: bool,
 }
 
@@ -3615,6 +3618,7 @@ impl ReadingForm {
             dirty: false,
             expected_rev: None,
             original_value: None,
+            original_at: None,
             drafted: false,
         }
     }
@@ -3627,6 +3631,7 @@ impl ReadingForm {
             dirty: false,
             expected_rev: None,
             original_value: None,
+            original_at: None,
             drafted: false,
         }
     }
@@ -3728,6 +3733,7 @@ impl RoomScreen for ReadingForm {
                 let at = crate::kit::civil::editor_wall(&r.at, "zoned", None, b.door.time_zone())
                     .unwrap_or_else(|| r.at.clone());
                 b.ui.fields.get_or("at", &at);
+                self.original_at = Some(at);
                 b.ui.fields
                     .get_or("context", r.context.as_deref().unwrap_or_default());
             } else {
@@ -3925,8 +3931,12 @@ impl RoomScreen for ReadingForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
+        let typed = self.original_at.as_ref() != Some(&at);
         let at = crate::kit::civil::editor_instant(&at, None, e.door.time_zone()).unwrap_or(at);
         let mut obj = Map::new();
+        if typed && let Some(offset) = e.door.offset_min(&at) {
+            obj.insert("offset_min".to_owned(), json!(offset));
+        }
         obj.insert("at".to_owned(), Value::String(at));
         if let Some(value) = stored_val {
             obj.insert("value".to_owned(), json!(value));

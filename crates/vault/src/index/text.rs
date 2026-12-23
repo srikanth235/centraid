@@ -96,11 +96,8 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         Kind::Task => "SELECT substr(coalesce(due,scheduled_on),1,10) FROM task WHERE id=?1",
         Kind::Note => "SELECT journal_on FROM note WHERE id=?1",
         Kind::Txn => "SELECT posted_on FROM txn WHERE id=?1",
-        Kind::Workout => {
-            "SELECT strftime('%Y-%m-%d',starts/1000,'unixepoch') FROM activity WHERE id=?1"
-        }
-        Kind::Touch => {
-            "SELECT strftime('%Y-%m-%d',starts/1000,'unixepoch') FROM activity WHERE id=?1"
+        Kind::Workout | Kind::Touch => {
+            "SELECT strftime('%Y-%m-%d',starts/1000+coalesce(offset_min,0)*60,'unixepoch') FROM activity WHERE id=?1"
         }
         _ => "SELECT NULL WHERE ?1 IS NOT NULL",
     };
