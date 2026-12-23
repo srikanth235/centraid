@@ -177,6 +177,8 @@
           "boards": [
             {"name": "Locker", "title": "1 · Locker home"},
             {"name": "LockerItem", "title": "2 · An item"},
+            {"name": "LockerExpiry", "title": "3 · Expiry alerts"},
+            {"name": "LockerSearchNone", "title": "Locker search, no match"},
             {"name": "BackupStaleNotice", "title": "4 · Backup is stale: notification (#1188)"},
             {"name": "RestoreOpened", "title": "Home, restored, previews coming back (#1209)"}
           ]
@@ -224,6 +226,7 @@
           "title": "Money, after Wallet and Copilot",
           "boards": [
             {"name": "Money", "title": "1 · Activity"},
+            {"name": "MoneyTwoCurrencies", "title": "1 · Activity, more than one currency"},
             {"name": "MoneySpending", "title": "2 · Spending"},
             {"name": "MoneyCashflow", "title": "Cash flow · Labelled amounts"},
             {"name": "BackupNotifyAsk", "title": "4 · Backup, notification ask after pairing (#1188)"}
@@ -234,6 +237,8 @@
           "boards": [
             {"name": "BackupNotifyOff", "title": "4 · Backup, notifications off (#1188)"},
             {"name": "MoneyAccounts", "title": "1 · Accounts"},
+            {"name": "MoneyAccountEdit", "title": "1 · Edit account"},
+            {"name": "MoneyCurrency", "title": "1 · Choose a currency"},
             {"name": "MoneyCategories", "title": "2 · Categories"},
             {"name": "MoneyRules", "title": "3 · Rules"},
             {"name": "MoneyRecurring", "title": "4 · Recurring"},
@@ -244,12 +249,15 @@
             {"name": "MoneyImportDone", "title": "Import statement · Done and status"},
             {"name": "MoneyCsvDateOrder", "title": "6 · Choose CSV date order"},
             {"name": "MoneyImportStart", "title": "6 · Choose a statement file"},
+            {"name": "MoneyImportNewAccount", "title": "6 · Import statement, no account yet"},
             {"name": "MoneyImportOfxAccounts", "title": "6 · Choose the statement account"},
             {"name": "MoneyFilteredEmpty", "title": "Activity · filters have no matches"},
             {"name": "MoneyCategoryEdit", "title": "Money · Edit category"},
             {"name": "MoneyRuleEdit", "title": "Money · Edit rule"},
             {"name": "MoneyNewTransaction", "title": "Money · New transaction"},
             {"name": "MoneyNewTransactionDetails", "title": "Money · New transaction, More details open"},
+            {"name": "MoneySplit", "title": "Money · Split, some left"},
+            {"name": "MoneySplitOver", "title": "Money · Split, too much"},
             {"name": "MoneyNewTransactionNoAccount", "title": "Money · New transaction, no account yet"},
             {"name": "RestoreNewer", "title": "4 · Restore, a newer Centraid made the backup (#1188)"}
           ]
@@ -444,6 +452,7 @@
             {"name": "TrashCalendar", "title": "6 · Calendar trash"},
             {"name": "TrashHealth", "title": "7 · Health trash"},
             {"name": "TrashMoney", "title": "8 · Money trash"},
+            {"name": "MoneyAccountDelete", "title": "8 · Delete an account forever"},
             {"name": "TrashChat", "title": "8 · Chat trash"},
             {"name": "TrashEmpty", "title": "9 · Empty trash, confirmed"},
             {"name": "DocsStopFolder", "title": "5 · Stop reading a followed folder"},
@@ -486,6 +495,8 @@
           "boards": [
             {"name": "MoneyTransactionDetail", "title": "1 · A transaction, with Move to trash"},
             {"name": "MoneyTransactionMenu", "title": "1 · A transaction, the ··· menu"},
+            {"name": "MoneyTransferPick", "title": "1 · Link transfer"},
+            {"name": "MoneyTransferNone", "title": "1 · Link transfer, no match"},
             {"name": "VersionsPerson", "title": "2 · History of a person"},
             {"name": "VersionsEvent", "title": "3 · History of an event"},
             {"name": "EventVersion", "title": "3 · An earlier version of an event"},
@@ -587,6 +598,7 @@
             {"name": "PeopleConnectedEmpty", "title": "People, contacts connected"},
             {"name": "FirstOpenMoney", "title": "5 · Money, first open"},
             {"name": "FirstOpenHealth", "title": "6 · Health, first open"},
+            {"name": "HealthTyped", "title": "Health, readings typed by hand"},
             {"name": "LockerFirstCheck", "title": "7 · Locker, step 1: the owner check"},
             {"name": "LockerFirstItem", "title": "8 · Locker, step 2: the first item"},
             {"name": "FirstHomeRefused", "title": "9 · Home, photo access refused"},
