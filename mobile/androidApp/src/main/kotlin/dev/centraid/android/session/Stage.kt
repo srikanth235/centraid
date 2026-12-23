@@ -223,25 +223,30 @@ internal object Stage {
     /** Read a stream to its end in slices: `read` may short-read without being at the end. */
     fun slices(input: java.io.InputStream): suspend (Int) -> ByteArray = { max -> readSlice(input, max) }
 
+    private suspend fun readSlice(input: java.io.InputStream, max: Int): ByteArray {
+        val buffer = ByteArray(max.coerceAtLeast(1))
+        val filled = readInto(input, buffer, 0, buffer.size)
+        return if (filled == buffer.size) buffer else buffer.copyOf(filled)
+    }
+
     /** Run one bounded blocking read off-thread, closing its source if the stage is cancelled. */
-    private suspend fun readSlice(input: java.io.InputStream, max: Int): ByteArray =
+    suspend fun readInto(input: java.io.InputStream, buffer: ByteArray, offset: Int, max: Int): Int =
         suspendCancellableCoroutine { continuation ->
             val worker = CoroutineScope(continuation.context + Dispatchers.IO).launch {
                 try {
-                    val buffer = ByteArray(max.coerceAtLeast(1))
                     var filled = 0
-                    while (filled < buffer.size) {
-                        val count = input.read(buffer, filled, buffer.size - filled)
+                    while (filled < max) {
+                        val count = input.read(buffer, offset + filled, max - filled)
                         if (count < 0) break
                         if (count == 0) {
                             val next = input.read()
                             if (next < 0) break
-                            buffer[filled++] = next.toByte()
+                            buffer[offset + filled++] = next.toByte()
                         } else {
                             filled += count
                         }
                     }
-                    continuation.resumeWith(Result.success(if (filled == 0) ByteArray(0) else buffer.copyOf(filled)))
+                    continuation.resumeWith(Result.success(filled))
                 } catch (failure: Throwable) {
                     continuation.resumeWith(Result.failure(failure))
                 }

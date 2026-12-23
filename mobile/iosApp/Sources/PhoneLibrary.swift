@@ -1262,9 +1262,13 @@ final class LibraryStream: @unchecked Sendable {
             pending = try await next()
             if pending.isEmpty { return Data() }
         }
-        let slice = pending.prefix(max)
-        pending = slice.count == pending.count ? Data() : pending.dropFirst(slice.count)
-        return Data(slice)
+        if pending.count <= max {
+            defer { pending = Data() }
+            return pending
+        }
+        let slice = Data(pending.prefix(max))
+        pending = pending.dropFirst(max)
+        return slice
     }
 
     private func next() async throws -> Data {

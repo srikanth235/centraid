@@ -7,7 +7,9 @@ pub use sync::*;
 pub(crate) use sync::{capture_commit_delta, install_commit_capture};
 
 use std::collections::BTreeSet;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use centraid_media::sealed::{Name, PlaintextHash};
 
@@ -203,6 +205,7 @@ pub struct Device {
     pub newest: Option<(Name, u64)>,
 }
 
+#[derive(Debug)]
 pub struct DeviceState {
     connection: Connection,
     path: PathBuf,
@@ -267,6 +270,13 @@ pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
 #[cfg(feature = "backup-test-support")]
 thread_local! {
     static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMMITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "backup-test-support")]
+#[must_use]
+pub fn commits_on_this_thread() -> usize {
+    COMMITS.with(std::cell::Cell::get)
 }
 
 #[cfg(feature = "backup-test-support")]
@@ -275,11 +285,161 @@ pub fn opens_on_this_thread() -> usize {
     OPENS.with(std::cell::Cell::get)
 }
 
+const IDLE_LEDGERS: usize = 2;
+
+#[derive(Clone, Debug)]
+pub struct LedgerPool(Arc<Mutex<Idle>>);
+
+#[derive(Debug)]
+struct Idle {
+    path: PathBuf,
+    held: Vec<(Option<(u64, u64)>, DeviceState)>,
+    generation: u64,
+    retired: usize,
+}
+
+pub struct Ledger {
+    state: Option<DeviceState>,
+    file: Option<(u64, u64)>,
+    generation: u64,
+    pool: LedgerPool,
+}
+
+pub struct LedgersRetired(LedgerPool);
+
+#[cfg(unix)]
+fn file_of(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_of(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+impl LedgerPool {
+    #[must_use]
+    pub fn beside(vault_path: &Path) -> Self {
+        Self(Arc::new(Mutex::new(Idle {
+            path: DeviceState::path_for(vault_path),
+            held: Vec::new(),
+            generation: 0,
+            retired: 0,
+        })))
+    }
+
+    fn idle(&self) -> MutexGuard<'_, Idle> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn take(&self) -> Result<Ledger> {
+        let (path, generation, held) = {
+            let mut idle = self.idle();
+            let file = file_of(&idle.path);
+            idle.held
+                .retain(|(held, _)| file.is_some() && *held == file);
+            (idle.path.clone(), idle.generation, idle.held.pop())
+        };
+        let (file, state) = match held {
+            Some(held) => held,
+            None => {
+                let state = DeviceState::open(&path)?;
+                (file_of(&path), state)
+            }
+        };
+        Ok(Ledger {
+            state: Some(state),
+            file,
+            generation,
+            pool: self.clone(),
+        })
+    }
+
+    #[must_use]
+    pub fn retire(&self) -> LedgersRetired {
+        let closing = {
+            let mut idle = self.idle();
+            idle.generation += 1;
+            idle.retired += 1;
+            std::mem::take(&mut idle.held)
+        };
+        drop(closing);
+        LedgersRetired(self.clone())
+    }
+}
+
+impl Drop for LedgersRetired {
+    fn drop(&mut self) {
+        let mut idle = self.0.idle();
+        idle.retired -= 1;
+    }
+}
+
+impl Deref for Ledger {
+    type Target = DeviceState;
+
+    fn deref(&self) -> &DeviceState {
+        self.state
+            .as_ref()
+            .expect("a ledger is held until it drops")
+    }
+}
+
+impl Drop for Ledger {
+    fn drop(&mut self) {
+        let Some(state) = self.state.take() else {
+            return;
+        };
+        if !state.connection.is_autocommit() {
+            return;
+        }
+        let mut idle = self.pool.idle();
+        if idle.retired == 0 && idle.generation == self.generation && idle.held.len() < IDLE_LEDGERS
+        {
+            idle.held.push((self.file, state));
+        }
+    }
+}
+
 impl DeviceState {
+    pub fn grouped<T, E>(
+        &self,
+        failed: fn(super::PlaneError) -> E,
+        run: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        if !self.connection.is_autocommit() {
+            return run();
+        }
+        let sql = |sql: &str| {
+            self.connection
+                .execute_batch(sql)
+                .map_err(|error| failed(error.into()))
+        };
+        sql("BEGIN IMMEDIATE")?;
+        let value = run().and_then(|value| sql("COMMIT").map(|()| value));
+        if value.is_err() {
+            let _ = self.connection.execute_batch("ROLLBACK");
+        }
+        value
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         #[cfg(feature = "backup-test-support")]
         OPENS.with(|opens| opens.set(opens.get() + 1));
-        Self::open_with_ladder(path, STATE_LADDER)
+        let state = Self::open_with_ladder(path, STATE_LADDER)?;
+        #[cfg(feature = "backup-test-support")]
+        let state = {
+            let mut state = state;
+            state.connection.commit_hook(Some(|| {
+                COMMITS.with(|commits| commits.set(commits.get() + 1));
+                false
+            }))?;
+            state
+        };
+        Ok(state)
     }
 
     pub(crate) fn open_with_ladder(path: impl AsRef<Path>, ladder: &[Migration]) -> Result<Self> {
@@ -908,7 +1068,11 @@ impl DeviceState {
             )));
         }
         let ref_key = local.os_ref.as_deref().unwrap_or("");
-        let transaction = self.connection.unchecked_transaction()?;
+        self.transaction(|state| state.put_local_inner(local, ref_key))
+    }
+
+    fn put_local_inner(&self, local: &LocalBytes, ref_key: &str) -> Result<()> {
+        let transaction = &self.connection;
         transaction.execute(
             "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
             params![
@@ -927,7 +1091,6 @@ impl DeviceState {
             ],
         )?;
         transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1) WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
-        transaction.commit()?;
         Ok(())
     }
 

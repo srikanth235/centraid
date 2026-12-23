@@ -55,8 +55,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import dev.centraid.android.kit.LibraryThumbnails
@@ -598,6 +600,62 @@ internal class ShellEffects(
         if (result != null) screens.answer(request, result)
     }
 
+    private suspend fun streamLibrary(stream: centraid.core.v1.StreamLibrary): EffectResult {
+        var landed = 0
+        var progressedBytes = 0L
+        coroutineScope {
+            var previews: Job? = null
+            for (need in stream.needs) {
+                rollScan.forget()
+                if (need.derivatives_only) {
+                    val staged = withContext(Dispatchers.IO) {
+                        LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
+                            ref = need.os_ref, for_hash = need.content_hash, tiers = listOf("thumb", "preview"),
+                        ), ownerVaultId = stream.vault_id, version = need.version_token)
+                    }
+                    if (staged) landed += 1
+                    else Stage.failed(core, stream.vault_id, need.source_key, need.version_token, need.paired_role, need.content_hash)
+                    continue
+                }
+                val ask = centraid.core.v1.LibraryStage(
+                    ref = need.os_ref, media_type = need.media_type, byte_size = need.size, allow_network = need.allow_network,
+                    source_key = need.source_key, version_token = need.version_token, paired_role = need.paired_role,
+                    resume_offset = need.resume_offset, prefix_hash = need.prefix_hash, boundary_hash = need.boundary_hash,
+                    quantum_bytes = need.quantum_bytes, stream_lane = need.stream_lane,
+                )
+                val result = try { withContext(Dispatchers.IO) {
+                    if (ask.stream_lane in 0..2 && ask.quantum_bytes > 0) {
+                        LibraryRoll.retainedStage(context, core, ask, stream.vault_id, need.content_hash, libraryCursors)
+                    } else if (ask.stream_lane == 0 && ask.quantum_bytes == 0L) {
+                        LibraryRoll.stage(context, core, ask, ownerVaultId = stream.vault_id)
+                    } else LibraryStageOutcome(ready = false)
+                } } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { LibraryStageOutcome(ready = false) }
+                rollScan.forget()
+                progressedBytes += result.progressedBytes
+                if (result.yielded) break
+                if (result.ready && (need.content_hash.isEmpty() || result.contentHash == need.content_hash)) {
+                    landed += 1
+                    if (LibraryRoll.previewsOwed(need.source_key, need.paired_role, result.derivativesHeld)) {
+                        previews?.join()
+                        previews = launch(Dispatchers.IO) {
+                            effectAttempt {
+                                LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
+                                    ref = need.os_ref, for_hash = result.contentHash, tiers = listOf("thumb", "preview"),
+                                ), ownerVaultId = stream.vault_id, version = need.version_token)
+                            }
+                        }
+                    }
+                } else {
+                    libraryCursors.invalidate(LibraryCursors.key(stream.vault_id, need.source_key, need.os_ref,
+                        need.version_token, need.paired_role, need.content_hash), allRoles = need.source_key.isNotEmpty())
+                    Stage.failed(core, stream.vault_id, need.source_key, need.version_token, need.paired_role, need.content_hash)
+                }
+            }
+        }
+        return EffectResult(library_streamed = centraid.core.v1.LibraryStreamed(landed = landed, progressed_bytes = progressedBytes))
+    }
+
     private suspend fun perform(request: EffectRequest, answer: (EffectResult) -> Unit): EffectResult? {
         val effect = request.effect ?: return failed(EffectReason.UNSUPPORTED)
         val done = EffectResult(done = EffectDone())
@@ -627,58 +685,7 @@ internal class ShellEffects(
                 EffectResult(background_status = BackgroundStatus(registered = it))
             } ?: failed(EffectReason.NO_WINDOW)
             effect.camera_roll != null -> cameraRoll(effect.camera_roll!!)
-            effect.stream_library != null -> {
-                val stream = effect.stream_library!!
-                var landed = 0
-                var progressedBytes = 0L
-                for (need in stream.needs) {
-                    rollScan.forget()
-                    if (need.derivatives_only) {
-                        val staged = withContext(Dispatchers.IO) {
-                            LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
-                                ref = need.os_ref, for_hash = need.content_hash, tiers = listOf("thumb", "preview"),
-                            ), ownerVaultId = stream.vault_id, version = need.version_token)
-                        }
-                        if (staged) landed += 1
-                        else Stage.failed(core, stream.vault_id, need.source_key, need.version_token, need.paired_role, need.content_hash)
-                        continue
-                    }
-                    val ask = centraid.core.v1.LibraryStage(
-                        ref = need.os_ref, media_type = need.media_type, byte_size = need.size, allow_network = need.allow_network,
-                        source_key = need.source_key, version_token = need.version_token, paired_role = need.paired_role,
-                        resume_offset = need.resume_offset, prefix_hash = need.prefix_hash, boundary_hash = need.boundary_hash,
-                        quantum_bytes = need.quantum_bytes, stream_lane = need.stream_lane,
-                    )
-                    val result = try { withContext(Dispatchers.IO) {
-                        if (ask.stream_lane in 0..2 && ask.quantum_bytes > 0) {
-                            LibraryRoll.retainedStage(context, core, ask, stream.vault_id, need.content_hash, libraryCursors)
-                        } else if (ask.stream_lane == 0 && ask.quantum_bytes == 0L) {
-                            LibraryRoll.stage(context, core, ask, ownerVaultId = stream.vault_id)
-                        } else LibraryStageOutcome(ready = false)
-                    } } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { LibraryStageOutcome(ready = false) }
-                    rollScan.forget()
-                    progressedBytes += result.progressedBytes
-                    if (result.yielded) continue
-                    if (result.ready && (need.content_hash.isEmpty() || result.contentHash == need.content_hash)) {
-                        landed += 1
-                        if (LibraryRoll.previewsOwed(need.source_key, need.paired_role, result.derivativesHeld)) {
-                            effectAttempt {
-                                withContext(Dispatchers.IO) {
-                                    LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
-                                        ref = need.os_ref, for_hash = result.contentHash, tiers = listOf("thumb", "preview"),
-                                    ), ownerVaultId = stream.vault_id, version = need.version_token)
-                                }
-                            }
-                        }
-                    } else {
-                        libraryCursors.invalidate(LibraryCursors.key(stream.vault_id, need.source_key, need.os_ref,
-                            need.version_token, need.paired_role, need.content_hash), allRoles = need.source_key.isNotEmpty())
-                        Stage.failed(core, stream.vault_id, need.source_key, need.version_token, need.paired_role, need.content_hash)
-                    }
-                }
-                EffectResult(library_streamed = centraid.core.v1.LibraryStreamed(landed = landed, progressed_bytes = progressedBytes))
-            }
+            effect.stream_library != null -> streamLibrary(effect.stream_library!!)
             effect.browse_gateways != null ->
                 if (request.instance !in screens.views.value) {
                     done

@@ -2,7 +2,7 @@ package dev.centraid.core
 
 internal interface CentraidAbi {
     /** `centraid_call`. Synchronous, reentrant, and never on the UI thread. */
-    fun call(request: ByteArray): AbiAnswer
+    fun call(request: ByteArray, length: Int = request.size): AbiAnswer
 
     /** `centraid_next_event`. [CoreStatus.TIMEOUT] allocates nothing. */
     fun nextEvent(timeoutMs: Int): AbiAnswer

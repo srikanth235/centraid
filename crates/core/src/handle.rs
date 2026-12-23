@@ -347,6 +347,7 @@ pub struct HandleState {
     /// stream. A `begin` for one takes its plan; the next pass replaces them
     /// all.
     library_plan: Mutex<std::collections::BTreeMap<String, crate::stage::Planned>>,
+    pub(crate) imports: Mutex<crate::phone::import::Group>,
     pub(crate) native_drr: Mutex<crate::phone::native::Drr>,
     /// THE FILE THIS CORE WAS OPENED ON, KEPT (#1029 W15).
     ///
@@ -573,6 +574,7 @@ impl Core {
             vault_export_stages: Mutex::new(std::collections::BTreeMap::new()),
             vault_export_completed: Mutex::new(std::collections::BTreeMap::new()),
             library_plan: Mutex::new(std::collections::BTreeMap::new()),
+            imports: Mutex::new(crate::phone::import::Group::default()),
             native_drr: Mutex::new(crate::phone::native::Drr::default()),
             closed: AtomicBool::new(false),
             poison: Mutex::new(None),
@@ -1592,6 +1594,7 @@ impl HandleState {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take(),
         );
+        drop(self.plane.ledgers().retire());
     }
 
     /// CLOSE THE FILE ITSELF, so what is on disk is the whole vault.
@@ -1625,6 +1628,7 @@ impl HandleState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        drop(self.plane.ledgers().retire());
         match taken {
             Some(vault) => Ok(vault.finish()?),
             None => Ok(()),
@@ -1792,6 +1796,7 @@ impl HandleState {
         target.file_generation.fetch_add(1, Ordering::SeqCst);
         target.check_progress.ask_stop();
         target.staging.cancel_library_source(None);
+        target.forget_imports();
         let bytes = target.bytes();
         let mut slot = target
             .vault
@@ -1812,6 +1817,8 @@ impl HandleState {
             )?);
             return Err(error.into());
         }
+        let ledgers = target.plane.ledgers();
+        let retired = ledgers.retire();
         let answer = install();
         let open = || Core::open_vault(path, true, false, target.stamp.as_ref(), bytes.as_ref());
         // The journal goes first: a file opened while it stands is undone by the next launch,
@@ -1846,6 +1853,7 @@ impl HandleState {
         if let Some(error) = refused {
             return Err(error);
         }
+        drop(retired);
         let gateway_id = paired.gateway_id.hex();
         let bookkeeping = || -> Result<()> {
             let state = target.plane.state()?;
@@ -2889,16 +2897,26 @@ impl HandleState {
         self.draining.load(Ordering::SeqCst)
     }
 
-    fn charge_native_work(&self) -> Result<()> {
-        let mut drr = self
-            .native_drr
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let charges = drr.charges();
+    pub(crate) fn charge_native_work(&self) -> Result<()> {
+        let charges = self.take_charges();
         if charges == [0, 0] {
             return Ok(());
         }
         let state = self.plane.state()?;
+        Self::record_charges(&state, charges)
+    }
+
+    pub(crate) fn take_charges(&self) -> [u64; 2] {
+        self.native_drr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .charges()
+    }
+
+    pub(crate) fn record_charges(
+        state: &centraid_vault::backup::state::DeviceState,
+        charges: [u64; 2],
+    ) -> Result<()> {
         for (lane, mut bytes) in charges.into_iter().enumerate() {
             while bytes > 0 {
                 let piece = bytes.min(8 * 1024 * 1024);
@@ -2929,7 +2947,7 @@ impl HandleState {
 
     /// The keys a door that seals, signs or names needs, or the refusal a
     /// shell draws as "unlock to back up".
-    fn keyring(&self) -> Result<&crate::phone::Keyring> {
+    pub(crate) fn keyring(&self) -> Result<&crate::phone::Keyring> {
         self.keys.as_ref().ok_or_else(|| CoreError::Unavailable {
             reason: "this core holds no vault keys, so it cannot back up; open it with a seed"
                 .to_owned(),
@@ -3105,6 +3123,12 @@ impl HandleState {
         let runtime = self.runtime_handle();
         let asked = request.asked.then(|| self.plane.ask());
         let answer = runtime.and_then(|runtime| {
+            if let Err(error) = self.settle_imports() {
+                if error.code() == wire::ErrorCode::DiskFull {
+                    return Err(error);
+                }
+                tracing::warn!(%error, "photos read by the last pass wait to be read again");
+            }
             crate::phone::drive::run_cancellable(
                 self,
                 keyring,
@@ -3135,7 +3159,7 @@ impl HandleState {
         }
         let kind = match frame.kind.as_ref() {
             Some(S::Failure(failure)) => {
-                self.charge_native_work()?;
+                self.settle_imports()?;
                 let _camera = (!failure.source_key.is_empty()).then(|| {
                     self.camera_follow
                         .lock()
@@ -3154,19 +3178,11 @@ impl HandleState {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .failed(failure);
-                    let now = self.with_vault(|vault| {
-                        Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0))
-                    })?;
-                    let shift = candidate.attempts.min(8);
-                    let retry = now.saturating_add(60_000_u64.saturating_mul(1_u64 << shift));
-                    state
-                        .wait_discovery_candidate(
-                            &candidate.origin_id,
-                            &candidate.external_id,
-                            u8::try_from(failure.reason.max(1)).unwrap_or(1),
-                            retry,
-                        )
-                        .map_err(crate::phone::plane_error)?;
+                    self.wait_candidate(
+                        &state,
+                        &candidate,
+                        u8::try_from(failure.reason.max(1)).unwrap_or(1),
+                    )?;
                 }
                 if failure.source_key.is_empty() && !failure.content_hash.is_empty() {
                     self.native_drr
@@ -3255,12 +3271,6 @@ impl HandleState {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .progress(&chunk.staging_id, chunk.payload.len() as u64);
-                        if answer
-                            .received
-                            .is_multiple_of(centraid_media::sealed::CHUNK_BYTES as u64)
-                        {
-                            self.charge_native_work()?;
-                        }
                         wire::stage_response::Kind::Chunked(answer)
                     }
                     Err(error) => {
@@ -3283,7 +3293,6 @@ impl HandleState {
                 wire::stage_response::Kind::Chunked(answer)
             }
             Some(S::End(end)) => {
-                self.charge_native_work()?;
                 let staged = self.staging.end(&end.staging_id);
                 self.native_drr
                     .lock()
@@ -3292,6 +3301,7 @@ impl HandleState {
                 match staged {
                     Ok(staged) => wire::stage_response::Kind::Handle(self.record_staged(staged)?),
                     Err(error) => {
+                        self.charge_native_work()?;
                         self.release_export_stage_session(&end.staging_id);
                         return Err(error);
                     }
@@ -3545,7 +3555,7 @@ impl HandleState {
                     )?;
                     let store = Arc::new(store);
                     let checked_store = Arc::clone(&store);
-                    let checked_path = self.plane.state_path();
+                    let checked_ledger = self.plane.ledgers();
                     let checked_gateway = gateway.gateway_id.clone();
                     let checked_session = Arc::clone(&gateway_session);
                     let check_gateway: Arc<dyn Fn() -> Result<()> + Send + Sync> =
@@ -3554,9 +3564,7 @@ impl HandleState {
                             let incarnation = checked_store
                                 .incarnation()
                                 .map_err(crate::phone::store_error)?;
-                            let state =
-                                centraid_vault::backup::state::DeviceState::open(&checked_path)
-                                    .map_err(crate::phone::plane_error)?;
+                            let state = checked_ledger.take().map_err(crate::phone::plane_error)?;
                             state
                                 .observe_gateway_store(checked_store.as_ref(), &incarnation)
                                 .map_err(crate::phone::plane_error)?;
@@ -3620,7 +3628,7 @@ impl HandleState {
                     let for_missing = Arc::clone(&store);
                     let pending_key = partial_key.clone();
                     let upload_key = partial_key.clone();
-                    let upload_state = self.plane.state_path();
+                    let upload_ledger = self.plane.ledgers();
                     let upload_weak = self.me.clone();
                     let weak = self.me.clone();
                     let missing_check = Arc::clone(&check_gateway);
@@ -3678,9 +3686,7 @@ impl HandleState {
                         Some(Arc::new(move |sealed, memory| {
                             use centraid_vault::backup::store::{FrameAnswer, Outgoing, Store};
                             check_gateway()?;
-                            let state =
-                                centraid_vault::backup::state::DeviceState::open(&upload_state)
-                                    .map_err(crate::phone::plane_error)?;
+                            let state = upload_ledger.take().map_err(crate::phone::plane_error)?;
                             let now = upload_weak
                                 .upgrade()
                                 .map(|handle| handle.with_vault(|vault| Ok(vault.clock().now_ms())))
@@ -3740,18 +3746,17 @@ impl HandleState {
                     .as_ref()
                     .map_or_else(String::new, |plan| plan.h.to_hex())
             );
-            let pause_path = self.plane.state_path();
-            let save_path = pause_path.clone();
+            let pause_ledger = self.plane.ledgers();
+            let save_ledger = pause_ledger.clone();
             let save_key = pause_key.clone();
             let save_version = pause_version.clone();
-            let load_path = pause_path.clone();
+            let load_ledger = pause_ledger.clone();
             let load_key = pause_key.clone();
             let load_version = pause_version.clone();
             let weak_pause = self.me.clone();
             let pause = crate::stage::PauseStore {
                 save: Arc::new(move |hashes| {
-                    let state = centraid_vault::backup::state::DeviceState::open(&save_path)
-                        .map_err(crate::phone::plane_error)?;
+                    let state = save_ledger.take().map_err(crate::phone::plane_error)?;
                     let now = weak_pause
                         .upgrade()
                         .ok_or(CoreError::Closed)?
@@ -3761,8 +3766,7 @@ impl HandleState {
                         .map_err(crate::phone::plane_error)
                 }),
                 load: Arc::new(move || {
-                    let state = centraid_vault::backup::state::DeviceState::open(&load_path)
-                        .map_err(crate::phone::plane_error)?;
+                    let state = load_ledger.take().map_err(crate::phone::plane_error)?;
                     state
                         .native_pause_budgeted(&load_key, &load_version)
                         .map_err(crate::phone::plane_error)?
@@ -3771,13 +3775,12 @@ impl HandleState {
                         })
                 }),
                 clear: Arc::new(move || {
-                    if let Ok(state) = centraid_vault::backup::state::DeviceState::open(&pause_path)
-                    {
+                    if let Ok(state) = pause_ledger.take() {
                         let _ = state.remove_native_pause(&pause_key, &pause_version);
                     }
                 }),
             };
-            let state_path = self.plane.state_path();
+            let resume_ledger = self.plane.ledgers();
             let weak = self.me.clone();
             let resume = Some(crate::stage::ResumeInto {
                 source_key: partial_key,
@@ -3791,8 +3794,7 @@ impl HandleState {
                 saved_memory,
                 verify_prefix,
                 save: Arc::new(move |partial, hashes| {
-                    let state = centraid_vault::backup::state::DeviceState::open(&state_path)
-                        .map_err(crate::phone::plane_error)?;
+                    let state = resume_ledger.take().map_err(crate::phone::plane_error)?;
                     let mut partial = partial.clone();
                     partial.updated_at_ms = weak
                         .upgrade()
@@ -3834,6 +3836,14 @@ impl HandleState {
             .remove(os_ref)
     }
 
+    pub(crate) fn library_planned(&self) -> bool {
+        !self
+            .library_plan
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    }
+
     /// What a pass planned for the library items it asked for, in place of
     /// the last pass's plan (R-1080-C39).
     pub(crate) fn plan_library(
@@ -3846,7 +3856,7 @@ impl HandleState {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = plan;
     }
 
-    fn require_camera_candidate(&self, source_key: &str, version: &str) -> Result<()> {
+    pub(crate) fn require_camera_candidate(&self, source_key: &str, version: &str) -> Result<()> {
         if self
             .plane
             .state()?
@@ -3858,167 +3868,6 @@ impl HandleState {
         } else {
             Err(CoreError::Cancelled { request_id: 0 })
         }
-    }
-
-    pub(crate) fn finish_camera_candidate(
-        &self,
-        ledger: &centraid_vault::backup::state::DeviceState,
-        source_key: &str,
-        version_token: &str,
-    ) -> Result<()> {
-        let _camera = self
-            .camera_follow
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.publish_camera_candidate(ledger, source_key, version_token)
-    }
-
-    fn publish_camera_candidate(
-        &self,
-        ledger: &centraid_vault::backup::state::DeviceState,
-        source_key: &str,
-        version_token: &str,
-    ) -> Result<()> {
-        use serde_json::{Value, json};
-        let Some(candidate) = ledger
-            .candidate_by_source_key(source_key)
-            .map_err(crate::phone::plane_error)?
-        else {
-            return Ok(());
-        };
-        if candidate.state != 0 || candidate.version_token != version_token {
-            return Ok(());
-        }
-        let parts = ledger
-            .discovery_parts(source_key, version_token)
-            .map_err(crate::phone::plane_error)?;
-        let Some((_, original, size)) = parts.iter().find(|(role, _, _)| role == "original") else {
-            return Ok(());
-        };
-        let roles: Value = serde_json::from_str(&candidate.paired_roles).map_err(|_| {
-            CoreError::InvalidRequest {
-                detail: "the discovered photo roles are invalid".to_owned(),
-            }
-        })?;
-        for role in roles.as_array().into_iter().flatten() {
-            let required = role
-                .get("role")
-                .and_then(Value::as_str)
-                .unwrap_or("original");
-            if !parts.iter().any(|(role, _, _)| role == required) {
-                return Ok(());
-            }
-        }
-        if crate::phone::moved_epoch(ledger)?.is_some() {
-            return Ok(());
-        }
-        if self
-            .with_vault(|vault| Ok(vault.derivatives_of(&original.to_hex())?))?
-            .is_empty()
-        {
-            return Ok(());
-        }
-        let metadata: Value = serde_json::from_str(&candidate.metadata_json).map_err(|_| {
-            CoreError::InvalidRequest {
-                detail: "the discovered photo metadata is invalid".to_owned(),
-            }
-        })?;
-        let mut record = metadata["record"].clone();
-        let fields = record
-            .get_mut("fields")
-            .and_then(Value::as_object_mut)
-            .ok_or_else(|| CoreError::InvalidRequest {
-                detail: "a discovered photo has fields".to_owned(),
-            })?;
-        for key in ["size_hint", "cloud_only", "paired_roles"] {
-            fields.remove(key);
-        }
-        if fields.get("form").and_then(Value::as_str) == Some("image") {
-            fields.insert("form".to_owned(), json!("photo"));
-        }
-        fields.insert("blob".to_owned(), json!(original.to_hex()));
-        if let Some((_, motion, size)) = parts.iter().find(|(role, _, _)| role == "motion") {
-            fields.insert("motion_blob".to_owned(), json!(motion.to_hex()));
-            fields.insert("motion_size".to_owned(), json!(size));
-        }
-        if let Some((_, companion, size)) = parts.iter().find(|(role, _, _)| role == "companion") {
-            fields.insert("companion_blob".to_owned(), json!(companion.to_hex()));
-            fields.insert("companion_size".to_owned(), json!(size));
-            let media_type = roles
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|r| r["role"] == "companion")
-                .and_then(|r| r.get("media_type"))
-                .and_then(Value::as_str)
-                .filter(|m| !m.trim().is_empty())
-                .unwrap_or("image/jpeg");
-            fields.insert("companion_media_type".to_owned(), json!(media_type));
-        }
-        record["size"] = json!(size);
-        record["device_id"] = json!(self.follow_install());
-        if let Some(object) = record.as_object_mut() {
-            object.remove("version_token");
-        }
-        let mut origin = metadata["origin"].clone();
-        if let Some(object) = origin.as_object_mut() {
-            object.remove("cursor");
-            object.insert("device_id".to_owned(), json!(self.follow_install()));
-        }
-        let mut records = vec![record];
-        if let Some((_, hash, size)) = parts.iter().find(|(role, _, _)| role == "camera_original")
-            && let Some(role) = roles
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|role| role["role"] == "camera_original")
-            && let Some(reference) = role.get("os_ref").and_then(Value::as_str)
-        {
-            let mut camera = records[0].clone();
-            camera["external_id"] = json!(reference);
-            camera["size"] = json!(size);
-            if let Some(fields) = camera.get_mut("fields").and_then(Value::as_object_mut) {
-                fields.insert("blob".to_owned(), json!(hash.to_hex()));
-                fields.insert(
-                    "media_type".to_owned(),
-                    json!(
-                        role.get("media_type")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&candidate.media_type)
-                    ),
-                );
-                fields.remove("motion_blob");
-                fields.remove("motion_size");
-                fields.remove("motion_duration_s");
-                fields.remove("companion_blob");
-                fields.remove("companion_size");
-                fields.remove("companion_media_type");
-            }
-            records.insert(0, camera);
-        }
-        let input = json!({"origin":origin,"records":records,"complete":false});
-        let key = format!("camera-ingest:{source_key}:{version_token}:{original}");
-        let outcome = self.command("follow.camera_roll", &input, &key)?;
-        if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(CoreError::Unavailable {
-                reason: "the photo could not be added to the vault".to_owned(),
-            });
-        }
-        let writes = self.with_vault(|vault| {
-            Ok(
-                u64::try_from(vault.read(centraid_vault::clock::writes_and_written_at)?.0)
-                    .unwrap_or(0),
-            )
-        })?;
-        ledger
-            .commit_discovery_candidate(
-                &candidate.origin_id,
-                &candidate.external_id,
-                version_token,
-                writes,
-            )
-            .map_err(crate::phone::plane_error)?;
-        Ok(())
     }
 
     /// Record a closed session: owned bytes are held for the command that names
@@ -4037,30 +3886,14 @@ impl HandleState {
                 // by the command that names it (`document.add`, `photo.add`), so
                 // bytes staged and never named leave no row to collect.
                 if let Some((variant_of, variant)) = derivative {
-                    let parent_hash = variant_of
-                        .parse::<centraid_media::sealed::PlaintextHash>()
-                        .map_err(|_| CoreError::InvalidRequest {
-                            detail: "a derivative names a content hash".to_owned(),
-                        })?;
                     let byte_size = i64::try_from(stored.bytes).unwrap_or(i64::MAX);
-                    self.with_vault(|vault| {
-                        Ok(
-                            vault.stage_derivative(&centraid_vault::blob::StagedDerivative {
-                                hash: hash.clone(),
-                                byte_size,
-                                media_type,
-                                variant,
-                                variant_of,
-                            })?,
-                        )
+                    self.record_derivative(centraid_vault::blob::StagedDerivative {
+                        hash: hash.clone(),
+                        byte_size,
+                        media_type,
+                        variant,
+                        variant_of,
                     })?;
-                    let ledger = self.plane.state()?;
-                    for (source, version) in ledger
-                        .discovery_sources_for_hash(&parent_hash)
-                        .map_err(crate::phone::plane_error)?
-                    {
-                        self.finish_camera_candidate(&ledger, &source, &version)?;
-                    }
                 }
                 Ok(wire::StageHandle {
                     content_hash: hash,
@@ -4071,172 +3904,7 @@ impl HandleState {
                     export_stage_id: String::new(),
                 })
             }
-            Staged::Library {
-                h,
-                len,
-                media_type,
-                os_ref,
-                edited,
-                source_key,
-                version_token,
-                paired_role,
-                capture_offset_min,
-                capture_latitude,
-                capture_longitude,
-                sealed,
-            } => {
-                let _camera = if source_key.is_empty() {
-                    None
-                } else {
-                    let camera = self
-                        .camera_follow
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    self.require_camera_candidate(&source_key, &version_token)?;
-                    Some(camera)
-                };
-                self.with_vault(|vault| {
-                    Ok(vault.stage_bytes(&[centraid_vault::blob::NeededBytes {
-                        hash: h.to_hex(),
-                        byte_size: i64::try_from(len).unwrap_or(i64::MAX),
-                    }])?)
-                })?;
-                let plane = &self.plane;
-                let ledger = plane.state()?;
-                let in_store = self.bytes().is_some_and(|door| {
-                    door.store()
-                        .is_complete(centraid_blobs::ContentHash::from_bytes(*h.as_bytes()))
-                        .unwrap_or(false)
-                });
-                let already_held = in_store
-                    || ledger
-                        .local(&h)
-                        .map_err(crate::phone::plane_error)?
-                        .is_some();
-                ledger
-                    .put_local(&centraid_vault::backup::state::LocalBytes {
-                        hash: h,
-                        source: centraid_vault::backup::state::LocalSource::Os,
-                        os_ref: Some(os_ref.clone()),
-                        edited: edited
-                            || ledger
-                                .discovery_is_edited(&source_key, &version_token)
-                                .map_err(crate::phone::plane_error)?,
-                    })
-                    .map_err(crate::phone::plane_error)?;
-                if let Some(sealed) = sealed {
-                    if len > centraid_media::sealed::CHUNK_BYTES as u64 {
-                        ledger
-                            .put_verified_blob_manifest(
-                                &self
-                                    .keys
-                                    .as_ref()
-                                    .ok_or_else(|| CoreError::Invariant {
-                                        context: "a library manifest has no vault keys".to_owned(),
-                                    })?
-                                    .backup,
-                                &centraid_media::sealed::BlobManifest {
-                                    blob_hash: h,
-                                    total_size: len,
-                                    chunk_hashes: sealed.chunk_hashes,
-                                },
-                            )
-                            .map_err(crate::phone::plane_error)?;
-                    }
-                    if sealed.confirmed
-                        && let Some(proof) = sealed.gateway.as_ref()
-                        && ledger
-                            .mark_blob_uploaded_at_incarnation(
-                                &proof.gateway_id,
-                                &proof.incarnation,
-                                &h,
-                                len,
-                            )
-                            .map_err(crate::phone::plane_error)?
-                    {
-                        let partial_key = if source_key.is_empty() {
-                            format!("os:{os_ref}")
-                        } else {
-                            format!("{source_key}#{paired_role}")
-                        };
-                        ledger
-                            .remove_partial_ingest(&partial_key)
-                            .map_err(crate::phone::plane_error)?;
-                    }
-                }
-                if !source_key.is_empty() {
-                    if paired_role == "original"
-                        && (capture_offset_min.is_some()
-                            || capture_latitude.is_some()
-                            || capture_longitude.is_some())
-                        && let Some(mut candidate) = ledger
-                            .candidate_by_source_key(&source_key)
-                            .map_err(crate::phone::plane_error)?
-                        && candidate.state == 0
-                        && candidate.version_token == version_token
-                    {
-                        let mut metadata: serde_json::Value =
-                            serde_json::from_str(&candidate.metadata_json).map_err(|_| {
-                                CoreError::InvalidRequest {
-                                    detail: "the discovered photo metadata is invalid".to_owned(),
-                                }
-                            })?;
-                        if let Some(offset) = capture_offset_min {
-                            metadata["record"]["fields"]["offset_min"] = serde_json::json!(offset);
-                        }
-                        if let Some(latitude) = capture_latitude
-                            .filter(|lat| lat.is_finite() && (-90.0..=90.0).contains(lat))
-                        {
-                            metadata["record"]["fields"]["lat"] = serde_json::json!(latitude);
-                        }
-                        if let Some(longitude) = capture_longitude
-                            .filter(|lon| lon.is_finite() && (-180.0..=180.0).contains(lon))
-                        {
-                            metadata["record"]["fields"]["lon"] = serde_json::json!(longitude);
-                        }
-                        candidate.metadata_json = metadata.to_string();
-                        ledger
-                            .set_discovery_metadata(
-                                &candidate.origin_id,
-                                &candidate.external_id,
-                                &version_token,
-                                &candidate.metadata_json,
-                            )
-                            .map_err(crate::phone::plane_error)?;
-                    }
-                    ledger
-                        .finish_discovery_part(&source_key, &version_token, &paired_role, &h, len)
-                        .map_err(crate::phone::plane_error)?;
-                    self.publish_camera_candidate(&ledger, &source_key, &version_token)?;
-                }
-                let writes = self.with_vault(|vault| {
-                    Ok(
-                        u64::try_from(vault.read(centraid_vault::clock::writes_and_written_at)?.0)
-                            .unwrap_or(0),
-                    )
-                })?;
-                let partial_key = if source_key.is_empty() {
-                    format!("os:{os_ref}")
-                } else {
-                    format!("{source_key}#{paired_role}")
-                };
-                if source_key.is_empty() {
-                    ledger
-                        .commit_pending_ingest(&partial_key, writes)
-                        .map_err(crate::phone::plane_error)?;
-                }
-                let _ = &media_type;
-                let hash = h.to_hex();
-                let derivatives = self.with_vault(|vault| Ok(vault.derivatives_of(&hash)?))?;
-                Ok(wire::StageHandle {
-                    content_hash: hash,
-                    byte_size: len,
-                    already_held,
-                    derivatives_held: self.tiers_held(derivatives),
-                    export_disposition: 0,
-                    export_stage_id: String::new(),
-                })
-            }
+            Staged::Library(original) => self.record_original(*original),
             Staged::HashOnly { hash, len } => Ok(wire::StageHandle {
                 content_hash: hash.to_hex(),
                 byte_size: len,
@@ -4319,7 +3987,7 @@ impl HandleState {
     /// stage again what the vault holds. A row without its bytes (a derivative
     /// the restore could not fetch) is not held: the shell renders it, and
     /// staging replaces the row.
-    fn tiers_held(&self, derivatives: Vec<(String, String)>) -> Vec<String> {
+    pub(crate) fn tiers_held(&self, derivatives: Vec<(String, String)>) -> Vec<String> {
         let Some(door) = self.bytes() else {
             return Vec::new();
         };

@@ -84,7 +84,7 @@ impl NativeReader {
         };
         assert_eq!(held.received, self.read);
     }
-    fn finish(&self, phone: &centraid_core::Handle) {
+    fn finish(&self, phone: &centraid_core::Handle) -> wire::StageHandle {
         let wire::stage_response::Kind::Handle(ready) = stage_frame(
             phone,
             wire::stage_request::Kind::End(wire::StageEnd {
@@ -95,6 +95,7 @@ impl NativeReader {
         };
         let thumb = bytes_of(&format!("{} thumbnail", self.label), 128);
         stage(phone, thumb_of(&ready, &thumb), &thumb);
+        ready
     }
 }
 
@@ -384,7 +385,16 @@ fn a_native_photo_preempts_a_bytestore_video_without_rereading_its_prefix() {
     );
     let mut photo = NativeReader::open(&phone, &native);
     photo.advance(&phone, 1000);
-    photo.finish(&phone);
+    let ready = photo.finish(&phone);
+    let preview = bytes_of("new-native-photo preview", 128);
+    stage(
+        &phone,
+        wire::StageBegin {
+            tier: "preview".to_owned(),
+            ..thumb_of(&ready, &preview)
+        },
+        &preview,
+    );
     assert_eq!(
         state(phone.path())
             .library_schedule()
@@ -402,8 +412,8 @@ fn a_native_photo_preempts_a_bytestore_video_without_rereading_its_prefix() {
     );
     assert_eq!(
         phone.backup_source_bytes() - before,
-        video.len() as u64 + 128,
-        "normal same-process continuation reads each video byte and the thumbnail exactly once, including proof/prefetch counters"
+        video.len() as u64 + 256,
+        "normal same-process continuation reads each video byte, the thumbnail and the preview exactly once, including proof/prefetch counters"
     );
     assert_eq!(photo.read, 1000);
     home.spawned.shared().store().knobs().on_staged(None);
@@ -1086,6 +1096,7 @@ fn rendition_metadata_protects_every_native_part_from_release() {
             staging_id: reader.id,
         }),
     );
+    drain(&handle, at_home());
     assert!(
         ledger
             .latest_local_for_ref("edited#r123")

@@ -90,7 +90,7 @@ pub(crate) fn restore_progress(
     _vault: &Vault,
     _bytes: &centraid_blobs::ByteStore,
 ) -> Result<Option<wire::RestoreProgress>> {
-    progress_of(&plane.state()?)
+    progress_of(&*plane.state()?)
 }
 
 fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
@@ -162,7 +162,7 @@ pub fn backup_status(
     let snapshot_ms = paired.as_ref().and_then(|gateway| {
         let (name, _) = gateway.conf?;
         let reference = node_ref(&state, &keys?.backup, &name)?;
-        let root = tree::root_of(&state, &reference).ok()?;
+        let root = tree::root_of(&*state, &reference).ok()?;
         i64::try_from(root.taken_at_ms).ok()
     });
     let health = BackupHealth {

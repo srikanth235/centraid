@@ -831,12 +831,14 @@ impl DeviceState {
         chunks: &[PlaintextHash],
     ) -> Result<()> {
         let integrity = manifest_integrity(keys, hash, size, chunks);
-        self.put_blob_manifest_hashes(hash, size, chunks)?;
-        self.connection.execute(
-            "UPDATE blob_manifest_cache SET integrity_name=?2 WHERE hash=?1",
-            params![hash.as_bytes().as_slice(), integrity.as_bytes().as_slice()],
-        )?;
-        Ok(())
+        self.transaction(|state| {
+            state.put_blob_manifest_hashes(hash, size, chunks)?;
+            state.connection.execute(
+                "UPDATE blob_manifest_cache SET integrity_name=?2 WHERE hash=?1",
+                params![hash.as_bytes().as_slice(), integrity.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn put_blob_manifest(&self, manifest: &BlobManifest) -> Result<()> {
@@ -861,15 +863,23 @@ impl DeviceState {
             return Err(invariant("a cached manifest has an invalid chunk count"));
         }
         let _memory = super::super::content::MemoryBudget::acquire(METADATA_IO_BYTES)?;
-        let tx = self.connection.unchecked_transaction()?;
+        self.transaction(|state| state.put_manifest_inner(hash, size, hashes))
+    }
+
+    fn put_manifest_inner(
+        &self,
+        hash: &PlaintextHash,
+        size: u64,
+        hashes: &[PlaintextHash],
+    ) -> Result<()> {
+        let tx = &self.connection;
         tx.execute("INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET total_size=excluded.total_size,chunk_hashes=excluded.chunk_hashes,integrity_name=NULL", params![hash.as_bytes().as_slice(),signed(size),rusqlite::blob::ZeroBlob(u64::try_from(hashes.len()*32).map_err(|_| invariant("a manifest length overflows"))?)])?;
         let rowid = tx.query_row(
             "SELECT rowid FROM blob_manifest_cache WHERE hash=?1",
             [hash.as_bytes().as_slice()],
             |row| row.get(0),
         )?;
-        write_hashes(&tx, "blob_manifest_cache", rowid, hashes)?;
-        tx.commit()?;
+        write_hashes(tx, "blob_manifest_cache", rowid, hashes)?;
         Ok(())
     }
 
@@ -1707,6 +1717,15 @@ impl DeviceState {
 
 impl DeviceState {
     pub fn retry_discovery_candidates(&self, now_ms: u64, unmetered: bool) -> Result<()> {
+        let waiting: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM discovery_candidate WHERE state=0 AND retry_after_ms>0 AND retry_after_ms<=?1)
+                 OR (?2 AND EXISTS(SELECT 1 FROM discovery_candidate WHERE state=0 AND wait_reason=2))",
+            params![signed(now_ms), unmetered],
+            |row| row.get(0),
+        )?;
+        if !waiting {
+            return Ok(());
+        }
         self.connection.execute(
             "UPDATE discovery_candidate SET wait_reason=0,retry_after_ms=0
              WHERE state=0 AND retry_after_ms>0 AND retry_after_ms<=?1",
@@ -2090,6 +2109,14 @@ impl DeviceState {
     }
 
     pub fn remove_native_pause(&self, source_key: &str, version_token: &str) -> Result<()> {
+        let held: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM native_pause WHERE source_key=?1 AND version_token=?2)",
+            params![source_key, version_token],
+            |row| row.get(0),
+        )?;
+        if !held {
+            return Ok(());
+        }
         self.connection.execute(
             "DELETE FROM native_pause WHERE source_key=?1 AND version_token=?2",
             params![source_key, version_token],

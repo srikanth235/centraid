@@ -44,7 +44,7 @@ internal class FakeCentraidAbi(
         override val bytesCopied: Long get() = copied.load()
     }
 
-    override fun call(request: ByteArray): AbiAnswer = answer(request).also { record(it) }
+    override fun call(request: ByteArray, length: Int): AbiAnswer = answer(request.copyOf(length)).also { record(it) }
 
     override fun nextEvent(timeoutMs: Int): AbiAnswer {
         val next = events.poll(timeoutMs.toLong(), TimeUnit.MILLISECONDS)

@@ -9,7 +9,7 @@ final class StageCursor {
     }
 
     nonisolated static let chunkBytes: UInt64 = 4 * 1024 * 1024
-    nonisolated static let sliceBytes = 256 * 1024
+    nonisolated static let sliceBytes = 512 * 1024
 
     private let core: any ScreenCore
     private let owner: String

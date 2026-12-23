@@ -11,7 +11,7 @@ import SwiftProtobuf
 /// (`StageBegun.chunk_bytes`, never this shell's guess); `end` answers the
 /// handle; `abort` drops the session when this shell's own read broke or its
 /// task was cancelled after `begin`, so a failed stage never holds one of the
-/// core's four places. A BLAKE3 is the vault's identity and no Apple API
+/// core's places. A BLAKE3 is the vault's identity and no Apple API
 /// computes one, so the shell never names its own bytes. A refusal ends the stage where it
 /// happened. A library cursor uses `pause` between quanta, preserving its reader,
 /// staging id and chunk sequence; restart proofs remain the core's decision. For an archive original, `end` returns an opaque staged receipt and

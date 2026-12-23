@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
-use centraid_vault::backup::state::opens_on_this_thread;
+use centraid_vault::backup::state::{commits_on_this_thread, opens_on_this_thread};
 use serde_json::json;
 
 use crate::common::*;
@@ -74,12 +74,11 @@ fn discover(handle: &Handle, photos: usize) {
     }
 }
 
-fn import_one(handle: &Handle) {
-    let answer = drain(handle, at_home());
-    let need = answer.need_bytes.first().expect("a photo is asked for");
+fn read_original(handle: &Handle, need: &wire::NeedBytes, body: usize) -> wire::StageHandle {
     assert!(!need.derivatives_only, "{need:?}");
-    let bytes = bytes_of(&need.os_ref, 3217);
-    let original = stage(
+    assert_eq!(need.resume_offset, 0, "{need:?}");
+    let bytes = bytes_of(&need.os_ref, body);
+    stage(
         handle,
         wire::StageBegin {
             byte_size: bytes.len() as u64,
@@ -91,37 +90,82 @@ fn import_one(handle: &Handle) {
             ..library(&need.media_type, &need.os_ref, &bytes, false)
         },
         &bytes,
-    );
-    for tier in ["thumb", "preview"] {
-        let jpeg = bytes_of(&format!("{} {tier}", need.os_ref), 211);
-        stage(
-            handle,
-            wire::StageBegin {
-                tier: tier.to_owned(),
-                ..thumb_of(&original, &jpeg)
-            },
-            &jpeg,
-        );
-    }
+    )
 }
 
-/// Ledger opens of each of four photos, and of one follow status read, on a library of `photos`.
-fn ledger_opens(photos: usize) -> (Vec<usize>, usize) {
+fn draw(handle: &Handle, original: &wire::StageHandle, tier: &str) {
+    let jpeg = bytes_of(&format!("{} {tier}", original.content_hash), 211);
+    stage(
+        handle,
+        wire::StageBegin {
+            tier: tier.to_owned(),
+            ..thumb_of(original, &jpeg)
+        },
+        &jpeg,
+    );
+}
+
+fn import(handle: &Handle, need: &wire::NeedBytes, body: usize) {
+    let original = read_original(handle, need, body);
+    draw(handle, &original, "thumb");
+    draw(handle, &original, "preview");
+}
+
+fn photos(handle: &Handle) -> usize {
+    handle
+        .with_vault(|vault| Ok(centraid_vault::testdoor::camera_photos(vault)?.len()))
+        .expect("the photos read")
+}
+
+fn vault_writes(handle: &Handle) -> i64 {
+    handle
+        .with_vault(|vault| Ok(vault.read(centraid_vault::clock::writes_and_written_at)?.0))
+        .expect("the write count reads")
+}
+
+fn refs(answer: &wire::DrainResponse) -> Vec<String> {
+    answer
+        .need_bytes
+        .iter()
+        .map(|need| need.os_ref.clone())
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+struct Pass {
+    photos: usize,
+    ledger_opens: usize,
+    ledger_commits: usize,
+    vault_commits: i64,
+}
+
+fn passes(library: usize, body: usize) -> Vec<Pass> {
     let dir = tempfile::tempdir().expect("a directory");
     let phone = phone(dir.path());
-    discover(&phone, photos);
-    let per_photo = (0..4)
+    discover(&phone, library);
+    let mut landed = 0;
+    let mut read = std::collections::BTreeSet::new();
+    let passes = (0..3)
         .map(|_| {
-            let before = opens_on_this_thread();
-            import_one(&phone);
-            opens_on_this_thread() - before
+            let opens = opens_on_this_thread();
+            let commits = commits_on_this_thread();
+            let writes = vault_writes(&phone);
+            let answer = drain(&phone, at_home());
+            for need in &answer.need_bytes {
+                assert!(read.insert(need.os_ref.clone()), "{need:?} was read twice");
+                import(&phone, need, body);
+            }
+            landed += answer.need_bytes.len();
+            assert_eq!(photos(&phone), landed, "a pass ends with its photos added");
+            Pass {
+                photos: answer.need_bytes.len(),
+                ledger_opens: opens_on_this_thread() - opens,
+                ledger_commits: commits_on_this_thread() - commits,
+                vault_commits: vault_writes(&phone) - writes,
+            }
         })
         .collect();
-    let landed = phone
-        .with_vault(|vault| Ok(centraid_vault::testdoor::camera_photos(vault)?.len()))
-        .expect("the photos read");
-    assert_eq!(landed, 4);
-    let before = opens_on_this_thread();
+    let opens = opens_on_this_thread();
     let status = follow(
         &phone,
         wire::FollowRequest {
@@ -131,16 +175,141 @@ fn ledger_opens(photos: usize) -> (Vec<usize>, usize) {
         },
     );
     assert!(status.status.is_some());
-    (per_photo, opens_on_this_thread() - before)
+    assert_eq!(
+        opens_on_this_thread(),
+        opens,
+        "a status read opens no ledger"
+    );
+    passes
 }
 
 #[test]
-fn a_photo_costs_the_same_few_ledger_opens_on_a_small_and_a_large_library() {
-    let small = ledger_opens(200);
-    let large = ledger_opens(2_000);
-    assert_eq!(small, large);
-    assert_eq!(small.1, 0, "a status read opens no ledger");
-    for opens in small.0 {
-        assert!(opens <= 24, "one photo opened the ledger {opens} times");
+fn a_group_of_photos_costs_the_same_few_commits_on_a_small_and_a_large_library() {
+    for body in [3217, 5 * 1024 * 1024 + 1] {
+        let small = passes(200, body);
+        assert_eq!(small, passes(2_000, body));
+        for pass in &small[1..] {
+            assert!(pass.photos >= 3, "{pass:?}");
+            assert_eq!(pass.ledger_opens, 0, "{pass:?}");
+            assert!(pass.ledger_commits <= 4, "{pass:?}");
+            assert!(pass.vault_commits <= 2, "{pass:?}");
+        }
     }
+}
+
+#[test]
+fn a_kill_inside_a_group_loses_no_photo_and_adds_none_twice() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    discover(&phone, 10);
+    let first = drain(&phone, at_home());
+    assert_eq!(refs(&first)[..2], ["photo-00009", "photo-00008"]);
+    import(&phone, &first.need_bytes[0], 3217);
+    import(&phone, &first.need_bytes[1], 3217);
+    let third = read_original(&phone, &first.need_bytes[2], 3217);
+    draw(&phone, &third, "thumb");
+    assert_eq!(photos(&phone), 0, "the group is not committed yet");
+    let path = phone.path().to_path_buf();
+    drop(phone);
+
+    let phone = reopen(&path);
+    let again = drain(&phone, at_home());
+    assert_eq!(refs(&again), refs(&first), "every photo is asked for again");
+    for need in &again.need_bytes {
+        import(&phone, need, 3217);
+    }
+    while let needs = drain(&phone, at_home()).need_bytes
+        && !needs.is_empty()
+    {
+        for need in &needs {
+            import(&phone, need, 3217);
+        }
+    }
+    assert_eq!(photos(&phone), 10);
+}
+
+#[test]
+fn a_photo_whose_previews_failed_holds_no_other_back_and_is_drawn_later() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    discover(&phone, 4);
+    let needs = drain(&phone, at_home()).need_bytes;
+    assert_eq!(needs.len(), 3);
+    import(&phone, &needs[0], 3217);
+    let bare = read_original(&phone, &needs[1], 3217);
+    import(&phone, &needs[2], 3217);
+    assert_eq!(photos(&phone), 0);
+
+    let next = drain(&phone, at_home()).need_bytes;
+    assert_eq!(photos(&phone), 2);
+    assert_eq!(next.len(), 1);
+    assert!(next[0].derivatives_only, "{next:?}");
+    assert_eq!(hex::encode(&next[0].content_hash), bare.content_hash);
+    draw(&phone, &bare, "thumb");
+    draw(&phone, &bare, "preview");
+    assert_eq!(photos(&phone), 3);
+}
+
+#[test]
+fn a_photo_that_cannot_be_read_waits_alone_and_the_rest_of_its_group_lands() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    discover(&phone, 4);
+    let needs = drain(&phone, at_home()).need_bytes;
+    import(&phone, &needs[0], 3217);
+    stage_frame(
+        &phone,
+        wire::stage_request::Kind::Failure(wire::StageFailure {
+            source_key: needs[1].source_key.clone(),
+            version_token: needs[1].version_token.clone(),
+            paired_role: needs[1].paired_role.clone(),
+            reason: wire::stage_failure::Reason::Unavailable as i32,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        photos(&phone),
+        1,
+        "a failure settles what was read before it"
+    );
+    import(&phone, &needs[2], 3217);
+    assert_eq!(refs(&drain(&phone, at_home())), ["photo-00000"]);
+    assert_eq!(photos(&phone), 2);
+}
+
+#[test]
+fn two_photos_with_the_same_bytes_land_in_one_group() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    discover(&phone, 4);
+    let needs = drain(&phone, at_home()).need_bytes;
+    assert_eq!(needs.len(), 3);
+    let same = needs[0].os_ref.clone();
+    let twins: Vec<_> = needs
+        .iter()
+        .take(2)
+        .map(|need| {
+            let bytes = bytes_of(&same, 3217);
+            stage(
+                &phone,
+                wire::StageBegin {
+                    source_key: need.source_key.clone(),
+                    version_token: need.version_token.clone(),
+                    paired_role: need.paired_role.clone(),
+                    stream_lane: need.stream_lane,
+                    quantum_bytes: need.quantum_bytes,
+                    ..library(&need.media_type, &need.os_ref, &bytes, false)
+                },
+                &bytes,
+            )
+        })
+        .collect();
+    assert_eq!(twins[0].content_hash, twins[1].content_hash);
+    for twin in &twins {
+        draw(&phone, twin, "thumb");
+        draw(&phone, twin, "preview");
+    }
+    import(&phone, &needs[2], 3217);
+    assert_eq!(refs(&drain(&phone, at_home())), ["photo-00000"]);
+    assert_eq!(photos(&phone), 3);
 }

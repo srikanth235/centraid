@@ -217,7 +217,11 @@ fn link_of(status: Option<&wire::FollowStatus>, store: &str, has: bool) -> Optio
 
 /// Every room read from the vault and this phone. `counts` are Home's live counts, so room A and the
 /// tiles read the same facts.
-pub fn read(b: &mut Build<'_>, counts: Option<&BTreeMap<String, usize>>) -> State {
+pub fn read(
+    b: &mut Build<'_>,
+    counts: Option<&BTreeMap<String, usize>>,
+    line: Option<&shell::Line>,
+) -> State {
     b.watch(&[follow::WATCH, "entity", "origin"]);
     let reminders = b.door.reminders_source();
     let stores = STORES
@@ -233,8 +237,7 @@ pub fn read(b: &mut Build<'_>, counts: Option<&BTreeMap<String, usize>>) -> Stat
             })
         })
         .collect();
-    let backup = shell::the_line(b.door)
-        .ok()
+    let backup = line
         .filter(|(_, reading, _)| {
             !reading.damaged
                 && reading.last_ack_ms.is_some()
@@ -527,7 +530,8 @@ impl RoomScreen for Courtyard {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let counts = first::counts(b);
-        let state = read(b, counts.as_ref());
+        let line = shell::the_line(b.door).ok();
+        let state = read(b, counts.as_ref(), line.as_ref());
         let apps = Self::apps(b, &state);
         let backup_row = Self::status_row(
             b,

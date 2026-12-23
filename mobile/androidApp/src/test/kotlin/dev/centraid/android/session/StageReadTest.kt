@@ -150,7 +150,7 @@ class StageReadTest {
                     request.chunk != null -> {
                         val chunk = requireNotNull(request.chunk)
                         assertEquals(chunks.toLong(), chunk.seq)
-                        assertTrue(chunk.payload.size <= 256 * 1024)
+                        assertTrue(chunk.payload.size <= StageCursor.SLICE_BYTES)
                         received += chunk.payload.size
                         chunks += 1
                         answered(StageResponse(chunked = centraid.core.v1.StageChunked()))
@@ -170,7 +170,7 @@ class StageReadTest {
         assertTrue(outcome is Stage.Outcome.Staged)
         assertEquals(size, supplied)
         assertEquals(size, received)
-        assertEquals(37, chunks)
+        assertEquals(19, chunks)
     }
 
     @Test

@@ -298,7 +298,10 @@ class StageCursorTest {
             return StageCursor.open(
                 send = { request -> send(request) },
                 begin = StageBegin(byte_size = if (unknownSize) 0 else size),
-                read = Stage.slices(input),
+                sendFrame = { frame ->
+                    send(Envelope.ADAPTER.decode(frame.bytes.copyOf(frame.length)).request!!.stage!!)
+                },
+                read = { buffer, offset, max -> Stage.readInto(input, buffer, offset, max) },
                 closeSource = { input.close() },
                 yieldStage = {
                     assertEquals(id, it)

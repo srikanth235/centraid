@@ -487,7 +487,6 @@ internal object LibraryRoll {
         ownerVaultId: String,
     ): StageCursor? {
         fun current() = ask.version_token.isEmpty() || assetsForRefs(context, listOf(ask.ref)).singleOrNull()?.versionToken == ask.version_token
-        if (!current()) return null
         val uri = uriOf(ask.ref) ?: return null
         val resolver = context.contentResolver
         val isMotionRole = ask.paired_role == "motion"
@@ -511,7 +510,6 @@ internal object LibraryRoll {
             val facts = if (!isMotionRole) exifMetadata(proof?.first?.toByteArray() ?: prefix, keepsLocation(context)) else null
             var prefixOffset = 0
             var motionRemaining = motionRange?.length ?: Long.MAX_VALUE
-            val slices = Stage.slices(input)
             return StageCursor.open(
                 send = { request -> core.call(Envelope(request = Request(stage = request.copy(owner_vault_id = ownerVaultId)))) },
                 begin = centraid.core.v1.StageBegin(
@@ -522,18 +520,25 @@ internal object LibraryRoll {
                     resume_prefix = proof?.first ?: ByteString.EMPTY, resume_boundary = proof?.second ?: ByteString.EMPTY,
                     capture_offset_min = facts?.offsetMinutes, capture_latitude = facts?.latitude, capture_longitude = facts?.longitude,
                 ),
-                read = { max ->
-                    if (prefixOffset < prefix.size) {
-                        val end = minOf(prefixOffset + max, prefix.size)
-                        val bytes = prefix.copyOfRange(prefixOffset, end)
-                        prefixOffset = end
-                        if (prefixOffset == prefix.size) prefix = ByteArray(0)
-                        bytes
-                    } else if (motionRemaining <= 0L) {
-                        ByteArray(0)
+                ownerVaultId = ownerVaultId,
+                sendFrame = { frame -> core.call(frame) },
+                read = { buffer, offset, max ->
+                    val held = minOf(prefix.size - prefixOffset, max)
+                    if (held > 0) {
+                        prefix.copyInto(buffer, offset, prefixOffset, prefixOffset + held)
+                        prefixOffset += held
+                        if (prefixOffset == prefix.size) {
+                            prefix = ByteArray(0)
+                            prefixOffset = 0
+                        }
+                    }
+                    val askMax = minOf((max - held).toLong(), motionRemaining).toInt()
+                    if (askMax <= 0) {
+                        held
                     } else {
-                        val askMax = minOf(max.toLong(), motionRemaining).toInt()
-                        slices(askMax).also { bytes -> if (motionRange != null) motionRemaining -= bytes.size }
+                        val count = Stage.readInto(input, buffer, offset + held, askMax)
+                        if (motionRange != null) motionRemaining -= count
+                        held + count
                     }
                 },
                 closeSource = { input.close() }, current = ::current,
@@ -635,12 +640,12 @@ internal object LibraryRoll {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val uri = uriOf(ask.ref) ?: return false
         fun current() = version.isEmpty() || assetsForRefs(context, listOf(ask.ref)).singleOrNull()?.versionToken == version
-        if (!current()) return false
+        val unchanged by lazy(LazyThreadSafetyMode.NONE) { current() }
         return derivatives(
             tiers = ask.tiers,
             render = tierRenderer(ask.tiers) { edge -> draw(context, uri, edge) },
             stage = { tier, jpeg ->
-                if (!current()) return@derivatives Stage.Outcome.Refused("")
+                if (!unchanged) return@derivatives Stage.Outcome.Refused("")
                 Stage.stage(core, JPEG, jpeg.size.toLong(), ownerVaultId = ownerVaultId, forHash = ask.for_hash, tier = tier, read = Stage.slices(jpeg.inputStream()))
             },
         )

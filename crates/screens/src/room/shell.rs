@@ -113,9 +113,9 @@ fn status_of(door: &dyn super::door::Door) -> Result<wire::BackupStatusResponse,
     }
 }
 
-pub(super) fn the_line(
-    door: &dyn super::door::Door,
-) -> Result<(wire::BackupLine, reading::Reading, i64), String> {
+pub(super) type Line = (wire::BackupLine, reading::Reading, i64);
+
+pub(super) fn the_line(door: &dyn super::door::Door) -> Result<Line, String> {
     let status = status_of(door)?;
     let reading = reading::Reading::from_wire(&status);
     let now = door.now_ms();

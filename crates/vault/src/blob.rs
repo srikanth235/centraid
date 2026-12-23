@@ -717,48 +717,71 @@ impl Vault {
     /// [`VaultError::InvalidInput`] for a variant whose lookup row is not a file (`has_out`), a
     /// malformed hash, an original not held yet, or a sealed file.
     pub fn stage_derivative(&self, derivative: &StagedDerivative) -> Result<()> {
-        // A staged derivative is a picture the shell rendered, so its variant is one whose
-        // lookup row says it is a file (`has_out`): the table says which, not a list kept here.
+        self.stage_import(&[], std::slice::from_ref(derivative))
+    }
+
+    /// [`Self::stage_bytes`] and [`Self::stage_derivative`] for one group, in one commit: all of
+    /// it is claimed or none.
+    ///
+    /// # Errors
+    /// As those two.
+    pub fn stage_import(
+        &self,
+        staged: &[NeededBytes],
+        derivatives: &[StagedDerivative],
+    ) -> Result<()> {
+        for derivative in derivatives {
+            self.require_picture(&derivative.variant)?;
+        }
+        let now = self.clock().now_text();
+        self.commit(|tx| {
+            tx.set_producer(if staged.is_empty() {
+                "derivative.write"
+            } else {
+                "blob.stage"
+            });
+            for need in staged {
+                stage(tx.connection(), &need.hash, need.byte_size)?;
+            }
+            for derivative in derivatives {
+                write_derivative(
+                    tx.connection(),
+                    &now,
+                    &derivative.variant_of,
+                    &derivative.variant,
+                    Some((
+                        &derivative.hash,
+                        derivative.byte_size,
+                        &derivative.media_type,
+                    )),
+                    None,
+                )?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    // A staged derivative is a picture the shell rendered, so its variant is one whose
+    // lookup row says it is a file (`has_out`): the table says which, not a list kept here.
+    fn require_picture(&self, variant: &str) -> Result<()> {
         let is_file: bool = self.read(|connection| {
             Ok(connection
                 .query_row(
                     "SELECT has_out = 1 FROM derivative_variant WHERE code = ?1",
-                    [&derivative.variant],
+                    [variant],
                     |row| row.get(0),
                 )
                 .optional()?
                 .unwrap_or(false))
         })?;
-        if !is_file {
-            return Err(VaultError::InvalidInput {
-                name: "tier".to_owned(),
-                detail: format!(
-                    "`{}` is not a kind of picture a derivative holds",
-                    derivative.variant
-                ),
-            });
+        if is_file {
+            return Ok(());
         }
-        let now = self.clock().now_text();
-        self.commit(|tx| {
-            tx.set_producer("derivative.write");
-            write_derivative(
-                tx.connection(),
-                &now,
-                &derivative.variant_of,
-                &derivative.variant,
-                Some((
-                    &derivative.hash,
-                    derivative.byte_size,
-                    &derivative.media_type,
-                )),
-                None,
-            )?;
-            for owner in owners_of_blob(tx.connection(), &derivative.variant_of)? {
-                tx.mark_for_index(&owner);
-            }
-            Ok(())
-        })?;
-        Ok(())
+        Err(VaultError::InvalidInput {
+            name: "tier".to_owned(),
+            detail: format!("`{variant}` is not a kind of picture a derivative holds"),
+        })
     }
 
     /// Collect the blobs nothing names ([`collect`]), in a commit of their own.

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
@@ -1032,42 +1032,14 @@ fn need_bytes(
     if can_upload && !native_precedes_store(state, conditions)? {
         return Ok((Vec::new(), BTreeMap::new()));
     }
-    let (newest, newest_plans) = candidate_needs(handle, state, conditions, false, can_upload)?;
-    let (oldest, oldest_plans) = candidate_needs(handle, state, conditions, true, can_upload)?;
-    if let Some(preview) = newest
-        .iter()
-        .chain(&oldest)
-        .find(|need| need.derivatives_only)
-    {
-        return Ok((vec![preview.clone()], BTreeMap::new()));
-    }
-    let works = |needs: Vec<wire::NeedBytes>,
-                 plans: &BTreeMap<String, Planned>|
-     -> Result<Vec<super::native::Work>> {
-        needs
-            .into_iter()
-            .filter_map(|need| plans.get(&need.os_ref).cloned().map(|plan| (need, plan)))
-            .map(|(need, plan)| {
-                let (priority, age) = if plan.unknown {
-                    (
-                        2,
-                        state
-                            .candidate_by_source_key(&need.source_key)
-                            .map_err(plane_error)?
-                            .map_or(0, |candidate| candidate.taken_at_ms),
-                    )
-                } else {
-                    state
-                        .blob_row(&plan.h)
-                        .map_err(plane_error)?
-                        .map_or((2, 0), |row| (row.tier, row.priority_ts_ms))
-                };
-                Ok(super::native::Work::new(need, plan, priority, age))
-            })
-            .collect()
+    let mut newest = match candidate_needs(handle, state, conditions, false, can_upload)? {
+        Wanted::Previews(need) => return Ok((vec![need], BTreeMap::new())),
+        Wanted::Originals(works) => works,
     };
-    let mut newest = works(newest, &newest_plans)?;
-    let mut oldest = works(oldest, &oldest_plans)?;
+    let mut oldest = match candidate_needs(handle, state, conditions, true, can_upload)? {
+        Wanted::Previews(need) => return Ok((vec![need], BTreeMap::new())),
+        Wanted::Originals(works) => works,
+    };
     newest.sort_by(|a, b| {
         b.age
             .cmp(&a.age)
@@ -1112,13 +1084,15 @@ fn need_bytes(
             aborted.extend(drr.discard(&need));
         }
     }
-    let selected = drr.select(&newest, &oldest);
+    let selected = drr.select_batch(&newest, &oldest, super::import::GROUP_ITEMS);
     aborted.extend(drr.take_displaced());
     drop(drr);
     for session in aborted {
         handle.abort_library_session(&session);
     }
-    if let Some(mut work) = selected {
+    let mut needs = Vec::with_capacity(selected.len());
+    let mut plans = BTreeMap::new();
+    for mut work in selected {
         let video = if work.plan.unknown {
             state
                 .candidate_by_source_key(&work.need.source_key)
@@ -1136,12 +1110,21 @@ fn need_bytes(
             conditions.policy().allows(Class::Originals, video)
         };
         work.plan.asked = conditions.asked;
-        return Ok((
-            vec![work.need.clone()],
-            BTreeMap::from([(work.need.os_ref, work.plan)]),
-        ));
+        let partial_key = if work.need.source_key.is_empty() {
+            format!("os:{}", work.need.os_ref)
+        } else {
+            format!("{}#{}", work.need.source_key, work.need.paired_role)
+        };
+        add_resume(state, &mut work.need, &partial_key)?;
+        plans.insert(work.need.os_ref.clone(), work.plan);
+        needs.push(work.need);
     }
-    Ok((Vec::new(), BTreeMap::new()))
+    Ok((needs, plans))
+}
+
+enum Wanted {
+    Previews(wire::NeedBytes),
+    Originals(Vec<super::native::Work>),
 }
 
 fn candidate_needs(
@@ -1150,9 +1133,9 @@ fn candidate_needs(
     conditions: &Conditions,
     oldest: bool,
     can_upload: bool,
-) -> Result<(Vec<wire::NeedBytes>, BTreeMap<String, Planned>)> {
-    let mut needs = Vec::new();
-    let mut plans = BTreeMap::new();
+) -> Result<Wanted> {
+    let mut works = Vec::new();
+    let mut refs = BTreeSet::new();
     for candidate in state
         .discovery_candidates_ordered(oldest, NEED_BYTES_MAX as u32)
         .map_err(plane_error)?
@@ -1179,7 +1162,7 @@ fn candidate_needs(
             }
         }
         for role in roles.as_array().into_iter().flatten() {
-            if needs.len() >= NEED_BYTES_MAX {
+            if works.len() >= NEED_BYTES_MAX {
                 break;
             }
             let Some(os_ref) = role.get("os_ref").and_then(serde_json::Value::as_str) else {
@@ -1195,7 +1178,7 @@ fn candidate_needs(
                         .with_vault(|vault| Ok(vault.derivatives_of(&hash.to_hex())?))?
                         .is_empty();
                 if needs_preview {
-                    needs.push(wire::NeedBytes {
+                    return Ok(Wanted::Previews(wire::NeedBytes {
                         content_hash: hash.as_bytes().to_vec(),
                         os_ref: os_ref.to_owned(),
                         source_key: source_key.clone(),
@@ -1203,11 +1186,11 @@ fn candidate_needs(
                         paired_role: paired_role.to_owned(),
                         derivatives_only: true,
                         ..Default::default()
-                    });
+                    }));
                 }
                 continue;
             }
-            let mut need = wire::NeedBytes {
+            let need = wire::NeedBytes {
                 content_hash: Vec::new(),
                 os_ref: os_ref.to_owned(),
                 media_type: role
@@ -1231,25 +1214,27 @@ fn candidate_needs(
                 allow_network: conditions.admits(Class::Originals, candidate.is_video),
                 ..Default::default()
             };
-            add_resume(state, &mut need, &format!("{source_key}#{paired_role}"))?;
-            plans.insert(
-                need.os_ref.clone(),
-                Planned {
-                    h: centraid_media::sealed::PlaintextHash::from_bytes([0; 32]),
-                    len: need.size,
-                    owed: None,
-                    unknown: true,
-                    asked: conditions.asked,
-                },
-            );
-            needs.push(need);
+            refs.insert(need.os_ref.clone());
+            let plan = Planned {
+                h: centraid_media::sealed::PlaintextHash::from_bytes([0; 32]),
+                len: need.size,
+                owed: None,
+                unknown: true,
+                asked: conditions.asked,
+            };
+            works.push(super::native::Work::new(
+                need,
+                plan,
+                2,
+                candidate.taken_at_ms,
+            ));
         }
-        if needs.len() >= NEED_BYTES_MAX {
+        if works.len() >= NEED_BYTES_MAX {
             break;
         }
     }
     if !can_upload {
-        return Ok((needs, plans));
+        return Ok(Wanted::Originals(works));
     }
     for row in state
         .ready_os_blobs_ordered(oldest, NEED_BYTES_MAX as u32)
@@ -1258,7 +1243,7 @@ fn candidate_needs(
         let Some(os_ref) = row.os_locator else {
             continue;
         };
-        if plans.contains_key(&os_ref) {
+        if refs.contains(&os_ref) {
             continue;
         }
         if state
@@ -1281,19 +1266,17 @@ fn candidate_needs(
         {
             continue;
         }
-        plans.insert(
-            os_ref.clone(),
-            Planned {
-                h: row.hash,
-                len: row.size,
-                owed: None,
-                unknown: false,
-                asked: conditions.asked,
-            },
-        );
-        let mut need = wire::NeedBytes {
+        refs.insert(os_ref.clone());
+        let plan = Planned {
+            h: row.hash,
+            len: row.size,
+            owed: None,
+            unknown: false,
+            asked: conditions.asked,
+        };
+        let need = wire::NeedBytes {
             content_hash: row.hash.as_bytes().to_vec(),
-            os_ref: os_ref.clone(),
+            os_ref,
             media_type: state
                 .blob_media_type(&row.hash)
                 .map_err(plane_error)?
@@ -1302,8 +1285,12 @@ fn candidate_needs(
             allow_network: true,
             ..Default::default()
         };
-        add_resume(state, &mut need, &format!("os:{os_ref}"))?;
-        needs.push(need);
+        works.push(super::native::Work::new(
+            need,
+            plan,
+            row.tier,
+            row.priority_ts_ms,
+        ));
     }
-    Ok((needs, plans))
+    Ok(Wanted::Originals(works))
 }

@@ -3,11 +3,11 @@ package dev.centraid.android.session
 import centraid.core.v1.Envelope
 import centraid.core.v1.StageAbort
 import centraid.core.v1.StageBegin
-import centraid.core.v1.StageChunk
 import centraid.core.v1.StageEnd
 import centraid.core.v1.StageHandle
 import centraid.core.v1.StageRequest
 import dev.centraid.core.CoreOutcome
+import dev.centraid.core.StageFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -15,17 +15,18 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okio.ByteString.Companion.toByteString
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class StageCursor private constructor(
     private val send: suspend (StageRequest) -> CoreOutcome<Envelope>,
-    private val read: suspend (Int) -> ByteArray,
+    private val sendFrame: suspend (StageFrame) -> CoreOutcome<Envelope>,
+    private val read: suspend (ByteArray, Int, Int) -> Int,
     private val closeSource: () -> Unit,
     private val current: () -> Boolean,
     private val yieldStage: suspend (String) -> Boolean,
     private val stagingId: String,
+    private val ownerVaultId: String,
     private val chunkBytes: Int,
     private var offset: Long,
 ) {
@@ -46,6 +47,7 @@ internal class StageCursor private constructor(
         try {
             require(quantumBytes == 0L || quantumBytes > 0 && quantumBytes % CHUNK_BYTES == 0L)
             if (!current()) return@withLock refuse()
+            val frame = StageFrame(ownerVaultId, stagingId, chunkBytes)
             while (!closed) {
                 currentCoroutineContext().ensureActive()
                 if (quantumBytes > 0 && progressed >= quantumBytes) {
@@ -54,17 +56,14 @@ internal class StageCursor private constructor(
                     return@withLock Step.Paused(progressed)
                 }
                 val limit = if (quantumBytes == 0L) chunkBytes else minOf(chunkBytes.toLong(), quantumBytes - progressed).toInt()
-                val bytes = read(limit)
+                val count = frame.fill(sequence, limit, read)
                 currentCoroutineContext().ensureActive()
-                require(bytes.size <= limit)
-                if (bytes.isEmpty()) return@withLock finish(progressed)
-                val response = send(StageRequest(chunk = StageChunk(
-                    staging_id = stagingId, seq = sequence, payload = bytes.toByteString(),
-                )))
+                if (count == 0) return@withLock finish(progressed)
+                val response = sendFrame(frame)
                 if (response is CoreOutcome.Failed) return@withLock refuse(response.failure.sentence)
                 sequence += 1
-                offset += bytes.size
-                progressed += bytes.size
+                offset += count
+                progressed += count
             }
             Step.Refused()
         } catch (cancelled: CancellationException) {
@@ -122,12 +121,14 @@ internal class StageCursor private constructor(
 
     companion object {
         const val CHUNK_BYTES = 4L * 1024 * 1024
-        const val SLICE_BYTES = 256 * 1024
+        const val SLICE_BYTES = 512 * 1024
 
         suspend fun open(
             send: suspend (StageRequest) -> CoreOutcome<Envelope>,
             begin: StageBegin,
-            read: suspend (Int) -> ByteArray,
+            ownerVaultId: String = "",
+            sendFrame: suspend (StageFrame) -> CoreOutcome<Envelope>,
+            read: suspend (ByteArray, Int, Int) -> Int,
             closeSource: () -> Unit,
             current: () -> Boolean = { true },
             seek: ((Long) -> Unit)? = null,
@@ -139,7 +140,7 @@ internal class StageCursor private constructor(
                 runCatching(closeSource)
                 return null
             }
-            val cursor = StageCursor(send, read, closeSource, current, yieldStage, begun.staging_id,
+            val cursor = StageCursor(send, sendFrame, read, closeSource, current, yieldStage, begun.staging_id, ownerVaultId,
                 begun.chunk_bytes.toInt().coerceIn(1, SLICE_BYTES), begun.resume_offset)
             try {
                 require(begun.resume_offset >= 0 && begun.resume_offset <= begin.byte_size)

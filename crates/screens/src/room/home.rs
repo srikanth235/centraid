@@ -777,26 +777,26 @@ impl Home {
             Handler::Open(app.to_owned())
         }
     }
+}
 
-    /// Where the vault stands, said under its name: the words, their tone and the one verb.
-    fn backup_status(&self, b: &mut Build<'_>) -> (String, wire::RoomTone, String) {
-        let none = (String::new(), wire::RoomTone::Neutral, String::new());
-        let Ok((line, reading, now)) = shell::the_line(b.door) else {
-            return none;
-        };
-        if !reading.destinations.is_empty() {
-            let tone = status_tone(line.tone, reading.restoring.as_ref());
-            return (line.status, tone, String::new());
-        }
-        if crate::backup::line::pair_owed(&reading, now) {
-            (
-                home_words::home_backup_unpaired_status(EN),
-                wire::RoomTone::Seam,
-                home_words::home_backup_unpaired_action(EN),
-            )
-        } else {
-            none
-        }
+/// Where the vault stands, said under its name: the words, their tone and the one verb.
+fn backup_status(line: Option<shell::Line>) -> (String, wire::RoomTone, String) {
+    let none = (String::new(), wire::RoomTone::Neutral, String::new());
+    let Some((line, reading, now)) = line else {
+        return none;
+    };
+    if !reading.destinations.is_empty() {
+        let tone = status_tone(line.tone, reading.restoring.as_ref());
+        return (line.status, tone, String::new());
+    }
+    if crate::backup::line::pair_owed(&reading, now) {
+        (
+            home_words::home_backup_unpaired_status(EN),
+            wire::RoomTone::Seam,
+            home_words::home_backup_unpaired_action(EN),
+        )
+    } else {
+        none
     }
 }
 
@@ -979,7 +979,11 @@ impl RoomScreen for Home {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| words::home_title(EN));
 
-        let setup_state = (!b.ui.search_open()).then(|| setup::read(b, live_counts.as_ref()));
+        let line = (!b.ui.search_open())
+            .then(|| shell::the_line(b.door).ok())
+            .flatten();
+        let setup_state =
+            (!b.ui.search_open()).then(|| setup::read(b, live_counts.as_ref(), line.as_ref()));
         let landed_selector_id = setup_state
             .as_ref()
             .map(|state| setup::landed_selector(b, state))
@@ -988,11 +992,7 @@ impl RoomScreen for Home {
             .as_ref()
             .filter(|_| day_one)
             .and_then(|state| setup::card(b, state));
-        let (status, status_tone, status_verb) = if b.ui.search_open() {
-            (String::new(), wire::RoomTone::Neutral, String::new())
-        } else {
-            self.backup_status(b)
-        };
+        let (status, status_tone, status_verb) = backup_status(line);
         let mut lockup = wire::RoomLockup {
             status_selector_id: if status.is_empty() {
                 String::new()

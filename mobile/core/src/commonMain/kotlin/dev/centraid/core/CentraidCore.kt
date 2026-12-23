@@ -293,7 +293,12 @@ public class CentraidCore private constructor(
      * up as an envelope: a caller that had to re-check `body.error` on every
      * answer is a caller that will forget once.
      */
-    public suspend fun call(request: Envelope): CoreOutcome<Envelope> =
+    public suspend fun call(request: Envelope): CoreOutcome<Envelope> = answered { abi.call(request.encode()) }
+
+    public suspend fun call(frame: StageFrame): CoreOutcome<Envelope> =
+        answered { abi.call(frame.bytes, frame.length) }
+
+    private suspend fun answered(ask: () -> AbiAnswer): CoreOutcome<Envelope> =
         withContext(dispatcher) {
             assertNotOnUiThread("centraid_call", uiThreadName)
             when (val state = _lifecycle.value) {
@@ -302,7 +307,7 @@ public class CentraidCore private constructor(
                     return@withContext CoreOutcome.Failed(CoreFailure.Poisoned(state.diagnosticId))
                 CoreLifecycle.Open -> Unit
             }
-            interpret(abi.call(request.encode()))
+            interpret(ask())
         }
 
     /**
@@ -548,7 +553,7 @@ public class CentraidCore private constructor(
                     override val bytesCopied: Long get() = 0
                 }
 
-                override fun call(request: ByteArray): AbiAnswer {
+                override fun call(request: ByteArray, length: Int): AbiAnswer {
                     val bytes = answer(Envelope.ADAPTER.decode(request)).encode()
                     return AbiAnswer(CoreStatus.OK, CoreStatus.OK.code, bytes)
                 }

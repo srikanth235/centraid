@@ -630,7 +630,7 @@ impl Vault {
                 let tally = hook.take(&census)?;
                 // The index file is written from what the commit queued. The hook is off, so
                 // none of it is a screen's change, and it never fails a commit that is durable.
-                if let Ok(state) = crate::backup::state::DeviceState::open_beside(self.path())
+                if let Ok(state) = self.ledgers.take()
                     && let Err(error) = state.apply_backup_delta(&backup_delta)
                 {
                     tracing::warn!(%error,"backup ledger will reconcile");

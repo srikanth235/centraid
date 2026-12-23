@@ -91,10 +91,10 @@ internal class JnaCentraidAbi(
 
     override val accounting: AbiAccounting get() = counters
 
-    override fun call(request: ByteArray): AbiAnswer = lifetime.read {
+    override fun call(request: ByteArray, length: Int): AbiAnswer = lifetime.read {
         if (closed.load()) return@read closedAnswer()
-        harvest { buffer, length ->
-            library.centraid_call(handle, request, request.size.toLong(), buffer, length)
+        harvest { buffer, answered ->
+            library.centraid_call(handle, request, length.toLong(), buffer, answered)
         }
     }
 

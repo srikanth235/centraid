@@ -3,6 +3,7 @@ pub mod check;
 mod dev_adopt;
 pub mod drive;
 pub mod fetch;
+pub(crate) mod import;
 pub mod link;
 pub(crate) mod native;
 pub mod pair;
@@ -20,7 +21,7 @@ use centraid_gateway::rules::ids::VaultId;
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::naming::{BackupKeys, PlaintextHash, keys_from_root};
-use centraid_vault::backup::state::{DeviceState, Gateway, LocalSource, Reach};
+use centraid_vault::backup::state::{DeviceState, Gateway, Ledger, LedgerPool, LocalSource, Reach};
 use centraid_vault::backup::store::StoreError;
 
 use crate::error::{CoreError, Result};
@@ -114,6 +115,7 @@ pub const HOME_PREFIX: &str = "centraid-vault-";
 
 #[derive(Debug)]
 pub struct Plane {
+    ledgers: LedgerPool,
     vault_file: PathBuf,
     /// The byte ceiling for temporary exports.
     ceiling: u64,
@@ -147,6 +149,7 @@ impl Plane {
     pub fn of(vault_file: &Path) -> Self {
         Self {
             vault_file: vault_file.to_path_buf(),
+            ledgers: LedgerPool::beside(vault_file),
             ceiling: 512 * 1024 * 1024,
             asked: std::sync::atomic::AtomicBool::new(false),
             pretend_free: std::sync::atomic::AtomicU64::new(u64::MAX),
@@ -324,8 +327,12 @@ impl Plane {
     ///
     /// # Errors
     /// An unsupported device state format or SQLite's refusal.
-    pub fn state(&self) -> Result<DeviceState> {
-        DeviceState::open_beside(&self.vault_file).map_err(plane_error)
+    pub fn state(&self) -> Result<Ledger> {
+        self.ledgers.take().map_err(plane_error)
+    }
+
+    pub(crate) fn ledgers(&self) -> LedgerPool {
+        self.ledgers.clone()
     }
 
     /// Temporary exports use at most one tenth of the free disk space.

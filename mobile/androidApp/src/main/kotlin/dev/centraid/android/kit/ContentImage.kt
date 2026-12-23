@@ -45,7 +45,13 @@ public fun ContentImage(
     val bitmap = key(scope, path, maxDimension) {
         produceState<ImageBitmap?>(initialValue = null, revision) {
             if (path.startsWith("content:")) {
-                withContext(mediaReads) { mediaImage(resolver, path, maxDimension)?.asImageBitmap() }?.let { value = it }
+                val cacheKey = if (scope.isEmpty()) null else withContext(mediaReads) {
+                    mediaStamp(resolver, path)?.let { "$scope\u0000$maxDimension\u0000$it\u0000$revision\u0000$path" }
+                }
+                val image = cacheKey?.let(contentImageCache::get)
+                    ?: withContext(mediaReads) { mediaImage(resolver, path, maxDimension)?.asImageBitmap() }
+                        ?.also { if (cacheKey != null) contentImageCache[cacheKey] = it }
+                image?.let { value = it }
                 return@produceState
             }
             val cacheKey = if (scope.isEmpty()) null else withContext(Dispatchers.IO) {
@@ -169,6 +175,16 @@ internal fun mediaImage(resolver: ContentResolver, path: String, maxDimension: I
         mediaRead { originalImage(resolver, Uri.parse(path), maxDimension) }?.let { return it }
     }
     return mediaThumbnail(resolver, path, maxDimension)
+}
+
+private fun mediaStamp(resolver: ContentResolver, path: String): String? = mediaRead {
+    resolver.query(
+        Uri.parse(path),
+        arrayOf(MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE),
+        null,
+        null,
+        null,
+    )?.use { if (it.moveToFirst()) "${it.getLong(0)}:${it.getLong(1)}" else null }
 }
 
 private fun <T> mediaRead(read: () -> T): T? = try {

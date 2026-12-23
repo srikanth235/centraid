@@ -468,6 +468,7 @@ pub struct Vault {
     /// `connection` so Rust always drops it first.
     snapshot: RefCell<Option<Connection>>,
     connection: Held,
+    pub(crate) ledgers: crate::backup::state::LedgerPool,
     path: PathBuf,
     schema_version: i64,
     clock: Box<dyn Clock>,
@@ -1022,6 +1023,7 @@ impl Vault {
         Ok(Self {
             snapshot: RefCell::new(None),
             connection: Held(RefCell::new(Some(connection))),
+            ledgers: crate::backup::state::LedgerPool::beside(&path),
             path,
             schema_version,
             clock,
