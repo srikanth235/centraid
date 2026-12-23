@@ -797,6 +797,33 @@ fn a_refused_action_does_not_invalidate_an_older_undo() {
 }
 
 #[test]
+fn a_refusal_never_carries_the_undo_of_an_earlier_action() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "t", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !first
+            .room
+            .status_line
+            .unwrap()
+            .action_selector_id
+            .is_empty()
+    );
+
+    *door.refuse.lock().unwrap() = true;
+    let refused = rooms
+        .event(first.instance, &tap("row/n2/trash"))
+        .unwrap()
+        .unwrap();
+    let line = refused.room.status_line.unwrap();
+    assert!(line.refused);
+    assert_eq!(line.action_selector_id, "", "{}", line.sentence);
+}
+
+#[test]
 fn a_noop_action_does_not_invalidate_an_older_undo() {
     let (mut rooms, door) = rooms();
     let first = rooms.open("notes", "first", true).unwrap();

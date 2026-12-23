@@ -703,12 +703,17 @@ impl Rooms {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
             if prior_undo_is_current {
                 // A navigation or no-op interaction cannot consume the current undo slot.
-                if let Some(status) = entry.status.as_mut() {
-                    status.undo = true;
-                } else {
-                    entry.status.clone_from(&prior_status);
+                match entry.status.as_mut() {
+                    Some(status) if status.refused => entry.status_undo_generation = None,
+                    Some(status) => {
+                        status.undo = true;
+                        entry.status_undo_generation = prior_status_generation;
+                    }
+                    None => {
+                        entry.status.clone_from(&prior_status);
+                        entry.status_undo_generation = prior_status_generation;
+                    }
                 }
-                entry.status_undo_generation = prior_status_generation;
             } else if let Some(status) = entry.status.as_mut()
                 && status.undo
             {
