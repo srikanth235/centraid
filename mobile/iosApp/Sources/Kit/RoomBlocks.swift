@@ -1053,6 +1053,12 @@ struct RoomRowBlock: View {
         return inCard == .no && row.boxHue.isEmpty ? CentraidGeometry.pageMargin : 14
     }
 
+    private var keyRoom: CGFloat {
+        let keyed = !row.removeSelectorID.isEmpty || !row.infoSelectorID.isEmpty || !row.linkSelectorID.isEmpty
+            || (row.menuKey && row.hasMenu)
+        return keyed ? CentraidGeometry.targetMinCoarse : 0
+    }
+
     /// A chevron only where the board draws one, which the core says per row.
     private var opens: Bool { row.chevron && !row.selected }
 
@@ -1084,11 +1090,7 @@ struct RoomRowBlock: View {
                 rowBody.onTapGesture { onTap(row.selectorID) }
             }
         }
-        .padding(
-            .trailing,
-            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty && row.linkSelectorID.isEmpty && !(row.menuKey && row.hasMenu)
-                ? 0 : CentraidGeometry.targetMinCoarse
-        )
+        .padding(.trailing, keyRoom)
         .modifier(RoomRowBox(hueKey: row.boxHue))
         .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
@@ -1413,7 +1415,7 @@ struct RoomRowBlock: View {
                     .fill(Surface.line)
                     .frame(height: CentraidGeometry.hairline)
                     .padding(.leading, inCard == .no ? inset : dividerStart)
-                    .padding(.trailing, inCard == .no ? inset : 0)
+                    .padding(.trailing, (inCard == .no ? inset : 0) - keyRoom)
             }
         }
         .contentShape(Rectangle())
