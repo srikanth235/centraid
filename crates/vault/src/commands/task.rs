@@ -314,10 +314,10 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
     };
     let rule = task.rule.map(rrule::canonicalize);
     let series = rule.as_ref().map(|_| ctx.next_id());
-    // Last in its place by default: the clock's second as the position, so no scan of the tasks
+    // Last in its place by default: the clock's time as the position, so no scan of the tasks
     // already there is read, and a member's own ordering (any REAL between two) still fits.
     let position = task.position.unwrap_or_else(|| {
-        parse_instant_ms(&ctx.now).map_or(0.0, |millis| (millis / 1_000) as f64)
+        parse_instant_ms(&ctx.now).map_or(0.0, |millis| millis as f64 / 1_000.0)
     });
     let done_at_ms = task
         .done_at

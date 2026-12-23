@@ -218,7 +218,10 @@ fn due_key(task: &reads::TaskSummary) -> Option<String> {
 
 fn by(sort: Sort, a: &reads::TaskSummary, b: &reads::TaskSummary) -> Ordering {
     match sort {
-        Sort::Manual => a.position.total_cmp(&b.position),
+        Sort::Manual => a
+            .position
+            .total_cmp(&b.position)
+            .then_with(|| a.id.cmp(&b.id)),
         Sort::Due => match (due_key(a), due_key(b)) {
             (Some(x), Some(y)) => x.cmp(&y),
             (Some(_), None) => Ordering::Less,
@@ -325,6 +328,15 @@ mod tests {
             rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["A", "b", "c"]
         );
+    }
+
+    #[test]
+    fn reminders_that_share_a_place_keep_their_age_order_whichever_was_edited_last() {
+        let (first, second) = (task("1", 0, None), task("2", 0, None));
+        for mut rows in [vec![&first, &second], vec![&second, &first]] {
+            sort(&mut rows, Sort::Manual);
+            assert_eq!(rows[0].id, "1");
+        }
     }
 
     #[test]
