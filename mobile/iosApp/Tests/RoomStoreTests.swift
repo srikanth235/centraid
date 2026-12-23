@@ -205,6 +205,26 @@ final class RoomStoreTests: XCTestCase {
         store.stop()
     }
 
+    func testTheKeptAppearanceIsReadOnceAVaultIsInFrontAndNotTakenAwayBefore() async {
+        let core = RoomEffectTestCore(appearance: #"{"v":1,"value":"dark"}"#)
+        await core.closeVault(true)
+        let store = RoomStore(core: core)
+        let applied = expectation(description: "the kept appearance is applied")
+        var schemes: [ColorScheme?] = []
+        store.onAppearanceChanged = { scheme in
+            schemes.append(scheme)
+            applied.fulfill()
+        }
+        await store.start()
+        XCTAssertTrue(schemes.isEmpty)
+        XCTAssertNil(store.errorSentence)
+        await core.closeVault(false)
+        await core.emitChange(table: "shelf")
+        await fulfillment(of: [applied], timeout: 2)
+        XCTAssertEqual(schemes, [.dark])
+        store.stop()
+    }
+
     func testAMosaicAsksForItsPicturesAgainWhenAPreviewOrTheOriginalArrives() {
         func key(_ pictures: [Centraid_Core_V1_RoomThumbPicture]) -> String {
             PhotoCellsKey.resolve(scope: "s", refs: ["a", "b"], pictures: pictures)
@@ -1887,6 +1907,7 @@ private actor RoomEffectTestCore: ScreenCore {
     private let failShareIn: Bool
     private let failStageRequestAt: Int?
     private var appearance: String?
+    private var vaultClosed = false
     private var stageCount = 0
     private var stageVerbs: [String] = []
     private var followTriggers = 0
@@ -1956,6 +1977,7 @@ private actor RoomEffectTestCore: ScreenCore {
             followTriggers += 1
         }
         if case .device(let device)? = request.kind, case .get(let get)? = device.kind, get.key == "settings.appearance" {
+            if vaultClosed { throw RoomTestBridgeFailure.failed }
             var answer = Centraid_Core_V1_DeviceResponse()
             answer.found = appearance != nil
             answer.value = appearance ?? ""
@@ -1982,6 +2004,8 @@ private actor RoomEffectTestCore: ScreenCore {
     }
 
     func setAppearance(_ value: String?) { appearance = value }
+
+    func closeVault(_ closed: Bool) { vaultClosed = closed }
 
     func stageRequestCount() -> Int { stageCount }
 

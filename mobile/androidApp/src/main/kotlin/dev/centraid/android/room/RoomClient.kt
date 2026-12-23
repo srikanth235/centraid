@@ -60,8 +60,10 @@ internal class RoomClient internal constructor(
     private val eventStream: Flow<Event>?,
     private val callCore: suspend (Envelope) -> CoreOutcome<Envelope>,
     private val scope: CoroutineScope,
+    lastAppearance: String = APPEARANCE_SYSTEM,
 ) {
-    constructor(core: CentraidCore, scope: CoroutineScope) : this(core.events, { core.call(it) }, scope)
+    constructor(core: CentraidCore, scope: CoroutineScope, lastAppearance: String) :
+        this(core.events, { core.call(it) }, scope, lastAppearance)
 
     internal constructor(callCore: suspend (Envelope) -> CoreOutcome<Envelope>, scope: CoroutineScope) :
         this(null, callCore, scope)
@@ -82,7 +84,7 @@ internal class RoomClient internal constructor(
     /** The Chat room last shown on a tab: what the list of chats is drawn over after a page pushed on it is closed. */
     private val chatBelow = mutableMapOf<String, RoomShown>()
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
-    private val appearanceState = MutableStateFlow(APPEARANCE_SYSTEM)
+    private val appearanceState = MutableStateFlow(lastAppearance)
     private val noticeState = MutableStateFlow<List<String>>(emptyList())
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
@@ -107,7 +109,7 @@ internal class RoomClient internal constructor(
             events.collect { event ->
                 event.room?.let(::applyShown)
                 event.effect?.let(::performCoreEffect)
-                if (event.change?.table == "appearance") loadAppearance()
+                if (event.change?.table == "appearance" || event.change?.table == "shelf") loadAppearance()
             }
         }
     }
@@ -121,10 +123,7 @@ internal class RoomClient internal constructor(
                 ),
             ),
         )
-        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: run {
-            showCoreFailure(outcome)
-            return
-        }
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: return
         appearanceState.value = appearanceValue(response.found, response.value_)
     }
 
@@ -143,8 +142,8 @@ internal class RoomClient internal constructor(
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
-                                no_camera = noCamera,
                                 first_weekday = firstWeekday(),
+                                no_camera = noCamera,
                             ),
                         ),
                     ),
@@ -415,8 +414,8 @@ internal class RoomClient internal constructor(
                 time_zone = ZoneId.systemDefault().id,
                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                 biometry = biometry,
-                no_camera = noCamera,
                 first_weekday = firstWeekday(),
+                no_camera = noCamera,
                 owner_vault_id = ownerVaultId,
             ),
         )

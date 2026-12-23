@@ -50,6 +50,7 @@ import dev.centraid.android.screens.words.VaultDamagedScreen
 import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.session.AppSession
 import dev.centraid.android.theme.CentraidTheme
+import dev.centraid.android.theme.LastAppearance
 import dev.centraid.android.theme.centraidDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -66,7 +67,7 @@ import kotlinx.coroutines.withContext
 // A `FragmentActivity` AND NOT A PLAIN `ComponentActivity` for one reason: Locker's unlock raises
 // `BiometricPrompt`, which hosts itself in a fragment of the activity it is given (#1047, D-5).
 public class MainActivity : FragmentActivity() {
-    private val rust: RustRoot by lazy { RustRoot() }
+    private val rust: RustRoot by lazy { RustRoot(LastAppearance.read(this)) }
 
     /**
      * THE OS ASKING FOR MEMORY BACK (#1025 S7-13). Every held vault's core is open so a switch is a

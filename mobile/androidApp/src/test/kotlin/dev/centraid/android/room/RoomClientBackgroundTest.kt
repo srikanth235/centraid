@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import centraid.core.v1.ChangeEvent
+import centraid.core.v1.DeviceResponse
 import centraid.core.v1.Envelope
 import centraid.core.v1.Request
 import centraid.core.v1.Response
@@ -77,6 +79,27 @@ class RoomClientBackgroundTest {
         assertEquals(listOf(ownerCancel), performed)
         assertEquals(77L, coreAnswers.single().effect_id)
         assertEquals(1, coreAnswers.size)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun theLastAppearanceStandsUntilAVaultIsOpenAndIsReadAgainThen() = runTest {
+        val events = MutableSharedFlow<Event>(extraBufferCapacity = 4)
+        var kept: DeviceResponse? = null
+        val client = RoomClient(events, {
+            kept?.let { CoreOutcome.Answered(Envelope(response = Response(device = it))) }
+                ?: CoreOutcome.Failed(dev.centraid.core.CoreFailure.Closed)
+        }, this, RoomClient.APPEARANCE_DARK)
+        val attached = client.attach()
+        client.loadAppearance()
+        assertEquals(RoomClient.APPEARANCE_DARK, client.appearance.value)
+        assertTrue(client.notices.value.isEmpty())
+
+        kept = DeviceResponse(found = true, value_ = "{\"v\":1,\"value\":\"light\"}")
+        events.emit(Event(change = ChangeEvent(table = "shelf")))
+        runCurrent()
+        assertEquals(RoomClient.APPEARANCE_LIGHT, client.appearance.value)
+        attached.cancel()
     }
 
     @Test

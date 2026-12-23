@@ -245,7 +245,7 @@ final class RoomStore: ObservableObject {
         changeTask = Task { [weak self] in
             for await change in changes {
                 if Task.isCancelled { break }
-                if change.table == "appearance" { await self?.refreshAppearance() }
+                if change.table == "appearance" || change.table == "shelf" { await self?.refreshAppearance() }
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
@@ -842,17 +842,8 @@ final class RoomStore: ObservableObject {
         device.kind = .get(get)
         var request = Centraid_Core_V1_Request()
         request.kind = .device(device)
-        do {
-            let response = try await core.call(request)
-            guard case .device(let answer)? = response.kind else { return }
-            onAppearanceChanged?(answer.found ? Self.parseAppearance(answer.value) : nil)
-        } catch let Core.Failure.refused(error) {
-            errorSentence = error.sentence
-        } catch let Core.Failure.poisoned(_, sentence) {
-            errorSentence = sentence
-        } catch {
-            errorSentence = Self.coreFailureSentence(error)
-        }
+        guard let response = try? await core.call(request), case .device(let answer)? = response.kind else { return }
+        onAppearanceChanged?(answer.found ? Self.parseAppearance(answer.value) : nil)
     }
 
     @discardableResult

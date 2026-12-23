@@ -79,7 +79,7 @@ import dev.centraid.core.Screens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-internal class RustRoot {
+internal class RustRoot(private val lastAppearance: String) {
     private var session: AppSession.Open? = null
     private var scope: CoroutineScope? = null
     private var screens: Screens? by mutableStateOf(null)
@@ -172,7 +172,7 @@ internal class RustRoot {
 
     @Composable
     fun dark(phoneDark: Boolean): Boolean {
-        return when (rooms?.appearance?.collectAsStateWithLifecycle()?.value) {
+        return when (rooms?.appearance?.collectAsStateWithLifecycle()?.value ?: lastAppearance) {
             RoomClient.APPEARANCE_DARK -> true
             RoomClient.APPEARANCE_LIGHT -> false
             else -> phoneDark
