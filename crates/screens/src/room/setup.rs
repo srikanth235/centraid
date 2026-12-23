@@ -282,7 +282,7 @@ fn not_now(door: &dyn Door) -> u32 {
         .unwrap_or(0)
 }
 
-/// Home's day-one card: the mark and the next step. `None` once no step is left.
+/// Home's day-one card: the next step and how many are done. `None` once no step is left.
 pub fn card(b: &mut Build<'_>, state: &State) -> Option<wire::RoomBlock> {
     let next = state.next()?;
     let step = match next {
@@ -290,19 +290,16 @@ pub fn card(b: &mut Build<'_>, state: &State) -> Option<wire::RoomBlock> {
         2 => words::courtyard_next_chat(EN),
         _ => words::courtyard_next_data(EN),
     };
-    let settled = state
+    let done = state
         .looks()
         .iter()
-        .filter(|look| matches!(look, Look::Done | Look::NotNow))
+        .filter(|look| **look == Look::Done)
         .count();
     Some(blocks::block(wire::room_block::Kind::Setup(
         wire::RoomSetup {
             title: words::courtyard_title(EN),
-            body: fill(
-                &words::courtyard_next(EN),
-                &[("step", &step), ("n", &(settled + 1).min(4).to_string())],
-            ),
-            mark: Some(state.mark()),
+            body: fill(&words::courtyard_next(EN), &[("step", &step)]),
+            progress: fill(&words::courtyard_progress(EN), &[("n", &done.to_string())]),
             selector_id: b.sel.on("setup/open", Handler::Open(COURTYARD.to_owned())),
         },
     )))

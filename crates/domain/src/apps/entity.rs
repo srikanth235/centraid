@@ -14,6 +14,8 @@ use super::{Held, Item, id, instant, opt_blob_hash, opt_id, opt_instant};
 pub struct VaultInfo {
     pub name: String,
     pub self_id: String,
+    /// The member has added or imported something, even if all of it is in Trash now.
+    pub started: bool,
 }
 
 impl VaultInfo {
@@ -21,6 +23,7 @@ impl VaultInfo {
         Ok(Self {
             name: row.get("name")?,
             self_id: id(row, "self_id")?,
+            started: row.get("started")?,
         })
     }
 }
@@ -227,6 +230,22 @@ pub const HAS_LIVE_MEMBER_ITEM: Read<bool> = read(
     |row| row.get(0),
 );
 
+/// Whether Trash holds something of one kind that was moved there itself.
+pub const HAS_TRASHED: Read<bool> = read(
+    ReadDecl {
+        name: "entity.has_trashed",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) > 0 FROM (SELECT 1 FROM entity INDEXED BY entity_trashed \
+              WHERE deleted_at IS NOT NULL AND trashed_by IS NULL AND kind = :kind LIMIT 1)",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 /// The live member-owned counts Home shows, across every parent. The founding person and trusted
 /// teaching notes are excluded by their stored provenance, never by title.
 pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
@@ -319,7 +338,8 @@ pub const VAULT_INFO: Read<VaultInfo> = read(
     ReadDecl {
         name: "entity.vault_info",
         shape: Shape::ByKey,
-        sql: "SELECT name, self_id FROM vault WHERE id = 1",
+        sql: "SELECT name, self_id, first_member_item_at IS NOT NULL AS started \
+              FROM vault WHERE id = 1",
         params: &[],
         reads: &["vault"],
         across: &[],
@@ -1051,6 +1071,7 @@ pub const READS: &[ReadDecl] = &[
     LIVE_COUNTS_BY_KIND.decl,
     LIVE_OF_KIND.decl,
     HAS_LIVE_MEMBER_ITEM.decl,
+    HAS_TRASHED.decl,
     LAST_IMPORTS.decl,
     HELD.decl,
     VAULT_INFO.decl,

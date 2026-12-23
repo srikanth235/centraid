@@ -402,7 +402,7 @@ fn records_acknowledged_with_items_waiting_say_records_and_say_how_many() {
     assert_eq!(line.sentence, "Backed up 2 minutes ago.");
     assert_eq!(
         line.status,
-        "1,203 of 1,240 photos backed up. Waiting for Wi-Fi. 7 waiting in iCloud."
+        "1,203 of 1,240 photos backed up. Waiting for Wi-Fi. 7 waiting in iCloud"
     );
     assert_eq!(line.detail, "");
     assert_eq!(
@@ -1496,7 +1496,7 @@ fn photos_still_coming_in_are_one_count_on_home_and_backup() {
         ..steady()
     };
     let page = Page::open(coming);
-    assert_eq!(page.line().status, "21 of 156 photos backed up.");
+    assert_eq!(page.line().status, "21 of 156 photos backed up");
     assert_eq!(page.card().sentence, "21 of 156 photos are backed up.");
     let photos = |status: &wire::BackupStatusResponse| line::photos_coming(EN, &reading(status));
     let mut status = page.fake.status.borrow().clone().expect("a status");
@@ -2019,7 +2019,7 @@ fn records_not_yet_held_never_read_all_backed_up() {
             .accessibility_label
             .contains("All 5.0 GB is backed up. ")
     );
-    assert_eq!(line.status, "Records backed up 2 min ago");
+    assert_eq!(line.status, "Records backed up 2 minutes ago");
     assert_eq!(line.tone, Tone::Attention as i32);
     assert_eq!(
         (data.apps[0].status.as_str(), data.apps[0].attention),
@@ -2252,12 +2252,12 @@ fn a_restore_says_how_far_previews_then_originals_are_back_in_counts_only() {
     };
     // THE VAULT IS OPEN, and Home says the previews first.
     let previews = restoring((312, 1_240), (0, 1_282));
-    assert_eq!(previews.status, "Restoring previews. 312 of 1,240 back.");
-    assert_eq!(previews.sentence, previews.status);
+    assert_eq!(previews.status, "Restoring previews. 312 of 1,240 back");
+    assert_eq!(previews.sentence, "Restoring previews. 312 of 1,240 back.");
     assert_eq!(previews.tone, Tone::Quiet as i32);
     // THEN THE ORIGINALS, once every preview is here.
     let originals = restoring((1_240, 1_240), (410, 1_282));
-    assert_eq!(originals.status, "Restoring photos. 410 of 1,282 back.");
+    assert_eq!(originals.status, "Restoring photos. 410 of 1,282 back");
     // BOTH BACK: the line is the backup's own again, and no restore is said.
     let done = restoring((1_240, 1_240), (1_282, 1_282));
     assert_eq!(done.sentence, "Backed up 2 minutes ago.");
@@ -2743,7 +2743,7 @@ mod one_device_behind {
     #[test]
     fn every_device_current_says_backed_up() {
         let page = Page::open(office(|_| {}));
-        assert_eq!(page.line().status, "Backed up 2 min ago");
+        assert_eq!(page.line().status, "Backed up 2 minutes ago");
         assert_eq!(page.card().title, "Backed up");
     }
 
@@ -2912,7 +2912,7 @@ mod one_device_behind {
                 reason.starts_with(home.split_inclusive(". ").next().unwrap_or_default()),
                 "{home}"
             );
-            assert!(home.ends_with("New edits are not backed up."), "{home}");
+            assert!(home.ends_with("New edits are not backed up"), "{home}");
         }
     }
 
@@ -3533,16 +3533,16 @@ mod what_a_member_reads {
         let at_rest = line::line(EN, Some(&behind), false, false, NOW);
         assert_eq!(
             at_rest.status,
-            "7 of 10 photos backed up. Waiting for Wi-Fi."
+            "7 of 10 photos backed up. Waiting for Wi-Fi"
         );
         assert!(!at_rest.status.contains("Backing up"));
         let running = line::line(EN, Some(&behind), false, true, NOW);
-        assert_eq!(running.status, "Backing up. 7 of 10 photos.");
+        assert_eq!(running.status, "Backing up. 7 of 10 photos");
         // Whole is "Backed up" in either case.
         let whole = reading(&steady());
         assert_eq!(
             line::line(EN, Some(&whole), false, true, NOW).status,
-            "Backed up 2 min ago"
+            "Backed up 2 minutes ago"
         );
     }
 
@@ -3878,7 +3878,7 @@ mod what_a_member_reads {
         assert!(!r.records_held());
         let built = line::line(EN, Some(&r), false, false, NOW);
         assert_eq!(built.sentence, "Records backed up 2 minutes ago.");
-        assert_eq!(built.status, "Records backed up 2 min ago");
+        assert_eq!(built.status, "Records backed up 2 minutes ago");
     }
 
     #[test]
@@ -3900,7 +3900,7 @@ mod what_a_member_reads {
         );
         assert_eq!(
             built.status,
-            "Backed up 2 min ago. Waiting. Tap Back up now."
+            "Backed up 2 minutes ago. Waiting. Tap Back up now"
         );
     }
 

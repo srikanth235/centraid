@@ -796,14 +796,15 @@ message CourtyardMark {
   uint32 half = 6;
 }
 
-// Home's day-one card: the courtyard mark and the next step ("Next: Connect your apps · 1 of 4"). Drawn
-// only while day one lasts; a tap sends `selector_id`, which opens the "Your courtyard" sheet.
+// Home's day-one card: the next step ("Next: Connect your apps") and how far the member is ("1 of 4 set
+// up"). Drawn only while day one lasts, without the courtyard mark, which stands beside the vault's name
+// right above it; a tap sends `selector_id`, which opens the "Finish setting up" sheet.
 message RoomSetup {
   string title = 1;
   string body = 2;
-  CourtyardMark mark = 3;
-  reserved 4, 5, 6;
+  reserved 3, 4, 5, 6;
   string selector_id = 7;
+  string progress = 8;
 }
 
 message RoomThumb {
@@ -1554,15 +1555,16 @@ message RoomWidget {
   }
 }
 
-// Today: up to two of the events still to come, the day as the grey line, and what else there is.
-// An empty calendar keeps its grey line and carries `RoomWidget.invite`.
+// Today: up to two of the events still to come, the day as the grey line, and what else there is. With
+// none left it holds the next event, its day in `span` ("Tomorrow 9:00 AM"). Reminders draws the same on
+// a day that owes nothing. An empty calendar keeps its grey line and carries `RoomWidget.invite`.
 message RoomWidgetDay {
   reserved 1, 2;
   reserved "weekday", "day_of_month";
   repeated RoomWidgetEvent events = 3;
   // The grey line: the day, "Wed 2 Dec", and when more events follow, "Wed 2 Dec · 2 more".
   string foot = 4;
-  // Said in place of the events when none are left: "No events today", "No more events today".
+  // Said in place of the events when none is coming: "Nothing coming up".
   string nothing = 5;
 }
 

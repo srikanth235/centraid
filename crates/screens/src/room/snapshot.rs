@@ -705,7 +705,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[
                     ("", q(&setup.title)),
                     ("body", q(&setup.body)),
-                    ("mark", courtyard_of(setup.mark.as_ref())),
+                    ("progress", q(&setup.progress)),
                     ("", sel(&setup.selector_id)),
                 ],
             );

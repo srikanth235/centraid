@@ -6,7 +6,7 @@ use crate::read::{
     param, read,
 };
 
-use super::{Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
+use super::{Item, Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteRow {
@@ -195,6 +195,44 @@ pub const LIST: Read<NoteRow> = read(
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
+);
+
+/// The notes that are the member's own: neither a journal entry nor a starter note nobody touched.
+/// Home and Notes both say this number.
+pub const OWN_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.own_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity e INDEXED BY entity_live_kind CROSS JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+                AND n.journal_on IS NULL AND n.teaching_starter = 0",
+        params: &[],
+        reads: &["entity", "note"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+/// The newest of [`OWN_COUNT`]'s notes, for Home's card.
+pub const NEWEST_OWN: Read<Item> = read(
+    ReadDecl {
+        name: "notes.newest_own",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, n.sort_title AS title, e.updated_at AS at \
+              FROM entity e JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+                AND n.journal_on IS NULL AND n.teaching_starter = 0 \
+                AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["entity", "note"],
+        across: &[],
+        bound: 1,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    Item::of,
 );
 
 /// Notes in global display-title order (`note.sort_title`, indexed by `note_by_sort_title`).
@@ -542,6 +580,8 @@ pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook'");
 
 pub const READS: &[ReadDecl] = &[
     LIST.decl,
+    OWN_COUNT.decl,
+    NEWEST_OWN.decl,
     LIST_BY_TITLE.decl,
     STARRED.decl,
     STARRED_BY_TITLE.decl,

@@ -359,10 +359,7 @@ pub fn line(
     };
     // A pass is busy only while it runs; a vault whose records or photos wait never reads whole.
     let status = if whole {
-        fill(
-            &words::backup_status_done(locale),
-            &[("when", &short_ago(locale, acked, now_ms))],
-        )
+        fill(&words::backup_status_done(locale), &[("when", &when)])
     } else if running && let Some(photos) = &photos {
         fill(
             &words::backup_status_photos_running(locale),
@@ -371,14 +368,11 @@ pub fn line(
     } else if running {
         fill(
             &words::backup_status_catching_up(locale),
-            &[("when", &short_ago(locale, acked, now_ms))],
+            &[("when", &when)],
         )
     } else if waiting.is_empty() || !reading.records_held() {
         // NOTHING NAMED WAITS or the records are not held yet: only the records are claimed.
-        fill(
-            &words::backup_status_records(locale),
-            &[("when", &short_ago(locale, acked, now_ms))],
-        )
+        fill(&words::backup_status_records(locale), &[("when", &when)])
     } else {
         let reasons = said(&waiting);
         match &photos {
@@ -388,10 +382,7 @@ pub fn line(
             ),
             None => fill(
                 &words::backup_status_waiting(locale),
-                &[
-                    ("when", &short_ago(locale, acked, now_ms)),
-                    ("waiting", &reasons),
-                ],
+                &[("when", &when), ("waiting", &reasons)],
             ),
         }
     };
@@ -783,7 +774,11 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
 
 /// The accessibility label is the line read aloud: sentence, detail, then what
 /// waits.
+///
+/// `status` is a line beside a name, not prose, so it ends without a full stop.
 fn finish(mut line: wire::BackupLine) -> wire::BackupLine {
+    line.status
+        .truncate(line.status.trim_end_matches('.').len());
     let mut parts = vec![line.sentence.trim_end_matches('.').to_owned()];
     parts.extend(
         line.detail
@@ -822,20 +817,6 @@ pub fn backlog_stood(reading: Option<&Reading>, frozen: bool, now_ms: i64) -> bo
     };
     let behind = reading.unconfirmed() > 0 || !reading.records_held() || reading.pending_bytes > 0;
     behind && now_ms - acked >= BACKLOG_STOOD_MS
-}
-
-/// The same, for Home's one line: "2 min ago" where the page says "2 minutes ago".
-#[must_use]
-pub fn short_ago(locale: Locale, then_ms: i64, now_ms: i64) -> String {
-    let minutes = (now_ms - then_ms).max(0) / MINUTE_MS;
-    if (2..60).contains(&minutes) {
-        fill(
-            &words::backup_ago_short_minutes(locale),
-            &[("n", &minutes.to_string())],
-        )
-    } else {
-        ago(locale, then_ms, now_ms)
-    }
 }
 
 /// HOW LONG AGO, BY ELAPSED TIME ONLY. A day here is 24 hours (there is no

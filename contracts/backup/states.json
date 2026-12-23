@@ -400,7 +400,7 @@
         "photos_held": 1240
       },
       "sentence": "New edits are not backed up.",
-      "status": "New edits are not backed up.",
+      "status": "New edits are not backed up",
       "detail": "Last backup 2 minutes ago",
       "tone": "attention"
     },
@@ -459,7 +459,7 @@
         "photos_held": 1240
       },
       "sentence": "1,240 of 1,241 photos backed up.",
-      "status": "1,240 of 1,241 photos backed up.",
+      "status": "1,240 of 1,241 photos backed up",
       "detail": "Last backup 2 minutes ago",
       "tone": "attention"
     }
@@ -1210,7 +1210,7 @@
         "photos_held": 1120
       },
       "sentence": "Backed up 2 minutes ago.",
-      "status": "1,120 of 1,240 photos backed up. Waiting for Wi-Fi.",
+      "status": "1,120 of 1,240 photos backed up. Waiting for Wi-Fi",
       "waiting": [
         "Waiting for Wi-Fi."
       ]
@@ -1269,7 +1269,7 @@
         "photos_held": 1240
       },
       "sentence": "Backed up 2 minutes ago.",
-      "status": "Backed up 2 min ago",
+      "status": "Backed up 2 minutes ago",
       "waiting": []
     }
   ],

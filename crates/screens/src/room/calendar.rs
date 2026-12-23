@@ -547,8 +547,98 @@ fn event_segment(
     Some((starts, ends, time_label, false))
 }
 
-/// One of today's events as Home's calendar widget words it: the span's two clock times (the end
-/// empty when the event runs past midnight), whether it is all day, and its calendar's colour.
+/// The events of a span of days, each with its key in its series when it repeats, and every series
+/// that starts by the end of the span.
+struct Span {
+    events: Vec<(reads::EventSummary, Option<String>)>,
+    series: Vec<reads::EventSummary>,
+}
+
+/// What the calendars that are shown hold from `first_day` to `last_day`. Calendar and Home's card
+/// both start here, so they never disagree.
+fn events_between(b: &mut Build<'_>, first_day: &str, last_day: &str) -> Result<Span, Refused> {
+    let low = format!("{}T00:00", shift_day(first_day, -1));
+    let high = format!("{}T23:59:59.999Z", shift_day(last_day, 2));
+    let visible_start = b.door.day_start(first_day);
+    let visible_end = b.door.day_start(&shift_day(last_day, 1));
+    let window = || Args::new().text("low", &low).text("high", &high);
+    let mut single = read_all_pages(b, &reads::RANGE_SHORT, window())?;
+    single.extend(read_all_pages(b, &reads::RANGE_LONG, window())?);
+    let recurring = read_all_pages(b, &reads::RECURRING, Args::new().text("high", &high))?;
+    let mut event_ids = std::collections::BTreeSet::new();
+    let mut events: Vec<(reads::EventSummary, Option<String>)> = Vec::new();
+    for event in single {
+        if event_ids.insert(event.id.clone()) {
+            events.push((event, None));
+        }
+    }
+    let mut seen_occurrences = std::collections::BTreeSet::new();
+    for series in &recurring {
+        for (event, occurrence_key) in recurrence_span(b, series, &visible_start, &visible_end)? {
+            seen_occurrences.insert((series.id.clone(), occurrence_key.clone()));
+            events.push((event, Some(occurrence_key)));
+        }
+    }
+    let series_by_id: std::collections::BTreeMap<&str, &reads::EventSummary> = recurring
+        .iter()
+        .map(|event| (event.id.as_str(), event))
+        .collect();
+    for moved in read_all_pages(b, &reads::MOVED_OCCURRENCES, window())? {
+        if seen_occurrences.contains(&(moved.series_id.clone(), moved.original_start.clone())) {
+            continue;
+        }
+        let Some(series) = series_by_id.get(moved.series_id.as_str()) else {
+            continue;
+        };
+        let mut event = (*series).clone();
+        let Some(starts) = moved.starts.clone() else {
+            continue;
+        };
+        event.starts = starts;
+        event.ends = moved.ends.clone().or_else(|| {
+            let delta = series
+                .ends
+                .as_deref()
+                .and_then(centraid_vault::time::recurrence::parse_instant_ms)
+                .zip(centraid_vault::time::recurrence::parse_instant_ms(
+                    &series.starts,
+                ))
+                .map_or(60 * 60 * 1000, |(end, start)| end.saturating_sub(start));
+            Some(centraid_vault::time::recurrence::shift_temporal(
+                &event.starts,
+                delta,
+            ))
+        });
+        if let Some(timing) = moved.timing {
+            event.timing = timing;
+        }
+        if let Some(zone) = moved.zone {
+            event.zone = Some(zone);
+        }
+        if let Some(title) = moved.title {
+            event.title = title;
+        }
+        if let Some(location) = moved.location {
+            event.location = Some(location);
+        }
+        seen_occurrences.insert((moved.series_id, moved.original_start.clone()));
+        events.push((event, Some(moved.original_start)));
+    }
+    let hidden = hidden_calendars(b.door);
+    events.retain(|(event, _)| {
+        event
+            .calendar_id
+            .as_deref()
+            .is_none_or(|id| !hidden.contains(id))
+    });
+    Ok(Span {
+        events,
+        series: recurring,
+    })
+}
+
+/// One event as Home's calendar card words it: a clock span (the end empty when it runs past
+/// midnight), whether it is all day, and its calendar's colour.
 pub(super) struct WidgetEvent {
     pub title: String,
     pub from: String,
@@ -558,50 +648,88 @@ pub(super) struct WidgetEvent {
     pub hue_key: String,
 }
 
-/// Today's events that are single occurrences, soonest first, with the registered range reads the
-/// Calendar room itself starts from. A series is the Calendar room's to expand; Home does not.
+/// What the day holds, soonest first.
 pub(super) fn widget_events(b: &mut Build<'_>, day: &str) -> Result<Vec<WidgetEvent>, Refused> {
-    let low = format!("{}T00:00", shift_day(day, -1));
-    let high = format!("{}T23:59:59.999Z", shift_day(day, 2));
-    let args = || Args::new().text("low", &low).text("high", &high);
-    let mut events = read_all_pages(b, &reads::RANGE_SHORT, args())?;
-    for event in read_all_pages(b, &reads::RANGE_LONG, args())? {
-        if !events.iter().any(|loaded| loaded.id == event.id) {
-            events.push(event);
+    let events = events_between(b, day, day)?.events;
+    let mut today: Vec<(u32, WidgetEvent)> = events
+        .iter()
+        .filter_map(|(event, _)| widget_event(b.door, event, day))
+        .collect();
+    today.sort_by_key(|(starts, _)| *starts);
+    let mut today: Vec<WidgetEvent> = today.into_iter().map(|(_, event)| event).collect();
+    colour(b, &mut today);
+    Ok(today)
+}
+
+fn widget_event(
+    door: &dyn Door,
+    event: &reads::EventSummary,
+    day: &str,
+) -> Option<(u32, WidgetEvent)> {
+    let (starts, ends, label, all_day) = event_segment(event, day, door)?;
+    let all_day = all_day || label.is_empty();
+    Some((
+        starts,
+        WidgetEvent {
+            title: event.title.clone(),
+            from: label,
+            to: if all_day || ends >= 1440 {
+                String::new()
+            } else {
+                minutes_label(door, ends)
+            },
+            all_day,
+            ends_minute: if all_day { 1440 } else { ends },
+            hue_key: event.calendar_id.clone().unwrap_or_default(),
+        },
+    ))
+}
+
+fn colour(b: &mut Build<'_>, events: &mut [WidgetEvent]) {
+    if events.is_empty() {
+        return;
+    }
+    let calendars = b.all(&reads::CALENDARS, &Args::new()).unwrap_or_default();
+    for event in events {
+        let colour = calendars
+            .iter()
+            .find(|calendar| calendar.id == event.hue_key)
+            .and_then(|calendar| calendar.color.as_deref());
+        event.hue_key = calendar_hue_key(&event.hue_key, colour);
+    }
+}
+
+/// How far ahead Home looks for the next event, a span at a time so a full calendar reads one week.
+const AHEAD: [(i64, i64); 3] = [(1, 7), (8, 60), (61, 400)];
+
+/// The first event that starts after `day`, with the day it starts on.
+pub(super) fn next_event(
+    b: &mut Build<'_>,
+    day: &str,
+) -> Result<Option<(String, WidgetEvent)>, Refused> {
+    for (from, to) in AHEAD {
+        let (first, last) = (shift_day(day, from), shift_day(day, to));
+        let events = events_between(b, &first, &last)?.events;
+        let soonest = events
+            .iter()
+            .filter_map(|(event, _)| {
+                let start = local_wall(b.door, &event.starts, &event.timing)?;
+                let on = start.get(..10)?.to_owned();
+                (on >= first && on <= last).then_some((start, on, event))
+            })
+            .min_by(|a, b| (&a.0, &a.2.id).cmp(&(&b.0, &b.2.id)))
+            .and_then(|(_, on, event)| {
+                let (_, shown) = widget_event(b.door, event, &on)?;
+                Some((on, shown))
+            });
+        if let Some((on, shown)) = soonest {
+            let mut one = [shown];
+            colour(b, &mut one);
+            let [shown] = one;
+            return Ok(Some((on, shown)));
         }
     }
-    let colours = b.all(&reads::CALENDARS, &Args::new()).unwrap_or_default();
-    let mut today: Vec<(u32, WidgetEvent)> = Vec::new();
-    for event in &events {
-        let Some((starts, ends, label, all_day)) = event_segment(event, day, b.door) else {
-            continue;
-        };
-        let calendar_id = event.calendar_id.as_deref().unwrap_or_default();
-        let colour = colours
-            .iter()
-            .find(|calendar| calendar.id == calendar_id)
-            .and_then(|calendar| calendar.color.as_deref());
-        // An event that began on an earlier day and runs into this one has no start to say.
-        let all_day = all_day || label.is_empty();
-        let to = if all_day || ends >= 1440 {
-            String::new()
-        } else {
-            minutes_label(b.door, ends)
-        };
-        today.push((
-            starts,
-            WidgetEvent {
-                title: event.title.clone(),
-                from: label,
-                to,
-                all_day,
-                ends_minute: if all_day { 1440 } else { ends },
-                hue_key: calendar_hue_key(calendar_id, colour),
-            },
-        ));
-    }
-    today.sort_by_key(|(starts, _)| *starts);
-    Ok(today.into_iter().map(|(_, event)| event).collect())
+    Ok(None)
 }
 
 fn recurrence_key(
@@ -870,6 +998,9 @@ fn recurrence_span(
     };
     if occurrences.len() > MAX_CALENDAR_ROWS {
         return Err(Refused(shared::read_failed(EN)));
+    }
+    if occurrences.is_empty() {
+        return Ok(Vec::new());
     }
 
     let mut exception_wall_keys = std::collections::BTreeMap::new();
@@ -1258,35 +1389,15 @@ impl RoomScreen for CalendarRoot {
         } else {
             std::collections::BTreeMap::new()
         };
-        let query_low = format!("{}T00:00", shift_day(&first_day, -1));
-        let query_high = format!("{}T23:59:59.999Z", shift_day(&last_day, 2));
         let visible_start = b.door.day_start(&first_day);
         let visible_end = b.door.day_start(&shift_day(&last_day, 1));
-        let short_events = match read_all_pages(
-            b,
-            &reads::RANGE_SHORT,
-            Args::new()
-                .text("low", &query_low)
-                .text("high", &query_high),
-        ) {
-            Ok(rows) => rows,
+        let Span {
+            events: all_events,
+            series: recurring_series,
+        } = match events_between(b, &first_day, &last_day) {
+            Ok(span) => span,
             Err(error) => return calendar_failed(b, &error.0),
         };
-        let long_events = match read_all_pages(
-            b,
-            &reads::RANGE_LONG,
-            Args::new()
-                .text("low", &query_low)
-                .text("high", &query_high),
-        ) {
-            Ok(rows) => rows,
-            Err(error) => return calendar_failed(b, &error.0),
-        };
-        let recurring_series =
-            match read_all_pages(b, &reads::RECURRING, Args::new().text("high", &query_high)) {
-                Ok(rows) => rows,
-                Err(error) => return calendar_failed(b, &error.0),
-            };
         let low = shift_day(&first_day, -1);
         let high = shift_day(&last_day, 2);
         let overdue = lens == "day" && anchor == today;
@@ -1306,88 +1417,6 @@ impl RoomScreen for CalendarRoot {
         };
         tasks.extend(rules);
         tasks.sort_unstable_by(|a, b| (&a.due, &a.id).cmp(&(&b.due, &b.id)));
-        let mut event_ids = std::collections::BTreeSet::new();
-        let mut all_events: Vec<(reads::EventSummary, Option<String>)> = Vec::new();
-        for event in short_events.into_iter().chain(long_events) {
-            if event_ids.insert(event.id.clone()) {
-                all_events.push((event, None));
-            }
-        }
-        let series_by_id: std::collections::BTreeMap<String, reads::EventSummary> =
-            recurring_series
-                .iter()
-                .cloned()
-                .map(|event| (event.id.clone(), event))
-                .collect();
-        let mut seen_occurrences = std::collections::BTreeSet::new();
-        for series in &recurring_series {
-            let occurrences = match recurrence_span(b, series, &visible_start, &visible_end) {
-                Ok(occurrences) => occurrences,
-                Err(error) => return calendar_failed(b, &error.0),
-            };
-            for (event, occurrence_key) in occurrences {
-                seen_occurrences.insert((series.id.clone(), occurrence_key.clone()));
-                all_events.push((event, Some(occurrence_key)));
-            }
-        }
-        let moved_in = match read_all_pages(
-            b,
-            &reads::MOVED_OCCURRENCES,
-            Args::new()
-                .text("low", &query_low)
-                .text("high", &query_high),
-        ) {
-            Ok(rows) => rows,
-            Err(error) => return calendar_failed(b, &error.0),
-        };
-        for moved in moved_in {
-            if seen_occurrences.contains(&(moved.series_id.clone(), moved.original_start.clone())) {
-                continue;
-            }
-            let Some(series) = series_by_id.get(&moved.series_id) else {
-                continue;
-            };
-            let mut event = series.clone();
-            let Some(starts) = moved.starts.clone() else {
-                continue;
-            };
-            event.starts = starts;
-            event.ends = moved.ends.clone().or_else(|| {
-                let delta = series
-                    .ends
-                    .as_deref()
-                    .and_then(centraid_vault::time::recurrence::parse_instant_ms)
-                    .zip(centraid_vault::time::recurrence::parse_instant_ms(
-                        &series.starts,
-                    ))
-                    .map_or(60 * 60 * 1000, |(end, start)| end.saturating_sub(start));
-                Some(centraid_vault::time::recurrence::shift_temporal(
-                    &event.starts,
-                    delta,
-                ))
-            });
-            if let Some(timing) = moved.timing {
-                event.timing = timing;
-            }
-            if let Some(zone) = moved.zone {
-                event.zone = Some(zone);
-            }
-            if let Some(title) = moved.title {
-                event.title = title;
-            }
-            if let Some(location) = moved.location {
-                event.location = Some(location);
-            }
-            seen_occurrences.insert((moved.series_id, moved.original_start.clone()));
-            all_events.push((event, Some(moved.original_start)));
-        }
-        let hidden = hidden_calendars(b.door);
-        all_events.retain(|(event, _)| {
-            event
-                .calendar_id
-                .as_deref()
-                .is_none_or(|id| !hidden.contains(id))
-        });
         let mut calendar_hues = std::collections::BTreeMap::new();
         for (event, _) in &all_events {
             let Some(calendar_id) = event.calendar_id.as_deref() else {

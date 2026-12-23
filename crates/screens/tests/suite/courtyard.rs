@@ -119,7 +119,8 @@ fn get_started_asks_to_connect_the_apps_once_then_home_names_the_next_step() {
     assert_eq!(super::room_support::key_of(&home), "home");
     let card = setup_of(&home).expect("day one draws the card");
     assert_eq!(card.title, "Finish setting up");
-    assert_eq!(card.body, "Next: Connect your apps · 1 of 4");
+    assert_eq!(card.body, "Next: Connect your apps");
+    assert_eq!(card.progress, "0 of 4 set up");
     assert_eq!(card.selector_id, "setup/open");
     assert_eq!(
         mark_of(&home),
@@ -210,7 +211,11 @@ fn not_now_sets_a_room_aside_and_the_card_moves_to_the_next_step() {
     assert!(rendered.contains("Set up"), "{rendered}");
     let home = open(&handle, "home", true);
     let card = setup_of(&home).expect("card");
-    assert_eq!(card.body, "Next: Download the assistant · 2 of 4");
+    assert_eq!(card.body, "Next: Download the assistant");
+    assert_eq!(
+        card.progress, "0 of 4 set up",
+        "a step set aside is not one done"
+    );
     assert_eq!(
         mark_of(&home),
         (0, 0, 4),
@@ -220,7 +225,7 @@ fn not_now_sets_a_room_aside_and_the_card_moves_to_the_next_step() {
     tap(&handle, sheet.instance, "courtyard/0/later");
     let card = setup_of(&open(&handle, "home", true)).expect("card");
     assert_eq!(
-        card.body, "Next: Connect your apps · 1 of 4",
+        card.body, "Next: Connect your apps",
         "Set up brings it back"
     );
 }

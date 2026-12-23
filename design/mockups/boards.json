@@ -601,7 +601,7 @@
             {"name": "NoteEditorConflict", "title": "Notes editor · conflict kept draft"},
             {"name": "MoneyCategoryMergeConflict", "title": "Money category merge conflict"},
             {"name": "AndroidHealthRationale", "title": "Health Connect permission rationale · Android"},
-            {"name": "HomeRemindersEmpty", "title": "Home · nothing due today"},
+            {"name": "HomeRemindersEmpty", "title": "Home · nothing left today: what is next"},
             {"name": "DocsText", "title": "Docs · Imported text preview"},
             {"name": "PhotosFilteredEmpty", "title": "Photos · filtered view with no matches"},
             {"name": "PhotoVideo", "title": "Photos · Video playback"},

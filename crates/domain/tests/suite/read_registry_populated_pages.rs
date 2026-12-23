@@ -1071,6 +1071,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "money.txn_by_category",
                 "money.category_amounts",
                 "notes.list",
+                "notes.newest_own",
                 "notes.list_by_title",
                 "notes.in_notebook",
                 "notes.about_kind",

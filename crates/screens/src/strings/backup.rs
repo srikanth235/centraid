@@ -61,7 +61,6 @@ catalog! {
     plain backup_key_sync_on = ("Sync my key with {place}", "Sync my key with {place}");
     plain backup_line_backlog = ("{photos} backed up. The oldest has waited {age}.", "{photos} backed up. The oldest has waited {age}.");
     plain backup_line_done = ("Backed up {when}.", "Backed up {when}.");
-    plain backup_ago_short_minutes = ("{n} min ago", "{n} min ago");
     plain backup_line_frozen = ("Moved to another phone", "Moved to another phone");
     plain backup_detail_frozen = ("Read-only here.", "Read-only here.");
     plain backup_line_never = ("Not backed up yet.", "Not backed up yet.");

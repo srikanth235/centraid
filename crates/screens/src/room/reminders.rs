@@ -73,6 +73,30 @@ pub(super) fn today_tasks(
     Ok((rows, more_due || undated.next.is_some()))
 }
 
+/// The first open reminder by date, with its day in words, for a Home card on a day that owes nothing.
+pub(super) fn next_due(
+    b: &mut Build<'_>,
+    today: &str,
+) -> Result<Option<(String, String)>, super::door::Refused> {
+    let answer = b.run(&reads::OPEN_BY_DUE, &Args::new())?;
+    let Some(task) = answer.rows.into_iter().next() else {
+        return Ok(None);
+    };
+    let (due, timing, zone) = (
+        task.due.as_deref(),
+        task.due_timing.as_deref(),
+        task.zone.as_deref(),
+    );
+    let when = super::schedule_words::due_label(
+        EN,
+        &task_due_day(due, timing, zone).unwrap_or_default(),
+        &civil::time_for(EN, &task_due_time(due, timing, zone), b.door.hour_cycle()),
+        today,
+        false,
+    );
+    Ok(Some((task.title, when)))
+}
+
 pub(super) fn smart_day(door: &dyn Door, today: &str) -> Args {
     door.time_zone()
         .or_else(|| centraid_vault::time::FireZone::named("UTC").ok())

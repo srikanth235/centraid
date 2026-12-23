@@ -280,7 +280,7 @@ fn in_this_backup_draws_three_classes_from_each_reading() {
 }
 
 /// **Photos waiting** (#1209): the card says records are backed up and names what waits, and
-/// Home says the same in one line, with the short "min ago".
+/// Home says the same in one line, without a full stop.
 #[test]
 fn the_card_and_home_say_backed_up_and_what_waits_in_one_voice() {
     let fixture = fixture();
