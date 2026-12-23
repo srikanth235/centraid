@@ -72,10 +72,10 @@ button{font:inherit;color:inherit}
 
   <div aria-hidden="true" style="position: absolute; inset: 0; background: var(--scrim-soft);"></div>
 
-  <!-- part:Filter variant="sheet" t0="Filter" t1="Clear filters" t2="Type" t3="Any type" t4="PDFs" t5="Images" t6="Text" t7="Modified" t8="Any time" t9="Past week" t10="Past month" t11="Tags" t12="Any tag" t13="Travel" t14="Audio" t15="Videos" t16="Past year" -->
+  <!-- part:Filter variant="sheet" t0="Filter" t1="Clear filters" t2="Type" t3="Any type" t4="PDFs" t5="Images" t6="Text" t7="Modified" t8="Any time" t9="Past week" t10="Past month" t11="Tags" t12="Any tag" t13="Travel" t14="Audio" t15="Videos" t16="Past year" t17="Done" -->
   <div role="dialog" aria-label="Filter" style="position: absolute; left: 0; right: 0; bottom: 0; border-radius: 28px 28px 0 0; background: var(--surface-sheet); box-shadow: 0 -6px 20px var(--shadow-card); padding: 8px 18px 28px; font-size: 16px;">
     <div aria-hidden="true" style="width: 36px; height: 5px; border-radius: 3px; background: var(--stroke-soft); margin: 0 auto 12px;"></div>
-    <div data-slot="t0" style="font-size: 20px; font-weight: 600; padding: 4px 0 8px;">Filter</div>
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding-bottom: 8px;"><div style="min-width: 76px; display: flex;"><button aria-label="Close" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div data-slot="t0" style="font-size: 17px; font-weight: 600;">Filter</div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button data-slot="t17" style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; white-space: nowrap;">Done</button></div></div>
     <div data-slot="t1" role="button" style="display: flex; align-items: center; height: 44px; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);">Clear filters</div>
     <div data-slot="t2" style="font-size: 13px; color: var(--text-meta); padding: 14px 0 2px;">Type</div>
     <div role="radiogroup">

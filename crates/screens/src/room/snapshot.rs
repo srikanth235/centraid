@@ -325,10 +325,7 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
                 ("filtering", flag(filter.filtering)),
                 ("clear", sel(&filter.clear_selector_id)),
                 ("chip", q(chip)),
-                (
-                    "show",
-                    q(filter.show.as_ref().map_or("", |show| &show.save_label)),
-                ),
+                ("show", q(&filter.show_label)),
             ],
         );
         if let Some(menu) = &filter.menu {

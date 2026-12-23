@@ -636,7 +636,7 @@ fn every_page_with_the_invitation_says_why_it_has_no_key() {
         let page = open_text(&handle, page);
         assert!(page.contains("Centraid can’t see your"), "{page}");
         assert_eq!(page.matches("#access/settings").count(), 1, "{page}");
-        assert!(!page.contains("#first/"), "{page}");
+        assert!(!page.contains("/action"), "{page}");
     }
 }
 

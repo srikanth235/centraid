@@ -77,7 +77,6 @@ catalog! {
     plain menu_more = ("More", "More");
     plain kit_dismiss = ("Dismiss", "Dismiss");
     plain kit_done = ("Done", "Done");
-    plain kit_close = ("Close", "Close");
     plain kit_show_count = ("Show {n}", "Show {n}");
     plain kit_filter = ("Filter", "Filter");
     plain kit_filter_on = ("{label}, on", "{label}, on");

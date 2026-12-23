@@ -1067,20 +1067,26 @@ private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "p
 @Composable
 private fun RoomFilterChipBar(chip: RoomChip, onTap: (String) -> Unit) {
     val ink = appAccent("")
-    Row(Modifier.fillMaxWidth().readableColumn().padding(horizontal = KitGeometry.GUTTER, vertical = 2.dp)) {
-        Row(
+    Row(Modifier.fillMaxWidth().readableColumn().padding(horizontal = KitGeometry.GUTTER)) {
+        Box(
             Modifier
-                .clip(CircleShape)
-                .background(ink.fill)
                 .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
-                .heightIn(min = 36.dp)
-                .padding(horizontal = 14.dp)
+                .heightIn(min = 48.dp)
                 .testTag(chip.remove_selector_id),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            KitText(chip.label, KitType.Meta, ink.onFill)
-            CentraidIcon("X", tint = ink.onFill, size = 12.dp)
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(ink.fill)
+                    .heightIn(min = 36.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                KitText(chip.label, KitType.Meta, ink.onFill)
+                CentraidIcon("X", tint = ink.onFill, size = 12.dp)
+            }
         }
     }
 }
@@ -1214,11 +1220,23 @@ internal fun RoomFilterSlot(
         }
         val filters = filter.filters
         if (sheetOpen && filters != null) {
-            SheetRoom(title = filters.title, onDismiss = { sheetOpen = false }, expanded = true) {
-                RoomMenuBlock(filters.copy(title = ""), onTap = { id ->
-                    if (id == filter.clear_selector_id) sheetOpen = false
-                    onTap(id)
-                })
+            SheetRoom(title = "", onDismiss = { sheetOpen = false }, expanded = true, scrolls = false) {
+                RoomSheetHeader(
+                    title = filters.title,
+                    save = RoomExplicitSave(
+                        save_label = filter.show_label,
+                        save_selector_id = "filter-show",
+                        save_enabled = true,
+                    ),
+                    cancelFallback = "filter-close",
+                    onTap = { sheetOpen = false },
+                )
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    RoomMenuBlock(filters.copy(title = ""), onTap = { id ->
+                        if (id == filter.clear_selector_id) sheetOpen = false
+                        onTap(id)
+                    })
+                }
             }
         }
     }

@@ -576,7 +576,7 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
-[MoneyTarget]
+[MoneyBudget]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [MoneyImport]
@@ -606,8 +606,24 @@ reach = "manual: needs an item id, typed text or a staged state"
 [MoneyFilteredEmpty]
 reach = "manual: needs an item id, typed text or a staged state"
 
-[MoneyCategoryEdit]
-reach = "manual: the core refuses the category edit key from a launch"
+[MoneyCategoryDelete]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyStatementDays]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyImportColumns]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyFiled]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[MoneyFilter]
+room = "money"
+events = ["shell:filter"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyRuleEdit]
 room = "money/rules/new"

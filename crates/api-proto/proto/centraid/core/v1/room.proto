@@ -760,8 +760,8 @@ message RoomFilterMenu {
   // The filters, drawn as an option sheet titled `filters.title` and opened from the menu's item marked
   // `opens_filters`, or by the funnel itself when `menu` has no sections. Absent when the page has none.
   RoomMenu filters = 5;
-  // The filter sheet's header: its X and "Show 12". Both close the sheet on the phone and send nothing.
-  RoomExplicitSave show = 6;
+  // The filter sheet's key ("Show 12"). It and the X close the sheet on the phone and send nothing.
+  string show_label = 6;
 }
 
 message RoomGlyph {

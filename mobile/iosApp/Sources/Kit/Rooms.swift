@@ -265,12 +265,15 @@ struct SheetRoom<Content: View>: View {
     /// collapsed to nothing (the Vaults sheet drew its title over a blank sheet). A sheet that
     /// holds a list says so here; one that holds only fields and rows does not.
     var scrollsItself: Bool = false
+    /// The sheet's own header, held above the content of a `fit` sheet while it scrolls.
+    var head: AnyView?
     let content: () -> Content
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var natural: CGFloat = 0
     @State private var floor: CGFloat = 0
+    @State private var headHeight: CGFloat = 0
 
     init(
         title: String,
@@ -281,6 +284,7 @@ struct SheetRoom<Content: View>: View {
         fit: Bool = false,
         opaqueBackground: Bool = false,
         scrollsItself: Bool = false,
+        head: AnyView? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -291,6 +295,7 @@ struct SheetRoom<Content: View>: View {
         self.fit = fit
         self.opaqueBackground = opaqueBackground
         self.scrollsItself = scrollsItself
+        self.head = head
         self.content = content
     }
 
@@ -302,8 +307,15 @@ struct SheetRoom<Content: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let head {
+                    head
+                        .background(Surface.sheet)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headHeight = $0 }
+                }
+            }
             .modifier(SheetPresentation(
-                detents: natural > 0 ? [.height(natural + SheetFit.inset(floor))] : [.medium],
+                detents: natural > 0 ? [.height(natural + headHeight + SheetFit.inset(floor))] : [.medium],
                 opaqueBackground: opaqueBackground
             ))
         } else if dynamicTypeSize.isAccessibilitySize, !scrollsItself {

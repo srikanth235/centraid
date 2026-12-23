@@ -2640,6 +2640,7 @@ struct RoomEmptyBlock: View {
             quietAction: empty.hasAction && empty.action.quiet,
             actionIconKey: empty.hasAction ? empty.action.icon : "",
             actionIdentifier: empty.hasAction ? empty.action.selectorID : "kit-empty-action",
+            also: empty.hasAlso ? .init(label: empty.also.label, identifier: empty.also.selectorID) { onTap(empty.also.selectorID) } : nil,
             onAction: empty.hasAction && empty.action.enabled ? { onTap(empty.action.selectorID) } : nil
         )
     }

@@ -1,7 +1,7 @@
 room app_place key="notes"
   header title="Notes" subtitle="4 notes"
     key add sym="Plus" "New note" #header/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Done"
       menu #notes-filter-menu
         section
           item "Select" #filter/select

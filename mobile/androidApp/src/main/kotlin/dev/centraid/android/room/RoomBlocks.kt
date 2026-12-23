@@ -2202,6 +2202,13 @@ internal fun RoomEmptyBlock(
                 )
             }
         }
+        empty.also?.let { also ->
+            KitLink(
+                also.label,
+                onClick = { onTap(also.selector_id) },
+                modifier = Modifier.padding(top = 4.dp).testTag(also.selector_id),
+            )
+        }
     }
 }
 

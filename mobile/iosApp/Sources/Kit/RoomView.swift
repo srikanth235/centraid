@@ -1339,7 +1339,9 @@ struct RoomFilterButton: View {
             }
         }
         .sheet(isPresented: $sheetOpen) {
-            OptionSheet(title: filter.filters.title) {
+            OptionSheet(title: "", head: AnyView(
+                RoomSheetHeader(title: filter.filters.title, save: filter.sheetSave, cancelFallback: "filter-close") { _ in sheetOpen = false }
+            )) {
                 RoomMenuBlock(menu: filter.filters) { selector in
                     if selector == filter.clearSelectorID_p { sheetOpen = false }
                     onTap(selector)
@@ -1381,6 +1383,16 @@ struct RoomStatusLineView: View {
             identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,
             onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) }
         )
+    }
+}
+
+private extension Centraid_Core_V1_RoomFilterMenu {
+    var sheetSave: Centraid_Core_V1_RoomExplicitSave {
+        .with {
+            $0.saveLabel = showLabel
+            $0.saveSelectorID = "filter-show"
+            $0.saveEnabled = true
+        }
     }
 }
 

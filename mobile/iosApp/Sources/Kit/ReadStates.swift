@@ -287,6 +287,14 @@ struct EmptyStateView: View {
     var quietAction = false
     /// The glyph leading the action's label.
     var actionIconKey = ""
+    /// The second way in, under the action: a plain key ("New transaction").
+    var also: Also?
+
+    struct Also {
+        let label: String
+        let identifier: String
+        let action: () -> Void
+    }
 
     @Environment(\.colorScheme) private var scheme
 
@@ -296,9 +304,11 @@ struct EmptyStateView: View {
         actionIconKey: String = "",
         actionIdentifier: String = "kit-empty-action",
         actionSlot: AnyView? = nil,
+        also: Also? = nil,
         onAction: (() -> Void)? = nil
     ) {
         self.empty = empty
+        self.also = also
         self.quietAction = quietAction
         self.actionIconKey = actionIconKey
         self.actionIdentifier = actionIdentifier
@@ -365,6 +375,10 @@ struct EmptyStateView: View {
                 }
                 .accessibilityIdentifier(actionIdentifier)
                 .padding(.top, 16)
+            }
+            if let also {
+                KitLink(label: also.label, rung: .key, identifier: also.identifier, action: also.action)
+                    .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity)
