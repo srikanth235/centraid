@@ -1219,6 +1219,18 @@ final class RoomStoreTests: XCTestCase {
         for url in urls { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
     }
 
+    func testAnAbandonedExportIsRemovedAndNothingElse() throws {
+        let manager = FileManager.default
+        let export = try FilePerformer.temporaryExportURL(name: "a.txt")
+        try Data("a".utf8).write(to: export)
+        let other = manager.temporaryDirectory.appendingPathComponent("other-\(UUID().uuidString)")
+        try Data("b".utf8).write(to: other)
+        defer { try? manager.removeItem(at: other) }
+        FilePerformer.removeAbandonedExports()
+        XCTAssertFalse(manager.fileExists(atPath: export.deletingLastPathComponent().path))
+        XCTAssertTrue(manager.fileExists(atPath: other.path))
+    }
+
     func testTemporaryExportNamesAreSanitizedAndIsolated() throws {
         let first = try FilePerformer.temporaryExportURL(name: "../../private.txt")
         let second = try FilePerformer.temporaryExportURL(name: "../../private.txt")

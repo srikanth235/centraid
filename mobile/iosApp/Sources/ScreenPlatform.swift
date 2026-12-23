@@ -229,9 +229,11 @@ enum FilePerformer {
         return types.isEmpty ? [.item] : types
     }
 
+    private static let exportPrefix = "centraid-export-"
+
     static func temporaryExportURL(name: String, fileManager: FileManager = .default) throws -> URL {
         let directory = fileManager.temporaryDirectory
-            .appendingPathComponent("centraid-export-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(exportPrefix)\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
         let lastComponent = URL(fileURLWithPath: name).lastPathComponent
@@ -240,6 +242,16 @@ enum FilePerformer {
 
     static func removeTemporaryExport(at file: URL, fileManager: FileManager = .default) {
         try? fileManager.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    /// An app killed while the save sheet is up leaves its copy behind, and that copy may hold the
+    /// recovery key or a Locker export.
+    static func removeAbandonedExports(fileManager: FileManager = .default) {
+        let temporary = fileManager.temporaryDirectory
+        let names = (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
+        for name in names where name.hasPrefix(exportPrefix) {
+            try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+        }
     }
 
     static func save(
