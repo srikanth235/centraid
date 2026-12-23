@@ -4070,8 +4070,10 @@ impl QuickAddRoom {
         let words: Vec<&str> = when.words.split_whitespace().collect();
         let date_like = words.iter().position(|word| {
             let lower = word.to_ascii_lowercase();
-            matches!(lower.as_str(), "next" | "last" | "this")
-                || super::reminders::is_month_name(&lower)
+            matches!(
+                lower.as_str(),
+                "next" | "last" | "this" | "today" | "tomorrow" | "yesterday"
+            ) || super::reminders::is_month_name(&lower)
                 || WEEKDAY_NAMES.contains(&lower.as_str())
         });
         let unread = when.date.is_none()
