@@ -1,5 +1,5 @@
-//! A note's `#tags`: the one reading of them, shared by the import, the save that keeps a note's
-//! tags equal to its text, and the tag screen's rename, merge and delete.
+//! A note's `#tags`: the one reading of them, shared by the import, the save that makes a chip of
+//! each, and the tag screen's rename, merge and delete.
 //!
 //! `#tag` is a hash with a letter or `_` straight after it, at the start of a line or after a space,
 //! `(` or `,`; `# Heading` (hash, space) and a hash in a fenced block or an inline code span are
@@ -117,39 +117,16 @@ pub fn written(label: &str) -> String {
     label.split_whitespace().collect::<Vec<_>>().join("-")
 }
 
-/// `body` with the tag named `label` put on its last line, unless it already wears it.
-#[must_use]
-pub fn with_tag(body: &str, label: &str) -> String {
-    let key = fold_label(label);
-    if spans(body)
-        .iter()
-        .any(|span| fold_label(&span.label) == key)
-    {
-        return body.to_owned();
-    }
-    let tag = format!("#{}", written(label));
-    let trimmed = body.trim_end_matches([' ', '\n']);
-    if trimmed.is_empty() {
-        return tag;
-    }
-    let last = trimmed.rsplit('\n').next().unwrap_or(trimmed);
-    if spans(last).is_empty() {
-        format!("{trimmed}\n\n{tag}")
-    } else {
-        format!("{trimmed} {tag}")
-    }
-}
-
 /// `body` with every `#tag` named `label` replaced by `#to` (or taken out when `to` is `None`).
 #[must_use]
 pub fn retag(body: &str, label: &str, to: Option<&str>) -> String {
     let key = fold_label(label);
-    let mut out = body.to_owned();
-    for span in spans(body)
+    let said: Vec<Span> = spans(body)
         .into_iter()
-        .rev()
         .filter(|span| fold_label(&span.label) == key)
-    {
+        .collect();
+    let mut out = body.to_owned();
+    for span in said.iter().rev() {
         match to {
             Some(to) => out.replace_range(span.start..span.end, &format!("#{}", written(to))),
             None => {
@@ -164,7 +141,10 @@ pub fn retag(body: &str, label: &str, to: Option<&str>) -> String {
             }
         }
     }
-    out.trim_end_matches([' ', '\n']).to_owned()
+    if to.is_none() && !said.is_empty() {
+        out.truncate(out.trim_end_matches([' ', '\n']).len());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -193,11 +173,9 @@ mod tests {
     }
 
     #[test]
-    fn a_text_gains_loses_and_renames_a_tag() {
-        assert_eq!(with_tag("Hello", "Road trip"), "Hello\n\n#Road-trip");
-        assert_eq!(with_tag("Hello\n\n#a", "b"), "Hello\n\n#a #b");
-        assert_eq!(with_tag("Hello #work", "WORK"), "Hello #work");
+    fn a_text_loses_and_renames_a_tag() {
         assert_eq!(retag("a #work b\n#Work", "work", None), "a b");
+        assert_eq!(retag("a b\n", "work", None), "a b\n");
         assert_eq!(
             retag("a #work b", "work", Some("job done")),
             "a #job-done b"

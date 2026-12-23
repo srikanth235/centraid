@@ -44,7 +44,7 @@ use rusqlite::OptionalExtension;
 
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::inline_tag;
-use crate::commands::tag::set_tagged;
+use crate::commands::tag::{Tagging, set_tagged};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
@@ -334,42 +334,47 @@ pub(crate) fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result
     Ok(changed > 0)
 }
 
-/// A note's tags are the `#tags` in its text: the `tagged` edges are made equal to them, a new
-/// word minted. A tag the text stops saying that nothing else wears
-/// goes with it, so a word typed letter by letter leaves no stubs behind.
+/// Every `#tag` in a note's text is a tagging, and one the text stops saying goes with it unless
+/// the member put it on by hand. A tag nothing else wears then goes too, so a word typed letter by
+/// letter leaves no stubs behind.
 pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<()> {
     let wanted: Vec<(String, String)> = inline_tag::labels(body)
         .into_iter()
         .map(|label| (crate::model::fold_label(&label), label))
         .collect();
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let held: Vec<(String, String)> = ctx
+    let held: Vec<(String, String, bool)> = ctx
         .connection()
         .prepare_cached(
-            "SELECT c.id, c.key FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = 'tag'
+            "SELECT c.id, c.key, t.from_text
+               FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = 'tag'
               WHERE t.from_id = ?1 AND t.rel = 'tagged'",
         )?
         .query_map([id_bytes], |row| {
-            Ok((crate::id::get_id(row, 0)?, row.get::<_, String>(1)?))
+            Ok((
+                crate::id::get_id(row, 0)?,
+                row.get::<_, String>(1)?,
+                row.get(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    for (concept, key) in &held {
-        if !wanted.iter().any(|(wanted_key, _)| wanted_key == key) {
-            set_tagged(ctx, id, concept, false)?;
+    for (concept, key, from_text) in &held {
+        if *from_text && !wanted.iter().any(|(wanted_key, _)| wanted_key == key) {
+            set_tagged(ctx, id, concept, Tagging::Off)?;
             crate::commands::tag::prune_unworn(ctx, concept)?;
         }
     }
     for (key, label) in &wanted {
-        if !held.iter().any(|(_, held_key)| held_key == key) {
+        if !held.iter().any(|(_, held_key, _)| held_key == key) {
             let concept = crate::commands::tag::ensure_tag(ctx, label)?;
-            set_tagged(ctx, id, &concept, true)?;
+            set_tagged(ctx, id, &concept, Tagging::FromText)?;
         }
     }
     Ok(())
 }
 
-/// The note `id`'s text follows a tag put on it or taken off it by hand (`tag.add`, `tag.remove`).
-pub(crate) fn follow_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bool) -> Result<()> {
+/// A tag taken off note `id` by hand goes from its text too, or the next save would put it back.
+pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Result<()> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let body: Option<String> = ctx
         .connection()
@@ -378,12 +383,7 @@ pub(crate) fn follow_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bo
         })
         .optional()?;
     let Some(body) = body else { return Ok(()) };
-    let next = if on {
-        inline_tag::with_tag(&body, label)
-    } else {
-        inline_tag::retag(&body, label, None)
-    };
-    if set_body(ctx, id, &next)? {
+    if set_body(ctx, id, &inline_tag::retag(&body, label, None))? {
         ctx.touch(id)?;
     }
     Ok(())
@@ -1111,14 +1111,11 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
                 .unwrap_or(false)
         });
-        let body = note.tags.iter().fold(note.body.clone(), |body, tag| {
-            inline_tag::with_tag(&body, tag)
-        });
         let id = found(
             ctx,
             &Founding {
                 title: &note.title,
-                body: &body,
+                body: &note.body,
                 notebook: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
@@ -1127,6 +1124,10 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 ..Founding::default()
             },
         )?;
+        for tag in &note.tags {
+            let concept = crate::commands::tag::ensure_tag(ctx, tag)?;
+            set_tagged(ctx, &id, &concept, Tagging::ByHand)?;
+        }
         let mut attached = key
             .as_ref()
             .and_then(|key| assets.remove(key))

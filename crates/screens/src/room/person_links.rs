@@ -1,8 +1,8 @@
-//! The one picker that joins an item to another: the people on a document or a photograph (the
-//! section on its page), a transaction's "With" row, and "Link to…" on every item's page and menu.
-//! A tap on a row adds the link, and a tap on one already linked takes it off. A Locker item is
-//! joined only from its own page, to an account, a place or a person, and no other item is offered
-//! one.
+//! What joins an item to another: the people on a document or a photograph (the section on its page)
+//! and a transaction's "With" row, chosen in the picker of people, and "Link to…" on every item's
+//! page and menu, whose picker is here. A tap on a row adds the link, and a tap on one already linked
+//! takes it off. A Locker item is joined only from its own page, to an account, a place or a person,
+//! and no other item is offered one.
 
 use std::collections::BTreeSet;
 
@@ -15,12 +15,14 @@ use serde_json::json;
 use super::blocks::{self, glyph};
 use super::form::{self, Save};
 use super::frame::room;
+use super::person_picker::{For, PersonPicker};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler};
 use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "person-link/";
+const LINKED: &str = "linked";
 const SEARCH: &str = "picker_query";
 const MATCHES: usize = 20;
 
@@ -32,19 +34,16 @@ pub enum Tie {
     Depicts,
     /// A transaction with someone.
     With,
-    /// Any item linked to any other.
-    LinkedTo,
 }
 
 impl Tie {
-    const ALL: [Self; 4] = [Self::About, Self::Depicts, Self::With, Self::LinkedTo];
+    const ALL: [Self; 3] = [Self::About, Self::Depicts, Self::With];
 
-    fn rel(self) -> &'static str {
+    pub(super) fn rel(self) -> &'static str {
         match self {
             Self::About => "about",
             Self::Depicts => "depicts",
             Self::With => "with",
-            Self::LinkedTo => "linked",
         }
     }
 
@@ -53,49 +52,6 @@ impl Tie {
             Self::About => shared::people_about(EN),
             Self::Depicts => shared::people_in_photo(EN),
             Self::With => shared::with_label(EN),
-            Self::LinkedTo => shared::footer_linked_to(EN),
-        }
-    }
-
-    fn title(self) -> String {
-        match self {
-            Self::LinkedTo => shared::link_picker_title(EN),
-            _ => shared::people_add(EN),
-        }
-    }
-
-    fn search_label(self, from_locker: bool) -> String {
-        match self {
-            Self::LinkedTo if from_locker => shared::link_picker_search(EN),
-            Self::LinkedTo => shared::link_picker_search_all(EN),
-            _ => shared::people_search(EN),
-        }
-    }
-
-    fn none(self) -> String {
-        match self {
-            Self::LinkedTo => shared::link_none(EN),
-            _ => shared::people_none(EN),
-        }
-    }
-
-    fn add(self, id: &str, target: &str) -> Act {
-        match self {
-            Self::LinkedTo => Act::new("link.add", json!({ "a": id, "b": target })),
-            _ => Act::new(
-                "edge.add",
-                json!({ "from": id, "rel": self.rel(), "to": target }),
-            ),
-        }
-    }
-
-    fn remove(self, id: &str, target: &str) -> Act {
-        match self {
-            Self::LinkedTo => Act::new("link.remove", json!({ "a": id, "b": target })),
-            _ => Act::new(
-                "edge.remove",
-                json!({ "from": id, "rel": self.rel(), "to": target }),
-            ),
         }
     }
 }
@@ -108,7 +64,7 @@ pub fn picker_route(tie: Tie, id: &str) -> String {
 /// Where "Link to…" opens, for the item `id`.
 #[must_use]
 pub fn link_route(id: &str) -> String {
-    picker_route(Tie::LinkedTo, id)
+    format!("{PREFIX}{LINKED}/{id}")
 }
 
 pub fn section(b: &mut Build<'_>, id: &str, tie: Tie) -> wire::RoomBlock {
@@ -177,7 +133,7 @@ fn section_of(b: &mut Build<'_>, id: &str, tie: Tie, with_add: bool) -> Option<w
 /// The words of a bank line worth asking People about.
 const NAME_WORDS: usize = 3;
 
-fn name_words(text: &str) -> Vec<String> {
+pub(super) fn name_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphabetic())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
@@ -292,16 +248,15 @@ pub fn refuse_with(refused: &mut BTreeSet<String>, tag: &str) -> Option<Outcome>
 pub fn registry() -> Registry {
     Registry::new().with(Box::new(|key| {
         let (rel, id) = key.strip_prefix(PREFIX)?.split_once('/')?;
+        if rel == LINKED {
+            return Some(Box::new(Picker { id: id.to_owned() }));
+        }
         let tie = Tie::ALL.into_iter().find(|tie| tie.rel() == rel)?;
-        Some(Box::new(Picker {
-            tie,
-            id: id.to_owned(),
-        }))
+        Some(Box::new(PersonPicker::new(For::Tie(tie), id)))
     }))
 }
 
 struct Picker {
-    tie: Tie,
     id: String,
 }
 
@@ -318,7 +273,7 @@ impl Picker {
         term: &str,
         from_locker: bool,
     ) -> Result<Vec<Candidate>, String> {
-        if self.tie == Tie::LinkedTo && !from_locker {
+        if !from_locker {
             return super::mention::candidates_of(b, term, MATCHES).map(|found| {
                 found
                     .into_iter()
@@ -331,18 +286,14 @@ impl Picker {
                     .collect()
             });
         }
-        let kinds: &[&str] = if self.tie == Tie::LinkedTo {
-            &["account", "place", "person"]
-        } else {
-            &["person"]
-        };
+        let kinds = ["account", "place", "person"];
         if term.is_empty() {
             let mut found = Vec::new();
             for kind in kinds {
                 let page = b
                     .run(
                         &entity_reads::TITLES_BY_KIND_PAGE,
-                        &Args::new().text("kind", *kind),
+                        &Args::new().text("kind", kind),
                     )
                     .map_err(|refused| refused.0)?;
                 found.extend(page.rows.into_iter().map(|row| Candidate {
@@ -371,33 +322,25 @@ impl Picker {
     }
 
     fn linked(&self, b: &mut Build<'_>) -> BTreeSet<String> {
-        match self.tie {
-            Tie::LinkedTo => b
-                .all(&entity_reads::LINKED, &Args::new().text("id", &self.id))
-                .map(|linked| linked.into_iter().collect())
-                .unwrap_or_default(),
-            _ => b
-                .run(
-                    &entity_reads::PEOPLE_ON,
-                    &Args::new().text("id", &self.id).text("rel", self.tie.rel()),
-                )
-                .map(|answer| answer.rows.into_iter().map(|(person, _)| person).collect())
-                .unwrap_or_default(),
-        }
+        b.all(&entity_reads::LINKED, &Args::new().text("id", &self.id))
+            .map(|linked| linked.into_iter().collect())
+            .unwrap_or_default()
     }
 }
 
 impl RoomScreen for Picker {
     fn key(&self) -> String {
-        picker_route(self.tie, &self.id)
+        link_route(&self.id)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let sheet = room(wire::RoomKind::Sheet, &self.key()).title(&self.tie.title());
+        let sheet = room(wire::RoomKind::Sheet, &self.key())
+            .title(&shared::link_picker_title(EN))
+            .back(&mut b.sel, &shared::kit_dismiss(EN));
         let term = b.ui.fields.value(SEARCH).unwrap_or("").trim().to_owned();
-        let from_locker = self.tie == Tie::LinkedTo
-            && b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                .is_ok_and(|meta| meta.rows.iter().any(|row| row.kind == "locker_item"));
+        let from_locker = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+            .is_ok_and(|meta| meta.rows.iter().any(|row| row.kind == "locker_item"));
         let found = match self.candidates(b, &term, from_locker) {
             Ok(found) => found,
             Err(sentence) => {
@@ -416,7 +359,11 @@ impl RoomScreen for Picker {
             "",
             200,
         )
-        .hint(&self.tie.search_label(from_locker))
+        .hint(&if from_locker {
+            shared::link_picker_search(EN)
+        } else {
+            shared::link_picker_search_all(EN)
+        })
         .build();
         let mut content = vec![form::form(vec![search], Vec::new(), Save::None)];
         let rows: Vec<wire::RoomBlock> = found
@@ -429,7 +376,7 @@ impl RoomScreen for Picker {
                 } else {
                     candidate.title.clone()
                 };
-                let mut row = blocks::row(
+                blocks::row(
                     &mut b.sel,
                     &format!("pick/{}", candidate.id),
                     &title,
@@ -440,11 +387,9 @@ impl RoomScreen for Picker {
                     &candidate.id,
                     &candidate.title,
                 ))
-                .selected(held);
-                if self.tie == Tie::LinkedTo {
-                    row = row.meta(&super::link_picker::kind_word(&candidate.kind));
-                }
-                row.into_block()
+                .selected(held)
+                .meta(&super::link_picker::kind_word(&candidate.kind))
+                .into_block()
             })
             .collect();
         if !rows.is_empty() {
@@ -454,16 +399,22 @@ impl RoomScreen for Picker {
                     .into_block(),
             );
         } else if term.is_empty() {
-            content.push(blocks::empty(glyph("User", ""), &self.tie.none(), None));
+            content.push(blocks::empty(
+                glyph("User", ""),
+                &shared::link_none(EN),
+                None,
+            ));
+        } else {
+            content.push(blocks::no_match("", &term));
         }
         sheet.ready(content).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         let act = if let Some(target) = tag.strip_prefix("pick:") {
-            self.tie.add(&self.id, target)
+            Act::new("link.add", json!({ "a": self.id, "b": target }))
         } else if let Some(target) = tag.strip_prefix("unpick:") {
-            self.tie.remove(&self.id, target)
+            Act::new("link.remove", json!({ "a": self.id, "b": target }))
         } else {
             return Outcome::default();
         };

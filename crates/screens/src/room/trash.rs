@@ -116,6 +116,13 @@ pub fn registry() -> Registry {
     }))
 }
 
+/// The page of an item in its app's Trash, for a kind that is listed there.
+#[must_use]
+pub fn open_route(kind: &str, id: &str) -> Option<String> {
+    let app = APPS.iter().find(|app| app.kinds.contains(&kind))?;
+    Some(format!("{}/trash/open/{id}", app.key))
+}
+
 #[must_use]
 pub fn move_question(app: &str, id: &str) -> Handler {
     Handler::Open(format!("{app}/trash/move/{id}"))
@@ -439,7 +446,7 @@ impl RoomScreen for Opened {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let app = self.app;
         let frame = page(app, wire::RoomKind::PushedPage, &self.key())
-            .back(&mut b.sel, &words::trash_title(EN));
+            .back_from(b, &words::trash_title(EN));
         let read = one(b, app, &self.id).and_then(|found| {
             let (row, named) = found.ok_or_else(|| Refused(words::read_failed(EN)))?;
             let content = content(b, &row, &named, self.loaded)?;

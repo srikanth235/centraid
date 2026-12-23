@@ -14,8 +14,9 @@ internal class NoteCheck(val from: Int, val checked: Boolean)
 internal const val NOTE_CHECK_SLOT = "\u2003\u2003"
 
 internal val NOTE_CHECKLIST_MARK = Regex("(?m)^- \\[([ xX])] ")
+internal val NOTE_LIST_MARK = Regex("(?m)^( *)([-*]|\\d+\\.) (?!\\[[ xX]] )")
 internal val NOTE_HEADING = Regex("(?m)^(#{1,3} )[^\n]*")
-private val WIKI = Regex("\\[\\[[^\\]\n]+]]")
+internal val NOTE_WIKI = Regex("\\[\\[[^\\]\n]+]]")
 internal val NOTE_BOLD = Regex("\\*\\*[^*\n]+\\*\\*")
 internal val NOTE_ITALIC = Regex("""(?<![*\w])\*[^*\n]+\*(?![*\w])""")
 internal val NOTE_CODE = Regex("`[^`\n]+`")
@@ -40,7 +41,7 @@ internal class NoteMarkup(val raw: String, private val caret: IntRange = -1..-1)
     private val swaps: List<Swap> = (
         checklist.map { Swap(it.range.first, it.range.last + 1, NOTE_CHECK_SLOT) } +
             NOTE_HEADING.findAll(raw).filter { !reaches(it.range.first, it.range.last + 1) }.map { Swap(it.range.first, it.range.first + it.groupValues[1].length, "") } +
-            marks(WIKI, 2) + marks(NOTE_BOLD, 2) + marks(NOTE_ITALIC, 1) + marks(NOTE_CODE, 1)
+            marks(NOTE_WIKI, 2) + marks(NOTE_BOLD, 2) + marks(NOTE_ITALIC, 1) + marks(NOTE_CODE, 1)
         ).sortedBy { it.from }.toList()
 
     val shown: String = buildString {

@@ -98,6 +98,32 @@ class ShareCopyTest {
         assertFalse(photoHasLocation(sent))
     }
 
+    private fun withPacketPlace(source: File): File {
+        val packet = "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta><exif:GPSLatitude>12,30.0N</exif:GPSLatitude></x:xmpmeta>".toByteArray()
+        val size = packet.size + 2
+        val picture = source.readBytes()
+        val head = byteArrayOf(-1, 0xE1.toByte(), (size shr 8).toByte(), size.toByte())
+        source.writeBytes(picture.copyOfRange(0, 2) + head + packet + picture.copyOfRange(2, picture.size))
+        return source
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun aPlaceInThePacketIsNeverSentUnasked() {
+        val source = withPacketPlace(picture(located = false))
+        assertTrue(photoHasLocation(source))
+        val kept = assertThrows(ShareCopyFailed::class.java) { shareCopy(context, item(source, strip = true), folder) }
+        assertEquals(EffectReason.LOCATION, kept.reason)
+        assertArrayEquals(source.readBytes(), shareCopy(context, item(source, strip = false), folder).readBytes())
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun aPhotoWithNoPlaceStillGoesOnAnOlderPhone() {
+        val source = picture(located = false)
+        assertArrayEquals(source.readBytes(), shareCopy(context, item(source, strip = true), folder).readBytes())
+    }
+
     @Test
     fun nothingIsSentWhenTheOriginalIsGone() {
         val gone = assertThrows(ShareCopyFailed::class.java) {

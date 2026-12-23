@@ -70,7 +70,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
     val accent = appAccent("health")
     Column(
         modifier
-            .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card, RoundedCornerShape(16.dp))
+            .background(Surface.card, RoundedCornerShape(16.dp))
             .clickable(enabled = metric.selector_id.isNotEmpty()) { onTap(metric.selector_id) }
             .semantics { contentDescription = metric.a11y_label }
             .testTag(metric.selector_id.ifEmpty { "health-metric" })

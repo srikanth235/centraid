@@ -271,7 +271,12 @@ private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
                 lineHeight = 22.sp,
                 maxLines = 2,
             )
-            if (row.meta.isNotEmpty()) Text(row.meta, color = Surface.meta, fontSize = 14.sp, lineHeight = 18.sp)
+            if (row.meta.isNotEmpty()) {
+                Text(
+                    searchHighlighted(row.meta, row.meta_highlights, Surface.ink),
+                    color = Surface.meta, fontSize = 14.sp, lineHeight = 18.sp,
+                )
+            }
         }
         row.menu?.let { RoomDropdownMenu(it, menuOpen, { menuOpen = false }) { id -> menuOpen = false; onTap(id) } }
     }

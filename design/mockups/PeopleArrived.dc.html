@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="display: contents; ">
+<!-- part:Header variant="keys" t0="People" -->
+<div style="display: flex; align-items: flex-start; justify-content: space-between; padding: 56px 20px 4px;">
+  <h1 data-slot="t0" style="margin: 4px 0 0; flex: 1; min-width: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">People</h1>
+  <div style="display: flex; gap: 8px;">
+    <button aria-label="Filter and sort" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4" stroke-linejoin="round"></path></svg>
+    </button>
+    <button aria-label="Add person" style="width: 44px; height: 44px; border-radius: 22px; border: none; background: var(--accent); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+    </button>
+  </div>
+</div>
+  <!-- /part -->
+  <p style="margin: 0 20px 12px; font-size: 14px; color: var(--text-meta);">12 people · 3 to reconnect · 2 starred</p>
+</div>
+  
+
+
+  <div id="people-my-card" role="button" aria-label="My card, Sara Reid" style="display: flex; align-items: center; gap: 12px; padding: 8px 14px; margin: 4px 20px 0; background: var(--surface-card); border-radius: 16px;">
+    <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-sage); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--text-ink);">SR</span>
+    <div><div style="font-size: 16px;">Sara Reid</div><div style="font-size: 13px; color: var(--text-meta);">My card</div></div>
+  </div>
+
+  <div style="margin: 8px 20px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div role="button" style="display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px 14px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px; background: var(--tint-lilac); display: flex; align-items: center; justify-content: center;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--app-people)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0116 0"></path></svg></span><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">11 people came in</div></div><button aria-label="Dismiss" style="width: 44px; height: 44px; margin: -6px -14px -6px 0; border: none; background: none; display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div role="button" style="display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px 14px;"><span aria-hidden="true" style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px; background: var(--tint-lilac); display: flex; align-items: center; justify-content: center;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--app-people)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0113 0"></path><path d="M16 4.8a3.5 3.5 0 010 6.4M18.5 14.2a6.5 6.5 0 013 5.8"></path></svg></span><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">1 may be a double</div><div style="font-size: 13px; color: var(--text-meta);">Ada Lindell</div></div><button aria-label="Not a double" style="width: 44px; height: 44px; margin: -6px -14px -6px 0; border: none; background: none; display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div></div>
+
+  <a href="PeopleTouch.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; margin: 8px 20px 0; padding: 12px 14px; background: var(--tint-lilac); border-radius: 16px;">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--app-people)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h3l2-6 4 12 2-6h5"></path></svg>
+    <span style="flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 16px;"><b>3 to reconnect</b> · Imran Qureshi is 29 days over</span>
+    <span style="font-size: 14px; color: var(--app-people); font-weight: 600;">Touch</span>
+  </a>
+
+  <div style="position: relative;">
+    <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); padding: 10px 20px 6px;">A</div>
+    <div style="margin: 0 20px; background: var(--surface-card); border-radius: 16px;">
+      <a href="Person.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 0 0 0 14px;">
+        <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-lavender); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--text-ink);">AL</span>
+        <div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; min-width: 0;"><div style="font-size: 16px;">Ada Lindell <svg width="13" height="13" viewBox="0 0 24 24" fill="var(--app-people)" aria-label="Starred" role="img"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg></div><div style="font-size: 13px; color: var(--text-meta);">Friend · London · last contact yesterday · <span style="color: var(--app-people);">Birthday in 5 days</span></div></div></div>
+      </a>
+      <a href="Person.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 0 0 0 14px;">
+        <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-sky); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--text-ink);">AD</span>
+        <div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 0;"><div style="flex-grow: 1; min-width: 0;"><div style="font-size: 16px;">Ana Díaz</div><div style="font-size: 13px; color: var(--text-meta);">Landlord · last touch 3 days ago · <span style="color: var(--app-people);">Birthday today</span></div></div></div>
+      </a>
+    </div>
+    <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); padding: 10px 20px 6px;">B</div>
+    <div style="margin: 0 20px; background: var(--surface-card); border-radius: 16px;">
+      <a href="Person.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 0 0 0 14px;">
+        <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-peach); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--text-ink);">BO</span>
+        <div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 0;"><div style="flex-grow: 1; min-width: 0;"><div style="font-size: 16px;">Bea Okafor</div></div></div>
+      </a>
+    </div>
+    <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); padding: 10px 20px 6px;">D</div>
+    <div style="margin: 0 20px; background: var(--surface-card); border-radius: 16px;">
+      <a href="Person.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 0 0 0 14px;">
+        <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-fern); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--text-ink);">DR</span>
+        <div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 0;"><div style="flex-grow: 1; min-width: 0;"><div style="font-size: 16px;">Dana Reyes</div><div style="font-size: 13px; color: var(--text-meta);">College friend · last contact 40 days ago · an event</div></div><span style="font-size: 11px; font-weight: 600; color: var(--state-red); background: var(--tint-coral); padding: 3px 6px; border-radius: 6px;">Overdue</span></div>
+      </a>
+    </div>
+    <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); padding: 10px 20px 6px;">M</div>
+    <div style="margin: 0 20px; background: var(--surface-card); border-radius: 16px;">
+      <a href="Person.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 0 0 0 14px;">
+        <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--chip-linen); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--text-ink);">MK</span>
+        <div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 0;"><div style="flex-grow: 1; min-width: 0;"><div style="font-size: 16px;">Mum</div><div style="font-size: 13px; color: var(--text-meta);">Family · every week · last touch 2 days ago</div></div></div>
+      </a>
+    </div>
+    <div style="position: absolute; right: 0; top: 10px; width: 20px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; font-weight: 600; line-height: 1.2; color: var(--text-ink);" role="navigation" aria-label="Jump to letter">
+      <span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span><span>K</span><span>L</span><span>M</span><span>N</span><span>O</span><span>P</span><span>R</span><span>S</span><span>T</span><span>#</span>
+    </div>
+  </div>
+
+  <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(transparent, var(--surface-page) 32px); pointer-events: none;"></div>
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px;">
+    <button aria-label="Home" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>
+    </button>
+    <div style="flex-grow: 1; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: space-around; font-size: 11px;">
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-ink); font-weight: 600;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M3 20c0-3 3-5 6-5s6 2 6 5M16 4a3.5 3.5 0 010 7M18 15c2 .5 3 2.5 3 5"></path></svg>People</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h3l2-6 4 12 2-6h5"></path></svg>Touch</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>More</span>
+    </div>
+    <button aria-label="Search" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+    </button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

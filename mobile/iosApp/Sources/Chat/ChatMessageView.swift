@@ -336,7 +336,7 @@ struct ChatEditField: View {
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(Surface.plainPage, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Surface.page, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Surface.ink, lineWidth: 1.5))
         .onAppear {
             if let held = typing?.fields[edit.textSelectorID] { sync = held }

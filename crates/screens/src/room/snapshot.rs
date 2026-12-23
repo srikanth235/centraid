@@ -1681,6 +1681,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if let Some(tags) = &editor.tags {
                 tags_of(out, depth + 1, tags);
             }
+            for detail in &editor.details {
+                block_of(out, depth + 1, detail);
+            }
             for asset in &editor.assets {
                 media_of(out, depth + 1, asset);
             }
@@ -1857,6 +1860,7 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 wire::RoomRichSpanKind::Link => "link",
                 wire::RoomRichSpanKind::Mention => "mention",
                 wire::RoomRichSpanKind::Missing => "missing",
+                wire::RoomRichSpanKind::Trashed => "trashed",
                 wire::RoomRichSpanKind::Added => "added",
                 wire::RoomRichSpanKind::Removed => "removed",
                 _ => "text",

@@ -87,6 +87,19 @@ fn the_person_who_goes_is_purged_with_their_history_and_the_survivor_is_stamped(
 }
 
 #[test]
+fn a_star_on_either_stays_on_the_survivor() {
+    let w = World::new("merge_star");
+    let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));
+    w.ok("flag.set", json!({ "id": &bea, "flag": "starred" }));
+    let starred = w.one::<i64>("SELECT starred_at FROM entity WHERE id = ?1", &[&bea]);
+    merge(&w, &bea, &ada);
+    assert_eq!(
+        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&ada]),
+        Some(starred)
+    );
+}
+
+#[test]
 fn a_merge_is_refused_for_the_owner_a_stranger_a_trashed_person_and_two_who_are_one() {
     let w = World::new("merge_refusals");
     let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));

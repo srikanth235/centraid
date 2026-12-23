@@ -52,6 +52,31 @@ class NoteMarkupTest {
     }
 
     @Test
+    fun theStyleMenuTicksWhatTheSelectionStandsIn() {
+        val cases = fixture.getJSONArray("styles")
+        assertTrue(cases.length() > 0)
+        for (index in 0 until cases.length()) {
+            val row = cases.getJSONObject(index)
+            val on = markdownStyles(TextFieldValue(row.getString("body"), TextRange(row.getInt("start"), row.getInt("end"))))
+            val expected = row.getJSONArray("on").let { names -> List(names.length()) { names.getString(it) } }
+            assertEquals(row.toString(), expected.toSet(), on.map { if (it == MarkdownFormatAction.WIKI_LINK) "wikilink" else it.key }.toSet())
+        }
+    }
+
+    @Test
+    fun aListLineEditsWhereItReads() {
+        val transform = MarkdownHighlightTransformation(
+            Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
+            androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ) { it.length * 5 }
+        val shown = transform.filter(AnnotatedString("10. ten\n  - in\nplain")).text
+        val indents = shown.paragraphStyles.mapNotNull { it.item.textIndent }.map { it.firstLine.value to it.restLine.value }
+        assertEquals(listOf(0f to 25f, 10f to 35f), indents)
+        val gaps = shown.spanStyles.filter { it.item.letterSpacing != androidx.compose.ui.unit.TextUnit.Unspecified }.map { shown.text.substring(it.start, it.end) to it.item.letterSpacing.value }
+        assertEquals(listOf(" " to 5f, " " to 5f), gaps)
+    }
+
+    @Test
     fun olderAnswersAndOutsideChangesNeverReplaceWordsBeingWritten() {
         fun answer(body: String, accepted: Long, rev: Long = 0L) = RoomNoteEditor(body = body, accepted_seq = accepted, rev = rev)
         val state = NoteEditorState(answer("", 0L))
@@ -92,6 +117,7 @@ class NoteMarkupTest {
             val transform = MarkdownHighlightTransformation(
                 Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, caret..caret,
                 androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+                String::length,
             )
             val shown = transform.filter(AnnotatedString(body)).text
             assertEquals(body, row.getString("shown"), shown.text)
@@ -108,6 +134,7 @@ class NoteMarkupTest {
         val transform = MarkdownHighlightTransformation(
             Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
             density, androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            String::length,
         )
         val shown = transform.filter(AnnotatedString("- [ ] one\n- [x] two\nplain")).text
         val paragraphs = shown.paragraphStyles

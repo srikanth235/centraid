@@ -979,7 +979,8 @@ message RoomSection {
   string icon_hue_key = 65;
   // A hairline across the top of a pinned section: the foot of an earlier-version page.
   bool ruled = 66;
-  // Its blocks stand in one card under the heading, the member's own words as well as rows.
+  // Its blocks stand in one card under the heading, the member's own words as well as rows, and
+  // rows under an app's coloured heading, which are a bare list without this.
   bool grouped = 68;
 }
 
@@ -2122,6 +2123,9 @@ message RoomNoteEditor {
   // Where the caret starts, in UTF-16 units of `body`: the place the member tapped in the drawn words.
   // Absent: after the last word.
   optional uint32 caret = 23;
+  // What else is known of the note (its properties, where it came from), under its tags and above its
+  // words, scrolling with them.
+  repeated RoomBlock details = 24;
 }
 
 enum RoomChartMark {

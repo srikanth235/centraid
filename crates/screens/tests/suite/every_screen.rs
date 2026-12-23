@@ -22,7 +22,6 @@ const ROOTS: &[&str] = &[
     "settings",
     "chat",
     "chat/threads",
-    "chat/concepts",
     "calendar",
     "docs",
     "health",
@@ -1026,11 +1025,7 @@ fn walk_apps(filled: bool) -> Report {
         };
         let mut seeds = seeds(app, &extra);
         if app == "chat" {
-            seeds.extend([
-                "chat/threads".to_owned(),
-                "chat/concepts".to_owned(),
-                "chat/trash".to_owned(),
-            ]);
+            seeds.extend(["chat/threads".to_owned(), "chat/trash".to_owned()]);
         }
         walk(&phone, &seeds)
     })

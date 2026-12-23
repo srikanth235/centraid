@@ -9,6 +9,6 @@ catalog! {
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");
     plain menu_remove = ("Remove tag", "Remove tag");
+    plain added = ("Tag added", "Tag added");
     plain removed = ("#{tag} removed", "#{tag} removed");
-    plain merged = ("Merged into #{into}", "Merged into #{into}");
 }

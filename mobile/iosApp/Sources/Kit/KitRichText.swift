@@ -126,13 +126,13 @@ struct KitRichText: View {
                 .padding(.top, 6)
                 .accessibilityAddTraits(.isHeader)
         case .bullet, .numbered:
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: NoteListMetrics.gap) {
                 Text(line.kind == .numbered ? line.marker : "•")
                     .kitType(.row)
                     .foregroundStyle(Surface.meta)
                 words(line, index).kitType(.row).foregroundStyle(Surface.ink)
             }
-            .padding(.leading, CGFloat(line.depth) * 20)
+            .padding(.leading, CGFloat(line.depth) * NoteListMetrics.step)
         case .check:
             checkLine(line, index)
         case .quote:
@@ -403,6 +403,7 @@ private struct RichChipFlow: View {
         var span: Centraid_Core_V1_RoomRichSpan
         var chip: Bool
         var lead: Bool
+        var tail = NoteChipGlyph.pad
     }
 
     private var items: [Item] {
@@ -420,7 +421,8 @@ private struct RichChipFlow: View {
             for (index, word) in words.enumerated() {
                 var piece = span
                 piece.text = String(word)
-                let tight = out.last?.chip == true && word.first.map { ".,;:!?)".contains($0) } == true
+                let tight = out.last?.chip == true && word.first.map(NoteChipGlyph.closers.contains) == true
+                if tight { out[out.count - 1].tail = NoteChipGlyph.tightPad }
                 out.append(Item(span: piece, chip: false, lead: space && !tight))
                 space = index < words.count - 1
             }
@@ -434,7 +436,7 @@ private struct RichChipFlow: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Group {
                     if item.chip {
-                        chip(item.span)
+                        chip(item.span, tail: item.tail)
                     } else {
                         Text(KitRichText.attributed([item.span], strong: strong))
                     }
@@ -451,7 +453,7 @@ private struct RichChipFlow: View {
     }
 
     @ViewBuilder
-    private func chip(_ span: Centraid_Core_V1_RoomRichSpan) -> some View {
+    private func chip(_ span: Centraid_Core_V1_RoomRichSpan, tail: CGFloat) -> some View {
         let accent = AppAccent(span.hueKey)
         let ink: Color = span.kind == .missing ? StateColor.red.text
             : span.kind == .trashed ? Surface.meta
@@ -471,7 +473,8 @@ private struct RichChipFlow: View {
             }
             Text(span.text).font(face).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, NoteChipGlyph.pad)
+        .padding(.trailing, tail)
         .background {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill).padding(.vertical, -1)
         }

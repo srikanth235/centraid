@@ -333,6 +333,7 @@ private fun RoomStandardLayout(
     }
     var footerHeightPx by remember(room.key) { mutableIntStateOf(0) }
     var captureHeightPx by remember(room.key) { mutableIntStateOf(0) }
+    val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
     val density = LocalDensity.current
     // Keep space for the title, its due preview and Notes above the keyboard and Undo.
     val compactCapture = capturing && captureHeightPx > 0 && with(density) {
@@ -394,13 +395,12 @@ private fun RoomStandardLayout(
         },
         LocalPhotoHeaderInset provides photoHeaderInset,
         LocalLockupTurn provides { pull.degrees },
-        LocalOnPlainPage provides roomOnPlainPage(room),
     ) {
     Column(
         modifier
             .fillMaxSize()
             .then(if (capturing) Modifier.onSizeChanged { captureHeightPx = it.height } else Modifier)
-            .background(roomGround(room))
+            .background(roomGround())
             .then(
                 if (roundHero) {
                     Modifier.drawBehind {
@@ -469,7 +469,7 @@ private fun RoomStandardLayout(
                                 photoLibrary -> 0.dp
                                 capturing -> 12.dp
                                 hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
-                                else -> with(density) { footerHeightPx.toDp() } + 24.dp
+                                else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
                             },
                         ),
                         modifier = Modifier
@@ -533,7 +533,7 @@ private fun RoomStandardLayout(
                             } else if (prose != null && hasWidgets) {
                                 RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
                             } else if (fillsPage(block)) {
-                                CompositionLocalProvider(LocalCanvasFills provides true) {
+                                CompositionLocalProvider(LocalCanvasFills provides true, LocalPageToolbarHeight provides toolbarHeight) {
                                     RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
                                 }
                             } else {
@@ -575,7 +575,7 @@ private fun RoomStandardLayout(
             }
             if (!photoLibrary && listState.canScrollBackward) {
                 // WHAT SCROLLS UNDER THE HEADER FADES INTO IT (#1284), never a hard cut at its edge.
-                val ground = roomGround(room)
+                val ground = roomGround()
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -586,7 +586,7 @@ private fun RoomStandardLayout(
                 )
             }
             if (!photoLibrary && hasBar && footerHeightPx > 0) {
-                val ground = roomGround(room)
+                val ground = roomGround()
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -627,21 +627,22 @@ private fun RoomStandardLayout(
                     }
                 }
             }
-            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { footerHeightPx.toDp() }))
+            val overToolbar = if (toolbarHeight.intValue > 0) PAGE_REST else 0.dp
+            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar))
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .readableColumn()
                     .bandStrip()
-                    .then(if (room.action_bar != null) Modifier.background(roomGround(room)) else Modifier)
+                    .then(if (room.action_bar != null) Modifier.background(roomGround()) else Modifier)
                     .onSizeChanged { footerHeightPx = it.height }
                     .navigationFootPadding()
                     .testTag("room-glass-footer"),
             ) {
                 readyBlocks.filter { it.section?.pinned == true }.forEach { pinned ->
                     if (pinned.section?.ruled == true) {
-                        Column(Modifier.fillMaxWidth().background(roomGround(room))) {
+                        Column(Modifier.fillMaxWidth().background(roomGround())) {
                             RoomHairline()
                             RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                         }
@@ -656,7 +657,7 @@ private fun RoomStandardLayout(
                         onTap,
                         onChange,
                     )
-                    room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround(room)))
+                    room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround()))
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
@@ -857,7 +858,6 @@ internal fun RoomSheetBody(
             if (room.ready == null) RoomPlaceholder(room, onTap)
             CompositionLocalProvider(
                 LocalSaveInHeader provides (sheetSave != null),
-                LocalOnPlainPage provides roomOnPlainPage(room),
                 LocalPhotoHeaderInset provides 0.dp,
             ) {
                 blocks.forEachIndexed { index, block ->
@@ -902,6 +902,8 @@ private val RoomBlock.looseRow: RoomRow?
 
 /** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp
+
+private val PAGE_REST = 24.dp
 
 /** Even behind the words, and fading only below them. */
 internal fun Modifier.photoHeaderShade(strength: () -> Float): Modifier = drawBehind {

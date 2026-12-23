@@ -365,7 +365,7 @@ fn parameter_value(
                 "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
                 "member" => "document".to_owned(),
-                "kind" if decl.name == "chat.concepts_by_kind" => "touch_kind".to_owned(),
+                "kind" if decl.name == "people.labels" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
                 "query" if decl.name.starts_with("notes.") => "year-three".to_owned(),
@@ -1106,10 +1106,9 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "people.derived_contacts",
                 "people.recent_touches",
                 "people.touch_by_id",
-                "people.list",
                 "people.contact_points",
                 "people.list_members",
-                "people.list_candidates",
+                "people.picks",
                 "people.with_notes",
                 "photos.library",
                 "photos.library_grid",
@@ -1134,7 +1133,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     let reader = world.reader();
 
     let (people_rows, people_pages) =
-        walk_ids(&reader, &people::LIST, Args::new(), shape.people, |row| {
+        walk_ids(&reader, &people::PICKS, Args::new(), shape.people, |row| {
             row.id.clone()
         });
     assert!(people_rows.contains(&ids.first_person));

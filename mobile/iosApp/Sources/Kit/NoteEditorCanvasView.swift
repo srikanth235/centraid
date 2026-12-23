@@ -83,12 +83,12 @@ struct NoteEditorSync: Equatable, Sendable {
     }
 }
 
-/// Where a mention (`[[Title]]`, `@name`) or a `#tag` stands in a note: one chip style for all.
+/// Where a mention (`[[Title]]`, `@name`) stands in a note. A `#tag` typed in the words stays words: its
+/// one chip is in the note's row of tags.
 enum NoteMentionSpans {
     private static let patterns: [NSRegularExpression] = [
         #"\[\[[^\]]+\]\]"#,
         #"(?<=^|\s)@[\p{L}\p{N}_.-]+"#,
-        #"(?<=^|[\s(,])#[\p{L}_][\p{L}\p{N}_/-]*"#,
     ].compactMap { try? NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
 
     static func ranges(in text: String) -> [NSRange] {
@@ -106,6 +106,12 @@ struct NoteMarkupPlan: Equatable {
         let checked: Bool
     }
 
+    struct ListItem: Equatable {
+        let line: NSRange
+        let indent: NSRange
+        let marker: NSRange
+    }
+
     var hidden: [NSRange] = []
     var chips: [NSRange] = []
     var bold: [NSRange] = []
@@ -113,6 +119,7 @@ struct NoteMarkupPlan: Equatable {
     var code: [NSRange] = []
     var headings: [NSRange] = []
     var checks: [Check] = []
+    var lists: [ListItem] = []
 }
 
 enum NoteMarkup {
@@ -121,12 +128,13 @@ enum NoteMarkup {
         try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
     }
 
-    private static let wiki = regex(#"\[\[[^\]\n]+\]\]"#)
-    private static let bold = regex(#"\*\*[^*\n]+\*\*"#)
-    private static let italic = regex(#"(?<![*\w])\*[^*\n]+\*(?![*\w])"#)
+    fileprivate static let wiki = regex(#"\[\[[^\]\n]+\]\]"#)
+    fileprivate static let bold = regex(#"\*\*[^*\n]+\*\*"#)
+    fileprivate static let italic = regex(#"(?<![*\w])\*[^*\n]+\*(?![*\w])"#)
     private static let code = regex(#"`[^`\n]+`"#)
     fileprivate static let heading = regex(#"^(#{1,3} )[^\n]*"#)
     fileprivate static let check = regex(#"^- \[( |x|X)\] "#)
+    fileprivate static let list = regex(#"^( *)([-*]|\d+\.) (?!\[[ xX]\] )"#)
 
     static func plan(for text: String, caret: NSRange) -> NoteMarkupPlan {
         let whole = NSRange(location: 0, length: (text as NSString).length)
@@ -165,6 +173,9 @@ enum NoteMarkup {
             if revealed { continue }
             hidden.append(match.range)
             plan.checks.append(.init(line: line, prefix: match.range, checked: mark != " "))
+        }
+        plan.lists = list.matches(in: text, range: whole).map {
+            .init(line: source.lineRange(for: $0.range), indent: $0.range(at: 1), marker: $0.range(at: 2))
         }
         plan.hidden = hidden
         return plan
@@ -245,9 +256,9 @@ enum NoteMarkdownFormat {
         case heading
         case checklist
         case bullet
+        case number
         case bold
         case italic
-        case code
         case wikilink
         case mention
         case tag
@@ -266,17 +277,16 @@ enum NoteMarkdownFormat {
 
     static func apply(_ action: Action, to body: String, selection: NSRange) -> Edit {
         let source = body as NSString
-        let location = min(max(selection.location, 0), source.length)
-        let length = min(max(selection.length, 0), source.length - location)
-        let selectedRange = NSRange(location: location, length: length)
+        let selectedRange = clamped(selection, in: source)
+        let location = selectedRange.location
         switch action {
-        case .heading: return prefixLines("# ", in: body, selection: selectedRange, existing: NoteMarkup.heading)
-        case .checklist: return prefixLines("- [ ] ", in: body, selection: selectedRange, existing: NoteMarkup.check)
-        case .bullet: return prefixLines("- ", in: body, selection: selectedRange)
-        case .bold: return wrap("**", around: source, selection: selectedRange, placeholder: "text")
-        case .italic: return wrap("*", around: source, selection: selectedRange, placeholder: "text")
-        case .code: return wrap("`", around: source, selection: selectedRange, placeholder: "code")
-        case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]")
+        case .heading, .checklist, .bullet, .number: return markLines(action, in: source, selection: selectedRange)
+        case .bold, .italic, .wikilink:
+            let (open, placeholder, close) = marks(action)
+            if let token = token(action, in: body, around: selectedRange) {
+                return unwrap(token, mark: (open as NSString).length, in: source, selection: selectedRange)
+            }
+            return wrap(open, around: source, selection: selectedRange, placeholder: placeholder, suffix: close)
         case .mention, .tag:
             let mark = action == .tag ? "#" : "@"
             let before = source.substring(to: location).last
@@ -287,64 +297,159 @@ enum NoteMarkdownFormat {
         }
     }
 
+    /// The styles the caret or the whole selection stands in.
+    static func styles(in body: String, selection: NSRange) -> Set<Action> {
+        let source = body as NSString
+        let selection = clamped(selection, in: source)
+        var on: Set<Action> = []
+        let lines = Set(lines(in: source, selection: selection).map { lineMark(source, $0).action })
+        if lines.count == 1, let line = lines.first ?? nil { on.insert(line) }
+        for action in [Action.bold, .italic, .wikilink] where token(action, in: body, around: selection) != nil {
+            on.insert(action)
+        }
+        return on
+    }
+
+    private static func clamped(_ selection: NSRange, in source: NSString) -> NSRange {
+        let location = min(max(selection.location, 0), source.length)
+        return NSRange(location: location, length: min(max(selection.length, 0), source.length - location))
+    }
+
+    private static func marks(_ action: Action) -> (open: String, placeholder: String, close: String) {
+        switch action {
+        case .bold: ("**", "text", "**")
+        case .italic: ("*", "text", "*")
+        default: ("[[", "link", "]]")
+        }
+    }
+
+    private static func token(_ action: Action, in body: String, around selection: NSRange) -> NSRange? {
+        let expression = switch action {
+        case .bold: NoteMarkup.bold
+        case .italic: NoteMarkup.italic
+        default: NoteMarkup.wiki
+        }
+        return expression.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
+            .map(\.range)
+            .first { $0.location <= selection.location && NSMaxRange(selection) <= NSMaxRange($0) }
+    }
+
+    private static func unwrap(_ token: NSRange, mark: Int, in source: NSString, selection: NSRange) -> Edit {
+        let inner = source.substring(with: NSRange(location: token.location + mark, length: token.length - 2 * mark))
+        let end = token.location + (inner as NSString).length
+        func moved(_ at: Int) -> Int { at <= token.location ? at : min(max(at - mark, token.location), end) }
+        let start = moved(selection.location)
+        return Edit(
+            text: source.replacingCharacters(in: token, with: inner),
+            selection: NSRange(location: start, length: moved(NSMaxRange(selection)) - start)
+        )
+    }
+
     private static func wrap(
         _ marker: String,
         around source: NSString,
         selection: NSRange,
         placeholder: String,
-        suffix: String? = nil
+        suffix: String
     ) -> Edit {
-        let close = suffix ?? marker
         let selected = selection.length > 0 ? source.substring(with: selection) : placeholder
         let needsTrailingSpace = selection.length == 0
             && selection.location < source.length
             && source.substring(from: selection.location).first.map { !$0.isWhitespace } == true
-        let replacement = marker + selected + close + (needsTrailingSpace ? " " : "")
+        let replacement = marker + selected + suffix + (needsTrailingSpace ? " " : "")
         let text = source.replacingCharacters(in: selection, with: replacement)
         let innerStart = selection.location + (marker as NSString).length
         let innerLength = (selected as NSString).length
         return Edit(text: text, selection: NSRange(location: innerStart, length: innerLength))
     }
 
-    private static func prefixLines(
-        _ prefix: String,
-        in body: String,
-        selection: NSRange,
-        existing: NSRegularExpression? = nil
-    ) -> Edit {
-        let source = body as NSString
-        let firstLine = source.lineRange(for: NSRange(location: selection.location, length: 0))
-        var start = firstLine.location
-        var result = source.substring(to: start)
-        var range = selection
+    // swiftlint:disable:next force_try
+    private static let lineStart = try! NSRegularExpression(pattern: #"^( *)(#{1,3} |- \[[ xX]\] |[-*] |\d+\. )?"#)
+
+    private static func lineMark(_ source: NSString, _ line: NSRange) -> (action: Action?, range: NSRange) {
+        let words = source.substring(with: line)
+        guard let found = lineStart.firstMatch(in: words, range: NSRange(location: 0, length: line.length)) else {
+            return (nil, NSRange(location: line.location, length: 0))
+        }
+        let mark = found.range(at: 2)
+        guard mark.length > 0 else { return (nil, NSRange(location: line.location + found.range(at: 1).length, length: 0)) }
+        let text = (words as NSString).substring(with: mark)
+        let action: Action = text.hasPrefix("#") ? .heading
+            : text.contains("[") ? .checklist
+            : text.first?.isNumber == true ? .number : .bullet
+        return (action, NSRange(location: line.location + mark.location, length: mark.length))
+    }
+
+    private static func lines(in source: NSString, selection: NSRange) -> [NSRange] {
+        var lines: [NSRange] = []
+        var start = source.lineRange(for: NSRange(location: selection.location, length: 0)).location
         repeat {
             let line = source.lineRange(for: NSRange(location: start, length: 0))
-            let text = source.substring(with: line)
-            if !text.hasPrefix(prefix), existing?.firstMatch(in: body, options: .anchored, range: line) == nil {
-                result += prefix
-                if start <= selection.location {
-                    range.location += prefix.utf16.count
-                } else {
-                    range.length += prefix.utf16.count
-                }
-            }
-            result += text
+            lines.append(line)
             start = NSMaxRange(line)
         } while start < NSMaxRange(selection)
-        result += source.substring(from: start)
-        return Edit(text: result, selection: range)
+        return lines
+    }
+
+    /// Puts one mark on every line of the selection in place of the one each had, or takes it off
+    /// when every line has it.
+    private static func markLines(_ action: Action, in source: NSString, selection: NSRange) -> Edit {
+        let lines = lines(in: source, selection: selection)
+        let marks = lines.map { lineMark(source, $0) }
+        let off = action != .checklist && marks.allSatisfy { $0.action == action }
+        var number = 0
+        if action == .number, let first = lines.first, first.location > 0 {
+            let above = source.lineRange(for: NSRange(location: first.location - 1, length: 0))
+            let mark = lineMark(source, above)
+            if mark.action == .number { number = Int(source.substring(with: mark.range).dropLast(2)) ?? 0 }
+        }
+        var text = source as String
+        var start = selection.location
+        var end = NSMaxRange(selection)
+        var grown = 0
+        for mark in marks {
+            number += 1
+            if !off, mark.action == action, action != .number { continue }
+            let next = off ? "" : prefix(action, number)
+            let length = (next as NSString).length
+            text = (text as NSString).replacingCharacters(
+                in: NSRange(location: mark.range.location + grown, length: mark.range.length), with: next
+            )
+            func moved(_ at: Int, _ original: Int) -> Int {
+                if original >= NSMaxRange(mark.range) { return at + length - mark.range.length }
+                return original > mark.range.location ? mark.range.location + grown + length : at
+            }
+            start = moved(start, selection.location)
+            end = moved(end, NSMaxRange(selection))
+            grown += length - mark.range.length
+        }
+        return Edit(text: text, selection: NSRange(location: start, length: end - start))
+    }
+
+    private static func prefix(_ action: Action, _ number: Int) -> String {
+        switch action {
+        case .heading: "# "
+        case .checklist: "- [ ] "
+        case .number: "\(number). "
+        default: "- "
+        }
     }
 }
 
 extension NSAttributedString.Key {
     static let centraidChipFill = NSAttributedString.Key("centraid.chipFill")
     static let centraidChipGlyph = NSAttributedString.Key("centraid.chipGlyph")
+    static let centraidChipTail = NSAttributedString.Key("centraid.chipTail")
 }
 
+/// A chip in a note's words. Its ground barely shows on a light page, so the full stop after it
+/// stands close: the room beside the words would read as a gap.
 enum NoteChipGlyph {
     static let size: CGFloat = 16
     static let room: CGFloat = 20
-    static let pad: CGFloat = 8
+    static let pad: CGFloat = 4
+    static let tightPad: CGFloat = 1
+    static let closers = Set(".,;:!?)")
 }
 
 /// Draws the rounded pill behind each run carrying `centraidChipFill`, as the boards draw a mention.
@@ -358,13 +463,16 @@ final class NoteChipLayoutManager: NSLayoutManager {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             guard let container = textContainer(forGlyphAt: glyphs.location, effectiveRange: nil) else { return }
             let glyph = storage.attribute(.centraidChipGlyph, at: range.location, effectiveRange: nil) as? UIImage
+            let tail = storage.attribute(.centraidChipTail, at: range.location, effectiveRange: nil) as? CGFloat ?? NoteChipGlyph.pad
             var first = true
             enumerateEnclosingRects(
                 forGlyphRange: glyphs,
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                 in: container
             ) { rect, _ in
-                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -NoteChipGlyph.pad, dy: -1)
+                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: -1)
+                pill.origin.x -= NoteChipGlyph.pad
+                pill.size.width += NoteChipGlyph.pad + tail
                 let lead = first && glyph != nil
                 if lead {
                     pill.origin.x -= NoteChipGlyph.room
@@ -393,6 +501,12 @@ enum NoteChecklistMetrics {
     static let rowPad: CGFloat = 6
     static let stackGap: CGFloat = 4
     static let separator: CGFloat = 6
+}
+
+/// How far a list's mark stands before its words, the same while reading and while writing.
+enum NoteListMetrics {
+    static let gap: CGFloat = 8
+    static let step: CGFloat = 20
 }
 
 struct NoteChipStyle: Equatable {
@@ -523,7 +637,11 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                 guard index >= 0, index < whole.length else { return }
                 storage.addAttribute(.kern, value: width, range: NSRange(location: index, length: 1))
             }
-            kernAt(NSMaxRange(range) - 1, NoteChipGlyph.pad)
+            let tail = NSMaxRange(range) < whole.length
+                && spoken.substring(with: NSRange(location: NSMaxRange(range), length: 1)).first.map(NoteChipGlyph.closers.contains) == true
+                ? NoteChipGlyph.tightPad : NoteChipGlyph.pad
+            storage.addAttribute(.centraidChipTail, value: tail, range: range)
+            kernAt(NSMaxRange(range) - 1, tail)
             let style = chipStyles[title]
             let glyphKey = style.flatMap { $0.kind == .mention ? "User" : CentraidCatalog.byID[$0.hueKey]?.iconKey }
             if prefixHidden, style?.kind != .missing, style?.kind != .trashed, let glyphKey,
@@ -554,6 +672,25 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         for line in plan.headings.map(clip) {
             if let font = face(600).map({ UIFont(descriptor: $0.fontDescriptor, size: size * 1.25) }) {
                 storage.addAttribute(.font, value: font, range: line)
+            }
+        }
+        if let font = view.font {
+            let width: (String) -> CGFloat = { ($0 as NSString).size(withAttributes: [.font: font]).width }
+            let space = width(" ")
+            for item in plan.lists {
+                let marker = source.substring(with: item.marker)
+                let drawn = width(marker == "-" || marker == "*" ? "•" : marker)
+                let lead = CGFloat(item.indent.length / 2) * NoteListMetrics.step
+                let style = NSMutableParagraphStyle()
+                style.setParagraphStyle(ordinary)
+                style.firstLineHeadIndent = max(0, lead - CGFloat(item.indent.length) * space)
+                style.headIndent = lead + drawn + NoteListMetrics.gap
+                storage.addAttribute(.paragraphStyle, value: style, range: clip(item.line))
+                storage.addAttribute(.foregroundColor, value: metaInk, range: clip(item.marker))
+                storage.addAttribute(
+                    .kern, value: drawn + NoteListMetrics.gap - width(marker) - space,
+                    range: clip(NSRange(location: NSMaxRange(item.marker), length: 1))
+                )
             }
         }
         for check in plan.checks {
@@ -796,6 +933,7 @@ struct NoteEditorCanvasView: View {
     @State private var caretRect: CGRect?
     @FocusState private var focusedField: Field?
     @State private var bodyEditing = false
+    @State private var keyboardUp = false
     @State private var places = ProsePlaces()
     @Environment(\.colorScheme) private var colorScheme
 
@@ -896,6 +1034,7 @@ struct NoteEditorCanvasView: View {
                     formattingBar
                 }
                 .readableColumn()
+                .background { GeometryReader { Color.clear.preference(key: PageToolbarHeight.self, value: $0.size.height) } }
             }
         }
         .overlay(alignment: .topLeading) { suggestionOverlay }
@@ -914,6 +1053,8 @@ struct NoteEditorCanvasView: View {
         }
         .onChange(of: editor) { _, _ in takeFromCore() }
         .onChange(of: writing) { _, _ in takeFromCore() }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 
     private var readOnlyContent: some View {
@@ -947,7 +1088,7 @@ struct NoteEditorCanvasView: View {
         if !editor.byline.isEmpty {
             HStack(spacing: 4) {
                 if editor.starred {
-                    CentraidIconView(iconKey: "Star", tint: AppAccent("notes").text, size: 14)
+                    CentraidIconView(iconKey: "Star", tint: AppAccent("notes").text, size: 14, grows: true)
                 }
                 Text(editor.byline).kitType(.meta).foregroundStyle(Surface.meta)
                 Spacer(minLength: 0)
@@ -962,16 +1103,25 @@ struct NoteEditorCanvasView: View {
     private func tagChipsView(titleGap: CGFloat) -> some View {
         bylineView
             .padding(.top, editor.byline.isEmpty ? 0 : 4 - titleGap)
-        if editor.hasTags, let callbacks {
-            RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
-                .accessibilityIdentifier("note-editor-tags")
+        if let callbacks {
+            if editor.hasTags {
+                RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
+                    .accessibilityIdentifier("note-editor-tags")
+            }
+            ForEach(Array(editor.details.enumerated()), id: \.offset) { _, block in
+                RoomBlockView(block: block, callbacks: callbacks)
+                    .padding(.horizontal, -CentraidGeometry.pageMargin)
+            }
         }
     }
 
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !editor.bodyOnly {
-                TextField("", text: titleText, axis: .vertical)
+                TextField(
+                    "", text: titleText,
+                    prompt: Text(KitWords.NOTE_EDITOR_TITLE).foregroundStyle(Surface.meta), axis: .vertical
+                )
                     .focused($focusedField, equals: .title)
                     .kitType(.hero)
                     .foregroundStyle(Surface.ink)
@@ -1011,6 +1161,15 @@ struct NoteEditorCanvasView: View {
                     places: places
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+                    .overlay(alignment: .topLeading) {
+                        if localBody.isEmpty {
+                            Text(KitWords.NOTE_EDITOR_BODY_HINT)
+                                .kitType(.row)
+                                .foregroundStyle(Surface.meta)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel(editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY)
             }
         }
@@ -1086,19 +1245,21 @@ struct NoteEditorCanvasView: View {
     }
 
     private var formattingBar: some View {
-        KitKeyboardToolbar(actions: Array(editor.toolbar), hideIdentifier: "note-format-hide") { action in
+        KitKeyboardToolbar(actions: Array(editor.toolbar), hideIdentifier: "note-format-hide", hides: keyboardUp) { action in
             let kind = action.selectorID.split(separator: "/").last.map(String.init) ?? ""
             if kind == "style" {
                 Menu {
-                    styleItem(.heading, KitWords.NOTE_FORMAT_HEADING)
-                    styleItem(.bullet, KitWords.NOTE_FORMAT_BULLET_LIST)
-                    styleItem(.bold, KitWords.NOTE_FORMAT_BOLD)
-                    styleItem(.italic, KitWords.NOTE_FORMAT_ITALIC)
-                    styleItem(.code, KitWords.NOTE_FORMAT_CODE)
-                    styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
+                    let on = NoteMarkdownFormat.styles(in: localBody, selection: bodySelection)
+                    styleItem(.heading, "Heading", KitWords.NOTE_FORMAT_HEADING, on)
+                    styleItem(.bold, "Bold", KitWords.NOTE_FORMAT_BOLD, on)
+                    styleItem(.italic, "Italic", KitWords.NOTE_FORMAT_ITALIC, on)
+                    styleItem(.bullet, "ListDots", KitWords.NOTE_FORMAT_BULLET_LIST, on)
+                    styleItem(.number, "ListNumbers", KitWords.NOTE_FORMAT_NUMBER_LIST, on)
+                    styleItem(.wikilink, "Link", KitWords.NOTE_FORMAT_LINK, on)
                 } label: {
                     NoteStyleKeyGlyph()
                 }
+                .menuOrder(.fixed)
                 .accessibilityLabel(action.label)
                 .accessibilityIdentifier("note-format-style")
             } else if let format = NoteMarkdownFormat.Action(rawValue: kind) {
@@ -1109,9 +1270,19 @@ struct NoteEditorCanvasView: View {
         }
     }
 
-    private func styleItem(_ action: NoteMarkdownFormat.Action, _ label: String) -> some View {
-        Button(label) { applyFormat(action) }
-            .accessibilityIdentifier("note-format-\(action.rawValue)")
+    private func styleItem(
+        _ action: NoteMarkdownFormat.Action, _ icon: String, _ label: String, _ on: Set<NoteMarkdownFormat.Action>
+    ) -> some View {
+        Toggle(isOn: Binding(get: { on.contains(action) }, set: { _ in applyFormat(action) })) {
+            if let image = RoomMenuContent.menuIcon(icon) {
+                Label { Text(label) } icon: {
+                    Image(uiImage: image.withTintColor(UIColor(Surface.ink), renderingMode: .alwaysOriginal))
+                }
+            } else {
+                Text(label)
+            }
+        }
+        .accessibilityIdentifier("note-format-\(action.rawValue)")
     }
 
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {

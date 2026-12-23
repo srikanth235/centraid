@@ -5,7 +5,6 @@
   color-scheme: light;
   --font-sans: 'Instrument Sans', system-ui, sans-serif;
   --surface-page: #F4F2EE;
-  --surface-plain-page: #FBFAF8;
   --surface-card: #FFFFFF;
   --surface-sheet: #F4F2EE;
   --surface-sheet-card: #FFFFFF;
@@ -173,7 +172,6 @@
   color-scheme: dark;
   --font-sans: 'Instrument Sans', system-ui, sans-serif;
   --surface-page: #0E0D0C;
-  --surface-plain-page: #0E0D0C;
   --surface-card: #1F1E1C;
   --surface-sheet: #1A1918;
   --surface-sheet-card: #2B2927;

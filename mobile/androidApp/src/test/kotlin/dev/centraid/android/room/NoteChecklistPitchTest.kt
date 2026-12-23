@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.kitTextStyle
@@ -24,15 +25,20 @@ import org.robolectric.annotation.GraphicsMode
 class NoteChecklistPitchTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    private var markPx = 0
+
     private fun layoutOf(body: String): TextLayoutResult {
         var result: TextLayoutResult? = null
         rule.setContent {
             CentraidTheme(dark = false) {
                 val density = LocalDensity.current
                 val size = kitTextStyle(KitType.Row).fontSize
+                val measurer = rememberTextMeasurer()
+                val style = kitTextStyle(KitType.Row)
+                markPx = measurer.measure("12.", style).size.width
                 val transformation = MarkdownHighlightTransformation(
                     Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White,
-                    -1..-1, density, size,
+                    -1..-1, density, size, { measurer.measure(it, style).size.width },
                 )
                 BasicTextField(
                     value = TextFieldValue(body),
@@ -81,6 +87,14 @@ class NoteChecklistPitchTest {
     }
 
     private fun dpPx(dp: Float) = dp * rule.activity.resources.displayMetrics.density
+
+    @Test
+    fun aNumberedLinesWordsStandWhereReadingDrawsThem() {
+        val body = "12. one"
+        val layout = layoutOf(body)
+        val words = layout.getHorizontalPosition(layout.layoutInput.text.text.indexOf("one"), usePrimaryDirection = true)
+        assertEquals(markPx + dpPx(NOTE_LIST_GAP.value), words, 2f)
+    }
 
     @Test
     fun consecutiveLinesAreReadingsLinePlusItsGapApart() {

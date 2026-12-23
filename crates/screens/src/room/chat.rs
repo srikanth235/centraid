@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
-use centraid_domain::apps::{chat as reads, entity as entity_reads};
+use centraid_domain::apps::{cards, chat as reads};
 use centraid_domain::read::Args;
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -13,7 +13,7 @@ use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::{Frame, room};
 use super::item_menu::ItemMenu;
-use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
@@ -25,7 +25,6 @@ const THREADS_FROM: &str = "chat/threads/from/";
 const SETTINGS: &str = "chat/settings";
 const DELETE_ALL: &str = "chat/threads/delete-all";
 const REMOVE_MODEL: &str = "chat/settings/remove-model";
-pub const CONCEPTS: &str = "chat/concepts";
 pub const TRASH: &str = "chat/trash";
 
 const EN: Locale = Locale::En;
@@ -38,12 +37,6 @@ pub fn registry() -> Registry {
         .exact(THREADS, || Box::new(DrawerRoom::default()))
         .exact(SETTINGS, || Box::new(ChatSettingsRoom))
         .exact(REMOVE_MODEL, || Box::new(RemoveModelConfirm::default()))
-        .exact(CONCEPTS, || {
-            Box::new(ConceptsRoom {
-                touches_loaded: 50,
-                relations_loaded: 50,
-            })
-        })
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
         .with(Box::new(|key| {
             if let Some(id) = key
@@ -53,15 +46,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(DrawerRoom {
                     loaded: 0,
                     current: Some(id.to_owned()),
-                }));
-            }
-            if let Some(id) = key
-                .strip_prefix("chat/concept/")
-                .and_then(|rest| rest.strip_suffix("/merge"))
-            {
-                return Some(Box::new(ConceptMergePick {
-                    id: id.to_owned(),
-                    loaded: 50,
                 }));
             }
             if let Some(id) = key
@@ -77,10 +61,7 @@ pub fn registry() -> Registry {
             }
             if let Some(thread_id) = key.strip_prefix("chat/")
                 && !thread_id.is_empty()
-                && !matches!(
-                    thread_id,
-                    "threads" | "clear" | "concepts" | "settings" | "trash"
-                )
+                && !matches!(thread_id, "threads" | "clear" | "settings" | "trash")
                 && !thread_id.contains('/')
             {
                 return Some(Box::new(ThreadDetailRoom {
@@ -503,34 +484,36 @@ fn thread_block(
     )))
 }
 
-/// The chats a search found, as the chats list draws them: the title and when it last moved.
+/// The chats a search found, as the chats list draws them: the title, when it last moved and the
+/// words that were found in it.
 fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
-    let hits: Vec<_> = b.ui.search_hits().to_vec();
+    let hits: Vec<_> =
+        b.ui.search_hits()
+            .iter()
+            .filter(|hit| hit.entity == "thread")
+            .cloned()
+            .collect();
+    let mut threads = BTreeMap::new();
+    for batch in hits.chunks(cards::BATCH) {
+        let ids: Vec<String> = batch.iter().map(|hit| hit.id.clone()).collect();
+        if let Ok(found) = b.run(&reads::THREADS_OF, &cards::args(&ids)) {
+            threads.extend(found.rows.into_iter().map(|row| (row.id.clone(), row)));
+        }
+    }
     let mut rows = Vec::new();
-    for hit in hits.iter().filter(|hit| hit.entity == "thread") {
-        let Ok(found) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", &hit.id)) else {
+    for hit in &hits {
+        let Some(thread) = threads.get(&hit.id) else {
             continue;
         };
-        let Some(thread) = found.rows.into_iter().next() else {
-            continue;
-        };
-        let meta = ago(b.door, &thread.updated_at);
-        let mut row = blocks::row(
+        let row = blocks::row(
             &mut b.sel,
             &format!("search/hit/{}", hit.id),
             &thread.title,
             Handler::OpenSearchResult(format!("chat/{}", hit.id)),
         )
-        .meta(&meta)
+        .meta(&ago(b.door, &thread.at))
         .build();
-        row.title_highlights = hit
-            .title_highlights
-            .iter()
-            .map(|r| wire::RoomHighlight {
-                start: r.start,
-                length: r.length,
-            })
-            .collect();
+        let row = search_view::explained(row, hit);
         rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
     }
     if rows.is_empty() {
@@ -1485,7 +1468,7 @@ impl RoomScreen for ThreadRenameForm {
             THREAD_TITLE_MAX_CHARS,
         )
         .build();
-        let dirty = b.ui.fields.value("title").unwrap_or("") != self.original;
+        let named = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -1493,8 +1476,8 @@ impl RoomScreen for ThreadRenameForm {
                 save: Handler::Tag("chat:rename".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
+                save_enabled: !named.is_empty(),
+                dirty: named != self.original,
                 drafted: false,
             },
         );
@@ -1541,196 +1524,6 @@ fn all_thread_ids(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused
             return Ok(ids);
         };
         args = Args::new().after(cursor);
-    }
-}
-
-struct ConceptsRoom {
-    touches_loaded: usize,
-    relations_loaded: usize,
-}
-
-impl RoomScreen for ConceptsRoom {
-    fn key(&self) -> String {
-        CONCEPTS.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let read = b
-            .pages(
-                &reads::CONCEPTS_BY_KIND,
-                &Args::new().text("kind", "touch_kind"),
-                self.touches_loaded,
-                LastPage::Keep,
-            )
-            .and_then(|touch_kinds| {
-                let relations = b.pages(
-                    &reads::CONCEPTS_BY_KIND,
-                    &Args::new().text("kind", "relation"),
-                    self.relations_loaded,
-                    LastPage::Keep,
-                )?;
-                Ok((touch_kinds, relations))
-            });
-        let (touch_kinds, relations) = match read {
-            Ok(read) => read,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, CONCEPTS)
-                    .title(&words::concepts_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
-        let make_rows = |sel: &mut Sel, list: &[reads::ConceptRow]| -> Vec<wire::RoomBlock> {
-            list.iter()
-                .map(|c| {
-                    let menu = blocks::menu(
-                        &format!("concept/{}/menu", c.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    sel,
-                                    &format!("concept/{}/rename", c.id),
-                                    &words::concept_rename(EN),
-                                    Handler::Open(super::naming::rename_route(&c.id)),
-                                ),
-                                blocks::menu_item(
-                                    sel,
-                                    &format!("concept/{}/merge", c.id),
-                                    &words::concept_merge(EN),
-                                    Handler::Open(format!("chat/concept/{}/merge", c.id)),
-                                ),
-                            ],
-                        )],
-                        sel,
-                    );
-                    blocks::row(
-                        sel,
-                        &format!("concept/{}", c.id),
-                        &c.title,
-                        Handler::Open(super::naming::rename_route(&c.id)),
-                    )
-                    .menu(menu)
-                    .into_block()
-                })
-                .collect()
-        };
-
-        let touch_rows = make_rows(&mut b.sel, &touch_kinds.rows);
-        let rel_rows = make_rows(&mut b.sel, &relations.rows);
-        let mut blocks_out = Vec::new();
-        if !touch_rows.is_empty() {
-            let mut sec = blocks::section(
-                &mut b.sel,
-                "section/touch_kinds",
-                &words::touch_kinds_heading(EN),
-            )
-            .blocks(touch_rows);
-            if touch_kinds.next.is_some() {
-                sec = sec.next_page(&mut b.sel, "section/touch_kinds/more");
-            }
-            blocks_out.push(sec.into_block());
-        }
-        if !rel_rows.is_empty() {
-            let mut sec = blocks::section(
-                &mut b.sel,
-                "section/relations",
-                &words::relations_heading(EN),
-            )
-            .blocks(rel_rows);
-            if relations.next.is_some() {
-                sec = sec.next_page(&mut b.sel, "section/relations/more");
-            }
-            blocks_out.push(sec.into_block());
-        }
-
-        room(wire::RoomKind::PushedPage, CONCEPTS)
-            .title(&words::concepts_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        let loaded = match tag {
-            "next:section/touch_kinds" => &mut self.touches_loaded,
-            "next:section/relations" => &mut self.relations_loaded,
-            _ => return Outcome::default(),
-        };
-        *loaded = loaded.saturating_add(50);
-        Outcome::default()
-    }
-}
-
-struct ConceptMergePick {
-    id: String,
-    loaded: usize,
-}
-
-impl RoomScreen for ConceptMergePick {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/merge", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let kind = b
-            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.kind)
-            .unwrap_or_else(|| "touch_kind".to_owned());
-        let siblings = match b.pages(
-            &reads::CONCEPTS_BY_KIND,
-            &Args::new().text("kind", &kind),
-            self.loaded,
-            LastPage::Keep,
-        ) {
-            Ok(siblings) => siblings,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::concept_merge_pick_title(EN))
-                    .back(&mut b.sel, &words::concepts_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let rows: Vec<wire::RoomBlock> = siblings
-            .rows
-            .iter()
-            .filter(|c| c.id != self.id)
-            .map(|c| {
-                blocks::row(
-                    &mut b.sel,
-                    &format!("target/{}", c.id),
-                    &c.title,
-                    Handler::Open(super::naming::merge_route(&kind, &self.id, &c.id)),
-                )
-                .into_block()
-            })
-            .collect();
-        let mut sec = blocks::section(
-            &mut b.sel,
-            "section/targets",
-            &words::concept_merge_pick_title(EN),
-        )
-        .blocks(rows);
-        if siblings.next.is_some() {
-            sec = sec.next_page(&mut b.sel, "section/targets/more");
-        }
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::concept_merge_pick_title(EN))
-            .back(&mut b.sel, &words::concepts_title(EN))
-            .ready(vec![sec.into_block()])
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
     }
 }
 

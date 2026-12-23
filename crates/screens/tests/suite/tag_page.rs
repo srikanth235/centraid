@@ -197,7 +197,7 @@ fn a_tag_is_renamed_merged_and_removed_from_its_page() {
     let pick = last(send(&world.handle, &page, tap("header/menu/merge")));
     let confirm = last(send(&world.handle, &pick, tap(&format!("target/{into}"))));
     assert!(
-        rendered(&confirm).contains("Merge 11 items into #travel?"),
+        rendered(&confirm).contains("#Portugal becomes #travel on 11 items. This can’t be undone."),
         "{}",
         rendered(&confirm)
     );

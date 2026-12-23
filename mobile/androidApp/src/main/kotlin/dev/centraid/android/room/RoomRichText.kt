@@ -112,8 +112,8 @@ internal fun RoomRichText(
                 Spacer(Modifier.height(6.dp))
             } else {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = (line.depth * 20).dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.fillMaxWidth().padding(start = NOTE_LIST_STEP * line.depth),
+                    horizontalArrangement = Arrangement.spacedBy(NOTE_LIST_GAP),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     when (line.kind) {
@@ -135,8 +135,8 @@ internal fun RoomRichText(
                                 }
                             }
                         }
-                        RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> Text("•", style = kitTextStyle(KitType.Row), color = Surface.meta)
-                        RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, style = kitTextStyle(KitType.Row), color = Surface.meta)
+                        RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> Text("•", Modifier.align(Alignment.Top), style = kitTextStyle(KitType.Row), color = Surface.meta)
+                        RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, Modifier.align(Alignment.Top), style = kitTextStyle(KitType.Row), color = Surface.meta)
                         else -> Unit
                     }
                     RichWords(
@@ -176,15 +176,16 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                 val fill = when { missing -> StateColor.Red.tint; trashed -> Surface.fill; else -> accent.tint ?: Surface.fill }
                 val glyph = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_MENTION) "User" else CentraidCatalog.byId[span.hue_key]?.iconKey.orEmpty()
                 val glyphWidth = if (glyph.isEmpty()) 0.dp else 20.dp
+                val tail = noteChipTail(line.spans.getOrNull(index + 1)?.text?.trimStart()?.firstOrNull())
                 val measured = measure.measure(span.text, style.copy(fontWeight = FontWeight.SemiBold)).size.width
-                val width = with(density) { (minOf(measured + (16.dp + glyphWidth).toPx(), maxWidth.toPx()) / style.fontSize.toPx()).em }
+                val width = with(density) { (minOf(measured + (NOTE_CHIP_PAD + tail + glyphWidth).toPx(), maxWidth.toPx()) / style.fontSize.toPx()).em }
                 val key = "rich-$index"
                 text.appendInlineContent(key, span.text)
                 inline[key] = InlineTextContent(Placeholder(width, 1.65.em, PlaceholderVerticalAlign.Center)) {
                     Row(
                         Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(fill)
                             .then(if (span.selector_id.isNotEmpty()) Modifier.clickable(role = Role.Button) { onTap(span.selector_id) }.testTag(span.selector_id) else Modifier)
-                            .padding(horizontal = 8.dp),
+                            .padding(start = NOTE_CHIP_PAD, end = tail),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

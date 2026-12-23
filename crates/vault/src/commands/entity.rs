@@ -1361,6 +1361,7 @@ fn restore_row(ctx: &CommandCtx<'_, '_>, id: &str, restored: &mut Vec<String>) -
         "UPDATE entity SET deleted_at = NULL, purge_at = NULL, trashed_by = NULL WHERE id = ?1",
         [id_bytes],
     )?;
+    crate::commands::mention::resolve_waiting(ctx, id)?;
     restored.push(id.to_owned());
     for member in with_it {
         restore_row(ctx, &member, restored)?;

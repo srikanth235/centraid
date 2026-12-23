@@ -204,7 +204,7 @@ impl TagPage {
                 let scope = super::photos::gallery::Scope::Tag(self.id.clone());
                 section = section.block(super::photos::strip(b, items, &scope));
             } else {
-                section = section.blocks(rows(b, &cards, kind, items));
+                section = section.blocks(rows(b, &cards, kind, items)).grouped();
             }
             out.push(section.into_block());
         }

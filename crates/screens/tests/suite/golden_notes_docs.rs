@@ -521,7 +521,10 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
         span("Old plan").kind,
         wire::RoomRichSpanKind::Trashed as i32
     );
-    assert!(span("Old plan").selector_id.is_empty());
+    assert!(
+        !span("Old plan").selector_id.is_empty(),
+        "a tap on a link in Trash offers Restore"
+    );
     let checkbox = rich
         .iter()
         .find(|line| !line.toggle_selector_id.is_empty())

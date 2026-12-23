@@ -21,6 +21,7 @@ room app_place key="people"
       section
         item "Connect iPhone Contacts" secondary="Not connected" sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
+        item "Relations" sym="Users" chevron #more/relations
         item "Import" secondary="A contact file or CSV" sym="Download" chevron #more/import
         item "Export" secondary="People as a contact file" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
@@ -40,7 +41,7 @@ room app_place key="people"
           item "Move to trash" sym="Trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
     row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Touch":accent mark=glyph:Activity
     section #section/letter/P "P" rail
-      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Architect · No touch logged yet, Birthday in 5 days, Overdue, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
+      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Architect, Birthday in 5 days, Overdue, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu
           section
             item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000010/menu/share
@@ -68,7 +69,7 @@ room app_place key="people"
           section
             item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000020/menu/trash
     section #section/letter/S "S" rail
-      row #row/01900000-0000-7000-8000-000000000030 "Sam Okafor" meta="No touch logged yet" mark=initials:SO/indigo/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000030/trash
+      row #row/01900000-0000-7000-8000-000000000030 "Sam Okafor" mark=initials:SO/indigo/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000030/trash
         menu #row/01900000-0000-7000-8000-000000000030/menu
           section
             item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000030/menu/share

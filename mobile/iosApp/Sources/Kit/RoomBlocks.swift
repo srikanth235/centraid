@@ -594,6 +594,7 @@ struct RoomActionsBlock: View {
                             .foregroundStyle(Surface.body)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
@@ -808,6 +809,9 @@ struct RoomSectionBlock: View {
         }
     }
 
+    /// An app's search results are unboxed lists under their coloured heading (owner, #1273: the board).
+    private var bareRows: Bool { !section.hueKey.isEmpty && !section.grouped }
+
     @Environment(\.roomPageTitle) private var pageTitle
 
     /// The page's own title again as a heading says nothing new under the large title, unless the
@@ -974,10 +978,9 @@ struct RoomSectionBlock: View {
                             .modifier(RoomRowDrag(rows: section.blocks.map(\.row), index: index, callbacks: callbacks))
                     }
                 }
-                // AN APP'S SEARCH RESULTS ARE UNBOXED LISTS under their coloured heading (owner, #1273: the board).
-                .background(section.hueKey.isEmpty ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                .background(bareRows ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-                .environment(\.rowUnboxed, !section.hueKey.isEmpty)
+                .environment(\.rowUnboxed, bareRows)
                 .padding(.horizontal, CentraidGeometry.pageMargin)
             } else {
                 VStack(spacing: 0) {
@@ -1264,6 +1267,14 @@ struct RoomRowBlock: View {
         }
     }
 
+    private var inlineChips: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
+                RoomChipView(chip: chip, onTap: onTap)
+            }
+        }
+    }
+
     private var rowBody: some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let alignCheck = !stacked && !markSelectorID.isEmpty
@@ -1314,7 +1325,7 @@ struct RoomRowBlock: View {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
-                    HStack(spacing: 6) {
+                    let words = HStack(spacing: 6) {
                         if row.repeats {
                             CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12, grows: true)
                         }
@@ -1327,11 +1338,20 @@ struct RoomRowBlock: View {
                             metaLine(metaText)
                                 .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
                         }
-                        if row.chipsInline {
-                            ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
-                                RoomChipView(chip: chip, onTap: onTap)
+                    }
+                    if row.chipsInline, !row.chips.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                words
+                                inlineChips
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                words
+                                inlineChips
                             }
                         }
+                    } else {
+                        words
                     }
                 }
             }
@@ -3111,7 +3131,6 @@ struct RoomMenuBlock: View {
                                     value: item.value,
                                     destructive: item.destructive,
                                     selected: item.checked,
-                                    tickFirst: section.items.contains(where: \.checked),
                                     chevron: item.chevron,
                                     identifier: item.selectorID,
                                     onTap: { onTap(item.selectorID) }

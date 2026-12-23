@@ -163,13 +163,17 @@ fn a_caption_only_match_stays_a_tile_with_no_note_reason() {
 fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "chat-search");
+    let mut thread = String::new();
     for (key, question) in [("one", "gym membership question"), ("two", "plan the trip")] {
-        command(
+        thread = command(
             &handle,
             "thread.save_turn",
             json!({ "turn": { "question": { "text": question }, "answer": { "outcome": "answered", "text": "ok" } } }),
             key,
-        );
+        )["thread_id"]
+            .as_str()
+            .expect("the chat's id")
+            .to_owned();
     }
 
     let found = searched(&handle, "chat/threads", "gym");
@@ -182,6 +186,19 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     );
     assert!(found.contains("Ask about “gym”"), "{found}");
     assert!(found.contains("Chat settings"), "{found}");
+
+    command(
+        &handle,
+        "thread.save_turn",
+        json!({ "thread_id": thread, "turn": { "question": { "text": "and a hotel near Belém" }, "answer": { "outcome": "answered", "text": "ok" } } }),
+        "later",
+    );
+    let found = searched(&handle, "chat/threads", "hotel");
+    let row = row_of(&found, "plan the trip");
+    assert!(
+        row.contains("and a ⟦hotel⟧ near Belém"),
+        "the words that were found are shown: {found}"
+    );
 
     let missed = searched(&handle, "chat/threads", "tax");
     assert!(missed.contains("Nothing matches “tax”."), "{missed}");

@@ -14,7 +14,6 @@ catalog! {
     plain contact_via_payment = ("a payment", "a payment");
     plain contact_via_photo = ("a photo", "a photo");
     plain contact_via_note = ("a note", "a note");
-    plain last_touch_never = ("No touch logged yet", "No touch logged yet");
     plain last_touch_today = ("last touch today", "last touch today");
     plain last_touch_yesterday = ("last touch yesterday", "last touch yesterday");
     counted last_touch_days = ("last touch 1 day ago", "last touch {n} days ago");
@@ -134,19 +133,17 @@ catalog! {
     plain field_more = ("More details", "More details");
     plain field_add_value = ("Add", "Add");
     plain field_cadence = ("Reach out", "Reach out");
-    plain cadence_fortnight = ("Every 2 weeks", "Every 2 weeks");
-    plain cadence_month = ("Every month", "Every month");
-    plain cadence_quarter = ("Every 3 months", "Every 3 months");
-    plain cadence_half_year = ("Every 6 months", "Every 6 months");
+    counted cadence_weeks = ("Every week", "Every {n} weeks");
+    counted cadence_months = ("Every month", "Every {n} months");
     plain cadence_year = ("Every year", "Every year");
     plain cadence_never = ("Never", "Never");
     plain field_list_name = ("List name", "List name");
     plain add_contact = ("Add phone or email", "Add phone or email");
     plain field_contact_value = ("Phone, email or link", "Phone, email or link");
-    plain label_work = ("work", "work");
-    plain label_home = ("home", "home");
-    plain label_mobile = ("mobile", "mobile");
-    plain label_other = ("other", "other");
+    plain label_work = ("Work", "Work");
+    plain label_home = ("Home", "Home");
+    plain label_mobile = ("Mobile", "Mobile");
+    plain label_other = ("Other", "Other");
     plain field_contact_value_required = ("Enter a value", "Enter a value");
     plain field_contact_label = ("Label", "Label");
     plain add_date = ("Add birthday or date", "Add birthday or date");
@@ -170,17 +167,33 @@ catalog! {
     plain member_removed = ("Removed from list", "Removed from list");
 
 
-    plain merge_title = ("Merge person", "Merge person");
-    plain merge_pick_heading = ("Merge {name} into", "Merge {name} into");
     plain merge_empty_body = ("Add another person before merging.", "Add another person before merging.");
     plain merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
-    plain merge_confirm_body = ("Contact points, dates, catch-ups and captures move to {into}. {from} is removed. This cannot be undone.", "Contact points, dates, catch-ups and captures move to {into}. {from} is removed. This cannot be undone.");
+    plain merge_confirm_body = ("Numbers, dates, touches and notes move to {into}. This can’t be undone.", "Numbers, dates, touches and notes move to {into}. This can’t be undone.");
     plain merge_confirm_action = ("Merge", "Merge");
-    plain merge_done = ("People merged", "People merged");
+    plain merge_same_name_title = ("Merge both into one {into}?", "Merge both into one {into}?");
+    plain merge_same_name_body = ("{both} will be one person.", "{both} will be one person.");
+    plain merge_done = ("Merged", "Merged");
+    counted came_in = ("1 person came in", "{n} people came in");
+    counted may_be_double = ("1 may be a double", "{n} may be doubles");
+    plain not_a_double = ("Not a double", "Not a double");
+    plain doubles_title = ("May be doubles", "May be doubles");
+    plain doubles_note = ("Tap a pair to merge it. The X keeps them as two people.", "Tap a pair to merge it. The X keeps them as two people.");
+    plain doubles_none = ("Nobody is here twice.", "Nobody is here twice.");
+    plain both_reached = ("{one} and {other}", "{one} and {other}");
+    plain relations_title = ("Relations", "Relations");
+    plain relations_note = ("Tap one to rename it.", "Tap one to rename it.");
+    plain catch_ups_heading = ("Catch-ups", "Catch-ups");
 
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
-    plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
+    plain picker_likely = ("Likely", "Likely");
+    plain picker_everyone = ("Everyone", "Everyone");
+    plain picker_nobody = ("Nobody matches", "Nobody matches");
+    plain picker_new = ("New person “{name}”", "New person “{name}”");
+    counted picker_added = ("1 person added", "{n} people added");
+    counted picker_removed = ("1 person removed", "{n} people removed");
+    plain picker_changed = ("People changed", "People changed");
     plain import_note = ("Choose a contact file (.vcf) or a CSV file on this phone.", "Choose a contact file (.vcf) or a CSV file on this phone.");
     plain import_failed = ("Couldn’t import this contacts file.", "Couldn’t import this contacts file.");
     plain import_review_title = ("Import people", "Import people");

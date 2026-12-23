@@ -155,17 +155,38 @@ private fun withoutLocation(file: File, mediaType: String) {
 
 internal fun photoHasLocation(file: File): Boolean {
     val about = ExifInterface(file.absolutePath)
-    return GPS_TAGS.any { about.getAttribute(it) != null } || packetHasLocation(about)
+    return GPS_TAGS.any { about.getAttribute(it) != null } || packetHasLocation(file, about)
 }
 
-private fun packetHasLocation(about: ExifInterface): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        about.getAttributeBytes(ExifInterface.TAG_XMP)?.toString(Charsets.UTF_8)?.contains("GPSLatitude") == true
+/** Before Android 10 ExifInterface cannot read the packet, so the file itself is searched for its words. */
+private fun packetHasLocation(file: File, about: ExifInterface): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        about.getAttributeBytes(ExifInterface.TAG_XMP)?.toString(Charsets.UTF_8)?.contains(PACKET_PLACE) == true
+    } else {
+        file.says(PACKET_PLACE)
+    }
+
+private const val PACKET_PLACE = "GPSLatitude"
+
+/** [words] must start with a letter that comes only once in it. */
+private fun File.says(words: String): Boolean = inputStream().buffered().use { input ->
+    var met = 0
+    while (met < words.length) {
+        val next = input.read()
+        if (next < 0) return false
+        met = when (next) {
+            words[met].code -> met + 1
+            words[0].code -> 1
+            else -> 0
+        }
+    }
+    true
+}
 
 private fun dropPhotoLocation(file: File) {
     val about = ExifInterface(file.absolutePath)
     for (tag in GPS_TAGS) about.setAttribute(tag, null)
-    if (packetHasLocation(about)) about.setAttribute(ExifInterface.TAG_XMP, null)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && packetHasLocation(file, about)) about.setAttribute(ExifInterface.TAG_XMP, null)
     about.saveAttributes()
 }
 

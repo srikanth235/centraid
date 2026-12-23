@@ -249,6 +249,20 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(room.isCompactSheet)
     }
 
+    func testASheetOfOneNameIsAsTallAsItsContent() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .sheet
+        var field = Centraid_Core_V1_RoomField()
+        field.text.kind = .line
+        var block = Centraid_Core_V1_RoomBlock()
+        block.form.fields = [field]
+        room.ready.blocks = [block]
+        XCTAssertTrue(room.isCompactSheet)
+        block.form.fields[0].text.kind = .paragraph
+        room.ready.blocks = [block]
+        XCTAssertFalse(room.isCompactSheet, "a paragraph grows as it is written")
+    }
+
     func testTheEditorOpensAtTheTappedPlace() throws {
         let page = NotePage()
         page.editor.body = "Rake the bed\nPlant six melons"

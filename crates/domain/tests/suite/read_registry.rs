@@ -1153,7 +1153,7 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     let ids = world.seed_year3();
     let reader = world.reader();
 
-    let people_seen = walk_ids(&reader, &people::LIST, Args::new(), shape.people, |row| {
+    let people_seen = walk_ids(&reader, &people::PICKS, Args::new(), shape.people, |row| {
         row.id.clone()
     });
     assert!(people_seen.contains(&ids.first_person));
@@ -1735,7 +1735,7 @@ fn first_ascending_text_page_includes_low_lexical_titles() {
     }
     let answer = world
         .reader()
-        .run(&people::LIST, &Args::new())
+        .run(&people::PICKS, &Args::new())
         .expect("the first text page");
     let found: BTreeSet<_> = answer.rows.into_iter().map(|row| row.id).collect();
     assert!(

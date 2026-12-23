@@ -53,7 +53,6 @@ pub fn css_roles(tokens: &Tokens) -> Vec<CssRole> {
     let (l, d) = (&tokens.surface.light, &tokens.surface.dark);
     for (name, light, dark) in [
         ("page", &l.page, &d.page),
-        ("plain-page", &l.plain_page, &d.plain_page),
         ("card", &l.card, &d.card),
         ("sheet", &l.sheet, &d.sheet),
         ("sheet-card", &l.sheet_card, &d.sheet_card),
@@ -900,7 +899,6 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
     let (l, d) = (&tokens.surface.light, &tokens.surface.dark);
     for value in [
         &l.page,
-        &l.plain_page,
         &l.card,
         &l.sheet,
         &l.sheet_card,
@@ -911,7 +909,6 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
         &l.stroke,
         &l.tile,
         &d.page,
-        &d.plain_page,
         &d.card,
         &d.sheet,
         &d.sheet_card,

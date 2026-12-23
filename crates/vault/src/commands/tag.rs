@@ -103,28 +103,49 @@ pub(crate) fn pre_taggable(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     })
 }
 
+/// How a tagging came to be: a word in a note's text goes with the word, one put on by hand stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tagging {
+    ByHand,
+    FromText,
+    Off,
+}
+
 /// Put an edge of `tagged` from `id` to a concept, or take it away.
 pub(crate) fn set_tagged(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
     concept: &str,
-    on: bool,
+    how: Tagging,
 ) -> Result<bool> {
     require(ctx.connection(), id)?;
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let concept_bytes = crate::id::parse_id_bytes(concept)?;
-    let changed = if on {
-        ctx.connection().execute(
-            "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (?1, 'tagged', ?2, ?3)
-             ON CONFLICT DO NOTHING",
-            rusqlite::params![id_bytes, concept_bytes, ctx.now_ms],
-        )?
-    } else {
-        ctx.connection().execute(
+    let connection = ctx.connection();
+    let changed = if how == Tagging::Off {
+        connection.execute(
             "DELETE FROM edge WHERE from_id = ?1 AND rel = 'tagged' AND to_id = ?2",
             rusqlite::params![id_bytes, concept_bytes],
         )?
+    } else {
+        connection.execute(
+            "INSERT INTO edge (from_id, rel, to_id, created_at, from_text)
+             VALUES (?1, 'tagged', ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+            rusqlite::params![
+                id_bytes,
+                concept_bytes,
+                ctx.now_ms,
+                how == Tagging::FromText
+            ],
+        )?
     };
+    if changed == 0 && how == Tagging::ByHand {
+        connection.execute(
+            "UPDATE edge SET from_text = 0
+              WHERE from_id = ?1 AND rel = 'tagged' AND to_id = ?2 AND from_text = 1",
+            rusqlite::params![id_bytes, concept_bytes],
+        )?;
+    }
     if changed > 0 {
         crate::index::queue_id(ctx.connection(), id)?;
         crate::commands::note::clear_teaching_starter(ctx, id)?;
@@ -147,8 +168,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let tag = ensure_tag(ctx, &input.label)?;
     let mut added_ids = Vec::new();
     for id in ctx.target_ids() {
-        if set_tagged(ctx, &id, &tag, true)? {
-            crate::commands::note::follow_tag(ctx, &id, &input.label, true)?;
+        if set_tagged(ctx, &id, &tag, Tagging::ByHand)? {
             added_ids.push(id);
         }
     }
@@ -167,8 +187,8 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     };
     let mut removed_ids = Vec::new();
     for id in ctx.target_ids() {
-        if set_tagged(ctx, &id, &tag, false)? {
-            crate::commands::note::follow_tag(ctx, &id, &input.label, false)?;
+        if set_tagged(ctx, &id, &tag, Tagging::Off)? {
+            crate::commands::note::strike_tag(ctx, &id, &input.label)?;
             removed_ids.push(id);
         }
     }

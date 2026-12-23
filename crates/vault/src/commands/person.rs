@@ -2039,6 +2039,11 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
          WHERE person.id = ?2",
         rusqlite::params![loser_bytes, winner_bytes],
     )?;
+    connection.execute(
+        "UPDATE entity SET starred_at = (SELECT starred_at FROM entity WHERE id = ?1)
+          WHERE id = ?2 AND starred_at IS NULL",
+        rusqlite::params![loser_bytes, winner_bytes],
+    )?;
 
     // Every store that followed either is still followed, each against its own statement.
     // (The owner is nobody's record, so a person merged into the owner has none: the precondition

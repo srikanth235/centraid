@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::apps::people as reads;
-use centraid_domain::apps::{chat as chat_reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read};
 use centraid_vault::commands::contact_point::{invalid_value, reach_key};
 use serde_json::{Map, Value, json};
@@ -14,7 +14,10 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
-use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
+use super::people_doubles;
+use super::people_relations::{RELATIONS, Relations};
+use super::person_picker::{For, PersonPicker, picks_of};
+use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{
@@ -107,16 +110,36 @@ const CADENCE_CHOICES: [u32; 5] = [14, 30, 90, 180, 365];
 
 fn cadence_words(days: u64) -> String {
     match days {
-        14 => words::cadence_fortnight(EN),
-        30 => words::cadence_month(EN),
-        90 => words::cadence_quarter(EN),
-        180 => words::cadence_half_year(EN),
         365 => words::cadence_year(EN),
+        n if n > 0 && n.is_multiple_of(30) => words::cadence_months(EN, n / 30),
+        n if n > 0 && n.is_multiple_of(7) => words::cadence_weeks(EN, n / 7),
         n => words::cadence_days(EN, n),
     }
 }
 
 const CONTACT_LABELS: [&str; 4] = ["mobile", "work", "home", "other"];
+
+/// What a number or an address is called: "Home phone", "Work email", "Mobile", or the member's own
+/// word for it.
+fn contact_words(kind: &str, label: Option<&str>) -> String {
+    let what = contact_kind_label(kind);
+    match label.map(str::trim).filter(|label| !label.is_empty()) {
+        None => what,
+        Some("mobile") => words::label_mobile(EN),
+        Some(label) if CONTACT_LABELS.contains(&label) => {
+            format!("{} {}", contact_label_words(label), lowered(&what))
+        }
+        Some(custom) => capitalised(custom),
+    }
+}
+
+/// What a date is called: its own word when it has one, else its kind's.
+fn date_words(kind: &str, label: Option<&str>) -> String {
+    match label.map(str::trim).filter(|label| !label.is_empty()) {
+        Some(label) => capitalised(label),
+        None => date_kind_label(kind),
+    }
+}
 
 fn contact_label_words(label: &str) -> String {
     match label {
@@ -164,6 +187,10 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(PEOPLE, || Box::new(PeopleList::default()))
         .exact(LISTS, || Box::new(ListsPage::default()))
+        .exact(RELATIONS, || Box::new(Relations::default()))
+        .exact(people_doubles::DOUBLES, || {
+            Box::new(people_doubles::DoublesPage)
+        })
         .exact(TOUCH, || Box::new(TouchPage::default()))
         .exact(NEW_PERSON, || Box::new(PersonForm::new_person()))
         .exact(NEW_LIST, || Box::new(NewListForm::default()))
@@ -191,10 +218,7 @@ pub fn registry() -> Registry {
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/add") {
-                    return Some(Box::new(AddToList {
-                        id: id.to_owned(),
-                        loaded: reads::LIST_CANDIDATES.decl.bound,
-                    }));
+                    return Some(Box::new(PersonPicker::new(For::List, id)));
                 }
                 return Some(Box::new(ListDetail {
                     id: rest.to_owned(),
@@ -229,10 +253,7 @@ pub fn registry() -> Registry {
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(MergePick {
-                        id: id.to_owned(),
-                        loaded: reads::LIST.decl.bound,
-                    }));
+                    return Some(Box::new(PersonPicker::new(For::Merge, id)));
                 }
                 return Some(Box::new(PersonDetail {
                     id: rest.to_owned(),
@@ -283,6 +304,14 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             "",
             "List",
             Handler::Open(LISTS.to_owned()),
+        ),
+        super::more::row(
+            sel,
+            "more/relations",
+            &words::relations_title(EN),
+            "",
+            "Users",
+            Handler::Open(RELATIONS.to_owned()),
         ),
         super::more::row(
             sel,
@@ -357,7 +386,7 @@ fn summary_meta(person: &reads::PersonSummary, is_self: bool) -> String {
     if let Some(days) = person.cadence_days
         && let Ok(n) = u64::try_from(days)
     {
-        parts.push(words::cadence_days(EN, n));
+        parts.push(cadence_words(n));
     }
     parts.join(" · ")
 }
@@ -570,10 +599,7 @@ impl Circle {
         let upcoming = upcoming_dates(b, today);
         let mut nearest: BTreeMap<String, (String, i64)> = BTreeMap::new();
         for (date, days) in &upcoming {
-            let label = date
-                .label
-                .clone()
-                .unwrap_or_else(|| date_kind_label(&date.kind));
+            let label = date_words(&date.kind, date.label.as_deref());
             nearest
                 .entry(date.person_id.clone())
                 .and_modify(|held| {
@@ -732,11 +758,11 @@ fn when_words(days: i64) -> String {
     }
 }
 
-/// "last touch 12 days ago", or "No touch logged yet".
-fn last_touch_words(person: &Folded) -> String {
+/// "last touch 12 days ago", or nothing for someone the member was never in touch with.
+fn last_touch_words(person: &Folded) -> Option<String> {
     match person.person.contact_via {
-        Some(via) => last_contact_line(via, person.since),
-        None => last_touch_line(person.touched, person.since),
+        Some(via) => Some(last_contact_line(via, person.since)),
+        None => person.touched.then(|| last_touch_line(person.since)),
     }
 }
 
@@ -756,10 +782,7 @@ fn last_contact_line(via: &str, since: i64) -> String {
     format!("{when} · {what}")
 }
 
-fn last_touch_line(touched: bool, since: i64) -> String {
-    if !touched {
-        return words::last_touch_never(EN);
-    }
+fn last_touch_line(since: i64) -> String {
     match since {
         0 => words::last_touch_today(EN),
         1 => words::last_touch_yesterday(EN),
@@ -811,12 +834,13 @@ fn roster_row(
         if let Some(role) = person.role.as_deref().filter(|s| !s.is_empty()) {
             parts.push(role.to_owned());
         }
-        let touch = last_touch_words(folded);
-        parts.push(if parts.is_empty() {
-            capitalised(&touch)
-        } else {
-            touch
-        });
+        if let Some(touch) = last_touch_words(folded) {
+            parts.push(if parts.is_empty() {
+                capitalised(&touch)
+            } else {
+                touch
+            });
+        }
         if let Some((label, days)) = &folded.upcoming {
             accent_run = upcoming_words(label, *days);
         }
@@ -1055,10 +1079,7 @@ impl RoomScreen for TouchPage {
             .upcoming
             .iter()
             .map(|(date, days)| {
-                let label = date
-                    .label
-                    .clone()
-                    .unwrap_or_else(|| date_kind_label(&date.kind));
+                let label = date_words(&date.kind, date.label.as_deref());
                 let meta = format!("{label} · {}", crate::kit::civil::yearly(EN, &date.date));
                 blocks::row(
                     &mut b.sel,
@@ -1542,6 +1563,9 @@ impl RoomScreen for PeopleList {
             let filtered = starred_only || overdue_only || sort_recent;
             let mut out = Vec::new();
             if !filtered {
+                if !selecting {
+                    out.extend(people_doubles::card(b, SORT_RECENT));
+                }
                 if let Some(me) = visible
                     .iter()
                     .find(|p| self_id.as_deref() == Some(p.person.id.as_str()))
@@ -1609,6 +1633,9 @@ impl RoomScreen for PeopleList {
             return outcome;
         }
         if let Some(outcome) = handle_more_or_nav(e, tag) {
+            return outcome;
+        }
+        if let Some(outcome) = people_doubles::handle(e, tag) {
             return outcome;
         }
         if tag == "bulk:star" || tag == "bulk:trash" {
@@ -1895,7 +1922,7 @@ impl RoomScreen for PersonDetail {
                 days_between(local.get(..10).unwrap_or(&local), &b.door.today()).map(|since| {
                     match contact.contact_via {
                         Some(via) => last_contact_line(via, since.max(0)),
-                        None => last_touch_line(true, since.max(0)),
+                        None => last_touch_line(since.max(0)),
                     }
                 })
             }
@@ -1945,11 +1972,7 @@ impl RoomScreen for PersonDetail {
             let facts: Vec<wire::RoomFact> = sorted
                 .iter()
                 .map(|point| {
-                    let label = point
-                        .label
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .map_or_else(|| contact_kind_label(&point.kind), str::to_owned);
+                    let label = contact_words(&point.kind, point.label.as_deref());
                     let label = if point.preferred {
                         format!("{label} · {}", words::preferred(EN))
                     } else {
@@ -1984,11 +2007,7 @@ impl RoomScreen for PersonDetail {
                 .collect::<BTreeMap<String, String>>();
             let today = b.door.today();
             for date in dates {
-                let mut label = date
-                    .label
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map_or_else(|| date_kind_label(&date.kind), str::to_owned);
+                let mut label = date_words(&date.kind, date.label.as_deref());
                 let md = date
                     .date
                     .get(date.date.len().saturating_sub(5)..)
@@ -2499,7 +2518,7 @@ impl RoomScreen for PersonDetail {
 
 struct TouchKindSheet {
     person_id: String,
-    kinds: Vec<chat_reads::ConceptRow>,
+    kinds: Vec<reads::KindRow>,
     loaded: usize,
 }
 
@@ -2529,7 +2548,7 @@ impl RoomScreen for TouchKindSheet {
                 .build();
         };
         let kinds = match b.pages(
-            &chat_reads::CONCEPTS_BY_KIND,
+            &reads::LABELS,
             &Args::new().text("kind", "touch_kind"),
             self.loaded,
             LastPage::Keep,
@@ -2601,7 +2620,7 @@ struct TouchForm {
     loaded: bool,
     dirty: bool,
     expected_rev: i64,
-    kinds: Vec<chat_reads::ConceptRow>,
+    kinds: Vec<reads::KindRow>,
     kind: String,
     was_kind: String,
     was_when: String,
@@ -2688,10 +2707,7 @@ impl RoomScreen for TouchForm {
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
-        match b.all(
-            &chat_reads::CONCEPTS_BY_KIND,
-            &Args::new().text("kind", "touch_kind"),
-        ) {
+        match b.all(&reads::LABELS, &Args::new().text("kind", "touch_kind")) {
             Ok(kinds) => self.kinds = kinds,
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
@@ -2954,6 +2970,8 @@ struct PersonForm {
     contacts: Vec<ContactDraft>,
     dates: Vec<DateDraft>,
     next_slot: usize,
+    /// The contact added last, whose field takes the keyboard.
+    added: Option<usize>,
 }
 
 impl PersonForm {
@@ -2972,6 +2990,7 @@ impl PersonForm {
             contacts: Vec::new(),
             dates: Vec::new(),
             next_slot: 1,
+            added: None,
         }
     }
 
@@ -2990,6 +3009,7 @@ impl PersonForm {
             contacts: Vec::new(),
             dates: Vec::new(),
             next_slot: 1,
+            added: None,
         }
     }
 
@@ -3547,6 +3567,11 @@ impl RoomScreen for PersonForm {
                 MAX_VALUE_CHARS,
             );
             let val_field = val_field.hint(&words::field_contact_value(EN));
+            let val_field = if self.added == Some(slot) {
+                val_field.focused()
+            } else {
+                val_field
+            };
             let val_field = if let Some(err) = self.contact_errors.get(&slot) {
                 val_field.error(err)
             } else {
@@ -3703,6 +3728,7 @@ impl RoomScreen for PersonForm {
             "cp:add" => {
                 let slot = self.next_slot;
                 self.next_slot += 1;
+                self.added = Some(slot);
                 self.contacts.push(ContactDraft {
                     slot,
                     point_id: None,
@@ -3873,77 +3899,6 @@ impl RoomScreen for PersonForm {
     }
 }
 
-struct MergePick {
-    id: String,
-    loaded: usize,
-}
-
-impl RoomScreen for MergePick {
-    fn key(&self) -> String {
-        format!("person/{}/merge", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_name = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map_or_else(|| words::title(EN), |p| p.title);
-        let mut people = match b.reload(&reads::LIST, &Args::new(), self.loaded) {
-            Ok(a) => a,
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::merge_title(EN))
-                    .back(&mut b.sel, &from_name)
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        people.rows.retain(|p| p.id != self.id);
-        let blocks_out = if people.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("User", ""),
-                &words::merge_empty_body(EN),
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomBlock> = people
-                .rows
-                .iter()
-                .map(|p| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("merge/{}", p.id),
-                        &p.title,
-                        Handler::Open(format!("person/{}/merge/{}", self.id, p.id)),
-                    )
-                    .meta(&summary_meta(p, false))
-                    .into_block()
-                })
-                .collect();
-            let heading = fill(&words::merge_pick_heading(EN), &[("name", &from_name)]);
-            let mut section =
-                blocks::section(&mut b.sel, "section/candidates", &heading).blocks(rows);
-            if people.next.is_some() {
-                section = section.next_page(&mut b.sel, "section/candidates/next");
-            }
-            vec![section.into_block()]
-        };
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::merge_title(EN))
-            .back(&mut b.sel, &from_name)
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next:section/candidates" {
-            self.loaded = self.loaded.saturating_add(reads::LIST.decl.bound);
-        }
-        Outcome::default()
-    }
-}
-
 struct MergeConfirm {
     from: String,
     into: String,
@@ -3955,24 +3910,29 @@ impl RoomScreen for MergeConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_name = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.from))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map_or_else(|| shared::trash_untitled(EN), |p| p.title);
-        let into_name = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.into))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map_or_else(|| shared::trash_untitled(EN), |p| p.title);
-        let title = fill(
-            &words::merge_confirm_title(EN),
-            &[("from", &from_name), ("into", &into_name)],
-        );
-        let body = fill(
-            &words::merge_confirm_body(EN),
-            &[("from", &from_name), ("into", &into_name)],
-        );
+        let ids = [self.from.clone(), self.into.clone()];
+        let picks = match picks_of(b, &ids) {
+            Ok(picks) if picks.len() == ids.len() => picks,
+            read => {
+                let sentence = read.err().unwrap_or_else(|| words::not_found(EN));
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::menu_merge(EN))
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let (from, into) = (picks[0].title.as_str(), picks[1].title.as_str());
+        let names = [("from", from), ("into", into)];
+        let mut body = fill(&words::merge_confirm_body(EN), &names);
+        let title = if from == into {
+            if let Some(both) = people_doubles::both(&picks, &self.from, &self.into) {
+                let one = fill(&words::merge_same_name_body(EN), &[("both", &both)]);
+                body = format!("{one} {body}");
+            }
+            fill(&words::merge_same_name_title(EN), &names)
+        } else {
+            fill(&words::merge_confirm_title(EN), &names)
+        };
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
@@ -3987,7 +3947,7 @@ impl RoomScreen for MergeConfirm {
             },
         );
         room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::merge_title(EN))
+            .title(&title)
             .ready(vec![confirm])
             .build()
     }
@@ -3999,7 +3959,10 @@ impl RoomScreen for MergeConfirm {
                 json!({ "from": &self.from, "into": &self.into }),
             );
             return match e.door.act(&act) {
-                Ok(_) => Outcome::replace(&format!("person/{}", self.into)),
+                Ok(done) => Outcome {
+                    nav: Nav::Replace(format!("person/{}", self.into)),
+                    ..Outcome::done(&words::merge_done(EN), done.undo)
+                },
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
@@ -4059,15 +4022,7 @@ impl RoomScreen for ListsPage {
         } else {
             let mut rows = Vec::with_capacity(answer.rows.len());
             for list in &answer.rows {
-                let count = b
-                    .run(
-                        &reads::LIST_MEMBER_COUNT,
-                        &Args::new().text("list", &list.id),
-                    )
-                    .ok()
-                    .and_then(|a| a.rows.into_iter().next())
-                    .map_or(0, |c| c.0);
-                let n = u64::try_from(count.max(0)).unwrap_or(0);
+                let n = u64::try_from(list.held).unwrap_or_default();
                 let menu = list_menu(&mut b.sel, &format!("list/{}/menu", list.id), &list.id)
                     .trash(item_menu::to_trash(&list.id, false))
                     .build();
@@ -4436,6 +4391,7 @@ impl RoomScreen for ListDetail {
                         &p.title,
                         Handler::Open(format!("person/{}", p.id)),
                     )
+                    .mark(avatar(&p.title, &p.id))
                     .menu(menu)
                     .swipe(
                         &mut b.sel,
@@ -4457,19 +4413,22 @@ impl RoomScreen for ListDetail {
             vec![sec.into_block()]
         };
 
-        let count = b
-            .run(
-                &reads::LIST_MEMBER_COUNT,
-                &Args::new().text("list", &self.id),
-            )
+        let count = u64::try_from(list.held)
             .ok()
-            .and_then(|count| u64::try_from(count.rows.first()?.0).ok())
             .filter(|count| *count > 0)
             .map(|count| words::people_count(EN, count));
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
             .subtitle(&count.unwrap_or_default())
             .back(&mut b.sel, &words::lists_title(EN))
+            .key(
+                &mut b.sel,
+                "key/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::menu_add_member(EN),
+                Handler::Open(format!("people/list/{}/add", self.id)),
+            )
             .menu_key(&mut b.sel, "key/more", &shared::menu_more(EN), overflow)
             .ready(blocks_out)
             .build()
@@ -4479,97 +4438,6 @@ impl RoomScreen for ListDetail {
         if tag == "next:section/members" {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
-        }
-        Outcome::default()
-    }
-}
-
-struct AddToList {
-    id: String,
-    loaded: usize,
-}
-
-impl RoomScreen for AddToList {
-    fn key(&self) -> String {
-        format!("people/list/{}/add", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let list_name = b
-            .run(&reads::LIST_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map_or_else(|| words::lists_title(EN), |l| l.title);
-        let title = fill(&words::add_member_title(EN), &[("list", &list_name)]);
-
-        let available = match b.reload(
-            &reads::LIST_CANDIDATES,
-            &Args::new().text("list", &self.id),
-            self.loaded,
-        ) {
-            Ok(answer) => answer,
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&title)
-                    .back(&mut b.sel, &list_name)
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if available.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("User", ""),
-                &words::add_member_empty(EN),
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomBlock> = available
-                .rows
-                .iter()
-                .map(|p| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("pick/{}", p.id),
-                        &p.title,
-                        Handler::Tag(format!("add:{}", p.id)),
-                    )
-                    .into_block()
-                })
-                .collect();
-            let mut section = blocks::section(&mut b.sel, "section/pick", &title).blocks(rows);
-            if available.next.is_some() {
-                section = section.next_page(&mut b.sel, "section/pick/next");
-            }
-            vec![section.into_block()]
-        };
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .back(&mut b.sel, &list_name)
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next:section/pick" {
-            self.loaded = self
-                .loaded
-                .saturating_add(reads::LIST_CANDIDATES.decl.bound);
-            return Outcome::default();
-        }
-        if let Some(person_id) = tag.strip_prefix("add:") {
-            let act = Act::new(
-                "edge.add",
-                json!({ "from": &self.id, "rel": "contains", "to": person_id }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) if done.supersedes_undo => {
-                    let mut outcome = Outcome::done(&done.sentence, done.undo);
-                    outcome.nav = super::screen::Nav::Pop;
-                    outcome
-                }
-                Ok(_) => Outcome::pop(),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }
@@ -4616,5 +4484,27 @@ mod contact_kind_tests {
         assert_eq!(contact_kind_of("www.ada.example"), "url");
         assert_eq!(contact_kind_of("12 Crescent Road London"), "address");
         assert_eq!(contact_kind_of("@ada"), "handle");
+    }
+}
+
+#[cfg(test)]
+mod cadence_tests {
+    use super::cadence_words;
+
+    #[test]
+    fn a_rhythm_is_said_in_the_largest_whole_unit() {
+        for (days, words) in [
+            (1, "Every day"),
+            (7, "Every week"),
+            (10, "Every 10 days"),
+            (14, "Every 2 weeks"),
+            (21, "Every 3 weeks"),
+            (30, "Every month"),
+            (60, "Every 2 months"),
+            (90, "Every 3 months"),
+            (365, "Every year"),
+        ] {
+            assert_eq!(cadence_words(days), words);
+        }
     }
 }

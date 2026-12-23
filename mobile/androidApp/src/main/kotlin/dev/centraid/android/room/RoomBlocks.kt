@@ -700,7 +700,7 @@ internal fun RoomSectionBlock(
         if (allRows) {
             val rows = rowBlocks.mapNotNull { it.row }
             val inboxRows = section.selector_id == "section/inbox"
-            val flatRows = inboxRows || section.hue_key.isNotEmpty()
+            val flatRows = inboxRows || (section.hue_key.isNotEmpty() && !section.grouped)
             val closed = addRow == null && tailTags == null
             CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
             Column(Modifier.fillMaxWidth()) {
@@ -776,8 +776,6 @@ internal fun RoomSectionBlock(
 
 internal val GROUP_GAP = 2.dp
 
-internal val LocalOnPlainPage = compositionLocalOf { false }
-
 /** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
 private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
 
@@ -806,12 +804,12 @@ internal fun RoomGroupHeading(text: String, modifier: Modifier = Modifier, ink: 
     KitText(text, KitType.Key, ink, modifier)
 }
 
-/** One row of Android's grouped list, rounded at the group's ends (the Android boards): tonal on a plain page, white on the grey page of facts and forms. */
+/** One row of Android's grouped list, rounded at the group's ends (the Android boards), white on the page. */
 @Composable
 internal fun GroupedRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val top = if (first) CentraidScale.cardRadius.dp else 4.dp
     val bottom = if (last) CentraidScale.cardRadius.dp else 4.dp
-    val ground = if (LocalOnPlainPage.current) Surface.fill else Surface.card
+    val ground = Surface.card
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(ground)) {
         CompositionLocalProvider(LocalRowGround provides ground) { content() }
     }
@@ -1005,7 +1003,7 @@ internal fun RoomRowBlock(
     val ground = when (row.box_hue) {
         "" -> null
         "card" -> Surface.card
-        "neutral" -> if (LocalOnPlainPage.current) Surface.fill else Surface.card
+        "neutral" -> Surface.card
         "amber" -> StateColor.Amber.tint
         else -> hueColor(row.box_hue).copy(alpha = 0.14f).compositeOver(Surface.page)
     }
@@ -1013,7 +1011,7 @@ internal fun RoomRowBlock(
     val modifier = if (ground == null) {
         modifier
     } else {
-        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current && row.box_hue != "card") 24.dp else CentraidScale.cardRadius.dp)).background(ground)
+        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(CentraidScale.cardRadius.dp)).background(ground)
     }
     CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
         if (swipeActions.isNotEmpty()) {
@@ -1762,7 +1760,7 @@ internal fun RoomFigureBlock(
         figure.bare -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
         else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)
             .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
-            .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
+            .background(Surface.card)
             .padding(16.dp)
     }
     Column(
@@ -2026,9 +2024,9 @@ internal fun RoomProseBlock(
             modifier
                 .fillMaxWidth()
                 .padding(horizontal = gutter, vertical = 4.dp)
-                .clip(RoundedCornerShape(if (LocalOnPlainPage.current) 24.dp else 16.dp))
-                .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
-                .padding(if (LocalOnPlainPage.current) 16.dp else 14.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Surface.card)
+                .padding(14.dp)
                 .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2615,7 +2613,6 @@ internal fun RoomMenuBlock(
                     chevron = item.chevron || item.submenu.isNotEmpty(),
                     destructive = item.destructive,
                     selected = item.checked,
-                    tickFirst = section.items.any { it.checked },
                     enabled = item.enabled,
                     divider = index < section.items.lastIndex,
                     testTag = item.selector_id.ifEmpty { "menu-item-$index" },

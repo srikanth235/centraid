@@ -71,7 +71,7 @@ fn editing_a_person_saves_only_on_save_and_asks_before_discarding() {
 }
 
 #[test]
-fn people_pickers_page_candidates_and_exclude_all_existing_members() {
+fn people_pickers_page_everyone_and_tick_every_existing_member() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "person-pickers");
     let list = command(
@@ -108,16 +108,21 @@ fn people_pickers_page_candidates_and_exclude_all_existing_members() {
 
     let merge = open(&handle, &format!("person/{}/merge", people[0]));
     assert!(!rendered(&merge).contains("Person 090"));
-    let merged = rendered(&last(send(&handle, &merge, tap("section/candidates/next"))));
+    let merged = rendered(&last(send(&handle, &merge, tap("section/people/next"))));
     assert!(merged.contains("Person 090"));
-    assert!(!merged.contains(&format!("merge/{}", people[0])));
+    assert!(!merged.contains(&format!("pick/{}", people[0])));
 
     let add = open(&handle, &format!("people/list/{list}/add"));
     assert!(!rendered(&add).contains("Person 101"));
-    let choices = rendered(&last(send(&handle, &add, tap("section/pick/next"))));
+    let more = last(send(&handle, &add, tap("section/people/next")));
+    let choices = rendered(&last(send(&handle, &more, tap("section/people/next/1"))));
     assert!(choices.contains("Person 051") && choices.contains("Person 101"));
-    for member in &people[..51] {
-        assert!(!choices.contains(&format!("pick/{member}")));
+    for (index, person) in people.iter().enumerate() {
+        let row = choices
+            .lines()
+            .find(|line| line.contains(&format!("pick/{person}")))
+            .expect("the person's row");
+        assert_eq!(row.contains("selected"), index < 51, "{row}");
     }
 }
 
@@ -140,7 +145,7 @@ fn a_starred_person_is_read_with_the_second_line_then_starred() {
     );
     let drawn = super::room_support::text(&super::room_support::open(&handle, "people", true));
     assert!(
-        drawn.contains("a11y=\"Ana Díaz, Neighbour · No touch logged yet, Starred\""),
+        drawn.contains("a11y=\"Ana Díaz, Neighbour, Starred\""),
         "{drawn}"
     );
 }

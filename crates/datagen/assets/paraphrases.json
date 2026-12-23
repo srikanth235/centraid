@@ -30,6 +30,11 @@
       "create budget category",
       "new expense category"
     ],
+    "category.delete": [
+      "delete a spending category",
+      "remove budget category for good",
+      "get rid of an expense category"
+    ],
     "checkpoint.record": [
       "record balance checkpoint",
       "reconcile account balance",
@@ -394,6 +399,11 @@
       "record exercise session",
       "log workout metrics",
       "save training activity"
+    ],
+    "workout_kind.add": [
+      "add a kind of workout",
+      "create new workout type",
+      "make a workout kind to log"
     ],
     "workout.edit": [
       "update exercise log",

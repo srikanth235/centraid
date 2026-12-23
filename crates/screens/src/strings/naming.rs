@@ -15,6 +15,10 @@ catalog! {
     plain rename_workout_kind = ("Rename workout kind", "Rename workout kind");
     plain rename_touch_kind = ("Rename catch-up kind", "Rename catch-up kind");
     plain rename_relation = ("Rename relation", "Rename relation");
+    plain merge_into = ("Merge {from} into", "Merge {from} into");
+    plain merge_tag_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
+    plain merge_tag_body = ("{from} becomes {into} on {items}. This can’t be undone.", "{from} becomes {into} on {items}. This can’t be undone.");
+    plain merged = ("Merged into {into}", "Merged into {into}");
     plain merge_title = ("Merge “{from}” into “{into}”?", "Merge “{from}” into “{into}”?");
     plain merge_body = ("Everything in “{from}” moves to “{into}”, and “{from}” is gone. This can’t be undone.", "Everything in “{from}” moves to “{into}”, and “{from}” is gone. This can’t be undone.");
 }

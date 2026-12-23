@@ -156,9 +156,8 @@ struct RoomView: View {
         }
     }
 
-    private var plainGround: Bool { room.kind == .chat }
-
     @State private var keyboardUp = false
+    @State private var toolbarHeight: CGFloat = 0
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
         if let notice = store.notice, isFront { return notice }
@@ -416,12 +415,12 @@ struct RoomView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn() } }
-        .environment(\.pageGround, plainGround ? Surface.plainPage : Surface.page)
+        .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
+        .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn().padding(.bottom, toolbarHeight) } }
         .environment(\.pageHasBar, hasBottomBar)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
-        .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background(Surface.page.ignoresSafeArea())
         .background(alignment: .top) { roundHeroWash }
         .overlay(alignment: .leading) { chatDrawerEdge }
         .environment(\.chatStatus, chatStatus)
@@ -431,7 +430,7 @@ struct RoomView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground(plainGround ? Surface.plainPage : Surface.page, for: .navigationBar)
+        .toolbarBackground(Surface.page, for: .navigationBar)
         .toolbarColorScheme(photosUnderBar ? .dark : nil, for: .navigationBar)
         .toolbar {
             if !lockedUp && !ownsChrome {
@@ -554,7 +553,7 @@ struct RoomView: View {
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background(Surface.page.ignoresSafeArea())
         .navigationTitle(editorTitleBelow || barAutosaveWords != nil ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -580,7 +579,8 @@ struct RoomView: View {
             }
         }
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
-        .overlay(alignment: .bottom) { messageLine.readableColumn() }
+        .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
+        .overlay(alignment: .bottom) { messageLine.readableColumn().padding(.bottom, toolbarHeight) }
     }
 
     private var sheetRoom: some View {
@@ -1459,6 +1459,7 @@ struct RoomSearchInput: View {
     let search: Centraid_Core_V1_RoomSearch
     let callbacks: RoomCallbacks
     let focused: FocusState<Bool>.Binding
+    var clears = true
     @State private var draft = RoomSearchDraft()
     @Environment(\.roomTyping) private var typing
 
@@ -1486,7 +1487,7 @@ struct RoomSearchInput: View {
             .autocorrectionDisabled(search.verbatim)
             .accessibilityIdentifier(search.selectorID)
             .onChange(of: search, initial: true) { _, current in receive(current) }
-        if !draft.term.isEmpty, search.open {
+        if clears, !draft.term.isEmpty, search.open {
             Button { text.wrappedValue = "" } label: {
                 ZStack {
                     Circle().fill(Surface.meta)
@@ -1777,9 +1778,24 @@ extension Centraid_Core_V1_Room {
     }
 }
 
+private extension Centraid_Core_V1_RoomSection {
+    var isAFewRows: Bool {
+        heading.isEmpty && (1...3).contains(blocks.count) && blocks.allSatisfy {
+            if case .row? = $0.kind { true } else { false }
+        }
+    }
+}
+
+private extension Centraid_Core_V1_RoomField {
+    var keepsItsHeight: Bool {
+        guard case .text(let text)? = input else { return false }
+        return text.kind != .paragraph || text.lines > 0
+    }
+}
+
 extension Centraid_Core_V1_Room {
-    /// A sheet of a sentence and a row or two ("No note called …" / Create note): it takes the
-    /// height of its words rather than half the screen.
+    /// A sheet of a sentence and a row or two ("No note called …" / Create note), or of one name: it
+    /// takes the height of its words rather than half the screen.
     var isCompactSheet: Bool {
         guard kind == .sheet, case .ready(let ready)? = state,
               (1...3).contains(ready.blocks.count) else { return false }
@@ -1787,7 +1803,8 @@ extension Centraid_Core_V1_Room {
             switch block.kind {
             case .prose?, .row?, .facts?, .empty?, .menu?: true
             case .categoryGrid(let grid)?: grid.choices
-            case .form(let form)?: form.fields.count == 1 && form.fields[0].text.lines > 0
+            case .section(let section)?: section.isAFewRows
+            case .form(let form)?: form.fields.count == 1 && form.fields[0].keepsItsHeight
             default: false
             }
         }
@@ -1915,7 +1932,6 @@ private struct RoomActionBarView: View {
     let onTap: (String) -> Void
 
     @Environment(\.appAccent) private var accent
-    @Environment(\.pageGround) private var ground
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1938,7 +1954,7 @@ private struct RoomActionBarView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
-        .background { ground.ignoresSafeArea(edges: .bottom) }
+        .background { Surface.page.ignoresSafeArea(edges: .bottom) }
         .overlay(alignment: .top) { KitHairline(inset: 0) }
     }
 }

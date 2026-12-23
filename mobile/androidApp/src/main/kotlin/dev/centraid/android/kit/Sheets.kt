@@ -191,7 +191,6 @@ public fun SheetRow(
     detail: String = "",
     destructive: Boolean = false,
     selected: Boolean = false,
-    tickFirst: Boolean = false,
     testTag: String = "sheet-row",
     enabled: Boolean = true,
     /** The hairline under the row; a group of rows leaves the last one without. */
@@ -208,7 +207,6 @@ public fun SheetRow(
         else -> Surface.ink
     }
     val line = Surface.sheetLine
-    val accent = appAccent()
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -225,11 +223,6 @@ public fun SheetRow(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (tickFirst) {
-                Box(Modifier.padding(end = 12.dp).size(16.dp).clearAndSetSemantics { }) {
-                    if (selected) CentraidIcon(iconKey = "Check", tint = Surface.ink, size = 16.dp)
-                }
-            }
             if (dot != null) {
                 Box(Modifier.padding(end = 12.dp).size(32.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
@@ -248,7 +241,7 @@ public fun SheetRow(
                 KitText(label, KitType.Row, ink)
                 if (detail.isNotEmpty()) KitText(detail, KitType.Meta, Surface.meta)
             }
-            if (selected && !tickFirst) CentraidIcon(iconKey = "Check", tint = accent.text, size = 16.dp)
+            if (selected) CentraidIcon(iconKey = "Check", tint = Surface.ink, size = 16.dp, modifier = Modifier.padding(start = 12.dp))
             if (value.isNotEmpty()) KitText(value, KitType.Row, Surface.meta, Modifier.padding(start = 8.dp, end = if (chevron) 6.dp else 0.dp))
             if (chevron) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }

@@ -1,7 +1,7 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 
-use crate::room_support::{change_text, command, first, open, phone, tap, text};
+use crate::room_support::{change_text, change_text_seq, command, first, open, phone, tap, text};
 
 fn form_of(room: &wire::Room) -> &wire::RoomForm {
     let Some(wire::room::State::Ready(ready)) = &room.state else {
@@ -58,6 +58,38 @@ fn renaming_a_chat_is_a_sheet_with_one_title_field_and_save_and_cancel() {
         panic!("an explicit save");
     };
     assert!(changed_save.save_enabled, "a changed title turns Save on");
+    let blank = first(change_text_seq(
+        &handle,
+        sheet.instance,
+        &form.fields[0].selector_id,
+        2,
+        "   ",
+    ));
+    let Some(wire::room_form::Save::Explicit(blank)) =
+        &form_of(blank.room.as_ref().expect("room")).save
+    else {
+        panic!("an explicit save");
+    };
+    assert!(!blank.save_enabled, "only spaces are no title");
+    let long = first(change_text_seq(
+        &handle,
+        sheet.instance,
+        &form.fields[0].selector_id,
+        3,
+        &"a".repeat(61),
+    ));
+    assert!(
+        text(&long).contains("60 letters"),
+        "the limit is said: {}",
+        text(&long)
+    );
+    change_text_seq(
+        &handle,
+        sheet.instance,
+        &form.fields[0].selector_id,
+        4,
+        "Trip to Lisbon",
+    );
     let closed = first(tap(&handle, sheet.instance, &save.save_selector_id));
     assert!(
         text(&closed).contains("Trip to Lisbon"),

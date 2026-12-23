@@ -909,10 +909,10 @@ fn tags_items(value: &Json) -> BTreeMap<String, Json> {
 fn set_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bool) -> Result<bool> {
     if on {
         let tag_id = tag::ensure_tag(ctx, label)?;
-        tag::set_tagged(ctx, id, &tag_id, true)
+        tag::set_tagged(ctx, id, &tag_id, tag::Tagging::ByHand)
     } else {
         match tag::find_concept(ctx.connection(), Kind::Tag, label)? {
-            Some(tag_id) => tag::set_tagged(ctx, id, &tag_id, false),
+            Some(tag_id) => tag::set_tagged(ctx, id, &tag_id, tag::Tagging::Off),
             None => Ok(false),
         }
     }

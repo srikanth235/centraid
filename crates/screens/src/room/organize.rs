@@ -338,10 +338,18 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
             if let Some(field) = e.ui.fields.get_mut(TAG_FIELD) {
                 field.set("");
             }
+            if rest.starts_with("add:") {
+                e.ui.fields.reset(TAG_OPEN, "0");
+            }
             if done.output.is_some_and(|output| output["added"] == false) {
                 return Some(Outcome::default());
             }
-            Outcome::done(&done.sentence, done.undo)
+            let said = if ids.len() == 1 {
+                crate::strings::tags::added(EN)
+            } else {
+                done.sentence
+            };
+            Outcome::done(&said, done.undo)
         }
         Err(refused) => {
             e.ui.fields.reset(TAG_OPEN, "1");

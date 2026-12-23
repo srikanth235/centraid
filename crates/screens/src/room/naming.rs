@@ -2,7 +2,7 @@
 //! one Rename sheet for what a member picks by name, and the one question before two become one.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::entity;
+use centraid_domain::apps::{entity, tags};
 use centraid_domain::read::Args;
 use serde_json::json;
 
@@ -152,11 +152,26 @@ pub fn rename_route(id: &str) -> String {
     format!("rename/{id}")
 }
 
+/// What an item of `kind` is called where its name stands in a sentence or a title.
+#[must_use]
+pub fn shown(kind: &str, title: &str) -> String {
+    if kind == "tag" {
+        format!("#{title}")
+    } else {
+        title.to_owned()
+    }
+}
+
+/// The title of a page that lists what `title` can be merged into.
+#[must_use]
+pub fn merge_pick_title(kind: &str, title: &str) -> String {
+    fill(&words::merge_into(EN), &[("from", &shown(kind, title))])
+}
+
 /// The question before `from` becomes part of `into`.
 #[must_use]
 pub fn merge_route(kind: &str, from: &str, into: &str) -> String {
     match kind {
-        "tag" => format!("notes/tag/{from}/merge/{into}"),
         "category" => format!("money/category/{from}/merge/{into}"),
         _ => format!("merge/{from}/{into}"),
     }
@@ -271,14 +286,41 @@ impl RoomScreen for Merge {
                     .build();
             }
         };
-        let names = [("from", from.title.as_str()), ("into", into.title.as_str())];
-        let title = fill(&words::merge_title(EN), &names);
+        let (gone, kept) = (
+            shown(&from.kind, &from.title),
+            shown(&into.kind, &into.title),
+        );
+        let names = [("from", gone.as_str()), ("into", kept.as_str())];
+        let (title, body) = if from.kind == "tag" {
+            let worn = b
+                .run(&tags::WORN, &Args::new().text("tag", &self.from))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .unwrap_or_default();
+            let total = super::tags::worn_total(&worn);
+            let only_notes = total > 0 && worn.notes == total;
+            let body = fill(&words::merge_tag_body(EN), &names);
+            let items = if only_notes {
+                crate::strings::notes::notes_count(EN, total)
+            } else {
+                crate::strings::tags::items_count(EN, total)
+            };
+            (
+                fill(&words::merge_tag_title(EN), &names),
+                fill(&body, &[("items", &items)]),
+            )
+        } else {
+            (
+                fill(&words::merge_title(EN), &names),
+                fill(&words::merge_body(EN), &names),
+            )
+        };
         let confirm = blocks::confirm(
             &mut b.sel,
             blocks::Confirm {
                 class: wire::RoomConfirmClass::Outlined,
                 title: &title,
-                body: &fill(&words::merge_body(EN), &names),
+                body: &body,
                 warning: "",
                 confirm_label: &words::merge(EN),
                 confirm: Handler::Tag(format!("merge:{}", from.kind)),
@@ -302,10 +344,11 @@ impl RoomScreen for Merge {
             "concept.merge"
         };
         let merge = Act::new(command, json!({ "from": self.from, "into": self.into }));
+        let into = shown(kind, &title_of(e, &self.into));
         match e.door.act(&merge) {
             Ok(done) => Outcome {
                 nav: Nav::Leave(self.from.clone()),
-                ..Outcome::done(&done.sentence, done.undo)
+                ..Outcome::done(&fill(&words::merged(EN), &[("into", &into)]), done.undo)
             },
             Err(refused) => Outcome::refuse(&refused.0),
         }

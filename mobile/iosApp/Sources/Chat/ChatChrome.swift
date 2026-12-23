@@ -106,8 +106,8 @@ struct ChatDrawerHost: View {
     }
 }
 
-/// What a drawer room draws: the search field, then New chat, the sections of chats and the foot. While a
-/// search shows results, or the room is not ready, `fallback` draws the room's own body instead.
+/// What a drawer room draws: the search field, then New chat, the sections of chats and the foot. While the
+/// room is not ready, `fallback` draws the room's own body instead.
 struct ChatDrawerPanel<Fallback: View>: View {
     let room: Centraid_Core_V1_Room
     let callbacks: RoomCallbacks
@@ -116,9 +116,6 @@ struct ChatDrawerPanel<Fallback: View>: View {
     @AccessibilityFocusState private var focused: Bool
 
     private var blocks: [Centraid_Core_V1_RoomBlock]? {
-        if room.hasSearch, room.search.open, !room.search.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return nil
-        }
         if case .ready(let ready)? = room.state { return ready.blocks }
         return nil
     }
@@ -196,7 +193,7 @@ private struct ChatDrawerBlocks: View {
                                 Text(action.label).kitScaledFont(15).foregroundStyle(Surface.meta)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 28)
                             .frame(minHeight: 56)
                             .contentShape(Rectangle())
                         }
@@ -228,13 +225,15 @@ private struct ChatDrawerBlocks: View {
             }
         case .section(let section)?:
             VStack(alignment: .leading, spacing: 2) {
-                Text(section.heading)
-                    .kitScaledFont(12, weight: .semibold)
-                    .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 14)
-                    .padding(.bottom, 4)
-                    .accessibilityAddTraits(.isHeader)
+                if !section.heading.isEmpty {
+                    Text(section.heading)
+                        .kitScaledFont(12, weight: .semibold)
+                        .foregroundStyle(Surface.meta)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, inner in
                     if case .row(let row)? = inner.kind { threadRow(row) }
                 }
@@ -268,7 +267,10 @@ private struct ChatDrawerBlocks: View {
                     .foregroundStyle(Surface.ink)
                     .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
                 if !row.meta.isEmpty {
-                    Text(row.meta).kitType(.meta).foregroundStyle(Surface.meta)
+                    Text(searchHighlighted(row.meta, row.metaHighlights, size: CentraidScale.metaSize))
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
                 }
             }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -294,7 +296,7 @@ private struct ChatDrawerSearch: View {
     var body: some View {
         HStack(spacing: 8) {
             CentraidIconView(iconKey: "Search", tint: Surface.meta, size: BandMetrics.searchGlyph).accessibilityHidden(true)
-            RoomSearchInput(search: search, callbacks: callbacks, focused: $focused)
+            RoomSearchInput(search: search, callbacks: callbacks, focused: $focused, clears: false)
             if search.open, !search.closeSelectorID.isEmpty {
                 Button {
                     focused = false

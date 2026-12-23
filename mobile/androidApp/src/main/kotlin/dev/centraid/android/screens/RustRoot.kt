@@ -219,15 +219,12 @@ internal class RustRoot(private val lastAppearance: String) {
         return roomInFront(roomClient)?.kind == RoomKind.ROOM_KIND_STAGE
     }
 
-    /** The ground behind the system bars: the stage's, else the room's own page, under a sheet the room beneath it. */
+    /** The ground behind the system bars: the stage's, else the page's. */
     @Composable
     fun pageGround(): Color {
         val roomClient = rooms ?: return Surface.page
-        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
-        val under by roomClient.underSheets.collectAsStateWithLifecycle()
         val room = roomInFront(roomClient) ?: return Surface.page
-        if (room.kind == RoomKind.ROOM_KIND_STAGE) return centraidColor("stage")
-        return roomGround(under[tab]?.room ?: room)
+        return if (room.kind == RoomKind.ROOM_KIND_STAGE) centraidColor("stage") else roomGround()
     }
 
     @Composable
