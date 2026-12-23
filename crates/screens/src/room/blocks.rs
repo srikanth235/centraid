@@ -132,16 +132,6 @@ pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
     }))
 }
 
-/// "Step `reached` of `total`": a pill for each step and the words after them.
-#[must_use]
-pub fn steps(total: u32, reached: u32, label: &str) -> wire::RoomBlock {
-    block(B::Steps(wire::RoomSteps {
-        total,
-        reached,
-        label: label.to_owned(),
-    }))
-}
-
 /// A colour dot (a tag's colour): `hue_key` is a colour key.
 #[must_use]
 pub fn dot_mark(hue_key: &str) -> wire::RoomMark {

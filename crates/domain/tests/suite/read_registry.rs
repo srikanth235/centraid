@@ -1294,7 +1294,7 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         walk_ids(
             &reader,
             &locker::ITEMS,
-            Args::new(),
+            Args::new().text("item_type", "").int("codes_only", 0),
             shape.locker_items,
             |row| row.id.clone()
         )

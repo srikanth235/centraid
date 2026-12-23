@@ -367,6 +367,16 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
+/// The mark a thing wears outside its own list, the same one its list and page draw.
+pub(crate) fn mark_of(kind: &str, id: &str, title: &str) -> wire::RoomMark {
+    match kind {
+        "person" => super::people::avatar(title, id),
+        "locker_item" => super::locker::item_mark(title),
+        "photo" => blocks::thumb_mark(id, title, app_of(kind)),
+        _ => blocks::glyph_mark(kind_icon(kind), app_of(kind)),
+    }
+}
+
 /// A result as its own list draws it, with the words found marked and the matching line under it.
 fn hit_row(
     b: &mut Build<'_>,
@@ -410,15 +420,9 @@ pub(super) fn plain_row(
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-    let app = app_of(&target.entity);
-    let mark = if target.entity == "photo" {
-        blocks::thumb_mark(&target.id, &target.title, app)
-    } else {
-        blocks::glyph_mark(kind_icon(&target.entity), app)
-    };
     blocks::row(sel, key, &target.title, action)
         .meta(&meta)
-        .mark(mark)
+        .mark(mark_of(&target.entity, &target.id, &target.title))
         .build()
 }
 

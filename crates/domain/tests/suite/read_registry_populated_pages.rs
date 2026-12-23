@@ -245,7 +245,7 @@ fn parameter_value(
             "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
             "days" => 90,
             "pending_only" | "uncategorized_only" | "transfers_only" | "starred_only"
-            | "offset_min" => 0,
+            | "codes_only" | "offset_min" => 0,
             "from_iso" | "from" => {
                 centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
             }
@@ -1398,7 +1398,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         walk_ids(
             &reader,
             &locker::ITEMS,
-            Args::new(),
+            Args::new().text("item_type", "").int("codes_only", 0),
             shape.locker_items,
             |row| { row.id.clone() }
         )

@@ -46,9 +46,7 @@ catalog! {
     plain unlocked_subtitle = ("Unlocked · locks after 5 minutes idle", "Unlocked · locks after 5 minutes idle");
     plain lock_action = ("Lock", "Lock");
     plain lock_now = ("Lock now", "Lock now");
-    plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");
     plain chip_code = ("Code", "Code");
-    plain tile_all = ("All", "All");
     plain tile_codes = ("Codes", "Codes");
     plain tile_cards = ("Cards", "Cards");
     plain tile_wifi = ("Wi‑Fi", "Wi‑Fi");
@@ -60,8 +58,11 @@ catalog! {
     plain wall_unlock_failed = ("That didn’t work. Try again.", "That didn’t work. Try again.");
 
     plain search_placeholder = ("Search titles and usernames", "Search titles and usernames");
-    plain items_empty_title = ("Locker is empty", "Locker is empty");
     plain items_empty_body = ("Keep a password, a card, a Wi\u{2011}Fi network or a code.", "Keep a password, a card, a Wi\u{2011}Fi network or a code.");
+    plain codes_empty = ("No codes yet.", "No codes yet.");
+    plain cards_empty = ("No cards yet.", "No cards yet.");
+    plain wifi_empty = ("No Wi\u{2011}Fi networks yet.", "No Wi\u{2011}Fi networks yet.");
+    plain shared_passwords_empty = ("No logins share a password.", "No logins share a password.");
     plain starred_empty_title = ("No starred items", "No starred items");
     plain starred_empty_body = ("Star an item to keep it at hand.", "Star an item to keep it at hand.");
 

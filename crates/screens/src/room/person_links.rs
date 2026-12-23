@@ -429,21 +429,17 @@ impl RoomScreen for Picker {
                 } else {
                     candidate.title.clone()
                 };
-                let mark = if candidate.kind == "person" {
-                    super::people::avatar(&candidate.title, &candidate.id)
-                } else {
-                    blocks::glyph_mark(
-                        super::search_view::kind_icon(&candidate.kind),
-                        super::search_view::app_of(&candidate.kind),
-                    )
-                };
                 let mut row = blocks::row(
                     &mut b.sel,
                     &format!("pick/{}", candidate.id),
                     &title,
                     Handler::Tag(format!("{verb}:{}", candidate.id)),
                 )
-                .mark(mark)
+                .mark(super::search_view::mark_of(
+                    &candidate.kind,
+                    &candidate.id,
+                    &candidate.title,
+                ))
                 .selected(held);
                 if self.tie == Tie::LinkedTo {
                     row = row.meta(&super::link_picker::kind_word(&candidate.kind));

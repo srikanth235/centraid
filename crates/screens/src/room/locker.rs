@@ -1,7 +1,7 @@
 use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, locker as reads};
-use centraid_domain::read::Args;
+use centraid_domain::read::{Answer, Args};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
@@ -116,6 +116,12 @@ pub fn registry() -> Registry {
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
         .exact(EXPORT, || Box::new(LockerExport))
         .with(Box::new(|key| {
+            if let Some(code) = key.strip_prefix("locker/type/") {
+                return Some(Box::new(LockerKindRoom::of(code)?));
+            }
+            if let Some(code) = key.strip_prefix("locker/new/") {
+                return Some(Box::new(LockerItemForm::new_of(code)?));
+            }
             if let Some(rest) = key.strip_prefix("locker/item/") {
                 if let Some(id) = rest.strip_suffix("/field/new") {
                     return Some(Box::new(AddFieldForm::new(id.to_owned())));
@@ -251,12 +257,7 @@ pub(super) fn clipboard_copy(door: &dyn super::door::Door, text: &str) -> wire::
     })
 }
 
-fn locker_band(
-    sel: &mut Sel,
-    active_tab: &str,
-    allow_search: bool,
-    allow_lock: bool,
-) -> wire::RoomBand {
+fn locker_band(sel: &mut Sel, active_tab: &str, unlocked: bool) -> wire::RoomBand {
     let tabs = vec![frame::tab(
         sel,
         "tab/items",
@@ -264,15 +265,22 @@ fn locker_band(
         "Key",
         active_tab == LOCKER,
     )];
+    let to = |page: &str| {
+        if unlocked {
+            Handler::Open(page.to_owned())
+        } else {
+            Handler::Tag(format!("locker:then:{page}"))
+        }
+    };
     let mut more_items = vec![super::more::row(
         sel,
         "more/alerts",
         &words::more_alerts(EN),
         &words::more_alerts_meta(EN),
         "Bell",
-        Handler::Open(ALERTS.to_owned()),
+        to(ALERTS),
     )];
-    if allow_lock {
+    if unlocked {
         let mut lock = super::more::row(
             sel,
             "more/lock",
@@ -292,18 +300,27 @@ fn locker_band(
             Handler::Tag("more:export".to_owned()),
         ));
     }
-    more_items.push(super::more::trash(sel, Handler::Open(TRASH.to_owned())));
+    more_items.push(super::more::trash(sel, to(TRASH)));
     let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
-    let search_handler = allow_search.then_some(Handler::SearchOpen);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
-        search_handler,
+        unlocked.then_some(Handler::SearchOpen),
         sel,
     );
     band.more_selector_id = sel.anchor("band/more");
     band.more = Some(more_menu);
     band
+}
+
+fn ask_to_unlock() -> Outcome {
+    Outcome::effect(
+        "locker:unlock",
+        wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+            reason: words::wall_reason(EN),
+            ..wire::ShellOwnerCheck::default()
+        }),
+    )
 }
 
 fn handle_band_nav(tag: &str) -> Option<Outcome> {
@@ -349,6 +366,7 @@ fn locker_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemM
 
 fn item_row(
     sel: &mut Sel,
+    at: &str,
     item: &reads::LockerItemSummary,
     selecting: bool,
     selected: bool,
@@ -357,7 +375,7 @@ fn item_row(
     let id = &item.id;
     let menu = locker_menu(
         sel,
-        &format!("row/{id}/menu"),
+        &format!("{at}/{id}/menu"),
         id,
         item.starred_at.is_some(),
     )
@@ -369,11 +387,11 @@ fn item_row(
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
-    let mut row = item_look(sel, &format!("row/{id}"), item, tap, today).selected(selected);
+    let mut row = item_look(sel, &format!("{at}/{id}"), item, tap, today).selected(selected);
     if !selecting {
         row = row.menu(menu).swipe(
             sel,
-            &format!("row/{id}/swipe"),
+            &format!("{at}/{id}/swipe"),
             &shared::trash_move(EN),
             Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
         );
@@ -412,7 +430,7 @@ pub(super) fn item_look(
         None => type_label(&item.item_type),
     };
     let mut row = blocks::row(sel, key, &item.title, tap)
-        .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
+        .mark(item_mark(&item.title))
         .meta(&meta);
     if item.has_code {
         row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
@@ -459,8 +477,214 @@ fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::R
     ]
 }
 
+fn only(item_type: &str, codes: bool) -> Args {
+    Args::new()
+        .text("item_type", item_type)
+        .int("codes_only", i64::from(codes))
+}
+
+fn items_section(
+    b: &mut Build<'_>,
+    page: &Answer<reads::LockerItemSummary>,
+    at: &str,
+    heading: &str,
+) -> wire::RoomBlock {
+    let today = b.door.today();
+    let selecting = b.ui.selecting();
+    let rows: Vec<wire::RoomBlock> = page
+        .rows
+        .iter()
+        .map(|item| {
+            let picked = b.ui.is_picked(&item.id);
+            item_row(&mut b.sel, at, item, selecting, picked, &today)
+        })
+        .collect();
+    let mut section = blocks::section(&mut b.sel, "section/items", heading).blocks(rows);
+    if page.next.is_some() {
+        section = section.next_page(&mut b.sel, "section/items/next");
+    }
+    section.into_block()
+}
+
+/// The first page above its items: the tiles, the logins that share a password, and Starred.
+fn home_top(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+    let mut out = Vec::new();
+    if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
+        && let Some(counts) = counts.rows.into_iter().next()
+    {
+        out.push(super::locker_tiles::grid(&mut b.sel, EN, counts, TRASH));
+    }
+    // REUSE IS COMPUTED BY THE CORE AND NOWHERE ELSE: it compares the opened passwords in memory
+    // while Locker is open, and what comes back is item ids. Nothing is indexed or stored, and when
+    // none share a password nothing is said.
+    let shared_ids = b.door.locker_shared_password_items().unwrap_or_default();
+    if !shared_ids.is_empty() {
+        out.push(
+            blocks::row(
+                &mut b.sel,
+                "row/shared",
+                &fill(
+                    &words::shared_passwords(EN),
+                    &[("n", &shared_ids.len().to_string())],
+                ),
+                Handler::Open(kind_page("shared")),
+            )
+            .mark(blocks::glyph_mark("Key", "app.locker"))
+            .chevron()
+            .into_block(),
+        );
+    }
+    let starred = b
+        .reload(&reads::STARRED, &Args::new(), 50)
+        .map(|answer| answer.rows)
+        .unwrap_or_default();
+    if !starred.is_empty() {
+        let today = b.door.today();
+        let rows: Vec<wire::RoomBlock> = starred
+            .iter()
+            .map(|item| item_row(&mut b.sel, "starred", item, false, false, &today))
+            .collect();
+        out.push(
+            blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
+                .blocks(rows)
+                .into_block(),
+        );
+    }
+    out
+}
+
+const KIND_PAGES: [&str; 4] = ["codes", "card", "wifi", "shared"];
+
+pub(super) fn kind_page(code: &str) -> String {
+    format!("locker/type/{code}")
+}
+
+/// What a tile opens: the items of one kind, or the logins that share a password.
+struct LockerKindRoom {
+    code: &'static str,
+    loaded: usize,
+}
+
+impl LockerKindRoom {
+    fn of(code: &str) -> Option<Self> {
+        let code = KIND_PAGES.into_iter().find(|known| *known == code)?;
+        Some(Self { code, loaded: 50 })
+    }
+
+    fn title(&self) -> String {
+        match self.code {
+            "codes" => words::tile_codes(EN),
+            "card" => words::tile_cards(EN),
+            "wifi" => words::tile_wifi(EN),
+            _ => words::shared_passwords_title(EN),
+        }
+    }
+
+    fn items(
+        &self,
+        b: &mut Build<'_>,
+    ) -> Result<Answer<reads::LockerItemSummary>, super::door::Refused> {
+        match self.code {
+            "codes" => b.reload(&reads::ITEMS, &only("", true), self.loaded),
+            "shared" => {
+                let shared = b.door.locker_shared_password_items()?;
+                let mut page = b.reload(&reads::ITEMS, &only("", false), 500)?;
+                page.rows.retain(|item| shared.contains(&item.id));
+                page.next = None;
+                Ok(page)
+            }
+            item_type => b.reload(&reads::ITEMS, &only(item_type, false), self.loaded),
+        }
+    }
+
+    fn nothing(&self) -> String {
+        match self.code {
+            "codes" => words::codes_empty(EN),
+            "card" => words::cards_empty(EN),
+            "wifi" => words::wifi_empty(EN),
+            _ => words::shared_passwords_empty(EN),
+        }
+    }
+}
+
+impl RoomScreen for LockerKindRoom {
+    fn key(&self) -> String {
+        kind_page(self.code)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let title = self.title();
+        let frame = room(wire::RoomKind::PushedPage, &self.key())
+            .title(&title)
+            .back(&mut b.sel, &words::title(EN))
+            .secure();
+        if !b.door.locker_unlocked() {
+            return frame
+                .failed(&mut b.sel, &words::wall_title(EN), &shared::kit_retry(EN))
+                .build();
+        }
+        let page = match self.items(b) {
+            Ok(page) => page,
+            Err(refused) => {
+                return frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        b.ui.list(page.rows.iter().map(|item| item.id.clone()));
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let add = match self.code {
+            "card" | "wifi" => Some(format!("{NEW_ITEM}/{}", self.code)),
+            "codes" => Some(NEW_ITEM.to_owned()),
+            _ => None,
+        };
+        let blocks_out = if page.rows.is_empty() {
+            let action = add.clone().map(|page| {
+                blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::item_add(EN),
+                    "Plus",
+                    Handler::Open(page),
+                )
+            });
+            vec![blocks::empty(
+                glyph("Lock", "app.locker"),
+                &self.nothing(),
+                action,
+            )]
+        } else {
+            vec![items_section(b, &page, "row", "")]
+        };
+        let selected = words::selected_count(EN, picked.len() as u64);
+        let selection = selection_actions(&mut b.sel, &picked, false);
+        let mut frame = frame;
+        if let Some(page) = add {
+            frame = frame.key(
+                &mut b.sel,
+                "key/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::item_add(EN),
+                Handler::Open(page),
+            );
+        }
+        frame
+            .selection(&mut b.sel, b.ui, &selected, selection)
+            .ready(blocks_out)
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+        }
+        Outcome::default()
+    }
+}
+
 struct LockerItemsRoom {
-    filter_type: Option<String>,
+    wanted: Option<&'static str>,
     loaded: usize,
     unlock_failure: String,
     forced_wall: bool,
@@ -469,7 +693,7 @@ struct LockerItemsRoom {
 impl LockerItemsRoom {
     fn locked() -> Self {
         Self {
-            filter_type: None,
+            wanted: None,
             loaded: 50,
             unlock_failure: String::new(),
             forced_wall: false,
@@ -539,13 +763,13 @@ impl RoomScreen for LockerItemsRoom {
             let first_use = !first::holds(b, "locker_item");
             let wall = if first_use {
                 let confirm = wire::RoomAction {
-                    label: home_words::locker_step_one_action(EN),
+                    label: home_words::locker_first_action(EN),
                     icon: String::new(),
                     ..unlock
                 };
                 blocks::wall(
-                    &home_words::locker_step_one_title(EN),
-                    &home_words::locker_step_one_body(EN),
+                    &home_words::locker_first_title(EN),
+                    &home_words::locker_first_body(EN),
                     "",
                     confirm,
                     &failure,
@@ -563,38 +787,22 @@ impl RoomScreen for LockerItemsRoom {
                     &failure,
                 )
             };
-            let mut content = Vec::new();
-            if first_use {
-                content.push(blocks::steps(2, 1, &home_words::locker_step_one(EN)));
-            }
-            content.push(wall);
             return room(wire::RoomKind::AppPlace, LOCKER)
                 .title(&words::title(EN))
                 .secure()
-                .band(locker_band(&mut b.sel, LOCKER, false, false))
-                .ready(content)
+                .band(locker_band(&mut b.sel, LOCKER, false))
+                .ready(vec![wall])
                 .build();
         }
 
-        let page = match &self.filter_type {
-            Some(shared) if shared == "shared" => b.reload(&reads::ITEMS, &Args::new(), 500),
-            Some(every) if every == "codes" || every == "all" => {
-                b.reload(&reads::ITEMS, &Args::new(), self.page_size())
-            }
-            Some(item_type) => b.reload(
-                &reads::ITEMS_BY_TYPE,
-                &Args::new().text("item_type", item_type),
-                self.page_size(),
-            ),
-            None => b.reload(&reads::ITEMS, &Args::new(), self.page_size()),
-        };
+        let page = b.reload(&reads::ITEMS, &only("", false), self.page_size());
         let page = match page {
             Ok(ans) => ans,
             Err(refused) => {
                 return room(wire::RoomKind::AppPlace, LOCKER)
                     .title(&words::title(EN))
                     .secure()
-                    .band(locker_band(&mut b.sel, LOCKER, true, true))
+                    .band(locker_band(&mut b.sel, LOCKER, true))
                     .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
@@ -609,46 +817,13 @@ impl RoomScreen for LockerItemsRoom {
             return room(wire::RoomKind::AppPlace, LOCKER)
                 .title(&words::title(EN))
                 .secure()
-                .band(locker_band(&mut b.sel, LOCKER, true, true))
+                .band(locker_band(&mut b.sel, LOCKER, true))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
         let searching = !term.is_empty();
-        // REUSE IS COMPUTED HERE AND NOWHERE ELSE: the core compares the opened passwords in memory
-        // while Locker is open, and what comes back is item ids. Nothing is indexed or stored, and
-        // when none share a password nothing is said.
-        let shared_ids: Vec<String> = if searching
-            || self.filter_type.is_some() && self.filter_type.as_deref() != Some("shared")
-        {
-            Vec::new()
-        } else {
-            b.door.locker_shared_password_items().unwrap_or_default()
-        };
-        let filtered: Vec<&reads::LockerItemSummary> = if searching {
-            Vec::new()
-        } else {
-            page.rows
-                .iter()
-                .filter(|item| self.filter_type.as_deref() != Some("codes") || item.has_code)
-                .filter(|item| {
-                    self.filter_type.as_deref() != Some("shared") || shared_ids.contains(&item.id)
-                })
-                .collect()
-        };
-
-        let filtered_empty_first = filtered.is_empty()
-            && term.is_empty()
-            && self
-                .filter_type
-                .as_deref()
-                .is_none_or(|filter| filter == "all");
-        b.ui.list(
-            filtered
-                .iter()
-                .filter(|item| self.filter_type.is_some() || item.starred_at.is_some())
-                .map(|item| item.id.clone()),
-        );
+        b.ui.list(page.rows.iter().map(|item| item.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {
@@ -658,8 +833,8 @@ impl RoomScreen for LockerItemsRoom {
             } else {
                 found
             }
-        } else if filtered.is_empty() {
-            let mut first = vec![blocks::empty(
+        } else if page.rows.is_empty() {
+            vec![blocks::empty(
                 glyph("Lock", "app.locker"),
                 &words::items_empty_body(EN),
                 Some(blocks::action(
@@ -669,86 +844,13 @@ impl RoomScreen for LockerItemsRoom {
                     "Plus",
                     Handler::Open(NEW_ITEM.to_owned()),
                 )),
-            )];
-            if filtered_empty_first {
-                first.insert(0, blocks::steps(2, 2, &home_words::locker_step_two(EN)));
-            }
-            first
+            )]
         } else {
-            let today = b.door.today();
             let mut out = Vec::new();
-            if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
-                && let Some(counts) = counts.rows.into_iter().next()
-            {
-                out.push(super::locker_tiles::grid(&mut b.sel, EN, counts, TRASH));
+            if !selecting {
+                out.extend(home_top(b));
             }
-            if self.filter_type.is_none() && !shared_ids.is_empty() {
-                out.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "row/shared",
-                        &fill(
-                            &words::shared_passwords(EN),
-                            &[("n", &shared_ids.len().to_string())],
-                        ),
-                        Handler::Tag("type:shared".to_owned()),
-                    )
-                    .mark(blocks::glyph_mark("Key", "app.locker"))
-                    .chevron()
-                    .into_block(),
-                );
-            }
-            if self.filter_type.is_none() {
-                // Home is the tiles and Starred; every item is one tap away under All.
-                let starred_rows = b
-                    .reload(&reads::STARRED, &Args::new(), 50)
-                    .map(|answer| answer.rows)
-                    .unwrap_or_default();
-                if !starred_rows.is_empty() {
-                    let rows: Vec<wire::RoomBlock> = starred_rows
-                        .iter()
-                        .map(|item| {
-                            item_row(
-                                &mut b.sel,
-                                item,
-                                selecting,
-                                b.ui.is_picked(&item.id),
-                                &today,
-                            )
-                        })
-                        .collect();
-                    out.push(
-                        blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
-                            .count_label(&words::starred_note(EN))
-                            .blocks(rows)
-                            .into_block(),
-                    );
-                }
-            } else {
-                let rows: Vec<wire::RoomBlock> = filtered
-                    .iter()
-                    .map(|item| {
-                        item_row(
-                            &mut b.sel,
-                            item,
-                            selecting,
-                            b.ui.is_picked(&item.id),
-                            &today,
-                        )
-                    })
-                    .collect();
-                let heading = if self.filter_type.as_deref() == Some("shared") {
-                    words::shared_passwords_title(EN)
-                } else {
-                    words::tab_items(EN)
-                };
-                let mut section =
-                    blocks::section(&mut b.sel, "section/items", &heading).blocks(rows);
-                if page.next.is_some() {
-                    section = section.next_page(&mut b.sel, "section/items/next");
-                }
-                out.push(section.into_block());
-            }
+            out.push(items_section(b, &page, "row", &words::tab_items(EN)));
             out
         };
 
@@ -777,7 +879,7 @@ impl RoomScreen for LockerItemsRoom {
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)
-            .band(locker_band(&mut b.sel, LOCKER, true, true))
+            .band(locker_band(&mut b.sel, LOCKER, true))
             .ready(blocks_out)
             .build()
     }
@@ -794,6 +896,7 @@ impl RoomScreen for LockerItemsRoom {
         }
         if tag == "locker:unlock" {
             if let Input::Effect(result) = input {
+                let wanted = self.wanted.take();
                 return match &result.outcome {
                     Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.cancelled => {
                         Outcome::default()
@@ -807,7 +910,9 @@ impl RoomScreen for LockerItemsRoom {
                             Ok((cleared, _)) => {
                                 self.forced_wall = false;
                                 self.unlock_failure.clear();
-                                if cleared > 0 {
+                                if let Some(page) = wanted {
+                                    Outcome::push(page)
+                                } else if cleared > 0 {
                                     Outcome::say(&fill(
                                         &words::wall_unlock_cleared(EN),
                                         &[("count", &cleared.to_string())],
@@ -837,20 +942,14 @@ impl RoomScreen for LockerItemsRoom {
                 };
             }
             if matches!(input, Input::Tap) {
-                return Outcome::effect(
-                    "locker:unlock",
-                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-                        reason: words::wall_reason(EN),
-                        ..wire::ShellOwnerCheck::default()
-                    }),
-                );
+                self.wanted = None;
+                return ask_to_unlock();
             }
             return Outcome::default();
         }
-        if let Some(code) = tag.strip_prefix("type:") {
-            self.filter_type = Some(code.to_owned());
-            self.loaded = 50;
-            return Outcome::default();
+        if let Some(page) = tag.strip_prefix("locker:then:") {
+            self.wanted = [ALERTS, TRASH].into_iter().find(|known| *known == page);
+            return ask_to_unlock();
         }
         if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
@@ -1028,11 +1127,7 @@ impl RoomScreen for LockerDetailRoom {
 
         self.reprompt = item.reprompt;
         let type_name = type_label(&item.item_type);
-        let mut hero = blocks::hero(&item.title).mark(blocks::initials_mark(
-            &initial_of(&item.title),
-            "",
-            false,
-        ));
+        let mut hero = blocks::hero(&item.title).mark(item_mark(&item.title));
         if item.starred_at.is_some() {
             hero = hero.starred(&words::tab_starred(EN));
         }
@@ -1465,6 +1560,7 @@ struct OwnFields {
 /// field starts empty and only what the member types replaces the saved value.
 struct LockerItemForm {
     id: Option<String>,
+    asked_type: Option<&'static str>,
     item_type: String,
     loaded: bool,
     dirty: bool,
@@ -1621,6 +1717,15 @@ impl LockerItemForm {
         Self::of(None)
     }
 
+    fn new_of(item_type: &str) -> Option<Self> {
+        let known = ITEM_TYPES.into_iter().find(|code| *code == item_type)?;
+        Some(Self {
+            asked_type: Some(known),
+            item_type: known.to_owned(),
+            ..Self::of(None)
+        })
+    }
+
     fn edit_item(id: String) -> Self {
         Self::of(Some(id))
     }
@@ -1629,6 +1734,7 @@ impl LockerItemForm {
         Self {
             loaded: id.is_none(),
             id,
+            asked_type: None,
             item_type: "login".to_owned(),
             dirty: false,
             expected_rev: None,
@@ -1915,7 +2021,9 @@ impl RoomScreen for LockerItemForm {
     fn key(&self) -> String {
         match &self.id {
             Some(id) => format!("locker/item/{id}/edit"),
-            None => NEW_ITEM.to_owned(),
+            None => self
+                .asked_type
+                .map_or_else(|| NEW_ITEM.to_owned(), |code| format!("{NEW_ITEM}/{code}")),
         }
     }
 
@@ -3376,12 +3484,13 @@ fn code_block(
     }))
 }
 
-fn initial_of(title: &str) -> String {
-    title
+pub(super) fn item_mark(title: &str) -> wire::RoomMark {
+    let letter: String = title
         .chars()
         .find(|character| character.is_alphanumeric())
         .map(|character| character.to_uppercase().collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    blocks::initials_mark(&letter, "", false)
 }
 
 fn grouped_code(code: &str) -> String {

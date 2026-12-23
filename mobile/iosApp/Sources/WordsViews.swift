@@ -1213,20 +1213,27 @@ struct WordsShield<Content: View>: View {
         // its own background leaves a band at the top and the foot.
         .background(Surface.page.ignoresSafeArea())
         .overlay {
-            if Self.covers(secure: secure, captured: captured, active: scenePhase == .active) {
-                Theme.color("bg", scheme)
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
-                    .accessibilityIdentifier("words-cover")
+            if covered {
+                ZStack {
+                    Theme.color("bg", scheme)
+                    CentraidIconView(iconKey: "Lock", tint: Surface.meta, size: 44)
+                }
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+                .accessibilityIdentifier("words-cover")
             }
         }
+        .toolbar(covered ? .hidden : .automatic, for: .navigationBar)
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { note in
             captured = (note.object as? UIScreen)?.isCaptured ?? WordsShieldCapture.now
         }
-        // THE CAPTURE STATE IS READ AGAIN WHENEVER THE SCENE MOVES (#1202): the cover leaves a blank
-        // page under a live header and band (Locker read "All 6" over nothing), so a capture
-        // notification that was missed while the owner check was up must not keep it there.
+        // THE CAPTURE STATE IS READ AGAIN WHENEVER THE SCENE MOVES (#1202): a capture notification
+        // that was missed while the owner check was up must not keep the cover there.
         .onChange(of: scenePhase) { _, _ in captured = WordsShieldCapture.now }
+    }
+
+    private var covered: Bool {
+        Self.covers(secure: secure, captured: captured, active: scenePhase == .active)
     }
 
     /// WHEN THE CONTENT IS COVERED: only while it is secure, and the screen is being captured or the

@@ -176,11 +176,9 @@ catalog! {
     plain first_open_import_reminders = ("Connect your reminders", "Connect your reminders");
     plain first_open_import_contacts = ("Connect your contacts", "Connect your contacts");
     plain first_open_import_photos = ("Connect your photos", "Connect your photos");
-    plain locker_step_one = ("Step 1 of 2", "Step 1 of 2");
-    plain locker_step_one_title = ("Your passwords and secure notes", "Your passwords and secure notes");
-    plain locker_step_one_body = ("Locker opens with your face or your passcode, every time.", "Locker opens with your face or your passcode, every time.");
-    plain locker_step_one_action = ("Confirm it’s you", "Confirm it’s you");
-    plain locker_step_two = ("Step 2 of 2", "Step 2 of 2");
+    plain locker_first_title = ("Your passwords and secure notes", "Your passwords and secure notes");
+    plain locker_first_body = ("Locker opens with your face or your passcode, every time.", "Locker opens with your face or your passcode, every time.");
+    plain locker_first_action = ("Confirm it’s you", "Confirm it’s you");
     plain tile_locker_locked = ("Locked", "Locked");
     plain refused_open_settings = ("Open Settings", "Open Settings");
 }

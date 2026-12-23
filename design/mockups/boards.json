@@ -190,8 +190,11 @@
           "title": "Locker, after Apple Passwords",
           "boards": [
             {"name": "Locker", "title": "1 · Locker home"},
+            {"name": "LockerCards", "title": "1 · Locker cards"},
             {"name": "LockerItem", "title": "2 · An item"},
             {"name": "LockerExpiry", "title": "3 · Expiry alerts"},
+            {"name": "LockerImport", "title": "4 · Import from a file"},
+            {"name": "LockerImportReview", "title": "5 · Import, before anything is saved"},
             {"name": "LockerSearchNone", "title": "Locker search, no match"},
             {"name": "BackupStaleNotice", "title": "4 · Backup is stale: notification (#1188)"},
             {"name": "RestoreOpened", "title": "Home, restored, previews coming back (#1209)"}

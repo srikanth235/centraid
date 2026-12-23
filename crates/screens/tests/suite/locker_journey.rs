@@ -194,41 +194,14 @@ fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
     &ready.blocks
 }
 
-fn steps_of(shown: &wire::RoomShown) -> Option<(u32, u32, String)> {
-    ready_blocks(shown)
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Steps(steps)) => {
-                Some((steps.total, steps.reached, steps.label.clone()))
-            }
-            _ => None,
-        })
-}
-
 #[test]
-fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key() {
+fn the_first_use_pages_count_no_steps_and_say_what_locker_keeps() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "locker-first-use");
     let wall = open(&handle, "locker", true);
-    assert_eq!(
-        steps_of(&wall),
-        Some((2, 1, "Step 1 of 2".to_owned())),
-        "{}",
-        text(&wall)
-    );
-    assert_eq!(
-        wall.room
-            .as_ref()
-            .unwrap()
-            .header
-            .as_ref()
-            .unwrap()
-            .subtitle,
-        "",
-        "the pills carry the step, not the subtitle"
-    );
+    assert!(!text(&wall).contains("Step"), "{}", text(&wall));
     let home = unlock_wall(&handle, &wall, passed());
-    assert_eq!(steps_of(&home), Some((2, 2, "Step 2 of 2".to_owned())));
+    assert!(!text(&home).contains("Step"), "{}", text(&home));
     let header = home.room.as_ref().unwrap().header.as_ref().unwrap();
     assert_eq!(header.subtitle, "Unlocked · locks after 5 minutes idle");
     let empty = ready_blocks(&home)

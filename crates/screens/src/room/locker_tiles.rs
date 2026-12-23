@@ -1,4 +1,4 @@
-//! Locker home's category grid (`Locker.dc.html`): All, Codes, Cards, Wi‑Fi and Trash with their
+//! Locker home's category grid (`Locker.dc.html`): Codes, Cards, Wi‑Fi and Trash with their
 //! counts, drawn by the shared `RoomCategoryGrid`.
 
 use centraid_api_proto::core_v1 as wire;
@@ -40,20 +40,11 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
         tile(
             sel,
             locale,
-            "all",
-            words::tile_all(locale),
-            counts.all,
-            ("Key", "blue"),
-            Handler::Tag("type:all".to_owned()),
-        ),
-        tile(
-            sel,
-            locale,
             "codes",
             words::tile_codes(locale),
             counts.codes,
             ("Digits", "green"),
-            Handler::Tag("type:codes".to_owned()),
+            Handler::Open(super::locker::kind_page("codes")),
         ),
         tile(
             sel,
@@ -62,7 +53,7 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
             words::tile_cards(locale),
             counts.cards,
             ("Card", "violet"),
-            Handler::Tag("type:card".to_owned()),
+            Handler::Open(super::locker::kind_page("card")),
         ),
         tile(
             sel,
@@ -71,7 +62,7 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
             words::tile_wifi(locale),
             counts.wifi,
             ("Wifi", "petrol"),
-            Handler::Tag("type:wifi".to_owned()),
+            Handler::Open(super::locker::kind_page("wifi")),
         ),
         tile(
             sel,

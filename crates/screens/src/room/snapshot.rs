@@ -1022,17 +1022,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 action_of(out, depth + 1, "action", action);
             }
         }
-        B::Steps(steps) => {
-            out.line(
-                depth,
-                "steps",
-                &[
-                    ("", q(&steps.label)),
-                    ("reached", num(steps.reached)),
-                    ("of", num(steps.total)),
-                ],
-            );
-        }
         B::Tags(tags) => tags_of(out, depth, tags),
         B::Actions(pills) => {
             out.line(

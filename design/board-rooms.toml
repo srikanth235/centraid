@@ -426,6 +426,15 @@ reach = "manual: needs an item id, typed text or a staged state"
 [Locker]
 reach = "manual: secure room: the owner check runs first"
 
+[LockerCards]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerImport]
+reach = "manual: secure room: the owner check runs first"
+
+[LockerImportReview]
+reach = "manual: secure room: the owner check runs first"
+
 [LockerItem]
 reach = "manual: secure room: the owner check runs first"
 

@@ -124,10 +124,7 @@ fn linked_row(
         Handler::Open(shown.route(page_id)),
     )
     .meta(reason)
-    .mark(blocks::glyph_mark(
-        super::search_view::kind_icon(&shown.kind),
-        super::search_view::app_of(&shown.kind),
-    ))
+    .mark(super::search_view::mark_of(&shown.kind, &shown.id, &title))
     .a11y(&said.join(", "))
     .remove_key(
         sel,

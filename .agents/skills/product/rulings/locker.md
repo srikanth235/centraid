@@ -10,8 +10,11 @@ The wall protects access to the item. Sealing protects individual values whereve
 - The recovery key lets the phone derive the Locker key in memory. No plaintext on disk or in logs, indexes, previews, notifications, model input or gateway storage. Previous values remain sealed, masked and restorable. Reveal from history requires the same owner check. A one-time-code seed can be revealed for transfer. Passkey keys cannot be revealed, copied or exported (#1214, 2026-11-26).
 - Ordinary attachments stay visible in Docs or Photos and can be indexed. Explain this and offer a sealed file. Capturing inside Locker creates a sealed file. It has no derivative, always travels in sealed backup and is never freed from the phone.
 
+- While the app is not in front, or the screen is recorded, a Locker page shows the padlock alone: no title, no keys, no rows (owner, 2026-12-23, #1301).
+
 ## What can a member do?
 
+- The first page lists the items by name, with the starred ones above them. Codes, Cards, Wi-Fi networks and shared passwords each open a page of their own. First use counts no steps. A More row that needs the unlock asks for it and then opens what it names; a cancelled check forgets it (owner, 2026-12-23, #1301).
 - Save explicitly. Ask before discarding changes. No drafts. Changing item type retains unmatched fields. Generated passwords use secure device randomness, stay in the editor and carry no score.
 - Only show exact reuse when opened passwords actually match. Compare in memory while unlocked. Silence says nothing about strength, compromise or safety. The member marks compromise. Keep Last used without a reading history or recent shelf (#1219).
 - Plaintext export uses the OS save sheet after confirmation, a fresh owner check and a receipt before opening secrets. Require a passcode. No sharing.

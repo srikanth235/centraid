@@ -423,7 +423,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         }),
     );
     let unlocked = assert_ready(&open_root(&handle, "locker"), "locker unlocked");
-    assert!(unlocked.contains("Cards") && unlocked.contains("All"));
+    assert!(unlocked.contains("Cards") && unlocked.contains("VaultHost"));
     let item_txt = assert_ready(
         &open_detail(&handle, &format!("locker/item/{item_id}"), "locker"),
         "locker item detail",

@@ -249,8 +249,8 @@ message RoomPlace {
 }
 
 message RoomBlock {
-  reserved 14, 19, 21, 22;
-  reserved "glance", "linked", "mentioned_in";
+  reserved 14, 19, 21, 22, 87;
+  reserved "glance", "linked", "mentioned_in", "steps";
   oneof kind {
     RoomHero hero = 1;
     RoomSection section = 2;
@@ -290,7 +290,6 @@ message RoomBlock {
     RoomActions actions = 84;
     RoomSetup setup = 85;
     RoomBanner banner = 86;
-    RoomSteps steps = 87;
   }
 }
 
@@ -304,14 +303,6 @@ message RoomBanner {
   RoomTone tone = 3;
   string icon = 4;
   RoomAction action = 5;
-}
-
-// THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them
-// filled, and the words after them.
-message RoomSteps {
-  uint32 total = 1;
-  uint32 reached = 2;
-  string label = 3;
 }
 
 // A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,

@@ -3,7 +3,10 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int, param,
+    read,
+};
 
 use super::{Trashed, id, instant, opt_instant, trash};
 
@@ -177,7 +180,8 @@ pub const ITEMS: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.items",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
+        sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
+                     l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
                      e.starred_at, e.updated_at AS at, \
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
@@ -185,15 +189,26 @@ pub const ITEMS: Read<LockerItemSummary> = read(
                        WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
-              FROM entity e JOIN locker_item l ON l.id = e.id \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              JOIN locker_item l ON l.id = e.id \
               WHERE e.kind = 'locker_item' AND e.deleted_at IS NULL \
-                AND (e.updated_at, e.id) < (:a, :b) \
-              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
-        params: &[],
+                AND (:item_type = '' OR l.type = :item_type) \
+                AND (:codes_only = 0 OR EXISTS (SELECT 1 FROM locker_item_field f \
+                     WHERE f.item_id = l.id AND f.kind = 'otp')) \
+                AND ((e.title COLLATE NOCASE), e.created_at, e.id) > (:a COLLATE NOCASE, :b, :c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
+        params: &[
+            param("item_type", ParamTy::Text),
+            param("codes_only", ParamTy::Int),
+        ],
         reads: &["locker_item"],
         across: &["entity", "locker_item_field"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        cursor: &[
+            asc("title_key", "a"),
+            asc_int("sort_key", "b"),
+            asc_id("id", "c"),
+        ],
     },
     LockerItemSummary::of,
 );
@@ -219,31 +234,6 @@ pub const CARDS: Read<LockerItemSummary> = read(
         across: &["entity", "locker_item_field"],
         bound: super::cards::BATCH,
         cursor: &[],
-    },
-    LockerItemSummary::of,
-);
-
-pub const ITEMS_BY_TYPE: Read<LockerItemSummary> = read(
-    ReadDecl {
-        name: "locker.items_by_type",
-        shape: Shape::PagedList,
-        sql: "SELECT l.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
-                     e.starred_at, e.updated_at AS at, \
-                     (SELECT f.value_text FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
-                     EXISTS (SELECT 1 FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code, \
-                     (SELECT f.value_text FROM locker_item_field f \
-                       WHERE f.item_id = l.id AND l.type = 'card' AND f.field_key = 'expiry' LIMIT 1) AS card_expiry \
-              FROM locker_item l INDEXED BY locker_item_by_type \
-              JOIN entity e ON e.id = l.id \
-              WHERE l.type = :item_type AND e.deleted_at IS NULL AND l.id < :a \
-              ORDER BY l.id DESC LIMIT :n",
-        params: &[param("item_type", ParamTy::Text)],
-        reads: &["locker_item"],
-        across: &["entity", "locker_item_field"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_id("id", "a")],
     },
     LockerItemSummary::of,
 );
@@ -401,7 +391,6 @@ pub const FIELD_REMINDERS: Read<LockerFieldReminder> = read(
 
 pub const TRASH: Read<Trashed> = trash!("locker.trash", "'locker_item'");
 
-/// Locker home's "Recently used": the three items used last.
 pub const RECENTLY_USED: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.recently_used",
@@ -427,8 +416,8 @@ pub const RECENTLY_USED: Read<LockerItemSummary> = read(
     LockerItemSummary::of,
 );
 
-/// Locker home's tiles: live items, those keeping a one-time code, cards, Wi-Fi networks, and the
-/// items in trash.
+/// Locker home's tiles and its export: every live item, those keeping a one-time code, cards, Wi-Fi
+/// networks, and the items in trash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LockerCounts {
     pub all: i64,
@@ -505,7 +494,6 @@ pub const ITEM_TAGS: Read<LockerTag> = read(
 pub const READS: &[ReadDecl] = &[
     ITEMS.decl,
     CARDS.decl,
-    ITEMS_BY_TYPE.decl,
     STARRED.decl,
     ITEM_BY_ID.decl,
     FIELDS_OF_ITEM.decl,
