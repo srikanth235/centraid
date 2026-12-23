@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +50,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -311,7 +311,7 @@ private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: 
                 },
                 singleLine = true,
                 keyboardOptions = if (search.verbatim) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default,
-                textStyle = TextStyle(color = Surface.ink, fontSize = 16.sp),
+                textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp),
                 cursorBrush = SolidColor(Surface.ink),
                 modifier = Modifier
                     .fillMaxWidth()

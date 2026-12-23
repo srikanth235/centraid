@@ -809,12 +809,11 @@ impl RoomScreen for RemindersRoot {
                     &l.title,
                     Handler::Open(format!("reminders/list/{}", l.id)),
                 )
-                .mark(blocks::round_glyph_mark(
+                .mark(blocks::glyph_mark(
                     l.icon.as_deref().unwrap_or("List"),
                     centraid_design::list_color_key(&l.id, l.color.as_deref()),
                 ))
                 .trailing(&open.to_string(), wire::RoomTone::Neutral)
-                .chevron()
                 .menu(menu)
                 .swipe(
                     &mut b.sel,
@@ -833,9 +832,8 @@ impl RoomScreen for RemindersRoot {
                 &words::inbox_title(EN),
                 Handler::Open("reminders/inbox".to_owned()),
             )
-            .mark(blocks::round_glyph_mark("Inbox", "graphite"))
+            .mark(blocks::glyph_mark("Inbox", "graphite"))
             .trailing(&counts.inbox.to_string(), wire::RoomTone::Neutral)
-            .chevron()
             .into_block(),
         );
         if holds || !lists.is_empty() || counts.inbox > 0 {
@@ -846,7 +844,7 @@ impl RoomScreen for RemindersRoot {
                     &words::add_list(EN),
                     Handler::Open(NEW_LIST.to_owned()),
                 )
-                .mark(blocks::round_glyph_mark("Plus", "app.reminders"))
+                .mark(blocks::glyph_mark("Plus", "app.reminders"))
                 .add()
                 .into_block(),
             );

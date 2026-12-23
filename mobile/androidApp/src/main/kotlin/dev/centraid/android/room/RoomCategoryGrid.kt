@@ -2,7 +2,6 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.background
 import dev.centraid.android.kit.Surface
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
@@ -21,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -61,7 +59,7 @@ internal fun RoomCategoryGridBlock(
                 .testTag("category-grid"),
         ) {
             smart.tiles.forEachIndexed { index, list ->
-                RowTile(list, Modifier.smartTarget(list, onTap).padding(horizontal = 14.dp, vertical = 10.dp), marked = true)
+                RowTile(list, Modifier.smartTarget(list, onTap).padding(horizontal = 14.dp, vertical = 10.dp))
                 if (index < smart.tiles.lastIndex) RoomHairline(startIndent = 14.dp)
             }
         }
@@ -101,9 +99,9 @@ private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit
         }
 
 @Composable
-private fun TileMark(list: RoomCategoryTile, shape: Shape, side: Dp = 30.dp) {
+private fun TileMark(list: RoomCategoryTile, side: Dp = 30.dp) {
     Box(
-        Modifier.size(side).clip(shape)
+        Modifier.size(side).clip(RoundedCornerShape(side * 0.28f))
             .background(resolveCanvasHueColor(list.glyph?.hue_key.orEmpty(), appAccent("reminders").fill)),
         contentAlignment = Alignment.Center,
     ) {
@@ -118,7 +116,7 @@ private fun ChoiceTile(list: RoomCategoryTile, modifier: Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
-        TileMark(list, RoundedCornerShape(9.dp))
+        TileMark(list)
         BasicText(
             list.label,
             style = kitTextStyle(KitType.Meta).copy(color = Surface.ink),
@@ -129,14 +127,20 @@ private fun ChoiceTile(list: RoomCategoryTile, modifier: Modifier) {
 }
 
 @Composable
-private fun RowTile(list: RoomCategoryTile, modifier: Modifier, marked: Boolean = false) {
+private fun RowTile(list: RoomCategoryTile, modifier: Modifier) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TileMark(list, if (marked) RoundedCornerShape(12.dp) else CircleShape, 40.dp)
-        KitText(list.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+        TileMark(list, 40.dp)
+        BasicText(
+            list.label,
+            Modifier.weight(1f),
+            style = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = kitTextStyle(KitType.Row).fontSize),
+        )
         if (list.count_label.isNotEmpty()) KitText(list.count_label, KitType.Row, Surface.ink, maxLines = 1)
     }
 }
@@ -148,7 +152,7 @@ private fun CardTile(list: RoomCategoryTile, modifier: Modifier) {
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            TileMark(list, CircleShape)
+            TileMark(list)
             Spacer(Modifier.weight(1f))
             KitText(list.count_label, KitType.Hero, Surface.ink, maxLines = 1)
         }

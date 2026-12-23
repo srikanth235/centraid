@@ -347,7 +347,7 @@ pub(super) fn result_row(
     let mark = if target.entity == "photo" {
         blocks::thumb_mark(&target.id, &target.title, app)
     } else if target.entity == "txn" {
-        blocks::initials_mark(&super::money::merchant_initial(&target.title), "", true)
+        blocks::initials_mark(&super::money::merchant_initial(&target.title), "", false)
     } else {
         blocks::glyph_mark(kind_icon(&target.entity), app)
     };
@@ -355,7 +355,6 @@ pub(super) fn result_row(
         .meta(&meta.join(" · "))
         .mark(mark)
         .build();
-    row.chevron = target.entity == "workout";
     if target.entity == "txn"
         && let (Some(minor), Some(currency)) = (
             summary

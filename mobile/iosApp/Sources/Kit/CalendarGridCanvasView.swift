@@ -1138,7 +1138,8 @@ struct CalendarGridCanvasView: View {
 
     private func yearCell(_ text: String, color: Color, bold: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: yearDigitSize, weight: bold ? .bold : .regular, design: .monospaced))
+            .font(.centraid(yearDigitSize, weight: bold ? .bold : .regular))
+            .monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
             // The board's line pitch: four rows of month cards stand above the bottom bar.

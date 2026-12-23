@@ -19,7 +19,6 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
         icon: icon.to_owned(),
         hue_key: hue_key.to_owned(),
         tinted: false,
-        filled: false,
         mark: None,
     }
 }
@@ -79,23 +78,12 @@ pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
-/// A glyph as a tinted round mark: the hue's wash behind a glyph in the hue.
+/// A glyph in its hue on that hue's wash.
 #[must_use]
 pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     wire::RoomMark {
         kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
             tinted: true,
-            ..glyph(icon, hue_key)
-        })),
-    }
-}
-
-#[must_use]
-pub fn round_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
-    wire::RoomMark {
-        kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-            tinted: true,
-            filled: true,
             ..glyph(icon, hue_key)
         })),
     }
@@ -1422,10 +1410,7 @@ pub fn trash(
         .map(|mut row| {
             if row.mark.is_none() {
                 row.mark = Some(wire::RoomMark {
-                    kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-                        filled: true,
-                        ..tile.clone()
-                    })),
+                    kind: Some(wire::room_mark::Kind::Glyph(tile.clone())),
                 });
             }
             row

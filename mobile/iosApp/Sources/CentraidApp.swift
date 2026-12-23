@@ -84,6 +84,7 @@ struct CentraidApp: App {
             .background(WindowAppearance(scheme: shell.preferredScheme ?? ShellModel.uiTestScheme))
             // THE SYSTEM TEXT SIZE, CAPPED ONCE (design/behaviour.md § Accessibility): every
             // role but `band` follows it up to `xxxLarge`, here and nowhere else.
+            .kitScaledFont(CentraidScale.rowSize)
             .dynamicTypeSize(...Theme.textSizeCap)
             .onChange(of: scenePhase) { _, phase in
                 switch phase {

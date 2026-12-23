@@ -512,31 +512,42 @@ private struct KitTransition: ViewModifier {
 // MARK: - Text size (#1185)
 
 extension View {
-    /// A system-face size that follows the member's text size, for the text that is not a type
-    /// role (a figure, a chat chip). `.font(.system(size:))` holds its size at every setting; this
-    /// scales from the point size given, along the curve of the system style nearest to it, and
-    /// the app root's cap (`Theme.textSizeCap`) still bounds it.
+    /// Centraid's face at a size that is not a type role (a figure, a chat chip). It scales from the
+    /// point size given, along the curve of the system style nearest to it, and the app root's cap
+    /// (`Theme.textSizeCap`) still bounds it.
     func kitScaledFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View {
         modifier(KitScaledFont(size: size, weight: weight))
     }
 }
 
 private struct KitScaledFont: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var category
     let size: CGFloat
     let weight: Font.Weight
 
     func body(content: Content) -> some View {
-        content.kitSystemFont(size, weight: weight)
+        content.font(.kitScaled(size, weight: weight, at: category))
     }
 }
 
-// MARK: - System face that carries a text style (#1202)
+extension UIFont {
+    /// The sans family ships two weights: regular and medium read as 400, anything heavier as 600.
+    static func centraid(_ size: CGFloat, weight: Font.Weight = .regular) -> UIFont {
+        let heavy: Set<Font.Weight> = [.semibold, .bold, .heavy, .black]
+        return Theme.face(for: CentraidTypeStyle(
+            family: "sans", fontSize: size, lineHeight: size, weight: heavy.contains(weight) ? 600 : 400
+        ))
+    }
+}
 
 extension Font {
-    /// A SYSTEM-FACE SIZE THAT THE ACCESSIBILITY AUDIT READS AS DYNAMIC TYPE. `.system(size:)` has no
-    /// text style, so the audit reports it as unsupported however it is scaled; `UIFontMetrics` on the
-    /// nearest text style makes the font a scaled one. The size handed in is the member's, already
-    /// capped by the root (and by `kitHeld` where a badge holds), so the hold still holds.
+    static func centraid(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font(UIFont.centraid(size, weight: weight))
+    }
+
+    /// A SIZE THAT THE ACCESSIBILITY AUDIT READS AS DYNAMIC TYPE: `UIFontMetrics` on the nearest text
+    /// style makes the font a scaled one. The size handed in is the member's, already capped by the
+    /// root (and by `kitHeld` where a badge holds), so the hold still holds.
     static func kitScaled(_ size: CGFloat, weight: Font.Weight = .regular, at category: DynamicTypeSize) -> Font {
         let style: UIFont.TextStyle =
             switch size {
@@ -550,40 +561,6 @@ extension Font {
             default: .largeTitle
             }
         let traits = UITraitCollection(preferredContentSizeCategory: min(category, Theme.textSizeCap).contentSizeCategory)
-        let base = UIFont.systemFont(ofSize: size, weight: UIFont.Weight(weight))
-        return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: base, compatibleWith: traits))
-    }
-}
-
-extension UIFont.Weight {
-    init(_ weight: Font.Weight) {
-        switch weight {
-        case .ultraLight: self = .ultraLight
-        case .thin: self = .thin
-        case .light: self = .light
-        case .medium: self = .medium
-        case .semibold: self = .semibold
-        case .bold: self = .bold
-        case .heavy: self = .heavy
-        case .black: self = .black
-        default: self = .regular
-        }
-    }
-}
-
-extension View {
-    /// `Font.kitScaled`, reading the text size from the environment.
-    func kitSystemFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View {
-        modifier(KitSystemFont(size: size, weight: weight))
-    }
-}
-
-private struct KitSystemFont: ViewModifier {
-    @Environment(\.dynamicTypeSize) private var category
-    let size: CGFloat
-    let weight: Font.Weight
-
-    func body(content: Content) -> some View {
-        content.font(.kitScaled(size, weight: weight, at: category))
+        return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: .centraid(size, weight: weight), compatibleWith: traits))
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,7 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,7 +168,7 @@ private fun ChatEditField(edit: RoomChatEdit, env: ChatEnv) {
                     env.onChange(RoomChange(selector_id = edit.text_selector_id, seq = seq, text = value))
                 }
             },
-            textStyle = TextStyle(color = Surface.ink, fontSize = 16.sp, lineHeight = 24.sp),
+            textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp, lineHeight = 24.sp),
             cursorBrush = SolidColor(Surface.ink),
             modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("chat-edit-field"),
         )

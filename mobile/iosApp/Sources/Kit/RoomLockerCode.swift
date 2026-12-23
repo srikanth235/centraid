@@ -52,7 +52,7 @@ struct RoomLockerCodeBlock: View {
         .accessibilityLabel(code.a11YLabel)
         Button { onTap(code.copySelectorID) } label: {
             Text(code.copyLabel)
-                .font(.system(size: copySize, weight: .semibold))
+                .font(.centraid(copySize, weight: .semibold))
                 .foregroundStyle(StateColor.green.text)
                 .padding(.horizontal, 14)
                 .frame(minHeight: max(36, copySize * 1.6))
@@ -78,7 +78,7 @@ struct RoomLockerCodeBlock: View {
                 .stroke(StateColor.green.text, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Text("\(remaining)")
-                .font(.system(size: secondsSize, weight: .bold))
+                .font(.centraid(secondsSize, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(StateColor.green.text)
         }

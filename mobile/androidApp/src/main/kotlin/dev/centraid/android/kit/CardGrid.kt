@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 
 /**
  * WHETHER TEXT IS AT A SIZE WHERE LAYOUTS REFLOW (#1173, the LargeText board): a font scale of 1.3
@@ -15,6 +16,10 @@ import androidx.compose.ui.unit.Density
 public fun rememberLargestText(): Boolean = LocalDensity.current.fontScale >= LARGEST_TEXT_SCALE
 
 private const val LARGEST_TEXT_SCALE: Float = 1.3f
+
+/** A symbol beside words grows with them, up to twice its size. */
+@Composable
+public fun Dp.grown(): Dp = this * LocalDensity.current.fontScale.coerceIn(1f, 2f)
 
 /** The largest scale a fixed grid draws at: the Android counterpart of iOS's `xxxLarge` hold (#1202). */
 private const val GRID_TEXT_SCALE: Float = 1.3f

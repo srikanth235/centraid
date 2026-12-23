@@ -433,3 +433,95 @@ fn money_activity_draws_every_variant() {
         ],
     );
 }
+
+fn ready(room: &wire::Room) -> &[wire::RoomBlock] {
+    match room.state.as_ref() {
+        Some(wire::room::State::Ready(ready)) => &ready.blocks,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+fn rows(room: &wire::Room) -> Vec<wire::RoomRow> {
+    fn walk(blocks: &[wire::RoomBlock], out: &mut Vec<wire::RoomRow>) {
+        for block in blocks {
+            match block.kind.as_ref() {
+                Some(wire::room_block::Kind::Section(section)) => walk(&section.blocks, out),
+                Some(wire::room_block::Kind::Row(row)) => out.push((**row).clone()),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(ready(room), &mut out);
+    out
+}
+
+#[test]
+fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (handle, _) = phone(dir.path(), "lists-marks", NOVEMBER);
+    cmd(
+        &handle,
+        "account.add",
+        json!({ "id": id(101), "title": "Checking", "type": "checking", "currency": "USD", "opening_minor": 250_000, "opening_on": "2026-01-01" }),
+    );
+    cmd(
+        &handle,
+        "txn.add",
+        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
+    );
+    for (n, kind) in ["Running", "Lap swim", "Rowing"].into_iter().enumerate() {
+        cmd(
+            &handle,
+            "workout.log",
+            json!({ "type": kind, "starts": format!("2026-11-2{n}T07:00:00.000Z"), "ends": format!("2026-11-2{n}T07:30:00.000Z"), "title": format!("{kind} session") }),
+        );
+    }
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": id(201), "kind": "task_list", "title": "Work" }),
+    );
+
+    let money = root(&handle, "money", true).room.expect("money");
+    let merchant = rows(&money)
+        .into_iter()
+        .find(|row| row.title == "Market Fresh")
+        .expect("the transaction");
+    assert!(!merchant.chevron);
+    let Some(wire::room_mark::Kind::Initials(initials)) = merchant.mark.and_then(|mark| mark.kind)
+    else {
+        panic!("a merchant has its initial");
+    };
+    assert!(!initials.round, "a circle is a person");
+    assert!(
+        ready(&money).iter().all(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) =>
+                section.tone != wire::RoomTone::Accent as i32,
+            _ => true,
+        }),
+        "a day heading is ink"
+    );
+
+    let health = root(&handle, "health/workouts", false)
+        .room
+        .expect("health");
+    let icons: Vec<String> = rows(&health)
+        .into_iter()
+        .filter(|row| row.title.ends_with("session"))
+        .map(|row| {
+            assert!(!row.chevron, "{}", row.title);
+            match row.mark.and_then(|mark| mark.kind) {
+                Some(wire::room_mark::Kind::Glyph(glyph)) => glyph.icon,
+                other => panic!("a workout has its kind's icon: {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(icons, ["Activity", "Water", "Run"]);
+
+    let list = rows(&root(&handle, "reminders", true).room.expect("reminders"))
+        .into_iter()
+        .find(|row| row.title == "Work")
+        .expect("the list");
+    assert!(!list.chevron);
+}

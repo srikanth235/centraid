@@ -2698,7 +2698,6 @@ impl RoomScreen for TouchKindSheet {
                     &kind.title,
                     Handler::Tag(format!("touch-kind:{}", kind.id)),
                 )
-                .chevron()
                 .into_block()
             })
             .collect();
@@ -4322,7 +4321,6 @@ impl RoomScreen for ListsPage {
                 )
                 .meta(&words::people_count(EN, n))
                 .mark(blocks::glyph_mark("List", "people"))
-                .chevron()
                 .menu(menu)
                 .swipe(
                     &mut b.sel,

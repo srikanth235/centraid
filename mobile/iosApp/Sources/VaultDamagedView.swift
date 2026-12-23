@@ -1,8 +1,6 @@
 import SwiftUI
 
 struct VaultDamagedView: View {
-    @ScaledMetric(relativeTo: .title) private var titleSize = 24
-    @ScaledMetric(relativeTo: .body) private var bodySize = CentraidScale.rowSize
 
     var issue: ScreenStore.VaultIssue = .damaged
     var proceed: () -> Void = { ShellModel.shared.reopenForRestore() }
@@ -47,13 +45,13 @@ struct VaultDamagedView: View {
                         .background(StateColor.amber.tint, in: Circle())
                         .accessibilityHidden(true)
                     Text(words.title)
-                        .font(.system(size: titleSize, weight: .semibold))
+                        .kitScaledFont(24, weight: .semibold)
                         .foregroundStyle(Color(CentraidAsset.textInk))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("vault-damaged-title")
                         .padding(.top, 16)
                     Text(words.line)
-                        .font(.system(size: bodySize))
+                        .kitScaledFont(CentraidScale.rowSize)
                         .foregroundStyle(Color(CentraidAsset.textMeta))
                         .accessibilityIdentifier("vault-damaged-line")
                         .padding(.top, 8)
@@ -68,7 +66,7 @@ struct VaultDamagedView: View {
                             confirming = true
                         } label: {
                             Text(KitWords.VAULT_DAMAGED_RESTORE)
-                                .font(.system(size: bodySize, weight: .semibold))
+                                .kitScaledFont(CentraidScale.rowSize, weight: .semibold)
                                 .foregroundStyle(Color(CentraidAsset.textInk))
                                 .padding(.horizontal, 28)
                                 .frame(minHeight: 48)

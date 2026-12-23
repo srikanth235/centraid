@@ -81,7 +81,7 @@ struct RoomCategoryGridBlock: View {
 
     private func chipView(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
         let side = min(chip, reflow ? 44 : 60)
-        return RoundedRectangle(cornerRadius: smart.choices ? side * 0.3 : side / 2, style: .continuous)
+        return RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
             .fill(CanvasHue.color(for: list.glyph.hueKey, scheme: scheme, accent: accent))
             .frame(width: side, height: side)
             .overlay(CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: (side / 2).rounded()))
@@ -122,7 +122,8 @@ struct RoomCategoryGridBlock: View {
             Text(list.label)
                 .kitType(smart.choices ? .row : .key)
                 .foregroundStyle(Surface.ink)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
             Spacer(minLength: 4)
             if !list.countLabel.isEmpty { countText(list) }
         }

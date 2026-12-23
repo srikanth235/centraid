@@ -327,6 +327,7 @@ struct KitCheckBox: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     init(
         state: KitCheckState,
@@ -349,7 +350,10 @@ struct KitCheckBox: View {
     }
 
     var body: some View {
-        let radius: CGFloat = round ? 10 : Theme.radius("sm", scheme)
+        let growth = min(max(textScale, 1), 2)
+        let side = 20 * growth
+        let target = max(CentraidGeometry.targetMinCoarse, side)
+        let radius: CGFloat = round ? side / 2 : Theme.radius("sm", scheme) * growth
         let fill = enabled ? (tint ?? Theme.color("accent", scheme)) : Theme.color("textDisabled", scheme)
         let outline = enabled ? (tint ?? Theme.color("textSoft", scheme)) : Theme.color("textDisabled", scheme)
         let mark = Theme.color(enabled ? "onAccent" : "bg", scheme)
@@ -358,21 +362,21 @@ struct KitCheckBox: View {
                 switch state {
                 case .on:
                     RoundedRectangle(cornerRadius: radius).fill(fill)
-                    CentraidIconView(iconKey: "Check", tint: mark, size: 14)
+                    CentraidIconView(iconKey: "Check", tint: mark, size: 14, grows: true)
                 case .mixed:
                     RoundedRectangle(cornerRadius: radius).fill(fill)
-                    Rectangle().fill(mark).frame(width: 10, height: 1.5)
+                    Rectangle().fill(mark).frame(width: side / 2, height: 1.5 * growth)
                 case .partial:
                     RoundedRectangle(cornerRadius: radius)
                         .fill(fill)
-                        .mask(alignment: .leading) { Rectangle().frame(width: 10) }
+                        .mask(alignment: .leading) { Rectangle().frame(width: side / 2) }
                     RoundedRectangle(cornerRadius: radius).strokeBorder(outline, lineWidth: 1.5)
                 case .off:
                     RoundedRectangle(cornerRadius: radius).strokeBorder(outline, lineWidth: 1.5)
                 }
             }
-            .frame(width: 20, height: 20)
-            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .frame(width: side, height: side)
+            .frame(width: target, height: target)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

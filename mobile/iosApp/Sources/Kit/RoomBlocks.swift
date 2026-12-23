@@ -241,7 +241,7 @@ private struct RoomInitialsMark: View {
         .frame(width: side, height: side)
         .overlay {
             Text(initials.text)
-                .font(.system(size: side * (initials.text.count > 2 ? 0.3 : 0.42), weight: .bold))
+                .font(.centraid(side * (initials.text.count > 2 ? 0.3 : 0.42), weight: .bold))
                 .foregroundStyle(letter)
                 .lineLimit(1)
                 .minimumScaleFactor(initials.text.count > 2 ? 0.5 : 0.6)
@@ -275,7 +275,7 @@ struct RoomMarkView: View {
                 let side = size * min(scaleBase, 2)
                 CentraidIconView(iconKey: glyph.icon, tint: fill, size: (side * 0.5).rounded())
                     .frame(width: side, height: side)
-                    .background(fill.opacity(0.16), in: Circle())
+                    .background(fill.opacity(0.16), in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
                     .accessibilityHidden(true)
             } else {
                 KitTile(iconKey: glyph.icon, size: size, fill: fill)
@@ -1209,8 +1209,7 @@ struct RoomRowBlock: View {
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
                         .alignFirstLineCenter()
                     if row.starred {
-                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true)
-                            .accessibilityHidden(true)
+                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true, grows: true)
                     }
                 }
                 if !row.snippet.isEmpty {
@@ -1229,7 +1228,7 @@ struct RoomRowBlock: View {
                         : row.meta
                     HStack(spacing: 6) {
                         if row.repeats {
-                            CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12)
+                            CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12, grows: true)
                         }
                         if !row.metaHighlights.isEmpty {
                             Text(metaRuns(metaText))
@@ -1300,10 +1299,9 @@ struct RoomRowBlock: View {
                 .accessibilityIdentifier("\(row.selectorID)-toggle")
             }
             if row.selected, !row.picking {
-                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16, grows: true)
             } else if row.current {
-                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
-                    .accessibilityHidden(true)
+                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16, grows: true)
             }
             if opens, !stacked {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
@@ -1353,19 +1351,22 @@ private struct RoomPickBox: View {
 
     @Environment(\.appAccent) private var accent
 
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+
     /// Health's picked rows are crimson on the board; every other app's are ink.
     private var tone: AppAccent { accent.appId == "health" ? accent : AppAccent.shell }
 
     var body: some View {
+        let side = 28 * min(max(textScale, 1), 2)
         ZStack {
             if on {
                 Circle().fill(tone.fill)
-                CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14)
+                CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14, grows: true)
             } else {
                 Circle().strokeBorder(Surface.stroke, lineWidth: 1.6)
             }
         }
-        .frame(width: 28, height: 28)
+        .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
 }

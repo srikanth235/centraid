@@ -204,7 +204,7 @@ public fun CentraidRow(
                     } else {
                         Text(title, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     }
-                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp, solid = true)
+                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp.grown(), solid = true)
                 }
                 if (snippet.isNotEmpty()) {
                     if (snippetRuns != null) {
@@ -221,7 +221,7 @@ public fun CentraidRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (metaGlyph.isNotEmpty()) CentraidIcon(metaGlyph, tint = metaInk, size = 12.dp)
+                    if (metaGlyph.isNotEmpty()) CentraidIcon(metaGlyph, tint = metaInk, size = 12.dp.grown())
                     if (metaRuns != null && metaRuns.isNotEmpty()) {
                         Text(
                             metaRuns,

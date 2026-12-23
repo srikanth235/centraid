@@ -333,7 +333,7 @@ fn activity_row(
     } else if let Some(category) = txn.category_id.as_deref() {
         blocks::tinted_glyph_mark(category_icon(category), category_hue(category))
     } else {
-        blocks::initials_mark(&merchant_initial(&txn.title), "", true)
+        blocks::initials_mark(&merchant_initial(&txn.title), "", false)
     };
     let menu = txn_row_menu(sel, txn);
     let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
@@ -591,7 +591,7 @@ fn month_overview(
             .mark(blocks::initials_mark(
                 &count.to_string(),
                 "state.amber",
-                true,
+                false,
             ))
             .trailing(&words::review_banner_key(EN), wire::RoomTone::Warning)
             .boxed("amber")
@@ -1446,7 +1446,6 @@ impl RoomScreen for ActivityRoom {
                     &crate::kit::civil::relative_day(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
-                .tone(wire::RoomTone::Accent)
                 .count_label(&total)
                 .blocks(rows);
                 if index == last && answer.next.is_some() {
@@ -7149,7 +7148,6 @@ impl RoomScreen for RulesRoom {
                     )
                     .title_mono()
                     .meta(&meta)
-                    .chevron()
                     .menu(menu)
                     .swipe(
                         &mut b.sel,

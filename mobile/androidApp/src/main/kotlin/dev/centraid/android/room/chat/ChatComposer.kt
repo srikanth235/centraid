@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +34,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -130,7 +130,7 @@ internal fun ChatComposerBar(
                 onValueChange = draft.set,
                 enabled = composer.enabled,
                 maxLines = 6,
-                textStyle = TextStyle(color = Surface.ink, fontSize = 16.sp, lineHeight = 22.sp),
+                textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp, lineHeight = 22.sp),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (sendable && !composer.streaming) onTap(composer.send_selector_id) }),

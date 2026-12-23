@@ -763,10 +763,10 @@ message RoomFilterMenu {
 message RoomGlyph {
   string icon = 1;
   string hue_key = 2;
-  // A tinted round mark: the hue's wash behind a glyph in the hue (Money's categories).
+  // The hue's wash behind a glyph in the hue (Money's categories).
   bool tinted = 60;
-  // A solid hue tile with the glyph in white (a trashed row's mark).
-  bool filled = 61;
+  reserved 61;
+  reserved "filled";
   // The brand mark with some rooms lit, drawn in place of `icon` (Welcome's rows, the setup card).
   CourtyardMark mark = 62;
 }

@@ -867,7 +867,6 @@ fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
     )
     .meta(&workout_meta(b.door, units, &workout))
     .mark(kind_badge(&workout.type_title))
-    .chevron()
     .into_block();
     Some(
         blocks::section(&mut b.sel, "section/workouts", &words::workouts_title(EN))
@@ -2337,7 +2336,7 @@ impl RoomScreen for WorkoutsRoom {
                     .meta(&workout_meta(b.door, units, w))
                     .mark(kind_badge(&w.type_title));
                     if !selecting {
-                        row = row.chevron().menu(menu).swipe(
+                        row = row.menu(menu).swipe(
                             &mut b.sel,
                             &format!("row/{id}/swipe"),
                             &shared::trash_move(EN),
@@ -2414,27 +2413,21 @@ impl RoomScreen for WorkoutsRoom {
 }
 
 fn kind_badge(kind: &str) -> wire::RoomMark {
-    let lower = kind.to_lowercase();
-    let hue = if ["walk", "hike", "swim"]
-        .iter()
-        .any(|word| lower.contains(word))
-    {
-        "blue"
-    } else {
-        "health"
-    };
-    blocks::initials_mark(&kind.to_uppercase(), hue, false)
+    blocks::tinted_glyph_mark(kind_mark(kind), "app.health")
 }
 
 fn kind_mark(kind: &str) -> &'static str {
+    const MARKS: [(&str, &[&str]); 4] = [
+        ("Run", &["run", "jog"]),
+        ("Footprints", &["walk", "hik"]),
+        ("Water", &["swim", "pool"]),
+        ("Gym", &["gym", "strength", "weight", "lift"]),
+    ];
     let lower = kind.to_lowercase();
-    if lower.contains("run") || lower.contains("jog") {
-        "Gym"
-    } else if lower.contains("walk") || lower.contains("hike") {
-        "Footprints"
-    } else {
-        "Activity"
-    }
+    MARKS
+        .iter()
+        .find(|(_, words)| words.iter().any(|word| lower.contains(word)))
+        .map_or("Activity", |(icon, _)| icon)
 }
 
 /// A workout's name: the member's title, or the kind named by the time of day where it was done

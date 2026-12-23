@@ -440,8 +440,7 @@ fn item_row(
     let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
         .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
         .meta(&meta)
-        .selected(selected)
-        .chevron();
+        .selected(selected);
     if item.has_code {
         row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
     }
