@@ -245,13 +245,17 @@ impl Check {
         self.failed = false;
         let at_ms = Self::now_ms();
         self.open(ctx);
-        let waiting = self.reading.discovery_pending
-            + self
-                .reading
-                .class(wire::BackupClass::Originals)
-                .map_or(0, |originals| {
-                    originals.total.saturating_sub(originals.held)
-                });
+        let waiting = if self.reading.newest_damaged() {
+            0
+        } else {
+            self.reading.discovery_pending
+                + self
+                    .reading
+                    .class(wire::BackupClass::Originals)
+                    .map_or(0, |originals| {
+                        originals.total.saturating_sub(originals.held)
+                    })
+        };
         self.done = Some(Done {
             devices: answer.devices,
             at_ms,

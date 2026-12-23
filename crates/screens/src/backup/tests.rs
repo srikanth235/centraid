@@ -3401,6 +3401,8 @@ mod what_a_member_reads {
             Page::open(one(|r| {
                 r.destinations[0].checked_at_ms = NOW - HOUR;
                 r.destinations[0].newest_damaged = damaged;
+                r.classes = all_held();
+                r.destinations[0].classes = all_held();
                 more(r);
             }))
         };
@@ -3422,11 +3424,30 @@ mod what_a_member_reads {
             crate::backup::states::standing_words(EN, device),
             "Newest backup is damaged"
         );
-        assert!(
-            data.apps.iter().all(|row| row.status == "Not confirmed"),
-            "{:?}",
-            data.apps
+        let states: Vec<_> = data.apps.iter().map(|row| row.status.as_str()).collect();
+        assert_eq!(states, ["Not confirmed"; 3]);
+        // The core withdraws what the device acknowledged, so its counts say nothing is there.
+        let withdrawn = told(true, |r| {
+            r.acked_at_ms = None;
+            r.pending_writes = 1;
+            r.destinations[0].last_ack_ms = 0;
+            r.destinations[0].held_bytes = 0;
+            for class in r.classes.iter_mut().chain(&mut r.destinations[0].classes) {
+                class.held = 0;
+                class.backed_up = false;
+                class.waiting = waiting(&[(wire::WaitReason::Window, class.total)]);
+            }
+        })
+        .data();
+        assert_eq!(
+            withdrawn.destinations[0].backed_up,
+            "Newest backup is damaged"
         );
+        assert_eq!(withdrawn.apps[0].detail, "Newest backup is damaged");
+        for row in &withdrawn.apps {
+            assert!(row.note.is_empty(), "{row:?}");
+            assert!(!row.detail.contains(" of "), "{row:?}");
+        }
         page.say(wire::backup_home_event::Kind::BackUpNow(
             wire::backup_home_event::BackUpNow {},
         ));

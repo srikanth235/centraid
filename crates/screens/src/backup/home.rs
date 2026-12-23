@@ -752,7 +752,9 @@ impl Backup {
         };
         // ONE LINE SAYS HOW IT STANDS (BA-3): the card says when the backup was last made, so the
         // row adds a second line only for a device that never acknowledged one.
-        let backed_up = if destination.last_ack_ms.is_none() {
+        let backed_up = if destination.newest_damaged {
+            backup_home::row_damaged(locale)
+        } else if destination.last_ack_ms.is_none() {
             words::backup_dest_acked_never(locale)
         } else {
             String::new()
