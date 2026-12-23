@@ -10,6 +10,13 @@ import org.junit.Test
 
 class CalendarGridLayoutTest {
     @Test
+    fun aWeekTitleIsCutBetweenWords() {
+        assertEquals(listOf("Coffee with Leo", "Coffee with", "Coffee"), calendarTitleCuts("Coffee with  Leo"))
+        assertEquals(listOf("Dentist"), calendarTitleCuts("Dentist"))
+        assertEquals(emptyList<String>(), calendarTitleCuts(""))
+    }
+
+    @Test
     fun overlappingEventsReuseLanesAndUnrelatedEventsRegainFullWidth() {
         val layout = layoutTimedItems(
             listOf(

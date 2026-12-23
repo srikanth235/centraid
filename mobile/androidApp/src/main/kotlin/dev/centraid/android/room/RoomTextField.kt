@@ -277,13 +277,15 @@ internal fun RoomTextField(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 28.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
         ) {
         if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         if (unit) Spacer(Modifier.weight(1f))
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
+                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
+                }
             } else {
                 Box(
                     Modifier.size(KitGeometry.ROW_MIN).clip(CircleShape).background(Surface.fill),
@@ -437,7 +439,7 @@ internal fun RoomTextField(
                 KitType.Meta,
                 Surface.meta,
                 Modifier
-                    .then(if (inlineCapture) Modifier.padding(start = 50.dp) else Modifier)
+                    .then(if (inlineCapture) Modifier.padding(start = 44.dp) else Modifier)
                     .testTag("${field.selector_id}-note"),
             )
         }

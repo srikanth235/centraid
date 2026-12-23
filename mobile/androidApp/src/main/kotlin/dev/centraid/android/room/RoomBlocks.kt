@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.wrapContentWidth
 import centraid.core.v1.RoomProseTapped
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -127,6 +128,7 @@ import dev.centraid.android.kit.CourtyardLoader
 import dev.centraid.android.kit.CourtyardMarkView
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
+import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
@@ -164,6 +166,7 @@ import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidScale
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.TextStyle
@@ -537,7 +540,7 @@ private fun RoomCardSectionBlock(
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             KitText(section.count_label, KitType.Meta, Surface.meta, Modifier.padding(start = 8.dp))
-            listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
+            section.trailing?.let { trailing ->
                 KitLink(
                     label = trailing.label,
                     onClick = { onTap(trailing.selector_id) },
@@ -596,7 +599,7 @@ internal fun RoomSectionBlock(
             )
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
-        if (section.heading.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
+        if (section.heading.isNotEmpty() || section.trailing != null) {
             val stacked = rememberLargestText()
             val headline: @Composable (Modifier) -> Unit = { headModifier ->
                 if (section.heading.isNotEmpty()) {
@@ -635,7 +638,7 @@ internal fun RoomSectionBlock(
                     val rung = if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_DAY) KitType.Row else KitType.Meta
                     KitText(section.count_label, rung, Surface.meta, tailModifier.padding(start = if (stacked) 0.dp else 8.dp))
                 }
-                listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
+                section.trailing?.let { trailing ->
                     if (section.hue_key.isNotEmpty()) {
                         KitText(
                             trailing.label,
@@ -657,11 +660,18 @@ internal fun RoomSectionBlock(
                         )
                     }
                 }
+                section.menu?.let { menu ->
+                    var open by remember { mutableStateOf(false) }
+                    Box {
+                        QuietRowKey("MoreHoriz", 18.dp, "${KitWords.BAND_MORE}, ${section.heading}", menu.selector_id) { open = true }
+                        RoomDropdownMenu(menu = menu, expanded = open, onDismiss = { open = false }, onTap = { id -> open = false; onTap(id) })
+                    }
+                }
             }
             if (stacked) {
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
                     if (section.heading.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { headline(Modifier) }
-                    if (section.count_label.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
+                    if (section.count_label.isNotEmpty() || section.trailing != null || section.menu != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { tail(Modifier) }
                     }
                 }
@@ -882,7 +892,6 @@ internal fun RoomRowBlock(
         }
     }
     val tap = if (!row.informational && row.selector_id.isNotEmpty()) ({ onTap(row.selector_id) }) else null
-    val inboxTask = row.selector_id.startsWith("inbox-task/")
     val content: @Composable () -> Unit = {
         Row(
             Modifier
@@ -895,8 +904,13 @@ internal fun RoomRowBlock(
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
             }
             row.mark?.let { mark ->
-                Box(Modifier.padding(start = if (inboxTask) 0.dp else LocalMarkInset.current).padding(vertical = 6.dp)) {
-                    RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 32.dp, description = row.title)
+                Box(
+                    Modifier
+                        .padding(start = LocalMarkInset.current)
+                        .padding(vertical = 6.dp)
+                        .then(if (mark.check != null) Modifier.width(32.dp.grown()).wrapContentWidth(unbounded = true) else Modifier),
+                ) {
+                    RoomMarkView(mark, onTap, size = 32.dp, description = row.title)
                 }
             }
             CentraidRow(
@@ -1155,6 +1169,36 @@ internal fun RoomActionsBlock(
         }
         return
     }
+    if (pills.wrap) {
+        val accent = appAccent("")
+        FlowRow(
+            modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).testTag("block-actions"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            pills.actions.forEach { action ->
+                Box(
+                    Modifier
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                        .semantics { selected = action.primary }
+                        .testTag(action.selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KitText(
+                        action.label,
+                        KitType.Row,
+                        if (action.primary) accent.onFill else Surface.ink,
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (action.primary) accent.fill else Surface.card)
+                            .border(1.dp, if (action.primary) Color.Transparent else Surface.border, CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
             if (action.link) {
@@ -1404,7 +1448,7 @@ internal fun RoomChoiceBlock(
         modifier
             .fillMaxWidth()
             .then(
-                if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS) {
+                if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS || choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_DAYS) {
                     Modifier.kitCard().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp)
                 } else Modifier,
             )
@@ -1452,25 +1496,7 @@ internal fun RoomChoiceBlock(
                 }
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS -> {
-                // Seven chips are a week: equal tiles on one row, the chosen days filled.
-                if (choice.options.size == 7 && !rememberLargestText()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        choice.options.forEach { option ->
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .heightIn(min = KitGeometry.ROW_MIN)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (option.selected) appAccent().fill else Surface.fill)
-                                    .selectable(selected = option.selected, role = Role.Checkbox) { pick(option.id) }
-                                    .testTag("${choice.selector_id}-${option.id}"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                KitText(option.label, KitType.Meta, if (option.selected) appAccent().onFill else Surface.ink, maxLines = 1)
-                            }
-                        }
-                    }
-                } else if (rememberLargestText()) {
+                if (rememberLargestText()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         choice.options.forEach { option ->
                             KitChip(
@@ -1493,6 +1519,37 @@ internal fun RoomChoiceBlock(
                                 onClick = { pick(option.id) },
                                 modifier = Modifier.testTag("${choice.selector_id}-${option.id}"),
                             )
+                        }
+                    }
+                }
+            }
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_DAYS -> HoldGridText {
+                Row(Modifier.fillMaxWidth()) {
+                    choice.options.forEach { option ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .toggleable(value = option.selected, role = Role.Checkbox) { pick(option.id) }
+                                .semantics { contentDescription = option.label }
+                                .testTag("${choice.selector_id}-${option.id}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (option.selected) appAccent().fill else Surface.fill),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                KitText(
+                                    option.label.take(1),
+                                    if (option.selected) KitType.Key else KitType.Row,
+                                    if (option.selected) appAccent().onFill else Surface.ink,
+                                    Modifier.clearAndSetSemantics {},
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }

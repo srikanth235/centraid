@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.runtime.compositionLocalOf
@@ -14,8 +16,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.draw.drawBehind
 import dev.centraid.android.theme.centraidColor
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.layout.onSizeChanged
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -111,7 +111,6 @@ private val HOUR_ROW_HEIGHT = 56.dp
 private val DAY_EVENT_MIN_HEIGHT = 30.dp
 private val COMPACT_HOUR_ROW_HEIGHT = 88.dp
 
-private const val OVERDUE_ROWS_SHOWN = 3
 
 @Composable
 internal fun CalendarGridCanvas(
@@ -239,10 +238,25 @@ private fun CalendarDayView(
         if (allDayItems.isNotEmpty()) {
             val stacked = rememberLargestText()
             val label = grid.all_day_label.ifEmpty { KitWords.ALL_DAY }
+            var unfolded by remember(activeDay.day) { mutableStateOf(false) }
+            val folded = activeDay.more_label.isNotEmpty() && !unfolded
             val chips: @Composable (Modifier) -> Unit = { chipModifier ->
                 Column(chipModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    allDayItems.forEach { item ->
+                    allDayItems.take(if (folded) 2 else allDayItems.size).forEach { item ->
                         CalendarAllDayChip(item = item, onTap = onTap)
+                    }
+                    if (folded) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .clickable(role = Role.Button) { unfolded = true }
+                                .padding(horizontal = 8.dp)
+                                .testTag("calendar-all-day-more"),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            KitText(activeDay.more_label, KitType.Meta, Surface.meta)
+                        }
                     }
                 }
             }
@@ -276,59 +290,21 @@ private fun CalendarDayView(
             RoomHairline()
         }
 
-        if (grid.overdue.isNotEmpty()) {
-            Column(
+        if (grid.overdue_label.isNotEmpty()) {
+            Row(
                 Modifier
                     .fillMaxWidth()
+                    .clickable(role = Role.Button) { onTap(grid.overdue_selector_id) }
+                    .heightIn(min = KitGeometry.ROW_MIN)
                     .padding(horizontal = KitGeometry.GUTTER)
-                    .testTag("calendar-overdue-group"),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .testTag(grid.overdue_selector_id),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .then(
-                            if (grid.overdue_selector_id.isEmpty()) Modifier
-                            else Modifier.clickable { onTap(grid.overdue_selector_id) }.testTag(grid.overdue_selector_id),
-                        )
-                        .semantics(mergeDescendants = true) { heading() },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        grid.overdue_label,
-                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                        color = Surface.meta,
-                        modifier = Modifier.weight(1f),
-                    )
-                    KitText(grid.overdue.size.toString(), KitType.Meta, Surface.meta)
-                    CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
-                }
-                val rows: @Composable (IntRange) -> Unit = { shown ->
-                    shown.forEach { idx ->
-                        CalendarItemRow(item = grid.overdue[idx], onTap = onTap)
-                        if (idx < grid.overdue.lastIndex) RoomHairline()
-                    }
-                }
-                if (pageScrolls) {
-                    rows(grid.overdue.indices)
-                } else {
-                    val first = minOf(grid.overdue.size, OVERDUE_ROWS_SHOWN)
-                    val density = LocalDensity.current
-                    var firstHeight by remember { mutableIntStateOf(0) }
-                    val share = LocalConfiguration.current.screenHeightDp.dp * 0.42f
-                    val whole = if (firstHeight > 0) with(density) { firstHeight.toDp() } else KitGeometry.ROW_MIN * first
-                    Column(
-                        Modifier
-                            .heightIn(max = minOf(whole, share))
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        Column(Modifier.onSizeChanged { firstHeight = it.height }) { rows(0 until first) }
-                        rows(first until grid.overdue.size)
-                    }
-                }
+                KitText(grid.overdue_label, KitType.Row, Surface.ink, Modifier.weight(1f))
+                CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
             }
+            RoomHairline()
         }
 
         if (pageScrolls) {
@@ -988,17 +964,23 @@ private fun CalendarTimedBlock(
                 } else if (item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE) {
                     CentraidIcon("Gift", tint = itemColor, size = 11.dp)
                 }
-                Text(
-                    text = item.title,
-                    style = kitTextStyle(if (compact) KitType.Badge else KitType.Meta).copy(
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
-                    ),
-                    color = if (item.done) Surface.meta else calendarHueText(item),
-                    maxLines = if (isShort && !rememberLargestText()) 1 else 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                val style = kitTextStyle(if (compact) KitType.Cell else KitType.Meta).copy(
+                    fontWeight = FontWeight.SemiBold,
+                    textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                 )
+                val ink = if (item.done) Surface.meta else calendarHueText(item)
+                if (compact) {
+                    CalendarShortTitle(item.title, style, ink, Modifier.weight(1f))
+                } else {
+                    Text(
+                        text = item.title,
+                        style = style,
+                        color = ink,
+                        maxLines = if (isShort && !rememberLargestText()) 1 else 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 if (!compact && isShort && item.time_label.isNotEmpty()) {
                     Text(
                         text = item.time_label,
@@ -1083,13 +1065,36 @@ private fun CalendarCompactPill(
             .padding(horizontal = 3.dp, vertical = 2.dp)
             .testTag(item.selector_id.ifEmpty { "calendar-pill-${item.title}" }),
     ) {
-        Text(
-            text = item.title,
-            style = kitTextStyle(KitType.Badge),
-            color = calendarHueText(item),
-            maxLines = if (rememberLargestText()) 4 else 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val style = kitTextStyle(KitType.Cell)
+        if (rememberLargestText()) {
+            Text(item.title, style = style, color = calendarHueText(item), maxLines = 4, overflow = TextOverflow.Ellipsis)
+        } else {
+            CalendarShortTitle(item.title, style, calendarHueText(item))
+        }
+    }
+}
+
+/** A title and the same without its last word, and so on down to its first. */
+internal fun calendarTitleCuts(title: String): List<String> {
+    val words = title.split(' ').filter { it.isNotEmpty() }
+    return words.indices.reversed().map { words.take(it + 1).joinToString(" ") }
+}
+
+/** One line of as many whole words as the column holds; the first alone may shrink to fit. */
+@Composable
+private fun CalendarShortTitle(title: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val room = constraints.maxWidth
+        val (words, size) = remember(title, style, room) {
+            val cuts = calendarTitleCuts(title)
+            val width = { cut: String -> measurer.measure(cut, style, maxLines = 1, softWrap = false).size.width }
+            val whole = cuts.firstOrNull { width(it) <= room }
+            val first = cuts.lastOrNull() ?: title
+            if (whole != null) whole to style.fontSize
+            else first to style.fontSize * (room.toFloat() / width(first).coerceAtLeast(1)).coerceIn(0.75f, 1f)
+        }
+        Text(words, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
