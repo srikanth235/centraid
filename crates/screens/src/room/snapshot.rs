@@ -75,6 +75,14 @@ fn q_highlighted(text: &str, highlights: &[wire::RoomHighlight]) -> String {
     q(&marked)
 }
 
+fn named(name: &str, text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!(" {name}={text:?}")
+    }
+}
+
 fn q(text: &str) -> String {
     if text.is_empty() {
         String::new()
@@ -1994,8 +2002,10 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             money.exponent
         ),
         Some(I::Moment(moment)) => format!(
-            "{} value={} zone={}",
+            "{}{}{} value={} zone={}",
             q(&moment.display),
+            named("day", &moment.day_label),
+            named("time", &moment.time_label),
             q(&moment.value),
             q(&moment.zone)
         ),

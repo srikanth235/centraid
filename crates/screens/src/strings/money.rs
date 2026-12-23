@@ -195,7 +195,6 @@ catalog! {
     plain csv_file_kinds = ("CSV, OFX or QFX from your bank.", "CSV, OFX or QFX from your bank.");
     plain csv_choose_another = ("Choose another file", "Choose another file");
     plain csv_into = ("Into", "Into");
-    plain csv_range = ("{from} – {to}", "{from} – {to}");
     plain csv_statement_balance = ("Statement balance", "Statement balance");
     plain csv_new = ("New", "New");
     plain csv_no_new_rows = ("No new rows.", "No new rows.");

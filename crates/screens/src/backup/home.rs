@@ -760,7 +760,7 @@ impl Backup {
         } else {
             String::new()
         };
-        let notes = states::notes(locale, zone, destination);
+        let notes = states::notes(locale, zone, destination, self.now_ms());
         let accessibility_label = [label.as_str(), &held, &backed_up, &detail]
             .into_iter()
             .chain(notes.iter().map(String::as_str))

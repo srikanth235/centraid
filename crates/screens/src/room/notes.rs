@@ -332,8 +332,10 @@ fn build_note_row(
     let title = note.title.clone();
     let mut meta = match note.journal_on.as_deref() {
         Some(day) => match note.mood.as_deref().map(str::trim) {
-            Some(mood) if !mood.is_empty() => format!("{} · {mood}", short_day(door, day)),
-            _ => short_day(door, day),
+            Some(mood) if !mood.is_empty() => {
+                format!("{} · {mood}", super::said::day(EN, door, day))
+            }
+            _ => super::said::day(EN, door, day),
         },
         None => fill(
             &words::row_edited(EN),
@@ -609,7 +611,10 @@ fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
             }
             let edited = fill(
                 &words::search_edited(EN),
-                &[("date", &short_day(b.door, &note.updated_at))],
+                &[(
+                    "date",
+                    &super::said::day_in_line(EN, b.door, &note.updated_at),
+                )],
             );
             row.meta = match book {
                 Some(book) => format!("{edited} · {book}"),
@@ -722,10 +727,6 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
     actions.extend(move_to);
     actions.extend([star, trash]);
     actions
-}
-
-fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
-    super::said::day(EN, door, iso)
 }
 
 /// The same menu with its glyphs, in the order its rows were written.
@@ -1769,7 +1770,7 @@ impl RoomScreen for JournalList {
             }
         };
 
-        let today = crate::kit::civil::civil_day_of(b.door.now_ms().div_euclid(86_400_000));
+        let today = b.door.today();
         let new_today = format!("notes/new/journal/{today}");
         b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
@@ -1960,7 +1961,11 @@ impl RoomScreen for JournalEntryForm {
         );
         let mut page = room(wire::RoomKind::Sheet, &self.key()).title(&words::add_entry(EN));
         if self.entry_day != self.day {
-            page = page.subtitle(&crate::kit::civil::long_day(EN, &self.entry_day));
+            page = page.subtitle(&crate::kit::civil::long(
+                EN,
+                &self.entry_day,
+                &b.door.today(),
+            ));
         }
         page.back(&mut b.sel, &words::title(EN))
             .ready(vec![block])
@@ -2037,7 +2042,7 @@ fn note_tags(b: &mut Build<'_>, id: &str) -> Option<Box<wire::RoomTags>> {
 /// The journal day and mood, else the notebook the note is in.
 fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     if let Some(day) = note.journal_on.as_deref() {
-        let day = short_day(b.door, day);
+        let day = super::said::day(EN, b.door, day);
         return Some(match note.mood.as_deref().map(str::trim) {
             Some(mood) if !mood.is_empty() => format!("{day} · {mood}"),
             _ => day,

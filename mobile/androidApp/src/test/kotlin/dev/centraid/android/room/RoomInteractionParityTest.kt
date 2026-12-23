@@ -102,7 +102,6 @@ class RoomInteractionParityTest {
         val due = mutableStateOf(
             RoomMoment(
                 kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
-                chips = true,
                 value_ = "2026-12-11T18:00",
                 day_label = "Friday 11 December",
                 time_label = "18:00",

@@ -37,20 +37,11 @@ fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
     outcome
 }
 
-fn stored_date(value: &str) -> String {
+fn stored_date(value: &str, today: &str) -> String {
     if value.len() == 7 {
         return expiry_display(value).unwrap_or_else(|| value.to_owned());
     }
-    match (value.get(..10), value.get(..4)) {
-        (Some(day), Some(year)) => fill(
-            &words::item_day_year(EN),
-            &[
-                ("day", &crate::kit::civil::short_date(EN, day)),
-                ("year", year),
-            ],
-        ),
-        _ => value.to_owned(),
-    }
+    crate::kit::civil::short(EN, value.get(..10).unwrap_or(value), today)
 }
 
 fn reminds(field_key: Option<&str>) -> bool {
@@ -58,25 +49,10 @@ fn reminds(field_key: Option<&str>) -> bool {
 }
 
 fn date_entry(b: &mut Build<'_>, name: &str, label: &str, value: &str) -> wire::RoomField {
-    form::moment(
-        &mut b.sel,
-        b.door.hour_cycle(),
-        name,
-        label,
-        wire::RoomMoment {
-            kind: wire::RoomMomentKind::Day as i32,
-            value: value.to_owned(),
-            display: if value.is_empty() {
-                String::new()
-            } else {
-                stored_date(value)
-            },
-            clearable: true,
-            ..wire::RoomMoment::default()
-        },
-    )
-    .hint(&calendar::quick_choose_date(EN))
-    .build()
+    form::moment(&mut b.sel, b.door, name, label, form::When::Day(value))
+        .when_empty(&calendar::quick_choose_date(EN))
+        .removable()
+        .build()
 }
 
 fn remind_toggle(b: &mut Build<'_>, name: &str, on: bool) -> wire::RoomField {
@@ -353,6 +329,7 @@ fn item_row(
     item: &reads::LockerItemSummary,
     selecting: bool,
     selected: bool,
+    today: &str,
 ) -> wire::RoomBlock {
     let id = &item.id;
     let starred = item.starred_at.is_some();
@@ -423,10 +400,12 @@ fn item_row(
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
-    let expires = item
-        .card_expiry
-        .as_deref()
-        .map(|date| fill(&words::card_expires(EN), &[("date", &stored_date(date))]));
+    let expires = item.card_expiry.as_deref().map(|date| {
+        fill(
+            &words::card_expires(EN),
+            &[("date", &stored_date(date, today))],
+        )
+    });
     let meta = match item
         .username
         .as_deref()
@@ -713,6 +692,7 @@ impl RoomScreen for LockerItemsRoom {
             }
             first
         } else {
+            let today = b.door.today();
             let mut out = Vec::new();
             if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
                 && let Some(counts) = counts.rows.into_iter().next()
@@ -744,7 +724,15 @@ impl RoomScreen for LockerItemsRoom {
                 if !starred_rows.is_empty() {
                     let rows: Vec<wire::RoomBlock> = starred_rows
                         .iter()
-                        .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                        .map(|item| {
+                            item_row(
+                                &mut b.sel,
+                                item,
+                                selecting,
+                                b.ui.is_picked(&item.id),
+                                &today,
+                            )
+                        })
                         .collect();
                     out.push(
                         blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
@@ -756,7 +744,15 @@ impl RoomScreen for LockerItemsRoom {
             } else {
                 let rows: Vec<wire::RoomBlock> = filtered
                     .iter()
-                    .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                    .map(|item| {
+                        item_row(
+                            &mut b.sel,
+                            item,
+                            selecting,
+                            b.ui.is_picked(&item.id),
+                            &today,
+                        )
+                    })
                     .collect();
                 let heading = if self.filter_type.as_deref() == Some("shared") {
                     words::shared_passwords_title(EN)
@@ -1133,7 +1129,7 @@ impl RoomScreen for LockerDetailRoom {
                 }
                 "date" => blocks::fact(
                     &label,
-                    &stored_date(f.value_text.as_deref().unwrap_or_default()),
+                    &stored_date(f.value_text.as_deref().unwrap_or_default(), &b.door.today()),
                     wire::RoomFactKind::Date,
                 ),
                 kind => blocks::fact_actions(
@@ -1316,7 +1312,10 @@ impl RoomScreen for LockerDetailRoom {
 
         let created = fill(
             &words::item_created(EN),
-            &[("date", &dated_with_year(b.door, &item.created_at))],
+            &[(
+                "date",
+                &super::said::day_in_line(EN, b.door, &item.created_at),
+            )],
         );
         let footer = match fields
             .iter()
@@ -1331,7 +1330,7 @@ impl RoomScreen for LockerDetailRoom {
                         "changed",
                         &fill(
                             &words::item_password_changed(EN),
-                            &[("date", &dated_with_year(b.door, set_at))],
+                            &[("date", &super::said::day_in_line(EN, b.door, set_at))],
                         ),
                     ),
                 ],
@@ -2886,7 +2885,7 @@ impl RoomScreen for ExpiryAlertsRoom {
                         )],
                         &mut b.sel,
                     );
-                    let date = crate::kit::civil::plain_date(EN, &a.expires_on, &today);
+                    let date = crate::kit::civil::short_in_line(EN, &a.expires_on, &today);
                     let said = if a.expires_on < today {
                         words::card_expired(EN)
                     } else {
@@ -3151,7 +3150,8 @@ impl RoomScreen for LockerVersionPreviewRoom {
         let protected_file = words::item_file_hidden(EN);
         let mut fields = Vec::new();
         for field in &preview.fields {
-            let shown_date = stored_date(field.value.as_deref().unwrap_or_default());
+            let shown_date =
+                stored_date(field.value.as_deref().unwrap_or_default(), &b.door.today());
             let has_secret = (field.kind == "sealed" && field.revealable) || field.kind == "otp";
             let secret_file = field.kind == "file";
             let target = (self.seq, field.id.clone());
@@ -3257,7 +3257,7 @@ impl RoomScreen for LockerVersionPreviewRoom {
                 .into_block(),
         );
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&super::timeline::page_title(b.door, &since))
+            .title(&super::said::titled(EN, b.door, &since))
             .subtitle(&shared::history_read_only(EN))
             .secure()
             .back(&mut b.sel, &shared::history_title(EN))
@@ -3616,23 +3616,6 @@ fn code_block(
             Handler::Tag("code:refresh".to_owned()),
         ),
     }))
-}
-
-/// `26 Nov 2026`: the footer's day, in the vault's own time zone.
-fn dated_with_year(door: &dyn super::door::Door, instant: &str) -> String {
-    let local = door
-        .wall_time(instant)
-        .unwrap_or_else(|| instant.to_owned());
-    match (local.get(..10), local.get(..4)) {
-        (Some(day), Some(year)) => fill(
-            &words::item_day_year(EN),
-            &[
-                ("day", &crate::kit::civil::short_date(EN, day)),
-                ("year", year),
-            ],
-        ),
-        _ => instant.to_owned(),
-    }
 }
 
 /// "Linked to" always carries its Add link row: a Locker item is linked by hand to an account, a

@@ -34,6 +34,7 @@ fn load_inner(
     home: bool,
 ) -> Result<(), String> {
     ui.begin_search(term);
+    ui.search_today = door.today();
     ui.search_private |= kinds == ["locker_item"]
         || (home
             && centraid_search::runner::home_scope(term).is_some_and(|(app, _)| app == "locker"));
@@ -215,8 +216,13 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                         Handler::OpenSearchResult(target_route(&target))
                     };
                     let selected = selecting && ui.is_picked(&target.id);
-                    let mut row =
-                        result_row(sel, &target, &format!("search/hit/{}", target.id), action);
+                    let mut row = result_row(
+                        sel,
+                        &target,
+                        &format!("search/hit/{}", target.id),
+                        action,
+                        &ui.search_today,
+                    );
                     row.selected = selected;
                     blocks::block(wire::room_block::Kind::Row(Box::new(row)))
                 })
@@ -297,6 +303,7 @@ pub(super) fn result_row(
     target: &centraid_search::Target,
     id: &str,
     action: Handler,
+    today: &str,
 ) -> wire::RoomRow {
     let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
     let mut meta = Vec::new();
@@ -330,7 +337,7 @@ pub(super) fn result_row(
                     .filter(|day| key == "date" && crate::kit::civil::epoch_day_of(day).is_some());
                 meta.push(day.map_or_else(
                     || text.to_owned(),
-                    |day| crate::kit::civil::short_date(EN, day),
+                    |day| crate::kit::civil::short(EN, day, today),
                 ));
             }
         }
@@ -482,6 +489,7 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
                 t,
                 &format!("search/top/{}", t.id),
                 Handler::OpenSearchResult(target_route(t)),
+                &ui.search_today,
             );
             row.mark = None;
             blocks::block(wire::room_block::Kind::Row(Box::new(row)))
@@ -515,6 +523,7 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
                     t,
                     &format!("search/hit/{}", t.id),
                     Handler::OpenSearchResult(target_route(t)),
+                    &ui.search_today,
                 ))))
             })
             .collect::<Vec<_>>();
@@ -695,6 +704,7 @@ mod tests {
             &target,
             "result",
             Handler::OpenSearchResult("photos/photo/item".to_owned()),
+            "2026-10-05",
         )
     }
 
@@ -788,8 +798,9 @@ mod tests {
             &target,
             "result",
             Handler::OpenSearchResult("money/txn/item".to_owned()),
+            "2026-11-05",
         );
-        assert_eq!(row.meta, "In an earlier version · 4 Oct · Amex Gold");
+        assert_eq!(row.meta, "In an earlier version · Sun 4 Oct · Amex Gold");
         assert_eq!(row.chips[0].label, "Eating out");
         assert!(row.trailing_figure);
     }

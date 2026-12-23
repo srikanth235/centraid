@@ -409,7 +409,7 @@ impl RoomScreen for ConnectRoom {
                 .title(&words::connect_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .ready(vec![
-                    blocks::prose(&read_caption(&status, &b.door.today(), &store)),
+                    blocks::prose(&read_caption(&status, b.door, &b.door.today())),
                     review_access(b),
                 ])
                 .build();
@@ -568,7 +568,7 @@ fn review_access(b: &mut Build<'_>) -> wire::RoomBlock {
     )])
 }
 
-fn read_caption(status: &wire::FollowStatus, day: &str, store: &str) -> String {
+fn read_caption(status: &wire::FollowStatus, door: &dyn Door, day: &str) -> String {
     let template = if super::follow::uncertain(status) {
         words::partial_read(EN)
     } else {
@@ -577,8 +577,8 @@ fn read_caption(status: &wire::FollowStatus, day: &str, store: &str) -> String {
     fill(
         &template,
         &[
-            ("day", &crate::kit::civil::long_day(EN, day)),
-            ("store", store),
+            ("day", &crate::kit::civil::long(EN, day, &door.today())),
+            ("store", &store_name(door)),
         ],
     )
 }
@@ -747,11 +747,11 @@ impl RoomScreen for SummaryRoom {
         }
 
         let subtitle = if phone_health_enrolled {
-            read_caption(&status, &day, &store)
+            read_caption(&status, b.door, &day)
         } else if first_open {
             String::new()
         } else {
-            crate::kit::civil::long_day(EN, &day)
+            crate::kit::civil::long(EN, &day, &b.door.today())
         };
         let title = if first_open {
             home_words::app_health(EN)
@@ -837,10 +837,7 @@ fn reading_parts(units: Units, row: &reads::ReadingRow) -> (String, String) {
 }
 
 fn workout_meta(door: &dyn Door, units: Units, workout: &reads::WorkoutSummary) -> String {
-    let mut parts = vec![crate::kit::civil::day_month(
-        EN,
-        &door.local_day(&workout.starts),
-    )];
+    let mut parts = vec![super::said::day(EN, door, &workout.starts)];
     parts.extend(workout.distance_m.map(|metres| fmt_distance(units, metres)));
     parts.extend(workout.moving_s.map(crate::kit::quantity::stopwatch));
     parts.join(" · ")
@@ -1073,7 +1070,7 @@ fn summary_cards(
             a11y_label: format!("{label_words}, {figure} {label}"),
             label: label_words,
             icon: metric_icon(&row.metric).to_owned(),
-            when: crate::kit::civil::relative_day(EN, day, today),
+            when: crate::kit::civil::short(EN, day, today),
             value: figure,
             unit: label,
             ..Default::default()
@@ -1482,14 +1479,9 @@ impl Period {
     fn caption(self, today: &str) -> String {
         let first = self.first_day(today);
         if self.months().is_some() {
-            format!(
-                "{} – {} {}",
-                month_short_of(&first),
-                month_short_of(today),
-                today.get(..4).unwrap_or_default()
-            )
+            crate::kit::civil::months(EN, &first, today)
         } else {
-            days_caption(&first, today)
+            crate::kit::civil::days(EN, &first, today, today)
         }
     }
 
@@ -1528,16 +1520,6 @@ fn month_first(day: &str, back: i64) -> Option<String> {
         index.div_euclid(12),
         index.rem_euclid(12) + 1
     ))
-}
-
-/// "27 Oct – 2 Nov 2026".
-fn days_caption(first: &str, last: &str) -> String {
-    format!(
-        "{} – {} {}",
-        crate::kit::civil::short_date(EN, first),
-        crate::kit::civil::short_date(EN, last),
-        last.get(..4).unwrap_or_default()
-    )
 }
 
 fn month_short_of(day: &str) -> String {
@@ -1707,12 +1689,7 @@ impl RoomScreen for MetricRoom {
                     when: crate::kit::civil::month_of(EN, &from),
                 });
             }
-            caption = format!(
-                "{} – {} {}",
-                month_short_of(&first),
-                month_short_of(&today),
-                today.get(..4).unwrap_or_default()
-            );
+            caption = crate::kit::civil::months(EN, &first, &today);
         } else {
             let span = if self.period == Period::Month { 30 } else { 7 };
             let first = shift_day(&today, -(span - 1));
@@ -1735,10 +1712,10 @@ impl RoomScreen for MetricRoom {
                         String::new()
                     },
                     x_label,
-                    when: crate::kit::civil::short_day(EN, day),
+                    when: crate::kit::civil::short(EN, day, &today),
                 });
             }
-            caption = days_caption(&first, &today);
+            caption = crate::kit::civil::days(EN, &first, &today, &today);
         }
 
         let mut content = vec![range_choice];
@@ -2023,7 +2000,7 @@ impl RoomScreen for DayFiguresForm {
         let form_block = form::form(fields_out, Vec::new(), Save::Explicit(save));
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::day_figures_title(EN))
-            .subtitle(&crate::kit::civil::long_day(EN, &self.day))
+            .subtitle(&crate::kit::civil::long(EN, &self.day, &b.door.today()))
             .ready(vec![form_block])
             .build()
     }
@@ -2368,7 +2345,7 @@ impl RoomScreen for WorkoutsRoom {
             blocks_out.insert(0, review_access(b));
         }
         let subtitle = if status.enrolled {
-            read_caption(&status, &b.door.today(), &store_name(b.door))
+            read_caption(&status, b.door, &b.door.today())
         } else {
             String::new()
         };
@@ -2578,12 +2555,18 @@ impl RoomScreen for WorkoutDetailRoom {
             })
             .unwrap_or_default();
         let when = if to.is_empty() {
-            format!("{}, {from}", crate::kit::civil::day_month(EN, &start_day))
+            format!(
+                "{}, {from}",
+                crate::kit::civil::short(EN, &start_day, &b.door.today())
+            )
         } else {
             fill(
                 &words::workout_span(EN),
                 &[
-                    ("day", &crate::kit::civil::day_month(EN, &start_day)),
+                    (
+                        "day",
+                        &crate::kit::civil::short(EN, &start_day, &b.door.today()),
+                    ),
                     ("from", &from),
                     ("to", &to),
                 ],
@@ -2856,15 +2839,10 @@ impl WorkoutDetailRoom {
             &detail.starts,
             detail.offset_min,
         );
-        let day = e
-            .door
-            .wall_time(&detail.starts)
-            .unwrap_or_else(|| detail.starts.clone());
-        let day = day.get(..10).unwrap_or(&day);
-        let mut lines = vec![format!(
-            "{} {}",
-            crate::kit::civil::day_month(EN, day),
-            day.get(..4).unwrap_or_default()
+        let mut lines = vec![crate::kit::civil::short(
+            EN,
+            &e.door.local_day(&detail.starts),
+            "",
         )];
         if let Some(metres) = detail.distance_m {
             lines.push(format!(
@@ -3111,19 +3089,12 @@ impl RoomScreen for WorkoutForm {
             .build(),
             {
                 let starts = b.ui.fields.value("starts").unwrap_or_default().to_owned();
-                let display = crate::kit::civil::editor_instant(&starts, None, b.door.time_zone())
-                    .map_or_else(|| starts.clone(), |at| super::said::moment(EN, b.door, &at));
                 form::moment(
                     &mut b.sel,
-                    b.door.hour_cycle(),
+                    b.door,
                     "starts",
                     &words::workout_starts_label(EN),
-                    wire::RoomMoment {
-                        kind: wire::RoomMomentKind::DayTime as i32,
-                        value: starts,
-                        display,
-                        ..wire::RoomMoment::default()
-                    },
+                    form::When::DayTime(&starts),
                 )
                 .build()
             },
@@ -3538,7 +3509,7 @@ impl RoomScreen for VitalsRoom {
                         .map_or(idx as f64, |(instant, first)| {
                             (instant - first) as f64 / 86_400_000.0
                         });
-                    let day = crate::kit::civil::short_date(EN, &b.door.local_day(&r.at));
+                    let day = super::said::day(EN, b.door, &r.at);
                     wire::RoomChartPoint {
                         id: format!("reading:{}", r.id),
                         x,
@@ -3590,7 +3561,7 @@ impl RoomScreen for VitalsRoom {
                 .iter()
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
-                    let day = crate::kit::civil::short_date(EN, &b.door.local_day(&r.at));
+                    let day = super::said::day(EN, b.door, &r.at);
                     let meta = match r.context.as_deref() {
                         Some(ctx) => format!("{day} · {ctx}"),
                         None => day,
@@ -3883,22 +3854,12 @@ impl RoomScreen for ReadingForm {
         }
         form_fields.push({
             let at = b.ui.fields.value("at").unwrap_or_default().to_owned();
-            let display = crate::kit::civil::editor_instant(&at, None, b.door.time_zone())
-                .map_or_else(
-                    || at.clone(),
-                    |instant| super::said::moment(EN, b.door, &instant),
-                );
             form::moment(
                 &mut b.sel,
-                b.door.hour_cycle(),
+                b.door,
                 "at",
                 &words::reading_at_label(EN),
-                wire::RoomMoment {
-                    kind: wire::RoomMomentKind::DayTime as i32,
-                    value: at,
-                    display,
-                    ..wire::RoomMoment::default()
-                },
+                form::When::DayTime(&at),
             )
             .build()
         });

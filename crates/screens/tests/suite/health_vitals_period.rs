@@ -55,7 +55,7 @@ fn a_reading_sits_on_the_phones_own_day_and_a_typed_one_keeps_its_offset() {
     weigh(&handle, "2026-11-25T20:00:00Z", 72.4, "after-midnight");
     let page = rendered(&open_in(&handle, "health/vitals", "Asia/Kolkata"));
     assert!(
-        page.contains("26 Nov") && !page.contains("25 Nov"),
+        page.contains("\"Today\"") && !page.contains("Yesterday"),
         "{page}"
     );
 
@@ -83,7 +83,7 @@ fn the_time_picked_for_a_reading_or_a_workout_is_the_one_saved() {
     assert_eq!(newest_weight(&handle).at, "2026-11-25T21:30:00.000Z");
     let page = rendered(&open_in(&handle, "health/workouts", "Asia/Kolkata"));
     assert!(
-        page.contains("26 November") && !page.contains("25 November"),
+        page.contains("Today") && !page.contains("Yesterday"),
         "{page}"
     );
 }

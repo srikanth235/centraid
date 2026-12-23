@@ -409,8 +409,8 @@ pub(super) fn merchant_initial(title: &str) -> String {
 }
 
 /// The month menu over Activity ("November 2026"): the twelve months up to this one.
-fn month_choice(sel: &mut Sel, (year, month): (i32, u32), now_ms: i64) -> wire::RoomBlock {
-    let (cy, cm) = current_ym(now_ms);
+fn month_choice(door: &dyn Door, sel: &mut Sel, (year, month): (i32, u32)) -> wire::RoomBlock {
+    let (cy, cm) = current_ym(door);
     let options = (0..12)
         .map(|back| {
             let (y, m) = shift_ym(cy, cm, -back);
@@ -432,9 +432,8 @@ fn month_choice(sel: &mut Sel, (year, month): (i32, u32), now_ms: i64) -> wire::
     ))
 }
 
-/// `November 2026`.
 fn month_title(year: i32, month: u32) -> String {
-    format!("{} {year}", crate::kit::civil::month_name(EN, month))
+    crate::kit::civil::month_year(EN, &ym_string(year, month))
 }
 
 #[derive(Default)]
@@ -452,7 +451,6 @@ fn month_overview(
     (year, month): (i32, u32),
     from_day: &str,
     to_day: &str,
-    now_ms: i64,
 ) -> Vec<wire::RoomBlock> {
     let Ok(order) = currencies(b) else {
         return Vec::new();
@@ -485,7 +483,7 @@ fn month_overview(
         outflow,
         planned,
     } = total;
-    let (cy, cm) = current_ym(now_ms);
+    let (cy, cm) = current_ym(b.door);
     let this_month = (year, month) == (cy, cm);
     let (_, last) = month_bounds(year, month);
     let days_in_month: u32 = last.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(30);
@@ -626,11 +624,6 @@ fn small_note(text: &str) -> wire::RoomBlock {
         caption: text.to_owned(),
         ..Default::default()
     })
-}
-
-/// `Wed 11 March` for a civil day, or the input when it is not one.
-fn day_words(day: &str) -> String {
-    crate::kit::civil::day_month(EN, day)
 }
 
 /// What a money field reported, in minor units. `None` for text that is not yet an amount.
@@ -779,9 +772,10 @@ fn valid_civil_day(day: &str) -> bool {
     crate::kit::civil::epoch_day_of(day).is_some()
 }
 
-fn current_ym(now_ms: i64) -> (i32, u32) {
-    let (y, m, _) = crate::kit::civil::epoch_ms_to_ymd(now_ms);
-    (y, m)
+fn current_ym(door: &dyn Door) -> (i32, u32) {
+    let today = door.today();
+    let part = |range: std::ops::Range<usize>| today.get(range).and_then(|part| part.parse().ok());
+    (part(0..4).unwrap_or(1970), part(5..7).unwrap_or(1) as u32)
 }
 
 fn shift_ym(year: i32, month: u32, delta: i32) -> (i32, u32) {
@@ -813,8 +807,8 @@ fn month_bounds(year: i32, month: u32) -> (String, String) {
 
 /// This month's spending as Home's Money widget words it, a finished amount for each currency, the
 /// one used most first. Nothing is added across currencies.
-pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Vec<String>, String> {
-    let (y, m) = current_ym(now_ms);
+pub(super) fn month_spend(b: &mut Build<'_>) -> Result<Vec<String>, String> {
+    let (y, m) = current_ym(b.door);
     let (from_day, to_day) = month_bounds(y, m);
     let spent: BTreeMap<String, i64> = read_all_currency_pages(
         b,
@@ -1157,8 +1151,7 @@ impl RoomScreen for ActivityRoom {
         let uncategorized_only = b.ui.is_filtered(FILTER_UNCATEGORIZED);
         let pending_only = b.ui.is_filtered(FILTER_PENDING);
         let transfers_only = b.ui.is_filtered(FILTER_TRANSFERS);
-        let now_ms = b.door.now_ms();
-        let (year, month) = *self.year_month.get_or_insert_with(|| current_ym(now_ms));
+        let (year, month) = *self.year_month.get_or_insert_with(|| current_ym(b.door));
         let (from_day, to_day) = month_bounds(year, month);
         let query_args = Args::new()
             .day("from_day", &from_day)
@@ -1446,7 +1439,7 @@ impl RoomScreen for ActivityRoom {
                 let mut section = blocks::section(
                     &mut b.sel,
                     &format!("section/activity/{day}"),
-                    &crate::kit::civil::relative_day(EN, &day, &today),
+                    &crate::kit::civil::heading(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
                 .tone(wire::RoomTone::Accent)
@@ -1467,9 +1460,9 @@ impl RoomScreen for ActivityRoom {
             || transfers_only;
         let mut blocks_out = blocks_out;
         if !selecting && (!filtered.is_empty() || first::holds(b, "txn")) {
-            let mut head = vec![month_choice(&mut b.sel, (year, month), now_ms)];
+            let mut head = vec![month_choice(b.door, &mut b.sel, (year, month))];
             if !has_filters {
-                head.extend(month_overview(b, (year, month), &from_day, &to_day, now_ms));
+                head.extend(month_overview(b, (year, month), &from_day, &to_day));
             }
             blocks_out.splice(0..0, head);
         }
@@ -1548,8 +1541,8 @@ struct SpendingRoom {
 }
 
 impl SpendingRoom {
-    fn ym(&mut self, now_ms: i64) -> (i32, u32) {
-        *self.year_month.get_or_insert_with(|| current_ym(now_ms))
+    fn ym(&mut self, door: &dyn Door) -> (i32, u32) {
+        *self.year_month.get_or_insert_with(|| current_ym(door))
     }
 }
 
@@ -1568,8 +1561,7 @@ impl RoomScreen for SpendingRoom {
         if let Some(found) = search_results(b, SPENDING) {
             return found;
         }
-        let now_ms = b.door.now_ms();
-        let (year, month) = self.ym(now_ms);
+        let (year, month) = self.ym(b.door);
         let (from_day, to_day) = month_bounds(year, month);
         let failed = |b: &mut Build<'_>, reason: &str| {
             room(wire::RoomKind::AppPlace, SPENDING)
@@ -1656,7 +1648,7 @@ impl RoomScreen for SpendingRoom {
             group.uncategorized = none;
         }
 
-        let mut blocks_out = vec![month_choice(&mut b.sel, (year, month), now_ms)];
+        let mut blocks_out = vec![month_choice(b.door, &mut b.sel, (year, month))];
         for (code, mut group) in by_use(groups, &order) {
             let value = fmt_minor(group.spent, &code);
             let mut figure = wire::RoomFigure {
@@ -2276,8 +2268,7 @@ impl RoomScreen for CashflowRoom {
         if let Some(found) = search_results(b, CASHFLOW) {
             return found;
         }
-        let now_ms = b.door.now_ms();
-        let (end_y, end_m) = *self.year_month.get_or_insert_with(|| current_ym(now_ms));
+        let (end_y, end_m) = *self.year_month.get_or_insert_with(|| current_ym(b.door));
         let account = self.account_filter.clone().unwrap_or_default();
         let failed = |b: &mut Build<'_>, reason: &str| {
             room(wire::RoomKind::AppPlace, CASHFLOW)
@@ -2312,7 +2303,7 @@ impl RoomScreen for CashflowRoom {
             Ok(flows) => flows,
             Err(refused) => return failed(b, &refused.0),
         };
-        let mut blocks_out = vec![month_choice(&mut b.sel, (end_y, end_m), now_ms)];
+        let mut blocks_out = vec![month_choice(b.door, &mut b.sel, (end_y, end_m))];
         for (currency, flows) in by_use(by_currency, &order) {
             let mut inflow_points = Vec::new();
             let mut outflow_points = Vec::new();
@@ -2650,7 +2641,7 @@ impl RoomScreen for TxnDetailRoom {
             ),
             blocks::fact(
                 &words::field_posted(EN),
-                &crate::kit::civil::short_date(EN, &txn.posted_on),
+                &crate::kit::civil::short(EN, &txn.posted_on, &b.door.today()),
                 wire::RoomFactKind::Date,
             ),
         ];
@@ -2707,7 +2698,7 @@ impl RoomScreen for TxnDetailRoom {
         {
             facts.push(blocks::fact(
                 &words::field_value_date(EN),
-                &crate::kit::civil::short_date(EN, value_date),
+                &crate::kit::civil::short(EN, value_date, &b.door.today()),
                 wire::RoomFactKind::Date,
             ));
         }
@@ -2799,7 +2790,10 @@ impl RoomScreen for TxnDetailRoom {
                 other_title,
                 Handler::Open(format!("money/txn/{other_id}")),
             )
-            .meta(&format!("{account} · {}", day_words(other_day)))
+            .meta(&format!(
+                "{account} · {}",
+                crate::kit::civil::short(EN, other_day, &b.door.today())
+            ))
             .amount(&fmt_minor(other_minor, other_cur), wire::RoomTone::Neutral)
             .into_block();
             blocks_out.push(
@@ -2851,8 +2845,8 @@ impl RoomScreen for TxnDetailRoom {
                         &mut b.sel,
                         "says/date",
                         &words::field_date(EN),
-                        &day_words(stated_day),
-                        &day_words(&txn.posted_on),
+                        &crate::kit::civil::short(EN, stated_day, &b.door.today()),
+                        &crate::kit::civil::short(EN, &txn.posted_on, &b.door.today()),
                         Handler::Tag(format!("take:date:{stated_day}")),
                     ));
                 }
@@ -3059,7 +3053,7 @@ impl RoomScreen for TransferSheet {
                 .meta(&format!(
                     "{} · {}",
                     side.account_title,
-                    day_words(&side.posted_on)
+                    crate::kit::civil::short(EN, &side.posted_on, &b.door.today())
                 ))
                 .amount(
                     &fmt_minor_signed(side.amount_minor, &side.currency),
@@ -3744,15 +3738,10 @@ impl RoomScreen for TxnForm {
             .to_owned();
         let mut date_field = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "date",
             &words::field_date(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                value: date_value.clone(),
-                display: crate::kit::civil::day_month(EN, &date_value),
-                ..wire::RoomMoment::default()
-            },
+            form::When::Day(&date_value),
         );
         if let Some(err) = &self.date_error {
             date_field = date_field.error(err);
@@ -3783,20 +3772,12 @@ impl RoomScreen for TxnForm {
         let value_date_value = self.fields.get_or("value_date", "").value().to_owned();
         let mut value_date_field = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "value_date",
             &words::field_value_date(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                value: value_date_value.clone(),
-                display: if value_date_value.is_empty() {
-                    words::value_date_same(EN)
-                } else {
-                    crate::kit::civil::day_month(EN, &value_date_value)
-                },
-                ..wire::RoomMoment::default()
-            },
-        );
+            form::When::Day(&value_date_value),
+        )
+        .when_empty(&words::value_date_same(EN));
         if let Some(err) = &self.value_date_error {
             value_date_field = value_date_field.error(err);
         }
@@ -4393,6 +4374,7 @@ impl CsvImportRoom {
         account: &str,
         currency: &str,
         known: &BTreeSet<String>,
+        today: &str,
     ) -> Vec<wire::RoomBlock> {
         let readable: Vec<&ImportRow> = statement.readable().map(|(_, row)| row).collect();
         let (inflow, outflow) = readable
@@ -4452,13 +4434,7 @@ impl CsvImportRoom {
                 compact: true,
                 label: account.to_owned(),
                 trailing: match (first, last) {
-                    (Some(first), Some(last)) => fill(
-                        &words::csv_range(EN),
-                        &[
-                            ("from", &crate::kit::civil::short_date(EN, first)),
-                            ("to", &crate::kit::civil::short_date(EN, last)),
-                        ],
-                    ),
+                    (Some(first), Some(last)) => crate::kit::civil::days(EN, first, last, today),
                     _ => String::new(),
                 },
                 columns,
@@ -4824,7 +4800,13 @@ impl RoomScreen for CsvImportRoom {
                 if new_row_count == 0 && !self.import_rows.is_empty() {
                     blocks_out.push(blocks::prose(&words::csv_no_new_rows(EN)));
                 }
-                blocks_out.extend(Self::summary(&parsed, account_title, &currency, &known));
+                blocks_out.extend(Self::summary(
+                    &parsed,
+                    account_title,
+                    &currency,
+                    &known,
+                    &b.door.today(),
+                ));
                 let mut rows = Vec::new();
                 for row in &parsed.rows {
                     let block = match &row.result {
@@ -4851,7 +4833,11 @@ impl RoomScreen for CsvImportRoom {
                                 &format!("preview/line/{}", row.line),
                                 &read.description,
                             )
-                            .meta(&crate::kit::civil::short_date(EN, &read.posted_on))
+                            .meta(&crate::kit::civil::short(
+                                EN,
+                                &read.posted_on,
+                                &b.door.today(),
+                            ))
                             .amount(&fmt_minor_signed(amount, &currency), tone);
                             if known.contains(&read.external_id) {
                                 row.chip(blocks::chip(
@@ -5316,7 +5302,7 @@ impl AccountsRoom {
             Some(cp) => {
                 let after_cp = Self::after(b, &acc.id, &cp.day)?;
                 let then = balance - after_cp;
-                let day = crate::kit::civil::short_date(EN, &cp.day);
+                let day = crate::kit::civil::short_in_line(EN, &cp.day, &b.door.today());
                 if then == cp.balance_minor {
                     Statement::Matches(day)
                 } else {
@@ -5982,6 +5968,7 @@ impl RoomScreen for AccountDetailRoom {
             ));
         }
 
+        let today = b.door.today();
         let mut blocks_out = vec![
             hero.block(),
             blocks::figure(
@@ -5996,12 +5983,16 @@ impl RoomScreen for AccountDetailRoom {
             let cp_rows: Vec<wire::RoomBlock> = checkpoints
                 .iter()
                 .map(|cp| {
-                    blocks::still_row(&mut b.sel, &format!("cp/{}", cp.day), &day_words(&cp.day))
-                        .amount(
-                            &fmt_minor(cp.balance_minor, &acc.currency),
-                            wire::RoomTone::Neutral,
-                        )
-                        .into_block()
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("cp/{}", cp.day),
+                        &crate::kit::civil::short(EN, &cp.day, &today),
+                    )
+                    .amount(
+                        &fmt_minor(cp.balance_minor, &acc.currency),
+                        wire::RoomTone::Neutral,
+                    )
+                    .into_block()
                 })
                 .collect();
             blocks_out.push(
@@ -6025,7 +6016,7 @@ impl RoomScreen for AccountDetailRoom {
                         &t.title,
                         Handler::Open(format!("money/txn/{}", t.id)),
                     )
-                    .meta(&day_words(&t.posted_on))
+                    .meta(&crate::kit::civil::short(EN, &t.posted_on, &today))
                     .amount(
                         &fmt_minor(t.amount_minor, &t.currency),
                         wire::RoomTone::Neutral,
@@ -6355,15 +6346,10 @@ impl RoomScreen for CheckpointForm {
             .to_owned();
         let mut day = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "day",
             &words::field_date(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                display: crate::kit::civil::short_day(EN, &day_value),
-                value: day_value,
-                ..wire::RoomMoment::default()
-            },
+            form::When::Day(&day_value),
         );
         if let Some(err) = &self.date_error {
             day = day.error(err);
@@ -6547,8 +6533,8 @@ struct BudgetsRoom {
 }
 
 impl BudgetsRoom {
-    fn ym(&mut self, now_ms: i64) -> (i32, u32) {
-        *self.year_month.get_or_insert_with(|| current_ym(now_ms))
+    fn ym(&mut self, door: &dyn Door) -> (i32, u32) {
+        *self.year_month.get_or_insert_with(|| current_ym(door))
     }
 }
 
@@ -6558,7 +6544,7 @@ impl RoomScreen for BudgetsRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let (year, month) = self.ym(b.door.now_ms());
+        let (year, month) = self.ym(b.door);
         let month_key = ym_string(year, month);
         let month_label = short_month_label(year, month);
         let (from_day, to_day) = month_bounds(year, month);
@@ -6798,7 +6784,7 @@ impl RoomScreen for BudgetsRoom {
                 Outcome::default()
             }
             "budget:save" if self.edit.valid() => {
-                let (y, m) = self.ym(e.door.now_ms());
+                let (y, m) = self.ym(e.door);
                 let month = ym_string(y, m);
                 match e.door.act(&Act::new(
                     "budget.set",

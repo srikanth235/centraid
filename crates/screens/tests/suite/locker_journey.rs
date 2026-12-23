@@ -512,11 +512,11 @@ fn expiry_alerts_name_what_is_due_soonest_first_and_a_tap_opens_it() {
         .collect();
     assert_eq!(rows.len(), 2, "{rendered}");
     assert!(
-        rows[0].contains("Old card") && rows[0].contains("Expired 31 October 2025"),
+        rows[0].contains("Old card") && rows[0].contains("Expired 31 Oct 2025"),
         "{rendered}"
     );
     assert!(
-        rows[1].contains("Travel card") && rows[1].contains("Expires 30 November\""),
+        rows[1].contains("Travel card") && rows[1].contains("Expires Mon 30 Nov\""),
         "{rendered}"
     );
     let row = rows[1]

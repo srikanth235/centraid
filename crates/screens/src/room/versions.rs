@@ -59,16 +59,7 @@ fn moment(door: &dyn Door, value: &str, zoned: bool) -> String {
     } else {
         value.to_owned()
     };
-    let Some(day) = local.get(..10) else {
-        return value.to_owned();
-    };
-    let time = door.clock_at(&local);
-    let day = civil::short_day(EN, day);
-    if time.is_empty() {
-        day
-    } else {
-        fill(&shared::version_when(EN), &[("day", &day), ("time", &time)])
-    }
+    super::said::wall(EN, door, &local)
 }
 
 /// One thing a version holds, in the member's words.
@@ -185,7 +176,7 @@ fn fields(b: &mut Build<'_>, key: &str, state: &Value, currency: &str) -> Vec<Fi
             out.push(field(
                 Key::Date,
                 capitalised(label),
-                person_date(text_of(date, "date")),
+                civil::yearly(EN, text_of(date, "date")),
             ));
         }
         for (column, label) in [
@@ -213,7 +204,7 @@ fn fields(b: &mut Build<'_>, key: &str, state: &Value, currency: &str) -> Vec<Fi
                 out.push(field(
                     Key::Other,
                     shared::history_date(EN),
-                    civil::short_day(EN, posted),
+                    civil::short(EN, posted, &b.door.today()),
                 ));
             }
         }
@@ -249,14 +240,6 @@ fn fields(b: &mut Build<'_>, key: &str, state: &Value, currency: &str) -> Vec<Fi
         }
     }
     out.into_iter().flatten().collect()
-}
-
-/// `10 December`, with the year when the date has one.
-fn person_date(date: &str) -> String {
-    match date.strip_prefix("--") {
-        Some(rest) => civil::day_month(EN, &format!("2000-{rest}")),
-        None => civil::long_day(EN, date),
-    }
 }
 
 fn noun(key: &str) -> String {
@@ -769,7 +752,7 @@ impl RoomScreen for VersionPreview {
             );
         }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&super::timeline::page_title(b.door, &entry.since))
+            .title(&super::said::titled(EN, b.door, &entry.since))
             .subtitle(&shared::history_read_only(EN))
             .back(&mut b.sel, &shared::history_title(EN))
             .ready(content)

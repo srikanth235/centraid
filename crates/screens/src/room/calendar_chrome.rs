@@ -81,7 +81,7 @@ pub fn week_days(anchor: &str, first_weekday: u32) -> Vec<String> {
 #[must_use]
 pub fn period_line(sel: &mut Sel, locale: Locale, lens: &str, anchor: &str) -> wire::RoomKey {
     let year = anchor.get(..4).unwrap_or_default();
-    let period = format!("{} {year}", civil::month_of(locale, anchor));
+    let period = civil::month_year(locale, anchor);
     let (up, spoken) = if lens == "month" {
         (
             "view:year",

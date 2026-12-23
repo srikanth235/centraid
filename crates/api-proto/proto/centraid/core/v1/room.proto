@@ -1149,11 +1149,10 @@ message RoomMoment {
   string zone = 3;
   string display = 4;
   bool clearable = 5;
-  // Drawn as chips under the label (a reminder's Due): the day and the time, each a key that
-  // opens its picker. `day_label` and `time_label` are the words on them.
-  bool chips = 6;
-  string day_label = 7;
-  string time_label = 8;
+  // The words on the day's and the time's own keys, at the end of the row. `display` is the whole
+  // moment as it is spoken, or what the row says while it holds none.
+  string day_label = 6;
+  string time_label = 7;
 }
 
 message RoomToggle {

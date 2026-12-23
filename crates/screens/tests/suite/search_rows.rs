@@ -288,9 +288,9 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
     let list = rendered(&open(&handle, "health/workouts"));
     assert!(list.contains("Morning walk"), "{list}");
     for (term, day, other) in [
-        ("after", "26 Nov", "Race day"),
-        ("run", "26 Nov", "Race day"),
-        ("26 Nov", "26 Nov", "Race day"),
+        ("after", "Today", "Race day"),
+        ("run", "Today", "Race day"),
+        ("26 Nov", "Today", "Race day"),
         ("race", "24 Nov", "Afternoon run"),
         ("morning", "22 Nov", "Afternoon run"),
     ] {

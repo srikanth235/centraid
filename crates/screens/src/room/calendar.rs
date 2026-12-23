@@ -296,37 +296,6 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-fn day_label(day: &str) -> String {
-    let Some((y, m, d)) = parse_ymd(day) else {
-        return day.to_owned();
-    };
-    let weekday = match (ymd_to_days(y, m, d) + 3).rem_euclid(7) {
-        0 => words::weekday_mon(EN),
-        1 => words::weekday_tue(EN),
-        2 => words::weekday_wed(EN),
-        3 => words::weekday_thu(EN),
-        4 => words::weekday_fri(EN),
-        5 => words::weekday_sat(EN),
-        _ => words::weekday_sun(EN),
-    };
-    let month = match m {
-        1 => words::month_jan_short(EN),
-        2 => words::month_feb_short(EN),
-        3 => words::month_mar_short(EN),
-        4 => words::month_apr_short(EN),
-        5 => words::month_may_short(EN),
-        6 => words::month_jun_short(EN),
-        7 => words::month_jul_short(EN),
-        8 => words::month_aug_short(EN),
-        9 => words::month_sep_short(EN),
-        10 => words::month_oct_short(EN),
-        11 => words::month_nov_short(EN),
-        12 => words::month_dec_short(EN),
-        _ => String::new(),
-    };
-    format!("{weekday} {d} {month}")
-}
-
 fn time_minutes(starts: &str) -> Option<(u32, String)> {
     let t = starts.split('T').nth(1)?;
     let hh: u32 = t.get(0..2)?.parse().ok()?;
@@ -1636,7 +1605,7 @@ impl RoomScreen for CalendarRoot {
                 .copied()
                 .and_then(|count| u32::try_from(count).ok())
                 .unwrap_or(0);
-            let label = day_label(day);
+            let label = civil::long(EN, day, &today);
             let item_labels = items
                 .iter()
                 .map(|item| item.a11y_label.clone())
@@ -1925,7 +1894,7 @@ impl RoomScreen for CalendarRoot {
             for (index, (date, rows)) in day_sections.into_iter().enumerate() {
                 let id = format!("section/day/{date}");
                 let mut section =
-                    blocks::section(&mut b.sel, &id, &crate::kit::civil::short_day(EN, &date))
+                    blocks::section(&mut b.sel, &id, &civil::heading(EN, &date, &b.door.today()))
                         .style(wire::RoomSectionStyle::Day)
                         .blocks(rows);
                 if index + 1 == last && list_goes_on {
@@ -2830,7 +2799,11 @@ impl RoomScreen for TrashDays {
                     Handler::Tag("following".to_owned()),
                 ));
             }
-            let line = format!("{}, {}", event.title, day_label(day));
+            let line = format!(
+                "{}, {}",
+                event.title,
+                civil::short(EN, day, &b.door.today())
+            );
             self.rule_before = rule_before;
             blocks::hero(&words::trash_days_title(EN)).line(&line)
         } else {
@@ -2864,14 +2837,14 @@ impl RoomScreen for TrashDays {
                 ),
                 Some(fill(
                     &words::status_day_removed(EN),
-                    &[("day", &day_label(day))],
+                    &[("day", &civil::short(EN, day, &e.door.today()))],
                 )),
             ),
             ("following", Some((id, day))) => (
                 Act::new("event.edit", json!({ "id": id, "rule": self.rule_before })),
                 Some(fill(
                     &words::status_days_removed(EN),
-                    &[("day", &day_label(day))],
+                    &[("day", &civil::short(EN, day, &e.door.today()))],
                 )),
             ),
             ("every", _) => {
@@ -3289,36 +3262,14 @@ impl RoomScreen for EventDetailRoom {
 
         let start = local_wall(b.door, &event.starts, &event.timing)
             .unwrap_or_else(|| event.starts.clone());
-        let format_when = |value: &str| {
-            if event.timing == "all-day" {
-                day_label(value)
-            } else {
-                let day = value
-                    .get(..10)
-                    .map(day_label)
-                    .unwrap_or_else(|| value.to_owned());
-                let time = worded_minutes(b.door, value)
-                    .map(|(_, label)| label)
-                    .unwrap_or_default();
-                if time.is_empty() {
-                    day
-                } else {
-                    format!("{day} {time}")
-                }
-            }
-        };
         let end = event
             .ends
             .as_deref()
             .filter(|end| !end.is_empty())
             .map(|end| local_wall(b.door, end, &event.timing).unwrap_or_else(|| end.to_owned()));
-        let when_text = when_line(
-            b.door,
-            &start,
-            end.as_deref(),
-            event.timing == "all-day",
-            format_when,
-        );
+        let today = b.door.today();
+        let all_day = event.timing == "all-day";
+        let when_text = when_line(b.door, &start, end.as_deref(), all_day, &today);
         let meta_line = if canceled {
             format!("{} · {when_text}", words::event_canceled(EN))
         } else {
@@ -3754,7 +3705,13 @@ impl RoomScreen for EventDetailRoom {
 
         self.share_text = [
             Some(event.title.clone()),
-            Some(when_text.clone()),
+            Some(when_line(
+                b.door,
+                &start,
+                end.as_deref(),
+                all_day,
+                SENT_AWAY,
+            )),
             event.location.clone(),
         ]
         .into_iter()
@@ -3867,15 +3824,21 @@ impl RoomScreen for EventDetailRoom {
     }
 }
 
-/// The detail's time line: one day reads "Wednesday 4 November · 15:00–16:00".
+/// The day text is read on once it leaves the phone: unknown, so a date there is never relative.
+const SENT_AWAY: &str = "";
+
 fn when_line(
     door: &dyn Door,
     start: &str,
     end: Option<&str>,
     all_day: bool,
-    format_when: impl Fn(&str) -> String,
+    today: &str,
 ) -> String {
-    let day = |value: &str| crate::kit::civil::long_day(EN, value.get(..10).unwrap_or(value));
+    let day = |value: &str| civil::short(EN, value.get(..10).unwrap_or(value), today);
+    let format_when = |value: &str| match worded_minutes(door, value).filter(|_| !all_day) {
+        Some((_, time)) => format!("{} {time}", day(value)),
+        None => day(value),
+    };
     let same_day = end.is_none_or(|end| end.get(..10) == start.get(..10));
     match (all_day, same_day, end) {
         (true, true, _) => day(start),
@@ -4214,7 +4177,10 @@ impl RoomScreen for QuickAddRoom {
             "",
             MAX_TEXT,
         )
-        .hint(&words::quick_hint(EN))
+        .hint(&fill(
+            &words::quick_hint(EN),
+            &[("time", &civil::typed_time("13:00", b.door.hour_cycle()))],
+        ))
         .focused();
         if !quick.note.is_empty() {
             entry = entry.note(&quick.note);
@@ -4234,9 +4200,9 @@ impl RoomScreen for QuickAddRoom {
             });
             let when = match (day, span) {
                 (Some(day), Some(span)) => {
-                    Some(format!("{}, {span}", crate::kit::civil::long_day(EN, day)))
+                    Some(format!("{}, {span}", civil::short(EN, day, &today)))
                 }
-                (Some(day), None) => Some(crate::kit::civil::long_day(EN, day)),
+                (Some(day), None) => Some(civil::short(EN, day, &today)),
                 (None, span) => span,
             };
             parts.extend(when);
@@ -4253,20 +4219,12 @@ impl RoomScreen for QuickAddRoom {
                 let day = self.chosen.clone().unwrap_or_default();
                 let chooser = form::moment(
                     &mut b.sel,
-                    b.door.hour_cycle(),
+                    b.door,
                     "quick_date",
                     &words::quick_date_label(EN),
-                    wire::RoomMoment {
-                        kind: wire::RoomMomentKind::Day as i32,
-                        display: if day.is_empty() {
-                            words::quick_choose_date(EN)
-                        } else {
-                            crate::kit::civil::long_day(EN, &day)
-                        },
-                        value: day,
-                        ..wire::RoomMoment::default()
-                    },
-                );
+                    form::When::Day(&day),
+                )
+                .when_empty(&words::quick_choose_date(EN));
                 content.push(form::form(vec![chooser.build()], Vec::new(), Save::None));
             }
         }
@@ -4592,67 +4550,30 @@ impl RoomScreen for OccurrenceTimeForm {
             all_day = all_day.hint(&words::all_day_no_time(EN));
         }
         let starts_value = b.ui.fields.value("starts").unwrap_or("");
-        let starts_day = starts_value.get(..10).unwrap_or(starts_value);
-        let starts_display = if self.all_day {
-            crate::kit::civil::short_day(EN, starts_day)
-        } else {
-            starts_value.to_owned()
-        };
         let mut starts = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "starts",
             &words::field_starts(EN),
-            wire::RoomMoment {
-                kind: if self.all_day {
-                    wire::RoomMomentKind::Day as i32
-                } else {
-                    wire::RoomMomentKind::DayTime as i32
-                },
-                value: if self.all_day {
-                    starts_day
-                } else {
-                    &starts_display
-                }
-                .to_owned(),
-                display: if self.all_day {
-                    crate::kit::civil::short_day(EN, starts_day)
-                } else {
-                    starts_display.clone()
-                },
-                ..wire::RoomMoment::default()
+            if self.all_day {
+                form::When::Day(starts_value)
+            } else {
+                form::When::DayTime(starts_value)
             },
-        )
-        .required();
+        );
         if let Some(error) = &self.starts_error {
             starts = starts.error(error);
         }
         let ends_value = b.ui.fields.value("ends").unwrap_or("");
-        let ends_day = ends_value.get(..10).unwrap_or(ends_value);
-        let ends_display = if self.all_day {
-            crate::kit::civil::short_day(EN, ends_day)
-        } else {
-            ends_value.to_owned()
-        };
         let mut ends = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "ends",
             &words::field_ends(EN),
-            wire::RoomMoment {
-                kind: if self.all_day {
-                    wire::RoomMomentKind::Day as i32
-                } else {
-                    wire::RoomMomentKind::DayTime as i32
-                },
-                value: if self.all_day {
-                    ends_day
-                } else {
-                    &ends_display
-                }
-                .to_owned(),
-                display: ends_display,
-                ..wire::RoomMoment::default()
+            if self.all_day {
+                form::When::Day(ends_value)
+            } else {
+                form::When::DayTime(ends_value)
             },
         );
         if let Some(error) = &self.ends_error {
@@ -5123,15 +5044,10 @@ impl RepeatSheet {
                 fields.push(
                     form::moment(
                         &mut b.sel,
-                        b.door.hour_cycle(),
+                        b.door,
                         "until",
                         &words::field_until(EN),
-                        wire::RoomMoment {
-                            kind: wire::RoomMomentKind::Day as i32,
-                            display: crate::kit::civil::long_day(EN, &day),
-                            value: day,
-                            ..wire::RoomMoment::default()
-                        },
+                        form::When::Day(&day),
                     )
                     .inline_with_previous()
                     .build(),
@@ -5703,67 +5619,30 @@ impl RoomScreen for EventForm {
             self.all_day,
         );
         let starts_value = b.ui.fields.value("starts").unwrap_or("");
-        let starts_day = starts_value.get(..10).unwrap_or(starts_value);
-        let starts_display = if self.all_day {
-            crate::kit::civil::short_day(EN, starts_day)
-        } else {
-            starts_value.to_owned()
-        };
         let mut starts = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "starts",
             &words::field_starts(EN),
-            wire::RoomMoment {
-                kind: if self.all_day {
-                    wire::RoomMomentKind::Day as i32
-                } else {
-                    wire::RoomMomentKind::DayTime as i32
-                },
-                value: if self.all_day {
-                    starts_day.to_owned()
-                } else {
-                    starts_display.clone()
-                },
-                display: if self.all_day {
-                    crate::kit::civil::short_day(EN, starts_day)
-                } else {
-                    starts_display
-                },
-                ..wire::RoomMoment::default()
+            if self.all_day {
+                form::When::Day(starts_value)
+            } else {
+                form::When::DayTime(starts_value)
             },
-        )
-        .required();
+        );
         if let Some(err) = &self.starts_error {
             starts = starts.error(err);
         }
         let ends_value = b.ui.fields.value("ends").unwrap_or("");
-        let ends_day = ends_value.get(..10).unwrap_or(ends_value);
-        let ends_wall = if ends_value.is_empty() {
-            String::new()
-        } else if self.all_day {
-            ends_day.to_owned()
-        } else {
-            ends_value.to_owned()
-        };
         let mut ends = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "ends",
             &words::field_ends(EN),
-            wire::RoomMoment {
-                kind: if self.all_day {
-                    wire::RoomMomentKind::Day as i32
-                } else {
-                    wire::RoomMomentKind::DayTime as i32
-                },
-                value: ends_wall.clone(),
-                display: if self.all_day && !ends_wall.is_empty() {
-                    crate::kit::civil::short_day(EN, &ends_wall)
-                } else {
-                    ends_wall
-                },
-                ..wire::RoomMoment::default()
+            if self.all_day {
+                form::When::Day(ends_value)
+            } else {
+                form::When::DayTime(ends_value)
             },
         );
         if let Some(err) = &self.ends_error {

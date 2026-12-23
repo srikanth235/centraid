@@ -321,7 +321,7 @@ impl ReviewRoom {
                 .map(|line| {
                     let meta = format!(
                         "{} · {}",
-                        crate::kit::civil::short_day(EN, &line.posted_on),
+                        crate::kit::civil::short(EN, &line.posted_on, &b.door.today()),
                         money::fmt_minor_signed(line.amount_minor, &line.currency)
                     );
                     blocks::row(
@@ -400,7 +400,10 @@ fn pair_card(b: &mut Build<'_>, pair: &Pair) -> wire::RoomBlock {
     let entered = fill(
         &words::review_entered(EN),
         &[
-            ("day", &crate::kit::civil::short_day(EN, &hand.hand_day)),
+            (
+                "day",
+                &crate::kit::civil::short_in_line(EN, &hand.hand_day, &b.door.today()),
+            ),
             ("account", &pair.account),
         ],
     );
@@ -415,7 +418,7 @@ fn pair_card(b: &mut Build<'_>, pair: &Pair) -> wire::RoomBlock {
         &words::review_statement(EN),
         &[(
             "day",
-            &crate::kit::civil::short_day(EN, &statement.statement_day),
+            &crate::kit::civil::short_in_line(EN, &statement.statement_day, &b.door.today()),
         )],
     );
     let statement_row = blocks::still_row(
@@ -575,8 +578,8 @@ impl RoomScreen for DifferentRoom {
                     let id = format!("{}/{}", pair.hand_id, pair.statement_id);
                     let meta = format!(
                         "{} · {} · {}",
-                        crate::kit::civil::short_date(EN, &pair.hand_day),
-                        crate::kit::civil::short_date(EN, &pair.statement_day),
+                        crate::kit::civil::short(EN, &pair.hand_day, &b.door.today()),
+                        crate::kit::civil::short(EN, &pair.statement_day, &b.door.today()),
                         money::fmt_minor(pair.amount_minor, &pair.currency)
                     );
                     blocks::still_row(

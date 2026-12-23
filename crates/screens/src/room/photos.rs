@@ -700,22 +700,8 @@ fn set_album_kept(door: &dyn Door, album_id: &str, keep: bool) -> Result<(), Str
     }
 }
 
-fn short_day(iso: &str) -> &str {
-    iso.get(..10).unwrap_or(iso)
-}
-
-/// `4 November 2026`: a photo's day as its viewer titles it.
-fn stamp_date(day: &str) -> String {
-    let month = civil::month_of(EN, day);
-    match (civil::day_of_month_of(day), day.get(..4)) {
-        (Some(dom), Some(year)) if !month.is_empty() => format!("{dom} {month} {year}"),
-        _ => day.to_owned(),
-    }
-}
-
-/// `Wed 4 November` out of a stamp.
-fn day_words(iso: &str) -> String {
-    civil::day_month(EN, short_day(iso))
+fn long_day(door: &dyn Door, wall: &str) -> String {
+    civil::long(EN, wall.get(..10).unwrap_or(wall), &door.today())
 }
 
 /// The file format a member knows (`JPEG`, `HEIC`, `MOV`), never the media type.
@@ -773,16 +759,8 @@ fn media_kind(form: &str) -> wire::RoomMediaKind {
     }
 }
 
-/// `November 2026` out of a `YYYY-MM-…` stamp, or the stamp when it holds no month.
-fn month_title(stamp: &str) -> String {
-    let month = civil::month_of(EN, stamp);
-    match stamp.get(..4) {
-        Some(year) if !month.is_empty() => format!("{month} {year}"),
-        _ => stamp.to_owned(),
-    }
-}
-
 fn build_photo_sections(
+    door: &dyn Door,
     sel: &mut Sel,
     rows: &[reads::PhotoTile],
     zoom: wire::RoomPhotoZoom,
@@ -792,13 +770,17 @@ fn build_photo_sections(
 ) -> Vec<wire::RoomPhotoSection> {
     let mut grouped: BTreeMap<String, Vec<wire::RoomPhotoTile>> = BTreeMap::new();
     for tile in rows {
-        let stamp = tile.taken_at.as_deref().unwrap_or(&tile.at);
+        let stamp = taken_wall(
+            door,
+            tile.taken_at.as_deref().unwrap_or(&tile.at),
+            tile.offset_min,
+        );
         let key = match zoom {
             wire::RoomPhotoZoom::Years => stamp.get(..4),
             wire::RoomPhotoZoom::Months => stamp.get(..7),
             _ => stamp.get(..10),
         }
-        .unwrap_or(stamp)
+        .unwrap_or(&stamp)
         .to_owned();
         let id = &tile.id;
         let handler = if selecting {
@@ -807,7 +789,7 @@ fn build_photo_sections(
             Handler::Open(format!("photos/photo/{id}"))
         };
         let label = if tile.title.is_empty() {
-            civil::long_day(EN, short_day(stamp))
+            long_day(door, &stamp)
         } else {
             tile.title.clone()
         };
@@ -842,13 +824,13 @@ fn build_photo_sections(
                     note: false,
                 },
                 wire::RoomPhotoZoom::Months => wire::RoomPhotoSection {
-                    date: month_title(&key),
-                    heading: month_title(&key),
+                    date: civil::month_year(EN, &key),
+                    heading: civil::month_year(EN, &key),
                     tiles,
                     note: false,
                 },
                 _ => wire::RoomPhotoSection {
-                    date: month_title(key.get(..7).unwrap_or(&key)),
+                    date: civil::month_year(EN, key.get(..7).unwrap_or(&key)),
                     heading: String::new(),
                     tiles,
                     note: false,
@@ -864,16 +846,14 @@ fn build_photo_sections(
 
 /// One grid tile for a photo read by id.
 fn detail_tile(
+    door: &dyn Door,
     sel: &mut Sel,
     photo: &reads::PhotoDetail,
     handler: Handler,
     selected: bool,
 ) -> wire::RoomPhotoTile {
     let label = if photo.title.is_empty() {
-        civil::long_day(
-            EN,
-            short_day(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
-        )
+        long_day(door, &capture_local(door, photo))
     } else {
         photo.title.clone()
     };
@@ -1012,6 +992,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
                 hit,
                 &format!("search/hit/{}", hit.id),
                 Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
+                &b.ui.search_today,
             );
             let highlights = reason_highlights(&reason, term);
             search_view::reasoned(
@@ -1036,7 +1017,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
                 Handler::OpenSearchResult(format!("photos/photo/{}", photo.id))
             };
             let picked = selecting && b.ui.is_picked(&photo.id);
-            tiles.push(detail_tile(&mut b.sel, &photo, handler, picked));
+            tiles.push(detail_tile(b.door, &mut b.sel, &photo, handler, picked));
             continue;
         }
         let route = if hit.in_earlier_version {
@@ -1050,6 +1031,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
                 hit,
                 &format!("search/hit/{}", hit.id),
                 Handler::OpenSearchResult(route),
+                &b.ui.search_today,
             );
             if hit.entity == "photo" && hit.in_earlier_version {
                 row.meta = shared::search_in_earlier_version(EN);
@@ -1430,10 +1412,15 @@ impl RoomScreen for LibraryPage {
             } else {
                 zoom
             };
-            let mut sections =
-                build_photo_sections(&mut b.sel, &rows, grouped_by, true, selecting, |id| {
-                    b.ui.is_picked(id)
-                });
+            let mut sections = build_photo_sections(
+                b.door,
+                &mut b.sel,
+                &rows,
+                grouped_by,
+                true,
+                selecting,
+                |id| b.ui.is_picked(id),
+            );
             if let Some(restoring) = restoring(
                 b.door,
                 rows.iter().map(|row| (row.id.as_str(), row.blob.as_str())),
@@ -1625,32 +1612,25 @@ impl RoomScreen for LibraryPage {
     }
 }
 
-/// A photo's moment where it was taken: `stamp` is local `YYYY-MM-DDTHH:MM`, from the file's own
-/// UTC offset when it gave one, else this phone's zone.
-struct CaptureLocal {
-    stamp: String,
+/// A photo's moment where it was taken, `YYYY-MM-DDTHH:MM`: from the file's own UTC offset when it
+/// gave one, else in this phone's zone.
+pub(super) fn taken_wall(door: &dyn Door, instant: &str, offset_min: Option<i64>) -> String {
+    let there = offset_min
+        .zip(centraid_vault::time::recurrence::parse_instant_ms(instant))
+        .map(|(offset, ms)| {
+            centraid_vault::clock::format_iso_ms(ms + offset * 60_000)[..16].to_owned()
+        });
+    there
+        .or_else(|| door.wall_time(instant))
+        .unwrap_or_else(|| instant.to_owned())
 }
 
-fn capture_local(door: &dyn Door, photo: &reads::PhotoDetail) -> CaptureLocal {
-    let raw = photo.taken_at.as_deref().unwrap_or(&photo.created_at);
-    if let (Some(offset), Some(ms)) = (
+fn capture_local(door: &dyn Door, photo: &reads::PhotoDetail) -> String {
+    taken_wall(
+        door,
+        photo.taken_at.as_deref().unwrap_or(&photo.created_at),
         photo.offset_min,
-        centraid_vault::time::recurrence::parse_instant_ms(raw),
-    ) {
-        let local = ms + offset * 60_000;
-        let minute = local.rem_euclid(86_400_000) / 60_000;
-        return CaptureLocal {
-            stamp: format!(
-                "{}T{:02}:{:02}",
-                civil::civil_day_of(local.div_euclid(86_400_000)),
-                minute / 60,
-                minute % 60
-            ),
-        };
-    }
-    CaptureLocal {
-        stamp: door.wall_time(raw).unwrap_or_else(|| raw.to_owned()),
-    }
+    )
 }
 
 /// The one place a photo's coordinates are printed, behind the member's own tap.
@@ -2089,9 +2069,8 @@ impl RoomScreen for PhotoViewer {
             owns_chrome: false,
         };
 
-        let stamp = local.stamp.as_str();
-        let page_title = stamp_date(short_day(stamp));
-        let mut stamp_line = vec![b.door.clock_at(stamp)];
+        let page_title = long_day(b.door, &local);
+        let mut stamp_line = vec![b.door.clock_at(&local)];
         stamp_line.extend(photo.place_title.clone());
         let stamp_line = stamp_line
             .into_iter()
@@ -2687,6 +2666,7 @@ impl RoomScreen for AlbumDetail {
             ));
         } else {
             let sections = build_photo_sections(
+                b.door,
                 &mut b.sel,
                 &members.rows,
                 wire::RoomPhotoZoom::All,
@@ -3380,6 +3360,7 @@ impl RoomScreen for ShelfPage {
             )]
         } else {
             let sections = build_photo_sections(
+                b.door,
                 &mut b.sel,
                 &answer.rows,
                 wire::RoomPhotoZoom::All,
@@ -3650,8 +3631,13 @@ impl RoomScreen for PlaceDetail {
                 let rows: Vec<_> = photos
                     .iter()
                     .map(|p| {
+                        let taken = taken_wall(
+                            b.door,
+                            p.taken_at.as_deref().unwrap_or(&p.at),
+                            p.offset_min,
+                        );
                         let label = if p.title.is_empty() {
-                            day_words(&p.at)
+                            shared::trash_bare_photo(EN)
                         } else {
                             p.title.clone()
                         };
@@ -3661,7 +3647,7 @@ impl RoomScreen for PlaceDetail {
                             &label,
                             Handler::Open(format!("photos/photo/{}", p.id)),
                         )
-                        .meta(&day_words(&p.at))
+                        .meta(&super::said::day(EN, b.door, &taken))
                         .mark(blocks::thumb_mark(&p.id, &label, "photos"))
                         .into_block()
                     })
@@ -3682,7 +3668,7 @@ impl RoomScreen for PlaceDetail {
                             &ev.title,
                             Handler::Open(format!("calendar/event/{}", ev.id)),
                         )
-                        .meta(&day_words(&ev.at))
+                        .meta(&super::said::day(EN, b.door, &ev.at))
                         .mark(blocks::glyph_mark("Calendar", "calendar"))
                         .into_block()
                     })
@@ -3703,7 +3689,7 @@ impl RoomScreen for PlaceDetail {
                             &w.title,
                             Handler::Open(format!("health/workout/{}", w.id)),
                         )
-                        .meta(&day_words(&w.at))
+                        .meta(&super::said::day(EN, b.door, &w.at))
                         .mark(blocks::glyph_mark("Activity", "health"))
                         .into_block()
                     })
@@ -3719,7 +3705,7 @@ impl RoomScreen for PlaceDetail {
                     .iter()
                     .map(|t| {
                         blocks::still_row(&mut b.sel, &format!("touch/{}", t.id), &t.title)
-                            .meta(&day_words(&t.at))
+                            .meta(&super::said::day(EN, b.door, &t.at))
                             .mark(blocks::glyph_mark("Users", "people"))
                             .into_block()
                     })

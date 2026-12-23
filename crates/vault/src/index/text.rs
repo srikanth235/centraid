@@ -27,6 +27,22 @@ pub(super) fn cells(connection: &Connection, sql: &str, id: &str) -> Result<Stri
         .join("\n"))
 }
 
+/// The day of a stored time in its own zone, or the day it names when it has none.
+fn written_day(connection: &Connection, sql: &str, id: &str) -> Result<String> {
+    let bytes = crate::id::parse_id_bytes(id)?;
+    let stored: Option<(Option<String>, Option<String>)> = connection
+        .prepare_cached(sql)?
+        .query_row([bytes], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((Some(at), zone)) = stored else {
+        return Ok(String::new());
+    };
+    let day = zone
+        .and_then(|zone| crate::time::zone::day_in(Some(&zone), &at))
+        .unwrap_or(at);
+    Ok(day.get(..10).unwrap_or_default().to_owned())
+}
+
 pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fields> {
     let mut fields = Fields::default();
     let (body, facets) = match kind {
@@ -92,8 +108,6 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         Kind::Photo => {
             "SELECT strftime('%Y-%m-%d',taken_at/1000+coalesce(offset_min,0)*60,'unixepoch') FROM photo WHERE id=?1"
         }
-        Kind::Event => "SELECT substr(starts,1,10) FROM event WHERE id=?1",
-        Kind::Task => "SELECT substr(coalesce(due,scheduled_on),1,10) FROM task WHERE id=?1",
         Kind::Note => "SELECT journal_on FROM note WHERE id=?1",
         Kind::Txn => "SELECT posted_on FROM txn WHERE id=?1",
         Kind::Workout | Kind::Touch => {
@@ -101,7 +115,15 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         }
         _ => "SELECT NULL WHERE ?1 IS NOT NULL",
     };
-    fields.date = cells(connection, date_sql, id)?;
+    fields.date = match kind {
+        Kind::Event => written_day(connection, "SELECT starts,zone FROM event WHERE id=?1", id)?,
+        Kind::Task => written_day(
+            connection,
+            "SELECT coalesce(due,scheduled_on),zone FROM task WHERE id=?1",
+            id,
+        )?,
+        _ => cells(connection, date_sql, id)?,
+    };
     fields.facets.push_str(&date_words(&fields.date));
     if kind == Kind::Person || kind == Kind::LockerItem {
         let sql = if kind == Kind::Person {

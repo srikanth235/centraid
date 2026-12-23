@@ -75,3 +75,16 @@ fn event_guest_name_and_address_are_searchable_now_and_in_the_saved_version() {
     assert_eq!(hits(world.scratch.dir(), "search_past", "lk1"), 0);
     assert_eq!(hits(world.scratch.dir(), "search_past", "cXdlcnR5"), 0);
 }
+
+#[test]
+fn an_event_is_found_by_its_own_day_and_not_by_the_utc_one() {
+    let world = World::new("event_local_day_search");
+    world.ok(
+        "event.propose",
+        json!({ "title": "Late call", "starts": "2026-11-30T20:00:00.000Z",
+                "ends": "2026-11-30T21:00:00.000Z", "timing": "zoned", "zone": "Asia/Kolkata" }),
+    );
+    drain(world.vault());
+    assert_eq!(hits(world.scratch.dir(), "search", "december"), 1);
+    assert_eq!(hits(world.scratch.dir(), "search", "november"), 0);
+}

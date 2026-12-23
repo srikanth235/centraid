@@ -36,7 +36,6 @@ catalog! {
     plain download_original = ("Download original", "Download original");
     plain original_downloading = ("Downloading the original…", "Downloading the original…");
 
-    plain day_long = ("{weekday} {day} {month}", "{weekday} {day} {month}");
     plain weekday_full_fri = ("Friday", "Friday");
     plain weekday_full_mon = ("Monday", "Monday");
     plain weekday_full_sat = ("Saturday", "Saturday");

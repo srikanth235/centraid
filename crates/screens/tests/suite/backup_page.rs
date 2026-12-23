@@ -187,6 +187,7 @@ fn cases<'a>(fixture: &'a Value, key: &str) -> &'a Vec<Value> {
 fn each_device_says_how_it_stands_and_what_it_holds_for_a_week() {
     let fixture = fixture();
     let zone = text(&fixture, "zone");
+    let now = fixture["now_ms"].as_i64().unwrap();
     let rows = cases(&fixture, "devices");
     assert!(rows.len() >= 10, "the fixture lost its device cases");
     for case in rows {
@@ -214,7 +215,7 @@ fn each_device_says_how_it_stands_and_what_it_holds_for_a_week() {
             .map(|note| note.as_str().unwrap().to_owned())
             .collect();
         assert_eq!(
-            states::notes(EN, &zone, &device),
+            states::notes(EN, &zone, &device, now),
             notes,
             "{name}: its notes"
         );

@@ -309,6 +309,9 @@ pub trait Door {
 
     /// Render a canonical instant as the open vault's local `YYYY-MM-DDTHH:mm` value.
     fn wall_time(&self, instant: &str) -> Option<String> {
+        if !centraid_vault::time::has_zone_designator(instant) {
+            return None;
+        }
         let millis = centraid_vault::time::recurrence::parse_instant_ms(instant)?;
         let zone = self
             .time_zone()

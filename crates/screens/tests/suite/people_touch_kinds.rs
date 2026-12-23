@@ -110,7 +110,7 @@ fn a_touch_opens_to_change_its_type_its_time_and_its_note_and_to_remove_it() {
     ));
     let page = last(send(&handle, &sheet, tap("form/save")));
     let drawn = rendered(&page);
-    assert!(drawn.contains("Touch · Tue 24 November"), "{drawn}");
+    assert!(drawn.contains("Touch · Tue 24 Nov"), "{drawn}");
     assert!(drawn.contains("#status/undo"), "{drawn}");
     let sheet = last(send(&handle, &page, row.clone()));
     assert!(

@@ -122,21 +122,6 @@ fn modified_label(id: &str) -> String {
     }
 }
 
-fn when(door: &dyn Door, iso: &str) -> String {
-    let local = door.wall_time(iso).unwrap_or_else(|| iso.to_owned());
-    let Some(day) = local.get(..10) else {
-        return iso.to_owned();
-    };
-    let today = door.today();
-    if day == today {
-        shared::today(EN)
-    } else if crate::kit::civil::plus_days(&today, -1).as_deref() == Some(day) {
-        shared::yesterday(EN)
-    } else {
-        crate::kit::civil::short_date(EN, day)
-    }
-}
-
 fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
     use super::doc_kind::Kind;
     match kind {
@@ -470,7 +455,10 @@ fn build_doc_row(
             let kind_and_size = kind_size(&doc.media_type, &doc.title, doc.size);
             row.meta(&fill(
                 &words::library_meta(EN),
-                &[("file", &kind_and_size), ("date", &when(door, &doc.at))],
+                &[
+                    ("file", &kind_and_size),
+                    ("date", &super::said::day(EN, door, &doc.at)),
+                ],
             ))
             .mark(preview_mark(doc, glyph))
         }
@@ -514,7 +502,7 @@ fn build_doc_card(
     let meta = fill(
         &shared::footer_date_size(EN),
         &[
-            ("date", &when(door, &doc.at)),
+            ("date", &super::said::day(EN, door, &doc.at)),
             ("size", &format_bytes(doc.size)),
         ],
     );
@@ -2364,12 +2352,7 @@ impl RoomScreen for DocDetail {
             content.push(prose);
         }
 
-        let day = when(b.door, &doc.updated_at);
-        let day = if day == shared::today(EN) || day == shared::yesterday(EN) {
-            day.to_lowercase()
-        } else {
-            day
-        };
+        let day = super::said::day_in_line(EN, b.door, &doc.updated_at);
         let changed = fill(&words::fact_changed(EN), &[("day", &day)]);
         let kind = kind.name(EN);
         let mut facts = vec![blocks::fact(
@@ -2402,7 +2385,7 @@ impl RoomScreen for DocDetail {
         {
             detail_facts.push(blocks::fact(
                 &words::fact_created(EN),
-                &when(b.door, created),
+                &super::said::day(EN, b.door, created),
                 wire::RoomFactKind::Text,
             ));
         }

@@ -18,7 +18,7 @@ catalog! {
     plain check_rate_all_body = ("Each check reads all {n} stored pieces.", "Each check reads all {n} stored pieces.");
 
     // WHAT A BACKUP THAT WAS CHECKED SAYS. `{when}` is the backup's own date, in the member's
-    // zone: "Tuesday 10 November, 21:40".
+    // zone: "Tue 10 Nov, 21:40".
     plain check_opens = ("The backup from {when} opens.", "The backup from {when} opens.");
     plain check_wont_open = ("The newest backup is damaged.", "The newest backup is damaged.");
     plain check_missing_one = ("The backup from {when} is missing 1 file.", "The backup from {when} is missing 1 file.");

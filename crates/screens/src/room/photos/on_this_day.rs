@@ -10,7 +10,7 @@ use super::super::door::Refused;
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, LastPage, Outcome, RoomScreen};
 use super::super::selector::Handler;
-use super::{EN, build_photo_sections};
+use super::{EN, build_photo_sections, taken_wall};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
@@ -33,11 +33,7 @@ fn photos_on(b: &mut Build<'_>, day: &str) -> Result<Vec<reads::PhotoTile>, Refu
         .into_iter()
         .filter(|tile| {
             tile.taken_at.as_deref().is_some_and(|taken| {
-                b.door
-                    .wall_time(taken)
-                    .unwrap_or_else(|| taken.to_owned())
-                    .get(..10)
-                    == Some(day)
+                taken_wall(b.door, taken, tile.offset_min).get(..10) == Some(day)
             })
         })
         .collect())
@@ -45,14 +41,6 @@ fn photos_on(b: &mut Build<'_>, day: &str) -> Result<Vec<reads::PhotoTile>, Refu
 
 fn years_ago_title(years: i32) -> String {
     words::years_ago(EN, u64::try_from(years).unwrap_or(1))
-}
-
-/// `4 November`.
-fn day_and_month(day: &str) -> String {
-    match civil::day_of_month_of(day) {
-        Some(dom) => format!("{dom} {}", civil::month_of(EN, day)),
-        None => day.to_owned(),
-    }
 }
 
 /// The section for the top of Collections, or none on a day with nothing from a past year.
@@ -97,7 +85,10 @@ pub(super) fn section(b: &mut Build<'_>) -> Result<Option<wire::RoomBlock>, Refu
     Ok(Some(
         blocks::section(&mut b.sel, "section/on-this-day", &words::on_this_day(EN))
             .style(wire::RoomSectionStyle::Title)
-            .count_label(&day_and_month(&today))
+            .count_label(&civil::yearly(
+                EN,
+                &format!("--{}", today.get(5..).unwrap_or_default()),
+            ))
             .blocks(vec![blocks::photo_shelves(cards)])
             .into_block(),
     ))
@@ -148,6 +139,7 @@ impl RoomScreen for DayPage {
             )]
         } else {
             let sections = build_photo_sections(
+                b.door,
                 &mut b.sel,
                 &tiles,
                 wire::RoomPhotoZoom::All,

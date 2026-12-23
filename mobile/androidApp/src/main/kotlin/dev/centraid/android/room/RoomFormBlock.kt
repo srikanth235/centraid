@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -47,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -425,74 +425,47 @@ private fun RoomMomentField(
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
     var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
-    val shape = RoundedCornerShape(KitGeometry.RADIUS)
-    val hiddenLabel = LocalLabelHidden.current
-    val stacked = LocalStackedFields.current
-    val inline = !stacked && LocalFlatFields.current && !hiddenLabel && !moment.chips && field.label.isNotEmpty() &&
-        LocalDensity.current.fontScale < 1.5f
+    val large = LocalDensity.current.fontScale >= 1.5f
 
-    Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty() && !hiddenLabel && !inline) {
-            KitText(field.label, KitType.Meta, Surface.meta)
-        }
-        if (moment.chips) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                KitChip(
-                    label = moment.day_label.ifEmpty { moment.display.ifEmpty { field.label } },
-                    selected = false,
-                    onClick = { showDate = true },
-                    modifier = Modifier.testTag("${field.selector_id}-day"),
-                )
-                if (moment.time_label.isNotEmpty()) {
-                    KitChip(
-                        label = moment.time_label,
-                        selected = false,
-                        onClick = { showTime = true },
-                        modifier = Modifier.testTag("${field.selector_id}-time"),
-                    )
-                }
-                if (moment.clearable && moment.value_.isNotEmpty()) {
-                    IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {
-                        seq += 1L
-                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = ""))
-                    }
-                }
-            }
-        } else Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = KitGeometry.ROW_MIN)
-                .then(
-                    if (LocalFlatFields.current) Modifier
-                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, shape),
-                )
-                .clickable {
+    @Composable
+    fun Keys() {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (moment.value_.isEmpty()) {
+                MomentKey(field.label, moment.display.ifEmpty { KitWords.setMoment(field.label) }, Surface.meta) {
                     if (moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_TIME) showTime = true else showDate = true
                 }
-                .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                .semantics {
-                    role = Role.Button
-                    if (hiddenLabel) contentDescription = "${field.label}, ${moment.display.ifEmpty { field.hint }}"
-                },
-            verticalAlignment = if (LocalFlatFields.current && !hiddenLabel && !inline) Alignment.Top else Alignment.CenterVertically,
-        ) {
-            if (inline) {
-                KitText(field.label, KitType.Row, Surface.ink, Modifier.padding(end = 12.dp))
-                Spacer(Modifier.weight(1f))
             }
-            KitText(
-                moment.display.ifEmpty { field.hint },
-                KitType.Row,
-                if (moment.value_.isNotEmpty()) Surface.ink else Surface.meta,
-                if (inline) Modifier else Modifier.weight(1f),
-            )
+            if (moment.day_label.isNotEmpty()) {
+                MomentKey(field.label, moment.day_label, Surface.ink, Modifier.testTag("${field.selector_id}-day")) {
+                    showDate = true
+                }
+            }
+            if (moment.time_label.isNotEmpty()) {
+                MomentKey(field.label, moment.time_label, Surface.ink, Modifier.testTag("${field.selector_id}-time")) {
+                    showTime = true
+                }
+            }
             if (moment.clearable && moment.value_.isNotEmpty()) {
                 IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {
                     seq += 1L
                     onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = ""))
                 }
             }
-            if (stacked) CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
+        }
+    }
+
+    Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (large) {
+            KitText(field.label, KitType.Row, Surface.ink)
+            Keys()
+        } else {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = KitGeometry.ROW_MIN),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f).padding(end = 12.dp))
+                Keys()
+            }
         }
         if (field.error.isNotEmpty()) {
             KitText(field.error, KitType.Meta, StateColor.Red.text)
@@ -561,6 +534,27 @@ private fun RoomMomentField(
                 containerColor = Surface.sheet,
             )
         }
+    }
+}
+
+@Composable
+private fun MomentKey(label: String, words: String, ink: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "$label, $words" },
+        contentAlignment = Alignment.Center,
+    ) {
+        KitText(
+            words,
+            KitType.Row,
+            ink,
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Surface.fill)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        )
     }
 }
 

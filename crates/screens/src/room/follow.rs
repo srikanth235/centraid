@@ -224,18 +224,7 @@ fn display_item(door: &dyn Door, field: &str, item: &serde_json::Value) -> Strin
 
 fn display_text(door: &dyn Door, field: &str, text: &str) -> String {
     if matches!(field, "starts" | "ends" | "due") {
-        if crate::kit::civil::epoch_day_of(text).is_some() {
-            return crate::kit::civil::short_day(EN, text);
-        }
-        if let Some(local) = door.wall_time(text) {
-            let time = door.clock_at(&local);
-            return match local.get(..10) {
-                Some(day) if !time.is_empty() => {
-                    format!("{} · {time}", crate::kit::civil::short_day(EN, day))
-                }
-                _ => local,
-            };
-        }
+        return super::said::moment(EN, door, text);
     }
     text.to_owned()
 }

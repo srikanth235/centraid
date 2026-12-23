@@ -226,3 +226,42 @@ fn a_photo_and_a_document_take_picked_files_and_say_why_one_is_refused() {
     );
     assert!(rendered(&last(refused)).contains("This photo is in the trash."));
 }
+
+#[test]
+fn a_photo_is_filed_and_titled_by_the_day_it_was_where_it_was_taken() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-local-day");
+    let staged = stage_bytes(&handle, "image/png", TINY_PNG);
+    let photo = command(
+        &handle,
+        "photo.add",
+        json!({
+            "blob": staged.content_hash,
+            "size": staged.byte_size,
+            "media_type": "image/png",
+            "taken_at": "2026-10-31T20:00:00.000Z",
+            "offset_min": 330,
+        }),
+        "photo",
+    )["id"]
+        .as_str()
+        .expect("a photo")
+        .to_owned();
+    let viewer = rendered(&open_viewer(&handle, &photo));
+    assert!(viewer.contains("Sunday 1 November"), "{viewer}");
+    let library = call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "photos".to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            platform: "ios".to_owned(),
+            ..Default::default()
+        }),
+    );
+    let library = rendered(library.shown.last().expect("the library"));
+    assert!(
+        library.contains("November 2026") && !library.contains("October 2026"),
+        "{library}"
+    );
+}

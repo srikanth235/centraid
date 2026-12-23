@@ -27,7 +27,7 @@ pub fn due_label(
             .zip(civil::epoch_day_of(due_day))
             .map_or(0, |(t, d)| t - d);
         return if days <= 1 {
-            civil::relative_day(locale, due_day, today)
+            civil::short(locale, due_day, today)
         } else {
             words::days_ago(locale, u64::try_from(days).unwrap_or(0))
         };
@@ -35,7 +35,7 @@ pub fn due_label(
     if day_in_head {
         return time.to_owned();
     }
-    let day = civil::relative_day(locale, due_day, today);
+    let day = civil::short(locale, due_day, today);
     if time.is_empty() {
         day
     } else if due_day == today {

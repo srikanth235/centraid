@@ -80,8 +80,8 @@ fn a_workout_is_shared_as_its_name_its_date_and_the_figures_it_has() {
     assert_eq!(
         texts,
         [
-            "Afternoon run\n\nThu 26 November 2026\nDistance: 5.3 km\nTime: 34:00",
-            "Afternoon yoga\n\nWed 25 November 2026\nTime: 20:00",
+            "Afternoon run\n\n26 Nov 2026\nDistance: 5.3 km\nTime: 34:00",
+            "Afternoon yoga\n\n25 Nov 2026\nTime: 20:00",
         ]
     );
 }

@@ -1026,11 +1026,11 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
     assert_eq!(
         metas,
         [
-            "Tue 5 March",
-            "Tue 5 March · 17:00",
+            "5 Mar 2030",
+            "5 Mar 2030 · 17:00",
             "",
-            "Tue 5 March · 11:15–12:30 · Café Lume",
-            "Tue 5 March",
+            "5 Mar 2030 · 11:15–12:30 · Café Lume",
+            "5 Mar 2030",
         ]
     );
 }

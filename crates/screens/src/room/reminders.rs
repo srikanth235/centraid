@@ -72,6 +72,13 @@ pub(super) fn today_tasks(
     Ok((rows, more_due || undated.next.is_some()))
 }
 
+pub(super) fn smart_day(door: &dyn Door, today: &str) -> Args {
+    door.time_zone()
+        .or_else(|| centraid_vault::time::FireZone::named("UTC").ok())
+        .and_then(|zone| reads::day_args(&zone, today))
+        .unwrap_or_default()
+}
+
 /// What was completed today, from the newest completions (one page): Today's "· N done".
 fn done_today(b: &mut Build<'_>, today: &str) -> Vec<reads::TaskSummary> {
     let Ok(answer) = b.run(&reads::COMPLETED, &Args::new()) else {
@@ -699,7 +706,7 @@ impl RoomScreen for RemindersRoot {
                 .ready(content)
                 .build();
         }
-        let counts = match b.run(&reads::SMART_COUNTS, &Args::new().text("today", &today)) {
+        let counts = match b.run(&reads::SMART_COUNTS, &smart_day(b.door, &today)) {
             Ok(answer) => answer.rows.first().copied().unwrap_or_default(),
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, REMINDERS)
@@ -1090,7 +1097,7 @@ impl RoomScreen for SmartListPage {
             }
             subtitle = format!(
                 "{} · {}",
-                crate::kit::civil::long_day(EN, &today),
+                crate::kit::civil::long(EN, &today, &today),
                 words::to_do(EN, filtered.len() as u64)
             );
             if !done_today.is_empty() {
@@ -1420,7 +1427,7 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     let (title, _) = staged::split_tags(&typed);
     let read = extract_typed_date(&title, &today, &tomorrow);
     let understood_line = read.as_ref().map(|(clean, _, iso)| {
-        let day = civil::relative_day(EN, &iso[..10], &today);
+        let day = civil::short(EN, &iso[..10], &today);
         match iso.get(11..) {
             Some(time) => fill(
                 &words::quick_add_understood(EN),
@@ -2760,7 +2767,7 @@ impl RoomScreen for TaskDetailRoom {
         let due = match due_day.as_deref() {
             None => words::date_none(EN),
             Some(day) => {
-                let date = civil::long_day(EN, day);
+                let date = civil::short(EN, day, &b.door.today());
                 if time.is_empty() {
                     date
                 } else {
@@ -2822,7 +2829,7 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(sched) = &task.scheduled_on {
             facts.push(blocks::fact(
                 &words::fact_scheduled(EN),
-                &civil::long_day(EN, sched),
+                &civil::short(EN, sched, &b.door.today()),
                 wire::RoomFactKind::Date,
             ));
         }
@@ -3849,44 +3856,18 @@ impl TaskForm {
 
     fn due_field(&self, b: &mut Build<'_>) -> wire::RoomField {
         let due_value = b.ui.fields.value("due").unwrap_or("").to_owned();
-        let day = due_value.get(..10);
-        let display = match day {
-            None => words::date_none(EN),
-            Some(day) => {
-                let date = civil::short_day(EN, day);
-                match due_value.get(11..16).filter(|_| !self.all_day) {
-                    Some(time) => format!("{date} · {}", b.door.time_at(time)),
-                    None => date,
-                }
-            }
-        };
         let mut due = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "due",
-            &words::field_due(EN),
-            wire::RoomMoment {
-                kind: if self.all_day {
-                    wire::RoomMomentKind::Day as i32
-                } else {
-                    wire::RoomMomentKind::DayTime as i32
-                },
-                value: if self.all_day {
-                    day.unwrap_or("").to_owned()
-                } else {
-                    due_value.clone()
-                },
-                display,
-                chips: true,
-                day_label: day.map(|day| civil::long_day(EN, day)).unwrap_or_default(),
-                time_label: due_value
-                    .get(11..16)
-                    .filter(|_| !self.all_day)
-                    .map(|time| b.door.time_at(time))
-                    .unwrap_or_default(),
-                ..wire::RoomMoment::default()
+            &words::field_date(EN),
+            if self.all_day {
+                form::When::Day(&due_value)
+            } else {
+                form::When::DayTime(&due_value)
             },
-        );
+        )
+        .when_empty(&words::date_none(EN));
         if let Some(error) = &self.date_error {
             due = due.error(error);
         }
@@ -4336,6 +4317,7 @@ impl RoomScreen for TaskForm {
             .hint(&words::field_notes_hint(EN))
             .mentions(notes_sheet)
             .build(),
+            self.due_field(b),
             form::toggle(
                 &mut b.sel,
                 "all_day",
@@ -4343,7 +4325,6 @@ impl RoomScreen for TaskForm {
                 self.all_day,
             )
             .build(),
-            self.due_field(b),
             self.repeat_field(b),
         ];
         if !b.ui.fields.value("due").unwrap_or("").is_empty() {
@@ -4412,7 +4393,7 @@ impl RoomScreen for TaskForm {
             },
         );
         let organise = if self.is_subtask { "star" } else { "parent_id" };
-        form::cards(&mut fields, &["all_day", organise, "more"]);
+        form::cards(&mut fields, &["due", organise, "more"]);
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
         if self.more {

@@ -2451,7 +2451,7 @@ mod check_my_backup {
         let state = drawn(&Check::resting(true, Some((vec![opens], Check::now_ms()))));
         assert_eq!(
             state.rows[0].line,
-            "The backup from Tuesday 10 November, 21:40 opens."
+            "The backup from 10 Nov 2026, 21:40 opens."
         );
         assert_eq!(
             state.rows[0].detail,
@@ -2480,13 +2480,13 @@ mod check_my_backup {
             lines,
             [
                 "The newest backup is damaged.",
-                "The backup from Tuesday 10 November, 21:40 is missing 3 files.",
-                "The backup from Tuesday 10 November, 21:40 has a damaged file.",
+                "The backup from 10 Nov 2026, 21:40 is missing 3 files.",
+                "The backup from 10 Nov 2026, 21:40 has a damaged file.",
             ]
         );
         assert_eq!(
             state.rows[0].detail,
-            "The one from Sunday 8 November, 21:40 is fine."
+            "The one from 8 Nov 2026, 21:40 is fine."
         );
         assert!(
             state

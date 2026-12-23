@@ -130,7 +130,6 @@ catalog! {
     plain item_tags_joined = ("{first} · {second}", "{first} · {second}");
     plain item_created = ("Created {date}", "Created {date}");
     plain item_password_changed = ("Password changed {date}", "Password changed {date}");
-    plain item_day_year = ("{day} {year}", "{day} {year}");
     plain item_footer_joined = ("{created} · {changed}", "{created} · {changed}");
     plain editor_note = ("Secrets are encrypted when you save. Type to replace a secret.", "Secrets are encrypted when you save. Type to replace a secret.");
     plain editor_code_hint = ("Setup key or otpauth:// link", "Setup key or otpauth:// link");

@@ -1287,7 +1287,11 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     let inbox_count = reader
         .run(
             &reminders::SMART_COUNTS,
-            &Args::new().day("today", "2026-01-01"),
+            &reminders::day_args(
+                &centraid_vault::time::FireZone::named("UTC").expect("zone"),
+                "2026-01-01",
+            )
+            .expect("day"),
         )
         .expect("exact inbox count");
     assert_eq!(inbox_count.rows[0].inbox, shape.tasks as i64);

@@ -242,7 +242,7 @@ fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
     if day.is_empty() {
         return String::new();
     }
-    let day = crate::kit::civil::relative_day(EN, day, &door.today());
+    let day = crate::kit::civil::short(EN, day, &door.today());
     if time.is_empty() {
         return day;
     }

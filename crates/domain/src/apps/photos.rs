@@ -38,6 +38,7 @@ pub struct PhotoTile {
     pub blob: String,
     pub form: String,
     pub taken_at: Option<String>,
+    pub offset_min: Option<i64>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_s: Option<f64>,
@@ -53,6 +54,7 @@ impl PhotoTile {
             blob: blob_hash(row, "blob")?,
             form: row.get("form")?,
             taken_at: opt_instant(row, "taken_at")?,
+            offset_min: row.get("offset_min")?,
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
@@ -305,7 +307,7 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
         name: "photos.library_grid",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -474,7 +476,7 @@ pub const BY_TAKEN: Read<PhotoTile> = read(
         name: "photos.by_taken",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -493,7 +495,7 @@ pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
         name: "photos.taken_between",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND p.taken_at IS NOT NULL \
@@ -514,7 +516,7 @@ pub const BY_FORM: Read<PhotoTile> = read(
         name: "photos.by_form",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM entity e JOIN photo p ON p.id = e.id \
               WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND p.form = :form AND e.archived_at IS NULL AND (e.created_at, e.id) < (:a, :b) \
@@ -533,7 +535,7 @@ pub const STARRED: Read<PhotoTile> = read(
         name: "photos.starred",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.starred_at AS at, 1 AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM entity e JOIN photo p ON p.id = e.id \
               WHERE e.kind = 'photo' AND e.starred_at IS NOT NULL AND e.archived_at IS NULL \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
@@ -554,7 +556,7 @@ pub const ARCHIVED: Read<PhotoTile> = read(
         name: "photos.archived",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.archived_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM entity e INDEXED BY entity_archived JOIN photo p ON p.id = e.id \
               WHERE e.kind = 'photo' AND e.archived_at IS NOT NULL \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
@@ -599,7 +601,7 @@ pub const BURST: Read<PhotoTile> = read(
         name: "photos.burst",
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \
               WHERE p.burst = :burst AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               ORDER BY p.effective_at ASC, p.id ASC \
@@ -756,7 +758,7 @@ pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
         name: "photos.album_members",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM edge x JOIN entity e ON e.id = x.to_id JOIN photo p ON p.id = e.id \
               WHERE x.from_id = :album AND x.rel = 'contains' AND e.kind = 'photo' \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL AND x.to_id < :after \
@@ -809,7 +811,7 @@ pub const AT_PLACE_PHOTOS: Read<PhotoTile> = read(
         name: "photos.at_place_photos",
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_place JOIN entity e ON e.id = p.id \
               WHERE p.place_id = :place AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               ORDER BY p.effective_at DESC, p.id DESC \
@@ -942,7 +944,7 @@ pub const UNPLACED: Read<PhotoTile> = read(
         name: "photos.unplaced",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM entity e JOIN photo p ON p.id = e.id \
               WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND e.archived_at IS NULL AND p.place_id IS NULL \

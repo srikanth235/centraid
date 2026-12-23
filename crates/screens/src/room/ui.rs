@@ -53,6 +53,7 @@ pub struct Ui {
     pub search_pending: bool,
     pub search_indexing: bool,
     pub search_scope: String,
+    pub search_today: String,
     pub search_private: bool,
     pub search_channel: u64,
     search_generation: u64,

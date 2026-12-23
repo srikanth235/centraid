@@ -183,43 +183,8 @@ pub(super) fn clock(door: &dyn Door, instant: &str) -> String {
     door.clock_at(&local)
 }
 
-fn local_day(door: &dyn Door, instant: &str) -> String {
-    door.wall_time(instant)
-        .unwrap_or_else(|| instant.to_owned())
-        .get(..10)
-        .unwrap_or(instant)
-        .to_owned()
-}
-
 pub(super) fn day_heading(door: &dyn Door, instant: &str) -> String {
-    civil::relative_day(EN, &local_day(door, instant), &door.today())
-}
-
-/// `Today · 09:15`.
-pub(super) fn page_title(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    let today = door.today();
-    let near = [0, 1, -1]
-        .iter()
-        .any(|shift| civil::plus_days(&today, *shift).as_deref() == Some(day.as_str()));
-    let heading = if near {
-        civil::relative_day(EN, &day, &today)
-    } else {
-        civil::short_day(EN, &day)
-    };
-    fill(
-        &shared::version_when(EN),
-        &[("day", &heading), ("time", &clock(door, instant))],
-    )
-}
-
-fn day_and_month(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    format!(
-        "{} {}",
-        civil::day_of_month_of(&day).unwrap_or_default(),
-        civil::month_of(EN, &day)
-    )
+    civil::heading(EN, &door.local_day(instant), &door.today())
 }
 
 fn lower_first(text: &str) -> String {
@@ -829,7 +794,7 @@ impl RoomScreen for VersionPage {
                         &doc_words::version_replaced_by(EN),
                         &[
                             ("next", &size_words(newer.size)),
-                            ("day", &day_and_month(b.door, &newer.ended)),
+                            ("day", &super::said::day_in_line(EN, b.door, &newer.ended)),
                         ],
                     )));
                 }
@@ -872,7 +837,7 @@ impl RoomScreen for VersionPage {
             );
         }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&page_title(b.door, &entry.ended))
+            .title(&super::said::titled(EN, b.door, &entry.ended))
             .back_from(b, &shared::history_title(EN))
             .ready(content)
             .build()

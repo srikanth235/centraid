@@ -1059,7 +1059,7 @@ impl RoomScreen for TouchPage {
                     .label
                     .clone()
                     .unwrap_or_else(|| date_kind_label(&date.kind));
-                let meta = format!("{label} · {}", person_date(&date.date));
+                let meta = format!("{label} · {}", crate::kit::civil::yearly(EN, &date.date));
                 blocks::row(
                     &mut b.sel,
                     &format!("upcoming/{}", date.id),
@@ -1093,12 +1093,7 @@ impl RoomScreen for TouchPage {
                     Some(notes) => format!("{kind} · {notes}"),
                     None => kind,
                 };
-                let local = b
-                    .door
-                    .wall_time(&touch.starts)
-                    .unwrap_or_else(|| touch.starts.clone());
-                let when =
-                    crate::kit::civil::relative_day(EN, local.get(..10).unwrap_or(&local), &today);
+                let when = super::said::day(EN, b.door, &touch.starts);
                 blocks::row(
                     &mut b.sel,
                     &format!("recent/{}/{}", touch.id, touch.person_id),
@@ -2105,7 +2100,7 @@ impl RoomScreen for PersonDetail {
                 };
                 about_rows.push(
                     blocks::row(&mut b.sel, &format!("date/{}", date.id), &label, handler)
-                        .meta(&person_date(&date.date))
+                        .meta(&crate::kit::civil::yearly(EN, &date.date))
                         .trailing(&trailing, wire::RoomTone::Neutral)
                         .into_block(),
                 );
@@ -2283,7 +2278,7 @@ impl RoomScreen for PersonDetail {
             let meta = if at.is_empty() {
                 kind_word
             } else {
-                format!("{kind_word} · {}", day_words(at))
+                format!("{kind_word} · {}", super::said::day(EN, b.door, at))
             };
             vault_rows.push(
                 item_row(&mut b.sel, &format!("with/{item_id}"), title, kind, item_id)
@@ -2860,22 +2855,15 @@ impl RoomScreen for TouchForm {
             "touch:kind",
         ));
         let when = b.ui.fields.value("when").unwrap_or_default().to_owned();
-        let display = crate::kit::civil::editor_instant(&when, None, b.door.time_zone())
-            .map_or_else(|| when.clone(), |at| super::said::moment(EN, b.door, &at));
         b.ui.fields.takes_mentions("note");
         let people = super::mention::field_sheet(b, "note");
         let fields = vec![
             form::moment(
                 &mut b.sel,
-                b.door.hour_cycle(),
+                b.door,
                 "when",
                 &words::touch_when(EN),
-                wire::RoomMoment {
-                    kind: wire::RoomMomentKind::DayTime as i32,
-                    value: when,
-                    display,
-                    ..wire::RoomMoment::default()
-                },
+                form::When::DayTime(&when),
             )
             .build(),
             form::text(
@@ -2972,12 +2960,13 @@ impl RoomScreen for WithSection {
             .map_or_else(|| words::title(EN), |p| p.title);
 
         let args = Args::new().text("person", &self.id);
+        let door = b.door;
         let (items, has_more): (Vec<(String, String, String)>, bool) = match self.source.as_str() {
             "events" => match b.reload(&reads::EVENTS, &args, self.loaded) {
                 Ok(a) => (
                     a.rows
                         .into_iter()
-                        .map(|r| (r.id, r.title, day_words(&r.starts)))
+                        .map(|r| (r.id, r.title, super::said::day(EN, door, &r.starts)))
                         .collect(),
                     a.next.is_some(),
                 ),
@@ -3753,20 +3742,12 @@ impl RoomScreen for PersonForm {
             } else {
                 form::moment(
                     &mut b.sel,
-                    b.door.hour_cycle(),
+                    b.door,
                     &date_field_name,
                     &words::field_date_value(EN),
-                    wire::RoomMoment {
-                        kind: wire::RoomMomentKind::Day as i32,
-                        value: date_value.clone(),
-                        display: if date_value.is_empty() {
-                            String::new()
-                        } else {
-                            crate::kit::civil::short_day(EN, &date_value)
-                        },
-                        ..wire::RoomMoment::default()
-                    },
+                    form::When::Day(&date_value),
                 )
+                .when_empty(&crate::strings::calendar::quick_choose_date(EN))
             };
             let val_field = if let Some(err) = self.date_errors.get(&slot) {
                 val_field.error(err)
@@ -4844,10 +4825,6 @@ impl Default for PeopleTrash {
     }
 }
 
-fn short_day(iso: &str) -> &str {
-    iso.get(..10).unwrap_or(iso)
-}
-
 fn item_row(sel: &mut Sel, id: &str, title: &str, kind: &str, item_id: &str) -> blocks::Row {
     let route = if kind == "touch" {
         format!("{TOUCH}/{item_id}")
@@ -4875,34 +4852,6 @@ fn initials(name: &str) -> String {
     } else {
         letters
     }
-}
-
-/// `Wed 4 November` out of a stamp.
-fn day_words(iso: &str) -> String {
-    crate::kit::civil::day_month(EN, short_day(iso))
-}
-
-/// A stored person date as a member reads it, day and month: `14 August` for `--08-14` and for
-/// `1990-08-14`, the stored text otherwise.
-fn person_date(stored: &str) -> String {
-    let rest = match stored.strip_prefix("--") {
-        Some(rest) => rest,
-        None => match stored.split_once('-') {
-            Some((_, rest)) => rest,
-            None => return stored.to_owned(),
-        },
-    };
-    let Some((month, day)) = rest.split_once('-') else {
-        return stored.to_owned();
-    };
-    let (Ok(month), Ok(day)) = (month.parse::<u32>(), day.parse::<u32>()) else {
-        return stored.to_owned();
-    };
-    let name = crate::kit::civil::month_name(EN, month);
-    if name.is_empty() {
-        return stored.to_owned();
-    }
-    format!("{day} {name}")
 }
 
 impl RoomScreen for PeopleTrash {

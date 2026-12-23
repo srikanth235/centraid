@@ -309,7 +309,6 @@ class QaRegressionTest {
     fun reminderDueControlsShowOnlyAvailableValues() {
         var due by mutableStateOf(RoomMoment(
             kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY,
-            chips = true,
             display = "None",
         ))
         rule.setContent {

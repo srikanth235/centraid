@@ -48,7 +48,7 @@ catalog! {
     plain search_placeholder = ("Search events", "Search events");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No event matches “{term}”.", "No event matches “{term}”.");
-    plain quick_hint = ("Lunch with Ana tomorrow 13:00", "Lunch with Ana tomorrow 13:00");
+    plain quick_hint = ("Lunch with Ana tomorrow {time}", "Lunch with Ana tomorrow {time}");
     plain quick_read_both = ("“{words}” read as the date and time", "“{words}” read as the date and time");
     plain quick_read_date = ("“{words}” read as the date", "“{words}” read as the date");
     plain quick_read_time = ("“{words}” read as the time", "“{words}” read as the time");
@@ -94,18 +94,6 @@ catalog! {
     plain weekday_fri = ("Fri", "Fri");
     plain weekday_sat = ("Sat", "Sat");
     plain weekday_sun = ("Sun", "Sun");
-    plain month_jan_short = ("Jan", "Jan");
-    plain month_feb_short = ("Feb", "Feb");
-    plain month_mar_short = ("Mar", "Mar");
-    plain month_apr_short = ("Apr", "Apr");
-    plain month_may_short = ("May", "May");
-    plain month_jun_short = ("Jun", "Jun");
-    plain month_jul_short = ("Jul", "Jul");
-    plain month_aug_short = ("Aug", "Aug");
-    plain month_sep_short = ("Sep", "Sep");
-    plain month_oct_short = ("Oct", "Oct");
-    plain month_nov_short = ("Nov", "Nov");
-    plain month_dec_short = ("Dec", "Dec");
     plain field_title = ("Title", "Title");
     plain field_title_hint = ("Event title", "Event title");
     plain field_starts = ("Starts", "Starts");
@@ -460,7 +448,7 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
         }
         centraid_vault::time::rrule::ShapeEnd::Until { year, month, day } => {
             let iso_day = format!("{year:04}-{month:02}-{day:02}");
-            let date = format!("{} {year}", crate::kit::civil::long_day(locale, &iso_day));
+            let date = crate::kit::civil::long(locale, &iso_day, "");
             parts.push(super::fill(&repeat_through(locale), &[("date", &date)]));
         }
     }

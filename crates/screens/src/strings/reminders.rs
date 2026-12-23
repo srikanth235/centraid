@@ -160,6 +160,7 @@ catalog! {
     plain status_section_added = ("Section added", "Section added");
     plain error_heading_required = ("Enter a heading.", "Enter a heading.");
     plain field_all_day = ("All day", "All day");
+    plain field_date = ("Date", "Date");
     plain field_alert = ("Alert", "Alert");
     plain field_alert_second = ("Second alert", "Second alert");
     plain field_more = ("More details", "More details");
