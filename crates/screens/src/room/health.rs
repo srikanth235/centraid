@@ -3339,7 +3339,8 @@ struct VitalsRoom {
     /// The metric a card opened this page at.
     opened_at: Option<&'static str>,
     selected_metric: Option<String>,
-    period: Period,
+    /// The period the member picked; until then, the shortest from a month up that holds a reading.
+    period: Option<Period>,
     loaded: usize,
     readout_point_id: String,
 }
@@ -3407,7 +3408,14 @@ impl RoomScreen for VitalsRoom {
         )));
 
         let today = b.door.today();
-        let first = self.period.first_day(&today);
+        let newest = page.rows.first().map(|row| b.door.local_day(&row.at));
+        let period = self.period.unwrap_or_else(|| {
+            [Period::Month, Period::SixMonths, Period::Year]
+                .into_iter()
+                .find(|period| newest.as_deref() >= Some(period.first_day(&today).as_str()))
+                .unwrap_or_default()
+        });
+        let first = period.first_day(&today);
         let shown: Vec<&reads::ReadingRow> = page
             .rows
             .iter()
@@ -3436,7 +3444,7 @@ impl RoomScreen for VitalsRoom {
                 false,
                 Period::ALL
                     .iter()
-                    .map(|(period, id)| blocks::option(id, &period.label(), *period == self.period))
+                    .map(|(each, id)| blocks::option(id, &each.label(), *each == period))
                     .collect(),
                 "vital:range",
             )));
@@ -3445,7 +3453,7 @@ impl RoomScreen for VitalsRoom {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
                 &words::period_empty_title(EN),
-                &self.period.caption(&today),
+                &period.caption(&today),
                 None,
             ));
         }
@@ -3574,7 +3582,7 @@ impl RoomScreen for VitalsRoom {
                 if let Input::Option(value) = input
                     && let Some((period, _)) = Period::ALL.iter().find(|(_, id)| id == value)
                 {
-                    self.period = *period;
+                    self.period = Some(*period);
                     self.readout_point_id.clear();
                 }
             }
