@@ -1253,14 +1253,48 @@ fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     Ok(json!({ "id": input.id, "status": status }))
 }
 
-/// Reopen a task; when paired with a completion, also remove that exact untouched successor.
+/// The task `complete` made after `id`, and whether it is still exactly as it was made.
+fn successor(connection: &Connection, id: &str) -> Result<Option<(String, bool)>> {
+    Ok(connection
+        .query_row(
+            "WITH RECURSIVE made(id, at) AS (
+               SELECT * FROM (
+                 SELECT e.id, e.created_at
+                   FROM task done
+                   JOIN entity was ON was.id = done.id
+                   JOIN task next ON next.series_id = done.series_id
+                   JOIN entity e ON e.id = next.id
+                  WHERE done.id = ?1 AND done.status = 'done' AND e.n > was.n
+                    AND e.created_at = done.done_at AND e.deleted_at IS NULL
+                  ORDER BY e.n LIMIT 1)
+               UNION
+               SELECT e.id, made.at FROM made JOIN entity e ON e.parent_id = made.id
+             )
+             SELECT (SELECT id FROM made LIMIT 1),
+                    NOT EXISTS (
+                      SELECT 1 FROM made JOIN entity e ON e.id = made.id JOIN task t ON t.id = e.id
+                       WHERE t.status <> 'open' OR e.deleted_at IS NOT NULL
+                          OR e.created_at <> made.at OR e.updated_at <> made.at
+                          OR EXISTS (SELECT 1 FROM revision r WHERE r.entity_id = e.id)
+                          OR EXISTS (SELECT 1 FROM edge
+                                      WHERE edge.from_id = e.id AND edge.created_at <> made.at))
+              WHERE EXISTS (SELECT 1 FROM made)",
+            [crate::id::parse_id_bytes(id)?],
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+/// Reopen a task. The next one its completion made goes with the tick, unless it has been changed.
 fn reopen(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ReopenInput = ctx.parse_input()?;
-    if let Some(next_id) = input.next_id.as_deref() {
-        // The successor is part of the completion this inverse names. Its exact due and series
-        // are checked again by the precondition; trashing it here makes reopen one atomic undo.
-        let stamp = crate::commands::entity::trash_stamp(ctx)?;
-        crate::commands::entity::trash_one(ctx, next_id, &stamp, &mut Vec::new())?;
+    let mut kept_next = false;
+    if let Some((next_id, untouched)) = successor(ctx.connection(), &input.id)? {
+        if untouched {
+            crate::commands::entity::purge_one(ctx, &next_id, &mut Vec::new())?;
+        } else {
+            kept_next = true;
+        }
     }
     let changed = ctx.connection().execute(
         "UPDATE task SET status = 'open', cancelled_at = NULL WHERE id = ?1 AND status <> 'open'",
@@ -1269,13 +1303,14 @@ fn reopen(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if changed > 0 {
         ctx.touch(&input.id)?;
     }
-    Ok(json!({ "id": input.id, "status": "open", "changed": changed > 0 }))
+    Ok(json!({
+        "id": input.id, "status": "open", "changed": changed > 0, "kept_next": kept_next
+    }))
 }
 
 #[derive(serde::Deserialize)]
 struct ReopenInput {
     id: String,
-    next_id: Option<String>,
 }
 
 fn pre_reopen(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {

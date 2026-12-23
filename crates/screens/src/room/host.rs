@@ -1016,6 +1016,9 @@ impl Door for CtxDoor<'_> {
                 }),
                 words::act_restored(Locale::En),
             ),
+            _ if output.get("kept_next") == Some(&serde_json::Value::Bool(true)) => {
+                crate::strings::reminders::status_next_kept(Locale::En)
+            }
             _ => words::act_done(Locale::En),
         };
         Ok(Done {

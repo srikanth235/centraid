@@ -206,3 +206,45 @@ fn a_priority_reminder_is_read_with_its_second_line() {
     let page = rendered(&push(&handle, "reminders/inbox"));
     assert!(page.contains("Pay rent, high priority, "), "{page}");
 }
+
+#[test]
+fn unticking_a_repeating_reminder_leaves_one_and_says_when_a_changed_next_one_stays() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "untick-repeating");
+    let id = command(
+        &handle,
+        "task.add",
+        json!({ "title": "Water the plants", "due": "2026-11-05", "rule": "FREQ=WEEKLY" }),
+        "water",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let open_tasks = || {
+        read(&handle, &OPEN_BY_DUE, &Args::new())
+            .into_iter()
+            .map(|task| (task.id, task.due.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    let page = push(&handle, &format!("reminders/task/{id}"));
+    let ticked = last(send(&handle, &page, tap("task/done")));
+    assert_eq!(open_tasks().len(), 1);
+    let unticked = last(send(&handle, &ticked, tap("task/done")));
+    assert_eq!(open_tasks(), [(id.clone(), "2026-11-05".to_owned())]);
+    assert!(!rendered(&unticked).contains("The next one stays"));
+
+    let ticked = last(send(&handle, &unticked, tap("task/done")));
+    let next = open_tasks().remove(0).0;
+    command(
+        &handle,
+        "task.edit",
+        json!({ "id": next, "title": "Water the ferns" }),
+        "changed",
+    );
+    let unticked = rendered(&last(send(&handle, &ticked, tap("task/done"))));
+    assert!(
+        unticked.contains("The next one stays, because you changed it."),
+        "{unticked}"
+    );
+    assert_eq!(open_tasks().len(), 2);
+}

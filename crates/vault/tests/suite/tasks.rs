@@ -612,17 +612,17 @@ fn a_repeating_task_names_its_series_when_the_rule_is_first_set_and_the_successo
         seek.contains("task_by_series") && !seek.contains("TEMP B-TREE"),
         "{seek}"
     );
-    // Reopening makes it open and spawns nothing; cancelling ends it so.
+    // Reopening makes it open and takes back the one it made; cancelling ends it so.
     let count =
         |w: &World| w.one::<i64>("SELECT COUNT(*) FROM task WHERE series_id = ?1", &[&series]);
     let before = count(&w);
     w.ok("task.reopen", json!({ "id": next }));
     w.ok("task.cancel", json!({ "id": next }));
-    assert_eq!(count(&w), before);
+    assert_eq!(count(&w), before - 1);
 }
 
 #[test]
-fn undoing_repetition_trashes_its_untouched_successor_before_another_completion() {
+fn reopening_erases_the_untouched_next_one_before_another_completion() {
     let w = World::new("task_successor_undo");
     let id = task(
         &w,
@@ -630,18 +630,12 @@ fn undoing_repetition_trashes_its_untouched_successor_before_another_completion(
     );
     let done = w.ok("task.complete", json!({ "id": id }));
     let next_id = done["next_id"].as_str().expect("successor").to_owned();
-    let next_due = done["next_due"].as_str().expect("successor due");
-    w.ok(
-        "task.reopen",
-        json!({ "id": id, "next_id": next_id, "next_due": next_due }),
-    );
+    assert_eq!(w.ok("task.reopen", json!({ "id": id }))["kept_next"], false);
     assert_eq!(status(&w, &id), "open");
-    assert!(
-        w.one::<bool>(
-            "SELECT deleted_at IS NOT NULL FROM entity WHERE id = ?1",
-            &[&next_id]
-        ),
-        "the exact successor made by this completion was removed"
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&next_id]),
+        0,
+        "the next one the tick made went with it"
     );
     let repeated = w.ok("task.complete", json!({ "id": id }));
     let fresh = repeated["next_id"].as_str().expect("fresh successor");
@@ -678,6 +672,34 @@ fn reopening_refuses_to_trash_a_successor_edited_since_completion() {
     assert!(sentence.contains("successor changed"), "{sentence}");
     assert_eq!(status(&w, &id), "done", "the refusal is atomic");
     assert_eq!(status(&w, &next_id), "open");
+    // Unticked by the member, the changed one stays and the answer says so.
+    assert_eq!(w.ok("task.reopen", json!({ "id": id }))["kept_next"], true);
+    assert_eq!(status(&w, &id), "open");
+    assert_eq!(status(&w, &next_id), "open");
+}
+
+#[test]
+fn a_next_one_with_a_subtask_or_a_tag_of_its_own_counts_as_changed() {
+    let w = World::new("task_successor_more");
+    for change in ["tag", "subtask"] {
+        let id = task(
+            &w,
+            json!({ "title": change, "due": "2026-03-02", "rule": "FREQ=WEEKLY" }),
+        );
+        task(&w, json!({ "title": "Fill the can", "parent_id": id }));
+        let done = w.ok("task.complete", json!({ "id": id }));
+        let next = done["next_id"].as_str().expect("the next one").to_owned();
+        if change == "tag" {
+            w.ok("tag.add", json!({ "id": next, "label": "garden" }));
+        } else {
+            task(&w, json!({ "title": "Feed them", "parent_id": next }));
+        }
+        assert_eq!(
+            w.ok("task.reopen", json!({ "id": id }))["kept_next"],
+            true,
+            "{change}"
+        );
+    }
 }
 
 #[test]
